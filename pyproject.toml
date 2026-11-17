@@ -34,10 +34,22 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "TID"]
 [tool.mypy]
 strict = true
 python_version = "3.12"
+files = ["src", "tools"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["-p", "pytester", "--strict-markers", "--strict-config"]
 markers = ["conformance(id): spec conformance catalogue ID"]
+xfail_strict = true
+
+[tool.coverage.run]
+branch = true
+source = ["hfnet"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
 
 [tool.importlinter]
 root_package = "hfnet"
@@ -46,6 +58,20 @@ root_package = "hfnet"
 name = "Layering (Guide 5)"
 type = "layers"
 layers = ["hfnet.gateway | hfnet.sim", "hfnet.apps", "hfnet.transport", "hfnet.adapters", "hfnet.link_api | hfnet.state", "hfnet.codec"]
+
+[[tool.importlinter.contracts]]
+name = "Adapters depend on link_api only (Guide 5)"
+type = "forbidden"
+source_modules = ["hfnet.adapters"]
+forbidden_modules = ["hfnet.codec", "hfnet.state"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Applications use the transport API only (Guide 5)"
+type = "forbidden"
+source_modules = ["hfnet.apps"]
+forbidden_modules = ["hfnet.codec", "hfnet.state", "hfnet.link_api", "hfnet.adapters"]
+allow_indirect_imports = true
 
 [tool.ruff.lint.per-file-ignores]
 "vectors/generate_vectors.py" = ["E501", "E702", "E741"]
