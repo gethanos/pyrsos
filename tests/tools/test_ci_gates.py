@@ -2,6 +2,7 @@
 """Tests for the CI gate scripts in tools/ci (Guide 7.4)."""
 
 import json
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -263,8 +264,25 @@ def test_merge_commits_skipped_and_unsigned_reported() -> None:
     ]
 
 
-def test_dco_main_on_repository_history() -> None:
-    # The bootstrap commit is signed off; HEAD's own history must stay clean
-    # once Thanos has applied and signed this series (git am -s).
-    root = dco.git_log(["--max-parents=0", "HEAD"])
-    assert dco.failures(dco.parse_log(root)) == []
+def git(repo: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=T Tester", "-c", "user.email=t@example.org", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_dco_main_against_a_real_repository(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Self-contained history: the outcome must not depend on how CI cloned this
+    # repository (shallow checkouts of a PR merge commit have a parentless root).
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-s", "-m", "feat: signed")
+    monkeypatch.chdir(tmp_path)
+    assert dco.main(["HEAD"]) == 0
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "fix: unsigned")
+    assert dco.main(["HEAD"]) == 1
+    assert "'fix: unsigned' has no" in capsys.readouterr().out
+    assert dco.main(["HEAD~1"]) == 0
