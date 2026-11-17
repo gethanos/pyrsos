@@ -1,0 +1,7 @@
+# HFNET application profile registry (CC BY-SA 4.0)
+[[profile]]
+id = 0x0001
+version = 1
+name = "HFNET-IM"
+range = "interoperable"
+definition = "HFNET Protocol Specification v1.0, section 10"

@@ -1,0 +1,1069 @@
+{
+  "spec": "HFNET Protocol Specification v1.0",
+  "wire_version": 1,
+  "licence": "CC BY-SA 4.0",
+  "generated_by": "vectors/generate_vectors.py (independent of the hfnet codec)",
+  "crc32c_check": {
+    "input_ascii": "123456789",
+    "crc": "E3069283"
+  },
+  "context": {
+    "initiator": "SV1TEU",
+    "responder": "DL1ABC",
+    "session_id": "3A7C51E2",
+    "link_profile": "0x8001 v1 (HFNET-SIM)",
+    "note": "Discovery-envelope sequences shown are per source station and arbitrary; session sequences are per direction."
+  },
+  "frames_valid": [
+    {
+      "id": "V-BEACON-001",
+      "description": "Available, datagrams, TTL 3600 s, channel profile 1, link 0x8001 v1, HFNET-IM v1, locator KM18",
+      "envelope": "discovery",
+      "source": "SV1TEU",
+      "destination": null,
+      "fields": {
+        "type": "BEACON",
+        "sequence": 1,
+        "status": 0,
+        "capabilities": 2,
+        "presence_ttl": 3600,
+        "channel_profile": 1,
+        "tlvs": [
+          {
+            "type": 2,
+            "link_profiles": [
+              [
+                "0x8001",
+                1
+              ]
+            ]
+          },
+          {
+            "type": 3,
+            "app_profiles": [
+              [
+                "0x0001",
+                1
+              ]
+            ]
+          },
+          {
+            "type": 1,
+            "locator": "KM18"
+          }
+        ]
+      },
+      "payload_hex": "0000020E1000010203800101030300010101044B4D3138",
+      "frame_hex": "010100000106005356315445550000020E1000010203800101030300010101044B4D313802E52A8C"
+    },
+    {
+      "id": "V-SESSION-REQUEST-001",
+      "description": "Request 1, half 0x3A7C, caps 0x0002, max record 4096, credit 64, offer 0x8001 v1, channel 1 = HFNET-IM v1 with max text 4096",
+      "envelope": "discovery",
+      "source": "SV1TEU",
+      "destination": "DL1ABC",
+      "fields": {
+        "type": "SESSION_REQUEST",
+        "sequence": 2,
+        "request_id": 1,
+        "initiator_half": "0x3A7C",
+        "capabilities": 2,
+        "max_record": 4096,
+        "credit": 64,
+        "link_offers": [
+          [
+            "0x8001",
+            1
+          ]
+        ],
+        "channels": [
+          {
+            "app": "0x0001",
+            "version": 1,
+            "params": [
+              {
+                "type": 16,
+                "max_text": 4096
+              }
+            ]
+          }
+        ],
+        "tlvs": []
+      },
+      "payload_hex": "00013A7C000200001000004001800101010001010410021000",
+      "frame_hex": "01020000020606535631544555444C3141424300013A7C0002000010000040018001010100010104100210003CB09E97"
+    },
+    {
+      "id": "V-SESSION-ACCEPT-001",
+      "description": "Session 0x3A7C51E2, caps 0x0002, max record 4096, credit 64, link 0x8001 v1, channel 1 accepted with responder max text 1024",
+      "envelope": "discovery",
+      "source": "DL1ABC",
+      "destination": "SV1TEU",
+      "fields": {
+        "type": "SESSION_ACCEPT",
+        "sequence": 7,
+        "request_id": 1,
+        "session_id": "0x3A7C51E2",
+        "capabilities": 2,
+        "max_record": 4096,
+        "credit": 64,
+        "link": [
+          "0x8001",
+          1
+        ],
+        "channels": [
+          {
+            "status": 0,
+            "params": [
+              {
+                "type": 16,
+                "max_text": 1024
+              }
+            ]
+          }
+        ],
+        "tlvs": []
+      },
+      "payload_hex": "00013A7C51E2000200001000004080010101000410020400",
+      "frame_hex": "01030000070606444C3141424353563154455500013A7C51E2000200001000004080010101000410020400EB162C55"
+    },
+    {
+      "id": "V-SESSION-REJECT-001",
+      "description": "Request 1 rejected: busy, retry after 120 s",
+      "envelope": "discovery",
+      "source": "DL1ABC",
+      "destination": "SV1TEU",
+      "fields": {
+        "type": "SESSION_REJECT",
+        "sequence": 8,
+        "request_id": 1,
+        "reason": 1,
+        "retry_after": 120
+      },
+      "payload_hex": "0001010078",
+      "frame_hex": "01040000080606444C314142435356315445550001010078538C7029"
+    },
+    {
+      "id": "V-RESUME-001",
+      "description": "Resume session after link loss",
+      "envelope": "discovery",
+      "source": "SV1TEU",
+      "destination": "DL1ABC",
+      "fields": {
+        "type": "RESUME",
+        "sequence": 9,
+        "session_id": "0x3A7C51E2",
+        "cause": 0,
+        "transition_id": 0
+      },
+      "payload_hex": "3A7C51E2000000",
+      "frame_hex": "01050000090606535631544555444C314142433A7C51E200000042A83B3D"
+    },
+    {
+      "id": "V-RESUME-ACK-001",
+      "description": "Resumed, credit 32",
+      "envelope": "discovery",
+      "source": "DL1ABC",
+      "destination": "SV1TEU",
+      "fields": {
+        "type": "RESUME_ACK",
+        "sequence": 10,
+        "session_id": "0x3A7C51E2",
+        "status": 0,
+        "credit": 32
+      },
+      "payload_hex": "3A7C51E2000020",
+      "frame_hex": "010600000A0606444C314142435356315445553A7C51E2000020BBCA7ACE"
+    },
+    {
+      "id": "V-RESUME-ACK-UNKNOWN-001",
+      "description": "Responder lost state: unknown session",
+      "envelope": "discovery",
+      "source": "DL1ABC",
+      "destination": "SV1TEU",
+      "fields": {
+        "type": "RESUME_ACK",
+        "sequence": 11,
+        "session_id": "0x3A7C51E2",
+        "status": 1,
+        "credit": 0
+      },
+      "payload_hex": "3A7C51E2010000",
+      "frame_hex": "010600000B0606444C314142435356315445553A7C51E2010000622388DA"
+    },
+    {
+      "id": "V-LINK-PROBE-001",
+      "description": "Probe 5, no transition, no UTC, POLL",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "initiator_to_responder",
+      "fields": {
+        "type": "LINK_PROBE",
+        "flags": {
+          "dir": 0,
+          "poll": 1
+        },
+        "sequence": 1,
+        "probe_id": 5,
+        "transition_id": 0,
+        "utc": 0
+      },
+      "payload_hex": "0005000000000000",
+      "frame_hex": "0120023A7C51E200010005000000000000AB62018F"
+    },
+    {
+      "id": "V-LINK-PROBE-REPLY-001",
+      "description": "Reply to probe 5, UTC 2026-11-17T12:00:00Z, SNR -7 dB, credit 48",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "responder_to_initiator",
+      "fields": {
+        "type": "LINK_PROBE_REPLY",
+        "flags": {
+          "dir": 1,
+          "poll": 0
+        },
+        "sequence": 2,
+        "probe_id": 5,
+        "transition_id": 0,
+        "utc": 1794916800,
+        "snr_db": -7,
+        "credit": 48
+      },
+      "payload_hex": "000500006AFC41C0F90030",
+      "frame_hex": "0121013A7C51E20002000500006AFC41C0F90030157E0120"
+    },
+    {
+      "id": "V-CALLSIGN-ID-001",
+      "description": "Identification with portable suffix",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "initiator_to_responder",
+      "fields": {
+        "type": "CALLSIGN_ID",
+        "flags": {
+          "dir": 0,
+          "poll": 0
+        },
+        "sequence": 3,
+        "callsign": "SV1TEU/P"
+      },
+      "payload_hex": "085356315445552F50",
+      "frame_hex": "0122003A7C51E20003085356315445552F50FF948F7B"
+    },
+    {
+      "id": "V-DISCONNECT-001",
+      "description": "Normal disconnect by initiator",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "initiator_to_responder",
+      "fields": {
+        "type": "DISCONNECT",
+        "flags": {
+          "dir": 0,
+          "poll": 1
+        },
+        "sequence": 4,
+        "reason": 0,
+        "callsign": "SV1TEU"
+      },
+      "payload_hex": "0006535631544555",
+      "frame_hex": "0123023A7C51E200040006535631544555F4386DE2"
+    },
+    {
+      "id": "V-DISCONNECT-ACK-001",
+      "description": "Disconnect acknowledged",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "responder_to_initiator",
+      "fields": {
+        "type": "DISCONNECT_ACK",
+        "flags": {
+          "dir": 1,
+          "poll": 0
+        },
+        "sequence": 3,
+        "reason": 0
+      },
+      "payload_hex": "00",
+      "frame_hex": "0124013A7C51E2000300D68AF116"
+    },
+    {
+      "id": "V-ERROR-001",
+      "description": "Invalid record in RECORD_FRAGMENT seq 17",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "responder_to_initiator",
+      "fields": {
+        "type": "ERROR",
+        "flags": {
+          "dir": 1,
+          "poll": 0
+        },
+        "sequence": 4,
+        "code": 5,
+        "ref_type": 49,
+        "ref_sequence": 17
+      },
+      "payload_hex": "0005310011",
+      "frame_hex": "0125013A7C51E2000400053100116F2D0B11"
+    },
+    {
+      "id": "V-CHANNEL-OPEN-001",
+      "description": "Initiator opens channel 2 for HFNET-IM v1",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "initiator_to_responder",
+      "fields": {
+        "type": "CHANNEL_OPEN",
+        "flags": {
+          "dir": 0,
+          "poll": 1
+        },
+        "sequence": 5,
+        "channel": 2,
+        "app": "0x0001",
+        "version": 1,
+        "params": [
+          {
+            "type": 16,
+            "max_text": 4096
+          }
+        ]
+      },
+      "payload_hex": "0200010110021000",
+      "frame_hex": "0126023A7C51E20005020001011002100043290709"
+    },
+    {
+      "id": "V-CHANNEL-OPEN-REPLY-001",
+      "description": "Channel 2 accepted, responder max text 1024",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "responder_to_initiator",
+      "fields": {
+        "type": "CHANNEL_OPEN_REPLY",
+        "flags": {
+          "dir": 1,
+          "poll": 0
+        },
+        "sequence": 5,
+        "channel": 2,
+        "status": 0,
+        "params": [
+          {
+            "type": 16,
+            "max_text": 1024
+          }
+        ]
+      },
+      "payload_hex": "020010020400",
+      "frame_hex": "0127013A7C51E20005020010020400541029B9"
+    },
+    {
+      "id": "V-CHANNEL-CLOSE-001",
+      "description": "Close channel 2, normal",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "initiator_to_responder",
+      "fields": {
+        "type": "CHANNEL_CLOSE",
+        "flags": {
+          "dir": 0,
+          "poll": 0
+        },
+        "sequence": 6,
+        "channel": 2,
+        "reason": 0
+      },
+      "payload_hex": "0200",
+      "frame_hex": "0128003A7C51E200060200E907B76C"
+    },
+    {
+      "id": "V-RECORD-SINGLE-IM-001",
+      "description": "Channel 1 record 0: HFNET-IM MESSAGE UID 0123456789ABCDEF, 2026-11-17T12:00:00Z, 'ΓΕΙΑ 73'",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "initiator_to_responder",
+      "fields": {
+        "type": "RECORD_SINGLE",
+        "flags": {
+          "dir": 0,
+          "poll": 1
+        },
+        "sequence": 0,
+        "channel": 1,
+        "record_id": 0,
+        "record_hex": "010123456789ABCDEF6AFC41C0CE93CE95CE99CE91203733"
+      },
+      "payload_hex": "010000010123456789ABCDEF6AFC41C0CE93CE95CE99CE91203733",
+      "frame_hex": "0130023A7C51E20000010000010123456789ABCDEF6AFC41C0CE93CE95CE99CE912037331F8AA9D0"
+    },
+    {
+      "id": "V-RECORD-FRAGMENT-001",
+      "description": "Channel 1 record 1 fragment 2 of 11",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "initiator_to_responder",
+      "fields": {
+        "type": "RECORD_FRAGMENT",
+        "flags": {
+          "dir": 0,
+          "poll": 0
+        },
+        "sequence": 7,
+        "channel": 1,
+        "record_id": 1,
+        "index": 2,
+        "count": 11,
+        "fragment_hex": "CE9ACEB1CEBBCEB7CF83CF80CEADCF81CEB120CEB1CF80CF8C20CE91CEB8CEAECEBDCEB1"
+      },
+      "payload_hex": "0100010002000BCE9ACEB1CEBBCEB7CF83CF80CEADCF81CEB120CEB1CF80CF8C20CE91CEB8CEAECEBDCEB1",
+      "frame_hex": "0131003A7C51E200070100010002000BCE9ACEB1CEBBCEB7CF83CF80CEADCF81CEB120CEB1CF80CF8C20CE91CEB8CEAECEBDCEB18C0C8264"
+    },
+    {
+      "id": "V-RECORD-ACK-ACCEPTED-001",
+      "description": "Credit 64; channel 1 record 0 ACCEPTED",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "responder_to_initiator",
+      "fields": {
+        "type": "RECORD_ACK",
+        "flags": {
+          "dir": 1,
+          "poll": 0
+        },
+        "sequence": 0,
+        "credit": 64,
+        "entries": [
+          {
+            "channel": 1,
+            "record_id": 0,
+            "status": "ACCEPTED"
+          }
+        ]
+      },
+      "payload_hex": "00400101000002",
+      "frame_hex": "0132013A7C51E20000004001010000021C86DD25"
+    },
+    {
+      "id": "V-RECORD-ACK-PARTIAL-001",
+      "description": "Credit 60; channel 1 record 1 PARTIAL base 0 bitmap FF07 (fragments 0-10)",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "responder_to_initiator",
+      "fields": {
+        "type": "RECORD_ACK",
+        "flags": {
+          "dir": 1,
+          "poll": 0
+        },
+        "sequence": 1,
+        "credit": 60,
+        "entries": [
+          {
+            "channel": 1,
+            "record_id": 1,
+            "status": "PARTIAL",
+            "base": 0,
+            "held": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9,
+              10
+            ]
+          }
+        ]
+      },
+      "payload_hex": "003C0101000100000002FF07",
+      "frame_hex": "0132013A7C51E20001003C0101000100000002FF07A427AA48"
+    },
+    {
+      "id": "V-RECORD-ACK-MULTI-001",
+      "description": "Credit 40; record 2 RECEIVED; record 3 REJECTED 0x84 (retryable); record 4 PARTIAL base 8 bitmap 05 (fragments 8,10)",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "responder_to_initiator",
+      "fields": {
+        "type": "RECORD_ACK",
+        "flags": {
+          "dir": 1,
+          "poll": 0
+        },
+        "sequence": 2,
+        "credit": 40,
+        "entries": [
+          {
+            "channel": 1,
+            "record_id": 2,
+            "status": "RECEIVED"
+          },
+          {
+            "channel": 1,
+            "record_id": 3,
+            "status": "REJECTED",
+            "reason": "0x84"
+          },
+          {
+            "channel": 1,
+            "record_id": 4,
+            "status": "PARTIAL",
+            "base": 8,
+            "held": [
+              8,
+              10
+            ]
+          }
+        ]
+      },
+      "payload_hex": "0028030100020101000303840100040000080105",
+      "frame_hex": "0132013A7C51E200020028030100020101000303840100040000080105F04BFEB0"
+    },
+    {
+      "id": "V-RECORD-CANCEL-001",
+      "description": "Cancel channel 1 record 3",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "initiator_to_responder",
+      "fields": {
+        "type": "RECORD_CANCEL",
+        "flags": {
+          "dir": 0,
+          "poll": 1
+        },
+        "sequence": 8,
+        "channel": 1,
+        "record_id": 3
+      },
+      "payload_hex": "010003",
+      "frame_hex": "0133023A7C51E200080100036BFE7DEB"
+    },
+    {
+      "id": "V-DATAGRAM-001",
+      "description": "Datagram on responder channel 128",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "responder_to_initiator",
+      "fields": {
+        "type": "DATAGRAM",
+        "flags": {
+          "dir": 1,
+          "poll": 0
+        },
+        "sequence": 6,
+        "channel": 128,
+        "payload_hex": "543D32312E3543"
+      },
+      "payload_hex": "80543D32312E3543",
+      "frame_hex": "0134013A7C51E2000680543D32312E354396235B04"
+    },
+    {
+      "id": "V-QSY-PROPOSE-001",
+      "description": "Transition 1, evaluation 3.0 s, candidates 14.105 MHz and 14.108 MHz (channel profile 3)",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "initiator_to_responder",
+      "fields": {
+        "type": "QSY_PROPOSE",
+        "flags": {
+          "dir": 0,
+          "poll": 1
+        },
+        "sequence": 9,
+        "transition_id": 1,
+        "eval_window_100ms": 30,
+        "candidates": [
+          {
+            "dial_hz": 14105000,
+            "channel_profile": 3
+          },
+          {
+            "dial_hz": 14108000,
+            "channel_profile": 3
+          }
+        ]
+      },
+      "payload_hex": "0001001E0200D739A8000300D745600003",
+      "frame_hex": "0140023A7C51E200090001001E0200D739A8000300D745600003E6D0AD28"
+    },
+    {
+      "id": "V-QSY-ACCEPT-001",
+      "description": "Accept candidate 1",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "responder_to_initiator",
+      "fields": {
+        "type": "QSY_ACCEPT",
+        "flags": {
+          "dir": 1,
+          "poll": 0
+        },
+        "sequence": 7,
+        "transition_id": 1,
+        "index": 1
+      },
+      "payload_hex": "000101",
+      "frame_hex": "0141013A7C51E200070001013564FBBA"
+    },
+    {
+      "id": "V-QSY-REJECT-001",
+      "description": "Reject: channel occupied",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "responder_to_initiator",
+      "fields": {
+        "type": "QSY_REJECT",
+        "flags": {
+          "dir": 1,
+          "poll": 0
+        },
+        "sequence": 8,
+        "transition_id": 1,
+        "reason": 2
+      },
+      "payload_hex": "000102",
+      "frame_hex": "0142013A7C51E20008000102750EBDD0"
+    },
+    {
+      "id": "V-QSY-COMMIT-001",
+      "description": "Commit candidate 1, delay 45.0 s, confirmation 60.0 s, 2 retries left",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "initiator_to_responder",
+      "fields": {
+        "type": "QSY_COMMIT",
+        "flags": {
+          "dir": 0,
+          "poll": 1
+        },
+        "sequence": 10,
+        "transition_id": 1,
+        "index": 1,
+        "remaining_delay_100ms": 450,
+        "confirmation_window_100ms": 600,
+        "retries_remaining": 2
+      },
+      "payload_hex": "00010101C2025802",
+      "frame_hex": "0143023A7C51E2000A00010101C2025802AAA0CEBA"
+    },
+    {
+      "id": "V-QSY-COMMIT-ACK-001",
+      "description": "Commit acknowledged",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "responder_to_initiator",
+      "fields": {
+        "type": "QSY_COMMIT_ACK",
+        "flags": {
+          "dir": 1,
+          "poll": 0
+        },
+        "sequence": 9,
+        "transition_id": 1,
+        "index": 1
+      },
+      "payload_hex": "000101",
+      "frame_hex": "0144013A7C51E20009000101C60B4F09"
+    },
+    {
+      "id": "V-TLV-OPTIONAL-001",
+      "description": "Beacon with unknown optional TLV 0x45 (skipped)",
+      "envelope": "discovery",
+      "source": "SV1TEU",
+      "destination": null,
+      "fields": {
+        "type": "BEACON",
+        "sequence": 3,
+        "status": 0,
+        "capabilities": 2,
+        "presence_ttl": 3600,
+        "channel_profile": 1,
+        "tlvs": [
+          {
+            "type": 2,
+            "link_profiles": [
+              [
+                "0x8001",
+                1
+              ]
+            ]
+          },
+          {
+            "type": 69,
+            "skipped": true
+          }
+        ]
+      },
+      "payload_hex": "0000020E10000102038001014502AABB",
+      "frame_hex": "010100000306005356315445550000020E10000102038001014502AABB9504DC57"
+    }
+  ],
+  "frames_invalid": [
+    {
+      "id": "X-CRC-001",
+      "description": "Probe with last CRC byte flipped",
+      "frame_hex": "0120023A7C51E200010005000000000000AB62018E",
+      "expected": "discard",
+      "spec_rule": "5.4 step 2"
+    },
+    {
+      "id": "X-VERSION-001",
+      "description": "Probe with Version 0x02 (valid CRC)",
+      "frame_hex": "0220023A7C51E2000100050000000000004B4F656E",
+      "expected": "discard silently",
+      "spec_rule": "5.4 step 3"
+    },
+    {
+      "id": "X-TYPE-001",
+      "description": "Session frame with unassigned type 0x2F",
+      "frame_hex": "012F003A7C51E200010DB7D62A",
+      "expected": "discard",
+      "spec_rule": "5.4 step 4"
+    },
+    {
+      "id": "X-TYPE-ENVELOPE-001",
+      "description": "Type 0x00 (invalid)",
+      "frame_hex": "0100003A7C51E20001B8D5B26D",
+      "expected": "discard",
+      "spec_rule": "5.5"
+    },
+    {
+      "id": "X-FLAG-001",
+      "description": "Probe with reserved flag bit 2 set",
+      "frame_hex": "0120063A7C51E20001000500000000000030B5837A",
+      "expected": "discard",
+      "spec_rule": "5.3, 5.4 step 5"
+    },
+    {
+      "id": "X-FLAG-DISC-001",
+      "description": "Beacon with discovery flag bit 0 set",
+      "frame_hex": "010101000106005356315445550000020E1000010203800101030300010101044B4D31387C11A15D",
+      "expected": "discard",
+      "spec_rule": "5.3"
+    },
+    {
+      "id": "X-SHORT-001",
+      "description": "Session frame shorter than envelope + CRC",
+      "frame_hex": "0120003A7C51E2",
+      "expected": "discard",
+      "spec_rule": "5.4 step 1"
+    },
+    {
+      "id": "X-TRAILING-001",
+      "description": "RESUME with one extra payload byte",
+      "frame_hex": "01050000090606535631544555444C314142433A7C51E200000000DDF4FE08",
+      "expected": "discard",
+      "spec_rule": "5.4 step 8"
+    },
+    {
+      "id": "X-TRUNC-001",
+      "description": "LINK_PROBE missing UTC bytes",
+      "frame_hex": "0120023A7C51E20001000500004D5F5A36",
+      "expected": "discard",
+      "spec_rule": "5.4 step 8"
+    },
+    {
+      "id": "X-CALLSIGN-LOWER-001",
+      "description": "Beacon from lowercase sv1teu",
+      "frame_hex": "010100000106007376317465750000020E1000010203800101030300010101044B4D3138E265FE81",
+      "expected": "discard",
+      "spec_rule": "4.1"
+    },
+    {
+      "id": "X-CALLSIGN-LONG-001",
+      "description": "Beacon from 13-character callsign",
+      "frame_hex": "01010000010D005356315445552F5041424344450000020E1000010203800101030300010101044B4D313844C5AE58",
+      "expected": "discard",
+      "spec_rule": "4.1"
+    },
+    {
+      "id": "X-CALLSIGN-SLASH-001",
+      "description": "Beacon from SV1TEU//P",
+      "frame_hex": "010100000109005356315445552F2F500000020E1000010203800101030300010101044B4D3138AFCFC11A",
+      "expected": "discard",
+      "spec_rule": "4.1"
+    },
+    {
+      "id": "X-CALLSIGN-EDGE-001",
+      "description": "Beacon from /SV1TEU",
+      "frame_hex": "010100000107002F5356315445550000020E1000010203800101030300010101044B4D3138FE95F00B",
+      "expected": "discard",
+      "spec_rule": "4.1"
+    },
+    {
+      "id": "X-BROADCAST-001",
+      "description": "SESSION_REQUEST with destination length 0",
+      "frame_hex": "0102000002060053563154455500013A7C000200001000004001800101010001010410021000D6EDE1D5",
+      "expected": "discard",
+      "spec_rule": "5.1"
+    },
+    {
+      "id": "X-BEACON-NOLINK-001",
+      "description": "Beacon without mandatory Link profiles TLV",
+      "frame_hex": "010100000106005356315445550000020E10000101044B4D313852269EC4",
+      "expected": "discard",
+      "spec_rule": "6.1"
+    },
+    {
+      "id": "X-BEACON-TTL0-001",
+      "description": "Beacon with presence TTL 0",
+      "frame_hex": "0101000001060053563154455500000200000001020380010187F25A8A",
+      "expected": "discard",
+      "spec_rule": "6.1"
+    },
+    {
+      "id": "X-TLV-CRIT-001",
+      "description": "Beacon with unknown critical TLV 0xC5",
+      "frame_hex": "010100000106005356315445550000020E1000010203800101C50100E402A816",
+      "expected": "discard",
+      "spec_rule": "5.7"
+    },
+    {
+      "id": "X-TLV-OVERRUN-001",
+      "description": "Beacon whose last TLV length runs past the payload",
+      "frame_hex": "010100000106005356315445550000020E100001020380010101094B4D31384E33F4A6",
+      "expected": "discard",
+      "spec_rule": "5.7"
+    },
+    {
+      "id": "X-LOCATOR-001",
+      "description": "Beacon with locator KZ18 (Z outside A-R)",
+      "frame_hex": "010100000106005356315445550000020E100001020380010101044B5A3138575237C8",
+      "expected": "discard",
+      "spec_rule": "5.7"
+    },
+    {
+      "id": "X-LOCATOR-002",
+      "description": "Beacon with 5-character locator",
+      "frame_hex": "010100000106005356315445550000020E100001020380010101054B4D31385560FED34C",
+      "expected": "discard",
+      "spec_rule": "5.7"
+    },
+    {
+      "id": "X-SESSION-HALF-001",
+      "description": "SESSION_ACCEPT with responder half 0x0000",
+      "frame_hex": "01030000070606444C3141424353563154455500013A7C0000000200001000004080010101000077890B57",
+      "expected": "initiator fails setup",
+      "spec_rule": "4.2"
+    },
+    {
+      "id": "X-REQUEST-ID-001",
+      "description": "SESSION_REQUEST with Request ID 0",
+      "frame_hex": "01020000020606535631544555444C3141424300003A7C00020000100000400180010101000101041002100086FF5C19",
+      "expected": "discard",
+      "spec_rule": "6.3"
+    },
+    {
+      "id": "X-FRAG-COUNT-001",
+      "description": "RECORD_FRAGMENT with count 1",
+      "frame_hex": "0131003A7C51E2000701000100000001783007AD0C",
+      "expected": "discard",
+      "spec_rule": "7.2"
+    },
+    {
+      "id": "X-FRAG-INDEX-001",
+      "description": "RECORD_FRAGMENT with index equal to count",
+      "frame_hex": "0131003A7C51E20007010001000B000B781E30B485",
+      "expected": "discard",
+      "spec_rule": "7.2"
+    },
+    {
+      "id": "X-FRAG-EMPTY-001",
+      "description": "RECORD_FRAGMENT with no fragment bytes",
+      "frame_hex": "0131003A7C51E2000701000100000002A10957FF",
+      "expected": "discard",
+      "spec_rule": "7.2"
+    },
+    {
+      "id": "X-CHANNEL-0-001",
+      "description": "RECORD_SINGLE on channel 0",
+      "frame_hex": "0130003A7C51E20007000000782FC04018",
+      "expected": "discard; ERROR 0x0003",
+      "spec_rule": "7.1"
+    },
+    {
+      "id": "X-ACK-COUNT-001",
+      "description": "RECORD_ACK with entry count 0",
+      "frame_hex": "0132013A7C51E20001004000C69E1EE4",
+      "expected": "discard",
+      "spec_rule": "7.4"
+    },
+    {
+      "id": "X-ACK-BITMAP-001",
+      "description": "RECORD_ACK PARTIAL with bitmap length 0",
+      "frame_hex": "0132013A7C51E2000100400101000100000000F5C2FE05",
+      "expected": "discard",
+      "spec_rule": "7.4"
+    },
+    {
+      "id": "X-ACK-STATUS-001",
+      "description": "RECORD_ACK with status 7",
+      "frame_hex": "0132013A7C51E200010040010100010773E92C69",
+      "expected": "discard",
+      "spec_rule": "7.4"
+    },
+    {
+      "id": "X-DISCONNECT-CALLSIGN-001",
+      "description": "DISCONNECT with callsign length 13",
+      "frame_hex": "0123023A7C51E20004000D5356315445552F50414243444586ACE74D",
+      "expected": "discard",
+      "spec_rule": "4.1"
+    },
+    {
+      "id": "X-QSY-COUNT-001",
+      "description": "QSY_PROPOSE with 4 candidates",
+      "frame_hex": "0140023A7C51E200090001001E0400D739A8000300D739A8000300D739A8000300D739A80003DF15735A",
+      "expected": "discard",
+      "spec_rule": "12.2"
+    },
+    {
+      "id": "X-QSY-TID-001",
+      "description": "QSY_PROPOSE with transition ID 0",
+      "frame_hex": "0140023A7C51E200090000001E0100D739A80003C5365D88",
+      "expected": "discard",
+      "spec_rule": "12.2"
+    }
+  ],
+  "im_records_valid": [
+    {
+      "id": "IM-MESSAGE-001",
+      "description": "MESSAGE, UID 0123456789ABCDEF, created 2026-11-17T12:00:00Z, text 'ΓΕΙΑ 73'",
+      "record_hex": "010123456789ABCDEF6AFC41C0CE93CE95CE99CE91203733",
+      "fields": {
+        "im_type": 1,
+        "uid": "0123456789ABCDEF",
+        "created": 1794916800,
+        "text": "ΓΕΙΑ 73"
+      }
+    }
+  ],
+  "im_records_invalid": [
+    {
+      "id": "IM-X-UTF8-001",
+      "description": "Invalid UTF-8 (lone continuation byte)",
+      "record_hex": "0100000000000000006AFC41C080",
+      "expected_reject": "0x10"
+    },
+    {
+      "id": "IM-X-OVERLONG-001",
+      "description": "Overlong UTF-8 encoding of '/'",
+      "record_hex": "0100000000000000006AFC41C0C0AF",
+      "expected_reject": "0x10"
+    },
+    {
+      "id": "IM-X-SURROGATE-001",
+      "description": "UTF-8 encoded surrogate U+D800",
+      "record_hex": "0100000000000000006AFC41C0EDA080",
+      "expected_reject": "0x10"
+    },
+    {
+      "id": "IM-X-TYPE-001",
+      "description": "Unknown IM type 0x07",
+      "record_hex": "0700000000000000000000000078",
+      "expected_reject": "0x11"
+    },
+    {
+      "id": "IM-X-EMPTY-001",
+      "description": "MESSAGE with empty text",
+      "record_hex": "0100000000000000006AFC41C0",
+      "expected_reject": "0x13"
+    },
+    {
+      "id": "IM-X-SHORT-001",
+      "description": "MESSAGE shorter than its fixed fields",
+      "record_hex": "010000000000",
+      "expected_reject": "0x11"
+    }
+  ],
+  "anti_replay": [
+    {
+      "id": "W-001",
+      "window": 64,
+      "sequences": [
+        0,
+        1,
+        1,
+        5,
+        3,
+        3,
+        70,
+        6,
+        7,
+        69,
+        65535,
+        200,
+        135,
+        136
+      ],
+      "expected": [
+        "accept",
+        "accept",
+        "duplicate",
+        "accept",
+        "accept",
+        "duplicate",
+        "accept",
+        "stale",
+        "accept",
+        "accept",
+        "stale",
+        "accept",
+        "stale",
+        "stale"
+      ]
+    },
+    {
+      "id": "W-WRAP-001",
+      "window": 64,
+      "sequences": [
+        65530,
+        65535,
+        0,
+        65534,
+        65535,
+        1
+      ],
+      "expected": [
+        "accept",
+        "accept",
+        "accept",
+        "accept",
+        "duplicate",
+        "accept"
+      ]
+    }
+  ],
+  "callsign_order": [
+    {
+      "a": "DL1ABC",
+      "b": "SV1TEU",
+      "lower": "DL1ABC"
+    },
+    {
+      "a": "SV1",
+      "b": "SV1A",
+      "lower": "SV1"
+    },
+    {
+      "a": "SV1TEU",
+      "b": "SV1TEU/P",
+      "lower": "SV1TEU"
+    },
+    {
+      "a": "DL/SV1TEU",
+      "b": "SV1TEU",
+      "lower": "DL/SV1TEU"
+    },
+    {
+      "a": "9A1A",
+      "b": "A1A",
+      "lower": "9A1A"
+    }
+  ]
+}

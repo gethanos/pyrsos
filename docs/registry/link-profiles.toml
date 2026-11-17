@@ -1,0 +1,8 @@
+# HFNET link profile registry (CC BY-SA 4.0)
+[[profile]]
+id = 0x8001
+version = 1
+name = "HFNET-SIM"
+range = "experimental"
+definition = "HFNET Protocol Specification v1.0, Appendix A"
+rf = false

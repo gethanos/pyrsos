@@ -1,0 +1,51 @@
+[project]
+name = "hfnet"
+version = "0.0.1"
+description = "HFNET reference implementation: open data transport for amateur HF radio"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE", "LICENSE-SPEC"]
+dependencies = []
+
+[project.optional-dependencies]
+fast = ["crc32c>=2.4"]
+gateway = ["fastapi>=0.115", "uvicorn>=0.30", "pyserial>=3.5"]
+
+[dependency-groups]
+dev = ["pytest>=8", "hypothesis>=6.100", "mypy>=1.11", "ruff>=0.6", "pytest-cov>=5", "import-linter>=2.0", "crc32c>=2.4"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "TID"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"time.time".msg = "Use the injected Clock (Guide 5.1)"
+"time.monotonic".msg = "Use the injected Clock (Guide 5.1)"
+"datetime.datetime.now".msg = "Use the injected Clock (Guide 5.1)"
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["conformance(id): spec conformance catalogue ID"]
+
+[tool.importlinter]
+root_package = "hfnet"
+
+[[tool.importlinter.contracts]]
+name = "Layering (Guide 5)"
+type = "layers"
+layers = ["hfnet.gateway | hfnet.sim", "hfnet.apps", "hfnet.transport", "hfnet.adapters", "hfnet.link_api | hfnet.state", "hfnet.codec"]
+
+[tool.ruff.lint.per-file-ignores]
+"vectors/generate_vectors.py" = ["E501", "E702", "E741"]
