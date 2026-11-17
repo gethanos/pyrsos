@@ -17,6 +17,29 @@ be relicensed as closed source by anyone.
 Work follows the task IDs in the Implementation Guide, section 8.
 A pull request is mergeable when every CI gate (Guide 7.4) is green.
 
+## Running the CI gates locally
+The workflow `.github/workflows/ci.yml` runs the gates of Guide 7.4. The same
+checks, from the repository root:
+
+```sh
+uv sync
+uv run ruff check . && uv run ruff format --check .        # 1
+uv run mypy --strict src/ tools/                           # 2
+uv run lint-imports                                        # 3
+uv run --no-project python vectors/generate_vectors.py \
+  && git diff --exit-code -- vectors/                      # 4
+uv run pytest --cov --cov-report=json:coverage.json \
+  --conformance-report=conformance-report.json             # 5
+uv run python tools/ci/check_coverage.py coverage.json     # 6
+uv run python tools/ci/check_conformance.py \
+  --report conformance-report.json                         # 7
+python3 tools/ci/check_dco.py origin/main..HEAD            # 8
+```
+
+A test that proves a conformance catalogue ID carries
+`@pytest.mark.conformance("C01")`; the catalogue is
+`tests/conformance/catalogue.toml` (see `docs/decisions/0001-ci-gates.md`).
+
 ## Style
 Conventional Commits (`feat(codec): ...`), `ruff`, `mypy --strict`,
 SPDX header in every file, spec section references next to every rule.
