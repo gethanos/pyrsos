@@ -4,7 +4,7 @@
 from dataclasses import dataclass
 from typing import Protocol
 
-from hfnet.codec import Frame
+from pyrsos.codec import Frame
 
 
 @dataclass(frozen=True, slots=True)

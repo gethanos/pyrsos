@@ -7,8 +7,8 @@ import tomllib
 
 import pytest
 
-from hfnet.codec import constants as c
-from hfnet.codec.registry import (
+from pyrsos.codec import constants as c
+from pyrsos.codec.registry import (
     AppProfileId,
     Capability,
     ChannelCloseReason,
@@ -198,7 +198,7 @@ def test_profile_id_enums_match_registry_files(ids: type[enum.IntEnum], toml: st
     data = tomllib.loads((ROOT / "docs" / "registry" / toml).read_text(encoding="utf-8"))
     entries = {p["id"]: p for p in data["profile"]}
     assert {m.value: m.name for m in ids} == {
-        i: p["name"].replace("-", "_") for i, p in entries.items()
+        i: p["name"].replace("-", "_").upper() for i, p in entries.items()
     }
     for m in ids:
         assert ProfileClass.of(m.value).value == entries[m.value]["range"]

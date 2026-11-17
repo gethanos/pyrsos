@@ -1,17 +1,17 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
-# HFNET Implementation Guide v1.0
+# Pyrsos Implementation Guide v1.0
 
 2026-11-17 · SV1TEU (Athanasios Antonios Georgalas)
 
-This guide turns the HFNET Protocol Specification v1.0 (rev 3, `docs/spec/hfnet-spec-v1.0.md`) into a build plan: the stack, the interfaces in code, the tests, and a numbered task list that we work through one task per session. The specification decides what goes on the wire; this guide decides how the reference implementation is built.
+This guide turns the Pyrsos Protocol Specification v1.0 (rev 3, `docs/spec/pyrsos-spec-v1.0.md`) into a build plan: the stack, the interfaces in code, the tests, and a numbered task list that we work through one task per session. The specification decides what goes on the wire; this guide decides how the reference implementation is built.
 
 ## 1. How to use these documents
 
 | Document | Role | Changes through |
 | --- | --- | --- |
-| HFNET Protocol Specification v1.0 (`docs/spec/hfnet-spec-v1.0.md`) | Normative: wire format, procedures, conformance | HEP process (spec 15.3) |
-| This Implementation Guide (`docs/guide/hfnet-guide-v1.0.md`) | Normative for the reference implementation only: stack, interfaces, layout, tasks | Normal pull requests |
-| `vectors/hfnet-v1-vectors.json` and `generate_vectors.py` | Normative test data; the file wins over any excerpt | Same change as the spec rule it tests |
+| Pyrsos Protocol Specification v1.0 (`docs/spec/pyrsos-spec-v1.0.md`) | Normative: wire format, procedures, conformance | HEP process (spec 15.3) |
+| This Implementation Guide (`docs/guide/pyrsos-guide-v1.0.md`) | Normative for the reference implementation only: stack, interfaces, layout, tasks | Normal pull requests |
+| `vectors/pyrsos-v1-vectors.json` and `generate_vectors.py` | Normative test data; the file wins over any excerpt | Same change as the spec rule it tests |
 
 When the guide and the specification disagree on anything observable on the air, the specification wins and the guide is fixed.
 
@@ -19,7 +19,7 @@ The Markdown files in the repository are the authoritative copies of both docume
 
 ### 1.1 How we build together
 
-- **Repository.** Public at `github.com/gethanos/hfnet`, default branch `main`, protected; every change through a pull request with green CI.
+- **Repository.** Public at `github.com/gethanos/pyrsos`, default branch `main`, protected; every change through a pull request with green CI.
 - **One task per session.** Each working session names one task ID from section 8 (for example `T1.3`). Claude clones the public repository in its sandbox, implements the task with its tests, runs the full test suite, and returns a patch series (`git format-patch`) plus a short summary. Thanos reviews, applies, signs off (DCO) and pushes.
 - **Definition of done** for every task: code, type-checked, tests for every rule touched (with conformance IDs), vectors pass, CI green, docs updated if an interface changed.
 - **Spec questions found while coding** are never resolved silently in code. Claude records the decision in a short HEP-style note in `docs/decisions/` within the same patch, and the specification is updated to match.
@@ -27,23 +27,23 @@ The Markdown files in the repository are the authoritative copies of both docume
 
 ## 2. Technology stack
 
-The reference implementation is Python 3.12+ on asyncio with almost no runtime dependencies in the protocol core, because the core must be readable by any amateur, testable without hardware, and portable to a Raspberry Pi; speed-critical DSP lives in the modems, not in HFNET.
+The reference implementation is Python 3.12+ on asyncio with almost no runtime dependencies in the protocol core, because the core must be readable by any amateur, testable without hardware, and portable to a Raspberry Pi; speed-critical DSP lives in the modems, not in Pyrsos.
 
 | Area | Decision | Why |
 | --- | --- | --- |
 | Language | Python 3.12+ | Readable reference for the community; HF data rates are bytes per second, so performance is not a constraint |
-| Second codec (M0 gate) | Rust crate `hfnet-codec` | Proves the spec is implementable independently; later usable on embedded hardware |
+| Second codec (M0 gate) | Rust crate `pyrsos-codec` | Proves the spec is implementable independently; later usable on embedded hardware |
 | Concurrency | asyncio for I/O only; state machines synchronous and pure | Serial, socket and HTTP libraries all support asyncio; pure machines are trivially testable |
 | Core dependencies | Standard library only | Easy audit, easy install, no supply-chain surprises in the protocol path |
 | Data models | Frozen `dataclasses` with `slots=True`; `enum.IntEnum` for registries | Immutable frames, exact field names from the spec |
 | CRC-32C | Pure-Python table-driven in core; optional `crc32c` package used when installed | Both paths tested against the vectors |
 | Packaging and tooling | `uv`, `pyproject.toml` (hatchling), `ruff` (lint and format), `mypy --strict` | Fast, reproducible, one config file |
 | Tests | `pytest`, `hypothesis` for properties and structured fuzzing, coverage | Property tests find the edge cases HF will hit |
-| Persistence | `sqlite3` (stdlib), WAL mode, `synchronous=FULL` for the HFNET-IM inbox, numbered SQL migrations | Durable acceptance needs real fsync; no ORM in the delivery path |
+| Persistence | `sqlite3` (stdlib), WAL mode, `synchronous=FULL` for the Pyrsos-IM inbox, numbered SQL migrations | Durable acceptance needs real fsync; no ORM in the delivery path |
 | Gateway API | FastAPI + uvicorn, REST + WebSocket, bearer tokens with roles | Mature, typed, documented OpenAPI for third-party clients |
 | Radio control | Hamlib `rigctld` over TCP; serial RTS/DTR PTT via `pyserial` as alternative; VOX not supported | rigctld isolates rig-driver crashes from the gateway; VOX cannot be verified, so it cannot be safe |
 | Configuration | TOML (`tomllib`), one file per station, validated at start | Human-editable, stdlib |
-| Logging and capture | stdlib `logging` with JSON output; frame capture as JSON Lines (`.hfcap`) with timestamps, direction and hex | Captures replay into the simulator to reproduce field bugs |
+| Logging and capture | stdlib `logging` with JSON output; frame capture as JSON Lines (`.pyrcap`) with timestamps, direction and hex | Captures replay into the simulator to reproduce field bugs |
 | Simulator | Pure-Python discrete-event, seeded `random.Random` per run | Deterministic, no NumPy in the core |
 | Web UI (M5) | Static HTML/JS served by the gateway, no build step | Low maintenance; third parties can build better clients on the API |
 | CI | GitHub Actions: lint, types, tests on Python 3.12 and 3.13, vectors, coverage gate | Public, free for open source |
@@ -51,14 +51,14 @@ The reference implementation is Python 3.12+ on asyncio with almost no runtime d
 
 ## 3. Lessons applied from other systems
 
-HFNET borrows proven mechanisms and avoids known failure patterns; nothing below is copied code, only design lessons. Each row names the HFNET rule that carries the lesson, so a reviewer can check it was applied.
+Pyrsos borrows proven mechanisms and avoids known failure patterns; nothing below is copied code, only design lessons. Each row names the Pyrsos rule that carries the lesson, so a reviewer can check it was applied.
 
-| Source | Lesson | Where HFNET applies it |
+| Source | Lesson | Where Pyrsos applies it |
 | --- | --- | --- |
 | AX.25 | The Poll/Final bit hands the channel over cleanly on half-duplex | POLL flag (spec 5.3) |
 | AX.25 | Receiver Not Ready stops a sender without tearing down the link | Credit 0 (spec 7.7) |
 | AX.25 | Selective reject beats go-back-N when every retransmission costs seconds | Selective record ACK bitmaps (spec 7.4) |
-| AX.25 on HF | A link protocol without strong FEC collapses on fading HF | All error correction belongs to the link profile; HFNET adds only CRC |
+| AX.25 on HF | A link protocol without strong FEC collapses on fading HF | All error correction belongs to the link profile; Pyrsos adds only CRC |
 | KISS | A thin host/modem boundary lets protocols outlive modems | Adapter contract (spec 3.5) |
 | KISS | No flow control and no transmit status cause silent drops and blind timers | Job lifecycle, backpressure and cancel in the adapter |
 | ARDOP | Control frames must be robust whatever the data mode | Robust mode (spec 11.2) |
@@ -66,7 +66,7 @@ HFNET borrows proven mechanisms and avoids known failure patterns; nothing below
 | ARDOP | Listen before transmitting and use a busy detector | Channel access (spec 6.2), transmit controller |
 | VARA | One closed implementation, gated speed and blocked integrations leave the whole community dependent on one party | Copyleft, open registry rule, Open Protocol Pledge (spec 15.3) |
 | PACTOR | Memory ARQ (combining repeated copies) is a large gain on fading channels | Soft-combining hook; link retries are byte-identical (spec 11.7) |
-| Winlink B2F | Stable message IDs prevent duplicates across reconnects | HFNET-IM 64-bit UID and duplicate store (spec 10) |
+| Winlink B2F | Stable message IDs prevent duplicates across reconnects | Pyrsos-IM 64-bit UID and duplicate store (spec 10) |
 | Reticulum | A generic resource transfer frees applications from reliability code | Reliable records (spec 7) |
 | Reticulum | Built-in encryption conflicts with amateur rules | No encryption; lab boundary (spec 13.6) |
 | TCP | Head-of-line blocking stalls unrelated data | Sequence numbers are anti-replay only (spec 4.4) |
@@ -74,14 +74,14 @@ HFNET borrows proven mechanisms and avoids known failure patterns; nothing below
 | QUIC | Connection IDs, ACK ranges, and never reusing a packet number | Session ID, aggregated ACKs, new sequence for every new frame |
 | IPsec / DTLS | Sliding anti-replay bitmap | Spec 4.4, vectors W-001 and W-WRAP-001 |
 | FT8 / JS8Call | Shared calling frequencies saturate quickly with automatic traffic | Airtime-budgeted beacons, any-frame presence (spec 6.2) |
-| FT8 | Depending on accurate UTC excludes stations without time sync | No HFNET function requires UTC |
+| FT8 | Depending on accurate UTC excludes stations without time sync | No Pyrsos function requires UTC |
 | APRS digipeating | Unbounded relaying floods a channel | No relaying in v1; every retry and timer bounded |
 
 ## 4. Real RF problems and how the code handles them
 
 Most field failures of HF data systems come from the station, not the protocol: PTT, audio levels, RF in the shack, clocks. The gateway treats each as an expected event with a defined response, and the simulator injects each one.
 
-| Problem in the field | Symptom | Handling in HFNET code | Simulator fault |
+| Problem in the field | Symptom | Handling in Pyrsos code | Simulator fault |
 | --- | --- | --- | --- |
 | PTT latency and T/R relay time | First part of a burst lost; peer answers into own TX | Profile PTT latency and turnaround guard; nothing sent before the guard ends | PTT latency, turnaround |
 | Stuck PTT (software crash, RF on the CAT cable) | Carrier for minutes | Transmit controller watchdog: max burst duration, PTT timeout, state readback via rigctld, unkey on any adapter or gateway fault | Adapter crash mid-burst |
@@ -104,7 +104,7 @@ Most field failures of HF data systems come from the station, not the protocol: 
 One repository holds the specification sources, vectors, Python packages and tests; dependencies between packages point only downward, and an import-linter check in CI enforces it.
 
 ```text
-hfnet/
+pyrsos/
   LICENSE                  AGPL-3.0-or-later (code)
   LICENSE-SPEC             CC BY-SA 4.0 (spec, registries, vectors)
   PROTOCOL-PLEDGE.md
@@ -112,26 +112,26 @@ hfnet/
   README.md
   pyproject.toml
   docs/
-    spec/                  hfnet-spec-v1.0.md, one file per spec version; revisions in its 16.4 and git
-    guide/                 hfnet-guide-v1.0.md, this guide
+    spec/                  pyrsos-spec-v1.0.md, one file per spec version; revisions in its 16.4 and git
+    guide/                 pyrsos-guide-v1.0.md, this guide
     decisions/             short decision notes made while coding
     registry/              link-profiles.toml, app-profiles.toml
   vectors/
-    generate_vectors.py    independent generator (never imports hfnet)
-    hfnet-v1-vectors.json
-  src/hfnet/
+    generate_vectors.py    independent generator (never imports pyrsos)
+    pyrsos-v1-vectors.json
+  src/pyrsos/
     codec/                 constants, registry, clock, interface; then crc32c, callsign, envelopes, frames, tlv
     state/                 pure machines: session, channel, records, qsy, timers
     transport/             runtime wiring: anti-replay, scheduler, flow control
     link_api/              adapter protocol, job lifecycle, metrics, profiles
-    adapters/              fake/, loopback/, sim/ (HFNET-SIM), later real modems
-    apps/im/               HFNET-IM codec, inbox, duplicate store
+    adapters/              fake/, loopback/, sim/ (Pyrsos-SIM), later real modems
+    apps/im/               Pyrsos-IM codec, inbox, duplicate store
     gateway/               config, api/, auth, store/, radio/, txcontrol/
-    sim/                   channel models, scenarios, runner, hfcap replay
+    sim/                   channel models, scenarios, runner, pyrcap replay
   tests/
     conformance/           one test per catalogue ID (C01, R04, ...)
     unit/  property/  sim/
-  rust/hfnet-codec/        second independent codec (M0 gate)
+  rust/pyrsos-codec/        second independent codec (M0 gate)
 ```
 
 **Allowed dependencies:** `codec` depends on nothing. `state` on `codec`. `transport` on `state`, `codec`, `link_api`. `apps` on the transport application API only. `gateway` and `sim` may use everything. `adapters` on `link_api` only.
@@ -143,7 +143,7 @@ hfnet/
 - Every rule implemented carries a reference comment to its spec section, for example `# spec 7.4: never clear a held bit`.
 - Type hints everywhere; `mypy --strict` clean; no `Any` in `codec`, `state` or `transport`.
 - Time is never read directly: no `time.time()`, `time.monotonic()` or `datetime.now()` outside `gateway/clock.py` and `sim/clock.py` (enforced by a ruff rule).
-- Magic numbers live in `hfnet/codec/constants.py` or the profile definition, never inline.
+- Magic numbers live in `pyrsos/codec/constants.py` or the profile definition, never inline.
 - Commits: Conventional Commits style (`feat(codec): ...`), each with `Signed-off-by` (DCO).
 - Package version follows SemVer and is independent of the wire version byte.
 
@@ -156,11 +156,11 @@ hfnet/
 
 ## 6. Core interfaces
 
-These signatures are the contracts between packages; they pass `mypy --strict` as written and went into `src/hfnet/` unchanged in task T1.1. Implementations may add private helpers but may not change a public signature without updating this section.
+These signatures are the contracts between packages; they pass `mypy --strict` as written and went into `src/pyrsos/` unchanged in task T1.1. Implementations may add private helpers but may not change a public signature without updating this section.
 
 Where they live: 6.1 in `codec/clock.py`, 6.2 in `codec/interface.py`, 6.3 in `state/interface.py`, 6.4 in `link_api/interface.py`, 6.5 in `transport/api.py`, 6.6 in `gateway/txcontrol/interface.py` and 6.7 in `transport/acktimer.py`; each package re-exports its public names. Wire constants are in `codec/constants.py` and the spec registries (frame types, capabilities, TLV types, reason and status codes, profile IDs) are `IntEnum`s in `codec/registry.py`. `transport/api.py` re-exports `ProfileRef`, so applications never import `link_api` (decision 0003).
 
-### 6.1 Clock (`hfnet/codec/clock.py`)
+### 6.1 Clock (`pyrsos/codec/clock.py`)
 
 ```python
 class Clock(Protocol):
@@ -169,7 +169,7 @@ class Clock(Protocol):
         """Unix seconds, or None when no synchronized time source exists."""
 ```
 
-### 6.2 Codec (`hfnet/codec/`)
+### 6.2 Codec (`pyrsos/codec/`)
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -226,7 +226,7 @@ class Codec(Protocol):
 
 Each frame body is its own frozen dataclass named after the frame type (`Beacon`, `SessionRequest`, `RecordAck`, ...) with fields in spec order and spec names. `encode(decode(x)) == x` for every valid vector.
 
-### 6.3 Pure state machines (`hfnet/state/`)
+### 6.3 Pure state machines (`pyrsos/state/`)
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -275,7 +275,7 @@ class Machine(Protocol):
 
 Random values the spec requires (Session ID halves, Request IDs, backoff jitter) are drawn by the runtime and passed in events, so every simulator run replays exactly from its seed.
 
-### 6.4 Modem adapter (`hfnet/link_api/`)
+### 6.4 Modem adapter (`pyrsos/link_api/`)
 
 ```python
 class JobState(enum.Enum):
@@ -337,7 +337,7 @@ class AdapterCapabilities:
 
 @dataclass(frozen=True, slots=True)
 class TxJob:
-    frames: tuple[bytes, ...]  # whole HFNET frames for one burst
+    frames: tuple[bytes, ...]  # whole Pyrsos frames for one burst
     robust: bool
     pollable_last: bool  # last frame carries POLL
 
@@ -353,7 +353,7 @@ class JobEvent:
 
 @dataclass(frozen=True, slots=True)
 class RxFrame:
-    data: bytes  # exactly one HFNET frame
+    data: bytes  # exactly one Pyrsos frame
     mode: int
     at_ms: int  # RX completion
     snr_db: float | None
@@ -402,7 +402,7 @@ class ModemAdapter(Protocol):
     def events(self) -> AsyncIterator[AdapterEvent]: ...
 ```
 
-### 6.5 Application API (`hfnet/transport/api.py`)
+### 6.5 Application API (`pyrsos/transport/api.py`)
 
 ```python
 class Priority(enum.IntEnum):
@@ -485,9 +485,9 @@ class Transport(Protocol):
     async def connect(self, peer: str, apps: Sequence[ProfileRef]) -> Sequence[Channel]: ...
 ```
 
-`on_record` returning `Accept` is the application's statement that it has durably committed the record when its profile requires durability (spec 7.5). HFNET-IM returns it only after the SQLite transaction holding the message and its duplicate entry has committed.
+`on_record` returning `Accept` is the application's statement that it has durably committed the record when its profile requires durability (spec 7.5). Pyrsos-IM returns it only after the SQLite transaction holding the message and its duplicate entry has committed.
 
-### 6.6 Transmit controller (`hfnet/gateway/txcontrol/`)
+### 6.6 Transmit controller (`pyrsos/gateway/txcontrol/`)
 
 ```python
 class TxDenied(Exception):
@@ -518,7 +518,7 @@ class TransmitController(Protocol):
     async def emergency_stop(self) -> None: ...
 ```
 
-### 6.7 Record ACK timer (`hfnet/transport/acktimer.py`)
+### 6.7 Record ACK timer (`pyrsos/transport/acktimer.py`)
 
 ```python
 @dataclass(slots=True)
@@ -564,12 +564,12 @@ Every spec rule is tested at the cheapest level that can prove it, and every con
 | Unit | `tests/unit/` | Single functions: CRC, callsign rules, anti-replay, bitmap logic, ACK timer | pytest |
 | Property | `tests/property/` | Round-trip `decode(encode(f)) == f` for generated frames; decoder never crashes or over-allocates on arbitrary bytes; anti-replay never accepts a duplicate | hypothesis |
 | State machine | `tests/unit/state/` | Every row of the spec state tables, as table-driven tests (state, event) -> (actions, next state) | pytest |
-| Simulation | `tests/sim/` | Multi-station scenarios with fault injection; invariants of spec 14.3 checked after every run | `hfnet.sim` runner |
+| Simulation | `tests/sim/` | Multi-station scenarios with fault injection; invariants of spec 14.3 checked after every run | `pyrsos.sim` runner |
 | Conformance | `tests/conformance/` | One test per catalogue ID, named `test_C01_crc_check_value` and so on | pytest markers `@pytest.mark.conformance("C01")` |
 
 ### 7.2 Simulator scenarios
 
-A scenario is a TOML file: stations and their configuration, channel model per path (independent loss, Gilbert-Elliott parameters, delay, asymmetric settings), faults with times, the actions to drive (connect, send N records of size S, disconnect), and the expected outcomes. The runner executes it for a list of seeds (CI: 50 seeds per scenario; nightly: 2000) and checks all invariants after each run. A failing seed is printed with a one-line command that replays it, and the run writes an `.hfcap` capture.
+A scenario is a TOML file: stations and their configuration, channel model per path (independent loss, Gilbert-Elliott parameters, delay, asymmetric settings), faults with times, the actions to drive (connect, send N records of size S, disconnect), and the expected outcomes. The runner executes it for a list of seeds (CI: 50 seeds per scenario; nightly: 2000) and checks all invariants after each run. A failing seed is printed with a one-line command that replays it, and the run writes an `.pyrcap` capture.
 
 ### 7.3 Fuzzing
 
@@ -598,7 +598,7 @@ Development starts with T0.1 and proceeds in order; each task fits one working s
 | T0.1 | Create the public repository from the bootstrap bundle (README, CONTRIBUTING with DCO, PROTOCOL-PLEDGE, pyproject, vectors); add the official AGPL-3.0 and CC BY-SA 4.0 licence texts | Repository public; `uv sync` works |
 | T0.2 | CI workflow with the gates of 7.4 (gates without code pass trivially) | Green pipeline on `main` |
 | T0.3 | Export both documents to `docs/spec/` and `docs/guide/` as Markdown; registry files for profiles `0x0001` and `0x8001` | Files committed |
-| T0.4 | Rust `hfnet-codec`: envelopes, all frame bodies, vectors test | Rust passes every vector; spec becomes a public interoperability freeze |
+| T0.4 | Rust `pyrsos-codec`: envelopes, all frame bodies, vectors test | Rust passes every vector; spec becomes a public interoperability freeze |
 
 ### M1 Codecs
 
@@ -619,9 +619,9 @@ Development starts with T0.1 and proceeds in order; each task fits one working s
 | --- | --- | --- |
 | T2.1 | `link_api` runtime: job lifecycle validator (legal event order), backpressure | Illegal sequences rejected in tests |
 | T2.2 | Fake adapter with scripted events | Used by state tests |
-| T2.3 | HFNET-SIM burst format (Appendix A.3) and loopback adapter | Frames round-trip with exact boundaries |
+| T2.3 | Pyrsos-SIM burst format (Appendix A.3) and loopback adapter | Frames round-trip with exact boundaries |
 | T2.4 | Channel models: independent loss, Gilbert-Elliott, delay, duplication, reordering, asymmetry, half-duplex deafness | Statistical tests within tolerance |
-| T2.5 | Discrete-event runner, per-station sim clocks, seeded randomness, `.hfcap` writer and replay | Same seed gives an identical capture |
+| T2.5 | Discrete-event runner, per-station sim clocks, seeded randomness, `.pyrcap` writer and replay | Same seed gives an identical capture |
 | T2.6 | Simulated transmit controller with watchdog and duty cycle | Gate M2: K01 to K03 on the fake adapter |
 
 ### M3 Sessions, channels, liveness, recovery
@@ -648,13 +648,13 @@ Development starts with T0.1 and proceeds in order; each task fits one working s
 | T4.6 | Cancel, expiry, retry exhaustion | R10, R12 |
 | T4.7 | Datagrams | D01 |
 | T4.8 | Scheduler: priority classes, airtime-weighted fairness, quality classes | Bulk never starves interactive in simulation |
-| T4.9 | HFNET-SIM receiver-driven rate control (Appendix A.5) | Gate M4: K04 and invariants 3, 4, 9, 10 |
+| T4.9 | Pyrsos-SIM receiver-driven rate control (Appendix A.5) | Gate M4: K04 and invariants 3, 4, 9, 10 |
 
-### M5 HFNET-IM and gateway
+### M5 Pyrsos-IM and gateway
 
 | ID | Task | Done when |
 | --- | --- | --- |
-| T5.1 | HFNET-IM codec and strict UTF-8 validation | IM vectors |
+| T5.1 | Pyrsos-IM codec and strict UTF-8 validation | IM vectors |
 | T5.2 | SQLite store, migrations, atomic inbox plus duplicate entry, WAL with full sync | M04, M05 |
 | T5.3 | IM sender states, retry across sessions by UID, expiry | M01 to M03 |
 | T5.4 | Gateway configuration, start-up safety (PTT off, radio check), logging | G02 |
@@ -662,7 +662,7 @@ Development starts with T0.1 and proceeds in order; each task fits one working s
 | T5.6 | WebSocket events | Events match spec 13.2 |
 | T5.7 | Minimal web UI: stations, sessions, conversations | Usable end to end in the simulator |
 | T5.8 | Real transmit controller with Hamlib rigctld and serial PTT | Hardware-in-the-loop test with a dummy load |
-| T5.9 | End-to-end two-gateway simulation over HFNET-SIM | Gate M5: all M and G tests |
+| T5.9 | End-to-end two-gateway simulation over Pyrsos-SIM | Gate M5: all M and G tests |
 
 ### M6 onward
 

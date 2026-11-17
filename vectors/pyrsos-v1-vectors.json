@@ -1,8 +1,8 @@
 {
-  "spec": "HFNET Protocol Specification v1.0",
+  "spec": "Pyrsos Protocol Specification v1.0",
   "wire_version": 1,
   "licence": "CC BY-SA 4.0",
-  "generated_by": "vectors/generate_vectors.py (independent of the hfnet codec)",
+  "generated_by": "vectors/generate_vectors.py (independent of the pyrsos codec)",
   "crc32c_check": {
     "input_ascii": "123456789",
     "crc": "E3069283"
@@ -11,13 +11,13 @@
     "initiator": "SV1TEU",
     "responder": "DL1ABC",
     "session_id": "3A7C51E2",
-    "link_profile": "0x8001 v1 (HFNET-SIM)",
+    "link_profile": "0x8001 v1 (Pyrsos-SIM)",
     "note": "Discovery-envelope sequences shown are per source station and arbitrary; session sequences are per direction."
   },
   "frames_valid": [
     {
       "id": "V-BEACON-001",
-      "description": "Available, datagrams, TTL 3600 s, channel profile 1, link 0x8001 v1, HFNET-IM v1, locator KM18",
+      "description": "Available, datagrams, TTL 3600 s, channel profile 1, link 0x8001 v1, Pyrsos-IM v1, locator KM18",
       "envelope": "discovery",
       "source": "SV1TEU",
       "destination": null,
@@ -58,7 +58,7 @@
     },
     {
       "id": "V-SESSION-REQUEST-001",
-      "description": "Request 1, half 0x3A7C, caps 0x0002, max record 4096, credit 64, offer 0x8001 v1, channel 1 = HFNET-IM v1 with max text 4096",
+      "description": "Request 1, half 0x3A7C, caps 0x0002, max record 4096, credit 64, offer 0x8001 v1, channel 1 = Pyrsos-IM v1 with max text 4096",
       "envelope": "discovery",
       "source": "SV1TEU",
       "destination": "DL1ABC",
@@ -310,7 +310,7 @@
     },
     {
       "id": "V-CHANNEL-OPEN-001",
-      "description": "Initiator opens channel 2 for HFNET-IM v1",
+      "description": "Initiator opens channel 2 for Pyrsos-IM v1",
       "envelope": "session",
       "session_id": "3A7C51E2",
       "direction": "initiator_to_responder",
@@ -380,7 +380,7 @@
     },
     {
       "id": "V-RECORD-SINGLE-IM-001",
-      "description": "Channel 1 record 0: HFNET-IM MESSAGE UID 0123456789ABCDEF, 2026-11-17T12:00:00Z, 'ΓΕΙΑ 73'",
+      "description": "Channel 1 record 0: Pyrsos-IM MESSAGE UID 0123456789ABCDEF, 2026-11-17T12:00:00Z, 'ΓΕΙΑ 73'",
       "envelope": "session",
       "session_id": "3A7C51E2",
       "direction": "initiator_to_responder",

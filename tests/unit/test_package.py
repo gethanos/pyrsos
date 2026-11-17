@@ -6,21 +6,21 @@ import tomllib
 from importlib.metadata import version
 from pathlib import Path
 
-import hfnet
+import pyrsos
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_package_version_matches_installed_metadata() -> None:
-    assert hfnet.__version__ == version("hfnet")
+    assert pyrsos.__version__ == version("pyrsos")
 
 
 def test_package_version_matches_pyproject() -> None:
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert hfnet.__version__ == pyproject["project"]["version"]
+    assert pyrsos.__version__ == pyproject["project"]["version"]
 
 
 def test_wire_version_matches_vectors() -> None:
     # spec 1: the wire version restarts at 0x01; the vector file is normative (Guide 1).
-    vectors = json.loads((ROOT / "vectors" / "hfnet-v1-vectors.json").read_text(encoding="utf-8"))
-    assert hfnet.WIRE_VERSION == vectors["wire_version"] == 0x01
+    vectors = json.loads((ROOT / "vectors" / "pyrsos-v1-vectors.json").read_text(encoding="utf-8"))
+    assert pyrsos.WIRE_VERSION == vectors["wire_version"] == 0x01

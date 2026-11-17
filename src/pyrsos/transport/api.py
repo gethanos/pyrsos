@@ -2,7 +2,7 @@
 """Application API of the transport (Guide 6.5, spec 3.2, 7).
 
 Applications import only this module (Guide 5); ProfileRef is re-exported here
-so they never need hfnet.link_api.
+so they never need pyrsos.link_api.
 """
 
 import enum
@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol, TypeAlias
 
-from hfnet.link_api import ProfileRef
+from pyrsos.link_api import ProfileRef
 
 __all__ = [
     "Accept",

@@ -422,7 +422,7 @@ wheels = [
 ]
 
 [[package]]
-name = "hfnet"
+name = "pyrsos"
 version = "0.0.1"
 source = { editable = "." }
 

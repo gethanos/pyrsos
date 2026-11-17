@@ -180,10 +180,10 @@ def file_summary(stmts: int, covered: int, branches: int = 0, cov_br: int = 0) -
 @pytest.mark.parametrize(
     ("path", "package"),
     [
-        ("src/hfnet/codec/crc32c.py", "codec"),
-        ("/abs/site-packages/hfnet/state/session.py", "state"),
-        ("src\\hfnet\\apps\\im\\codec.py", "apps"),
-        ("src/hfnet/__init__.py", None),
+        ("src/pyrsos/codec/crc32c.py", "codec"),
+        ("/abs/site-packages/pyrsos/state/session.py", "state"),
+        ("src\\pyrsos\\apps\\im\\codec.py", "apps"),
+        ("src/pyrsos/__init__.py", None),
         ("tools/ci/check_dco.py", None),
     ],
 )
@@ -192,7 +192,7 @@ def test_package_of(path: str, package: str | None) -> None:
 
 
 def test_empty_packages_pass_trivially() -> None:
-    lines, failures = cov.evaluate({"files": {"src/hfnet/__init__.py": file_summary(2, 2)}})
+    lines, failures = cov.evaluate({"files": {"src/pyrsos/__init__.py": file_summary(2, 2)}})
     assert failures == []
     assert any("codec" in line and "n/a" in line for line in lines)
 
@@ -200,8 +200,8 @@ def test_empty_packages_pass_trivially() -> None:
 def test_package_below_threshold_fails() -> None:
     report = {
         "files": {
-            "src/hfnet/codec/a.py": file_summary(90, 85, 10, 9),  # 94%
-            "src/hfnet/gateway/b.py": file_summary(100, 100),
+            "src/pyrsos/codec/a.py": file_summary(90, 85, 10, 9),  # 94%
+            "src/pyrsos/gateway/b.py": file_summary(100, 100),
         }
     }
     _, failures = cov.evaluate(report)
@@ -211,8 +211,8 @@ def test_package_below_threshold_fails() -> None:
 def test_overall_threshold() -> None:
     report = {
         "files": {
-            "src/hfnet/transport/a.py": file_summary(10, 10),
-            "src/hfnet/gateway/b.py": file_summary(90, 60),
+            "src/pyrsos/transport/a.py": file_summary(10, 10),
+            "src/pyrsos/gateway/b.py": file_summary(90, 60),
         }
     }
     _, failures = cov.evaluate(report)
@@ -225,7 +225,7 @@ def test_coverage_main(tmp_path: Path) -> None:
     assert cov.main([str(good)]) == 0
     bad = tmp_path / "bad.json"
     summary = {"num_statements": 10, "covered_lines": 1}
-    bad.write_text(json.dumps({"files": {"src/hfnet/state/x.py": {"summary": summary}}}))
+    bad.write_text(json.dumps({"files": {"src/pyrsos/state/x.py": {"summary": summary}}}))
     assert cov.main([str(bad)]) == 1
 
 

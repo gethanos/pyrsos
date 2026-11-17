@@ -1,4 +1,4 @@
-# Contributing to HFNET
+# Contributing to Pyrsos
 
 ## Sign-off (DCO)
 Every commit must carry a `Signed-off-by:` line (`git commit -s`), certifying
@@ -7,7 +7,7 @@ There is no CLA: copyright stays with each contributor, so the code can never
 be relicensed as closed source by anyone.
 
 ## What goes where
-- Changes visible on the air (frames, procedures, registries) need an HFNET
+- Changes visible on the air (frames, procedures, registries) need an Pyrsos
   Enhancement Proposal (HEP) in `docs/heps/` with rationale, wire impact and
   new vectors in `vectors/generate_vectors.py`.
 - Implementation-only changes are normal pull requests.

@@ -3,7 +3,7 @@
 
 import pytest
 
-from hfnet.transport.acktimer import AckTimer
+from pyrsos.transport.acktimer import AckTimer
 
 
 def test_defaults_follow_appendix_a4(spec: str) -> None:

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
-# HFNET link profile registry (spec 5.8). Ranges: 0x0001-0x00FF interoperable,
+# Pyrsos link profile registry (spec 5.8). Ranges: 0x0001-0x00FF interoperable,
 # 0x0100-0x7FFF registered, 0x8000-0xFFFF experimental. Interoperable and
 # registered IDs require a published definition and an open implementation
 # (spec 15.3). Values are checked against the defining document by
@@ -8,9 +8,9 @@
 [[profile]]
 id = 0x8001
 version = 1
-name = "HFNET-SIM"
+name = "Pyrsos-SIM"
 range = "experimental"
-definition = "HFNET Protocol Specification v1.0, Appendix A"
+definition = "Pyrsos Protocol Specification v1.0, Appendix A"
 rf = false                     # MUST NOT be used on RF (Appendix A)
 mtu = 256                      # A.1
 discovery_max = 128            # A.1
