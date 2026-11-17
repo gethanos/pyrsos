@@ -1,0 +1,131 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Modem adapter contract (Guide 6.4, spec 3.5, 3.6, 11.6)."""
+
+import enum
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from typing import Protocol, TypeAlias
+
+
+class JobState(enum.Enum):
+    ACCEPTED = "accepted"
+    QUEUED = "queued"
+    PTT_ON = "ptt_on"
+    TX_STARTED = "tx_started"
+    TX_COMPLETED = "tx_completed"
+    LINK_ACKED = "link_acked"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"  # terminal
+
+
+class Health(enum.Enum):
+    READY = "ready"
+    BUSY = "busy"
+    DEGRADED = "degraded"
+    RESTARTING = "restarting"
+    FAILED = "failed"
+
+
+class ErrorCategory(enum.Enum):
+    CONFIG = "config"
+    DEVICE = "device"
+    MODEM = "modem"
+    TIMEOUT = "timeout"
+    INTERNAL = "internal"
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileRef:
+    profile_id: int
+    version: int
+
+
+@dataclass(frozen=True, slots=True)
+class TimingDecl:
+    tx_event: str  # e.g. "waveform_end"
+    rx_event: str  # e.g. "frame_decoded"
+    tx_uncertainty_ms: int
+    rx_uncertainty_ms: int
+    measured: bool
+
+
+@dataclass(frozen=True, slots=True)
+class AdapterCapabilities:
+    api_version: int
+    profiles: tuple[ProfileRef, ...]
+    mtu: int
+    discovery_max: int
+    modes: tuple[int, ...]
+    robust_mode: int
+    link_arq: str  # "native" | "profile" | "none"
+    soft_combining: bool
+    max_queue: int
+    timing: TimingDecl
+
+
+@dataclass(frozen=True, slots=True)
+class TxJob:
+    frames: tuple[bytes, ...]  # whole HFNET frames for one burst
+    robust: bool
+    pollable_last: bool  # last frame carries POLL
+
+
+@dataclass(frozen=True, slots=True)
+class JobEvent:
+    job_id: int
+    state: JobState
+    at_ms: int  # adapter monotonic timestamp
+    error: ErrorCategory | None = None
+    bytes_on_air: bool | None = None  # for CANCELLED
+
+
+@dataclass(frozen=True, slots=True)
+class RxFrame:
+    data: bytes  # exactly one HFNET frame
+    mode: int
+    at_ms: int  # RX completion
+    snr_db: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class RxFailure:
+    mode: int | None
+    at_ms: int
+
+
+@dataclass(frozen=True, slots=True)
+class HealthEvent:
+    health: Health
+    error: ErrorCategory | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Metrics:
+    at_ms: int
+    snr_db: float | None = None
+    decode_ok: int = 0
+    decode_fail: int = 0
+    mode: int | None = None
+    goodput_bps: float | None = None
+    quality: str | None = None  # "good" | "fair" | "poor" | "very_poor" | "lost"
+    measured: bool = True
+
+
+AdapterEvent: TypeAlias = JobEvent | RxFrame | RxFailure | HealthEvent | Metrics
+
+
+class QueueFull(Exception):
+    """Raised by submit() when the queue is at max_queue (backpressure)."""
+
+
+class ModemAdapter(Protocol):
+    async def open(self, profile: ProfileRef) -> AdapterCapabilities: ...
+    async def close(self) -> None: ...
+    async def submit(self, job: TxJob) -> int:
+        """Returns a job ID; raises QueueFull. Never keys PTT itself: the burst is
+        released only under a TxGrant from the transmit controller."""
+
+    async def cancel(self, job_id: int) -> None: ...
+    def queue_depth(self) -> int: ...
+    def events(self) -> AsyncIterator[AdapterEvent]: ...

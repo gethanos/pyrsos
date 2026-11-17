@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Pure state machine contract (Guide 6.3, spec 15.1)."""
+
+from dataclasses import dataclass
+from typing import Protocol
+
+from hfnet.codec import Frame
+
+
+@dataclass(frozen=True, slots=True)
+class Event: ...  # FrameReceived, TimerFired, LocalRequest, JobEvent, AppDecision
+
+
+@dataclass(frozen=True, slots=True)
+class Action: ...  # SendFrame, StartTimer, CancelTimer, DeliverRecord, Notify, Close
+
+
+@dataclass(frozen=True, slots=True)
+class SendFrame(Action):
+    frame: Frame
+    robust: bool = True  # must use the link profile's robust mode
+    priority: int = 0  # 0 control, 1 interactive, 2 normal, 3 bulk
+
+
+@dataclass(frozen=True, slots=True)
+class StartTimer(Action):
+    name: str
+    at_ms: int  # absolute monotonic deadline
+
+
+@dataclass(frozen=True, slots=True)
+class CancelTimer(Action):
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class TimerFired(Event):
+    name: str
+    now_ms: int
+
+
+@dataclass(frozen=True, slots=True)
+class Step:
+    state: object  # the machine's new immutable state
+    actions: tuple[Action, ...] = ()
+
+
+class Machine(Protocol):
+    def step(self, state: object, event: Event, now_ms: int) -> Step:
+        """Pure: same inputs give the same outputs. No I/O, no clock, no randomness
+        except through values carried in the event."""

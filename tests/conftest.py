@@ -72,3 +72,11 @@ def pytest_configure(config: pytest.Config) -> None:
     path = config.getoption("--conformance-report")
     if path:
         config.pluginmanager.register(ConformanceRecorder(Path(path)), "hfnet-conformance")
+
+
+@pytest.fixture(scope="session")
+def spec() -> str:
+    """Text of docs/spec/hfnet-spec-v1.0.md."""
+    from tests.spec_text import spec_text
+
+    return spec_text()

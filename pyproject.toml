@@ -25,6 +25,9 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "TID"]
+# Unions stay plain TypeAlias values (Guide 6) so isinstance() works on them;
+# PEP 695 `type` aliases are not usable at runtime (decision 0003).
+ignore = ["UP040"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "time.time".msg = "Use the injected Clock (Guide 5.1)"
@@ -50,6 +53,8 @@ source = ["hfnet"]
 [tool.coverage.report]
 show_missing = true
 skip_covered = true
+# Protocol classes are contracts with no executable bodies (Guide 6).
+exclude_also = ["class .*\\(Protocol\\):", "\\.\\.\\.$"]
 
 [tool.importlinter]
 root_package = "hfnet"

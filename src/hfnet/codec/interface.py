@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Codec contract (Guide 6.2). Frame bodies arrive with T1.4 and T1.5."""
+
+import enum
+from dataclasses import dataclass
+from typing import Protocol, TypeAlias
+
+
+@dataclass(frozen=True, slots=True)
+class DiscoveryHeader:
+    type: int
+    sequence: int
+    source: str
+    destination: str | None  # None = broadcast
+
+
+@dataclass(frozen=True, slots=True)
+class SessionHeader:
+    type: int
+    session_id: int
+    sequence: int
+    dir_responder: bool  # flags bit 0
+    poll: bool  # flags bit 1
+
+
+Header: TypeAlias = DiscoveryHeader | SessionHeader
+
+
+@dataclass(frozen=True, slots=True)
+class Frame:
+    header: Header
+    body: object  # one frozen dataclass per frame type, e.g. RecordAck
+
+
+class DecodeAction(enum.Enum):
+    DISCARD = "discard"  # silent
+    ERROR = "error"  # discard and send ERROR (spec 8.6)
+
+
+class DecodeError(Exception):
+    def __init__(self, rule: str, action: DecodeAction, error_code: int | None = None) -> None:
+        super().__init__(rule)
+        self.rule = rule  # spec reference, e.g. "5.4/8"
+        self.action = action
+        self.error_code = error_code
+
+
+@dataclass(frozen=True, slots=True)
+class DecodeContext:
+    mtu: int
+    discovery_max: int
+
+
+class Codec(Protocol):
+    def encode(self, frame: Frame) -> bytes: ...
+    def decode(self, data: bytes, ctx: DecodeContext) -> Frame:
+        """Steps 1-6 and 8 of spec 5.4; raises DecodeError. Session lookup,
+        DIR check and anti-replay belong to the transport."""
