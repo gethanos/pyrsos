@@ -1,0 +1,270 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Tests for the CI gate scripts in tools/ci (Guide 7.4)."""
+
+import json
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from tools.ci import check_conformance as cc
+from tools.ci import check_coverage as cov
+from tools.ci import check_dco as dco
+
+ROOT = Path(__file__).resolve().parents[2]
+CATALOGUE = ROOT / "tests" / "conformance" / "catalogue.toml"
+
+
+# --- gate 7: conformance -----------------------------------------------------
+
+
+def catalogue(enforced: str = "M1", claimed: tuple[str, ...] = ()) -> cc.Catalogue:
+    return cc.load_catalogue(
+        {
+            "enforced_milestone": enforced,
+            "claimed_extensions": list(claimed),
+            "ids": {
+                "C01": {"milestone": "M1"},
+                "S01": {"milestone": "M3"},
+                "Q01": {"milestone": "M1", "extension": "qsy"},
+            },
+        }
+    )
+
+
+def result(nodeid: str, *ids: str, outcome: str = "passed") -> cc.TestResult:
+    return cc.TestResult(nodeid, ids, outcome)
+
+
+def test_repository_catalogue_matches_spec_14_4() -> None:
+    data = tomllib.loads(CATALOGUE.read_text(encoding="utf-8"))
+    cat = cc.load_catalogue(data)
+    prefixes = {"C": 9, "A": 5, "S": 10, "H": 2, "R": 12, "F": 2, "D": 1}
+    prefixes |= {"L": 7, "M": 5, "K": 5, "G": 3, "Q": 5}
+    for prefix, count in prefixes.items():
+        expected = {f"{prefix}{n:02d}" for n in range(1, count + 1)}
+        assert {c for c in cat.ids if c[0] == prefix} == expected
+    assert len(cat.ids) == sum(prefixes.values())
+
+
+def test_milestone_zero_requires_nothing() -> None:
+    assert catalogue("M0").required() == []
+    assert cc.check(catalogue("M0"), []) == []
+
+
+def test_required_ids_follow_enforced_milestone_and_extensions() -> None:
+    assert catalogue("M1").required() == ["C01"]
+    assert catalogue("M3").required() == ["C01", "S01"]
+    assert catalogue("M1", ("qsy",)).required() == ["C01", "Q01"]
+
+
+def test_gate_green_with_one_passing_test_per_required_id() -> None:
+    assert cc.check(catalogue(), [result("t::c01", "C01")]) == []
+
+
+def test_missing_test_fails() -> None:
+    assert cc.check(catalogue(), []) == ["C01: required at M1 but has no test"]
+
+
+@pytest.mark.parametrize("outcome", ["failed", "skipped", "not_run"])
+def test_test_that_did_not_pass_fails(outcome: str) -> None:
+    errors = cc.check(catalogue(), [result("t::c01", "C01", outcome=outcome)])
+    assert errors == [f"C01: test t::c01 {outcome}"]
+
+
+def test_unknown_id_fails() -> None:
+    errors = cc.check(catalogue(), [result("t::c01", "C01"), result("t::x", "X99")])
+    assert errors == ["t::x: conformance ID X99 is not in the catalogue"]
+
+
+def test_id_claimed_twice_fails() -> None:
+    errors = cc.check(catalogue(), [result("t::a", "C01"), result("t::b", "C01")])
+    assert errors == ["C01: claimed by 2 tests, expected exactly one (t::a, t::b)"]
+
+
+def test_future_milestone_test_may_exist_early() -> None:
+    assert cc.check(catalogue(), [result("t::c01", "C01"), result("t::s01", "S01")]) == []
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"enforced_milestone": "1", "ids": {"C01": {"milestone": "M1"}}},
+        {"enforced_milestone": "M1", "ids": {}},
+        {"enforced_milestone": "M1", "ids": {"c1": {"milestone": "M1"}}},
+        {"enforced_milestone": "M1", "ids": {"C01": {"milestone": "M01"}}},
+        {
+            "enforced_milestone": "M1",
+            "claimed_extensions": "qsy",
+            "ids": {"C01": {"milestone": "M1"}},
+        },
+    ],
+)
+def test_malformed_catalogue_rejected(data: dict[str, object]) -> None:
+    with pytest.raises(cc.CatalogueError):
+        cc.load_catalogue(data)
+
+
+def test_conformance_main_end_to_end(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    report = tmp_path / "r.json"
+    report.write_text('{"tests": []}', encoding="utf-8")
+    assert cc.main(["--catalogue", str(CATALOGUE), "--report", str(report)]) == 0
+    assert "66 catalogue IDs" in capsys.readouterr().out
+
+
+def test_conformance_plugin_writes_report(pytester: pytest.Pytester) -> None:
+    pytester.makeconftest((ROOT / "tests" / "conftest.py").read_text(encoding="utf-8"))
+    pytester.makeini("[pytest]\nmarkers =\n    conformance(id): catalogue ID\n")
+    pytester.makepyfile(
+        """
+        import pytest
+
+        @pytest.mark.conformance("C01")
+        def test_pass(): pass
+
+        @pytest.mark.conformance("C02")
+        def test_fail(): assert False
+
+        @pytest.mark.conformance("C03")
+        @pytest.mark.skip
+        def test_skip(): pass
+
+        @pytest.mark.conformance("C04")
+        @pytest.mark.xfail(strict=False)
+        def test_xfail(): assert False
+
+        def test_unmarked(): pass
+        """
+    )
+    pytester.runpytest("--conformance-report=report.json")
+    report = cc.load_report(json.loads((pytester.path / "report.json").read_text(encoding="utf-8")))
+    outcomes = {r.ids: r.outcome for r in report}
+    assert outcomes == {
+        ("C01",): "passed",
+        ("C02",): "failed",
+        ("C03",): "skipped",
+        ("C04",): "skipped",
+    }
+
+
+def test_conformance_plugin_rejects_bad_marker(pytester: pytest.Pytester) -> None:
+    pytester.makeconftest((ROOT / "tests" / "conftest.py").read_text(encoding="utf-8"))
+    pytester.makeini("[pytest]\nmarkers =\n    conformance(id): catalogue ID\n")
+    pytester.makepyfile(
+        """
+        import pytest
+
+        @pytest.mark.conformance("c1")
+        def test_bad(): pass
+        """
+    )
+    res = pytester.runpytest("--conformance-report=report.json")
+    assert res.ret == pytest.ExitCode.USAGE_ERROR
+
+
+# --- gate 6: coverage ---------------------------------------------------------
+
+
+def file_summary(stmts: int, covered: int, branches: int = 0, cov_br: int = 0) -> dict[str, object]:
+    return {
+        "summary": {
+            "num_statements": stmts,
+            "covered_lines": covered,
+            "num_branches": branches,
+            "covered_branches": cov_br,
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    ("path", "package"),
+    [
+        ("src/hfnet/codec/crc32c.py", "codec"),
+        ("/abs/site-packages/hfnet/state/session.py", "state"),
+        ("src\\hfnet\\apps\\im\\codec.py", "apps"),
+        ("src/hfnet/__init__.py", None),
+        ("tools/ci/check_dco.py", None),
+    ],
+)
+def test_package_of(path: str, package: str | None) -> None:
+    assert cov.package_of(path) == package
+
+
+def test_empty_packages_pass_trivially() -> None:
+    lines, failures = cov.evaluate({"files": {"src/hfnet/__init__.py": file_summary(2, 2)}})
+    assert failures == []
+    assert any("codec" in line and "n/a" in line for line in lines)
+
+
+def test_package_below_threshold_fails() -> None:
+    report = {
+        "files": {
+            "src/hfnet/codec/a.py": file_summary(90, 85, 10, 9),  # 94%
+            "src/hfnet/gateway/b.py": file_summary(100, 100),
+        }
+    }
+    _, failures = cov.evaluate(report)
+    assert failures == ["coverage of codec is 94.00%, below 95%"]
+
+
+def test_overall_threshold() -> None:
+    report = {
+        "files": {
+            "src/hfnet/transport/a.py": file_summary(10, 10),
+            "src/hfnet/gateway/b.py": file_summary(90, 60),
+        }
+    }
+    _, failures = cov.evaluate(report)
+    assert failures == ["coverage of overall is 70.00%, below 80%"]
+
+
+def test_coverage_main(tmp_path: Path) -> None:
+    good = tmp_path / "good.json"
+    good.write_text('{"files": {}}', encoding="utf-8")
+    assert cov.main([str(good)]) == 0
+    bad = tmp_path / "bad.json"
+    summary = {"num_statements": 10, "covered_lines": 1}
+    bad.write_text(json.dumps({"files": {"src/hfnet/state/x.py": {"summary": summary}}}))
+    assert cov.main([str(bad)]) == 1
+
+
+# --- gate 8: DCO --------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("message", "ok"),
+    [
+        ("feat: x\n\nSigned-off-by: Αθανάσιος Γεωργαλάς <info@gethanos.com>\n", True),
+        ("feat: x\n\nSigned-off-by: A B <a@b.c>\nCo-authored-by: C <c@d.e>", True),
+        ("feat: x\n", False),
+        ("feat: x\n\nSigned-off-by: A B\n", False),
+        ("feat: x\n\nSigned-off-by: <a@b.c>\n", False),
+        ("feat: x\n\nsigned-off-by: A B <a@b.c>\n", False),
+        ("feat: x\n\nSee Signed-off-by: A B <a@b.c> in text\n", False),
+    ],
+)
+def test_has_signoff(message: str, ok: bool) -> None:
+    assert dco.has_signoff(message) is ok
+
+
+def test_merge_commits_skipped_and_unsigned_reported() -> None:
+    raw = (
+        "a" * 40
+        + "\x00p1\x00feat: signed\n\nSigned-off-by: A <a@b.c>\n\x1e\n"
+        + "b" * 40
+        + "\x00p1 p2\x00Merge pull request #1\n\x1e\n"
+        + "c" * 40
+        + "\x00p1\x00fix: unsigned\n\x1e\n"
+    )
+    commits = dco.parse_log(raw)
+    assert [c.parents for c in commits] == [1, 2, 1]
+    assert dco.failures(commits) == [
+        "cccccccccccc 'fix: unsigned' has no 'Signed-off-by: Name <email>' line (git commit -s)"
+    ]
+
+
+def test_dco_main_on_repository_history() -> None:
+    # The bootstrap commit is signed off; HEAD's own history must stay clean
+    # once Thanos has applied and signed this series (git am -s).
+    root = dco.git_log(["--max-parents=0", "HEAD"])
+    assert dco.failures(dco.parse_log(root)) == []
