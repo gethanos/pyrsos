@@ -47,5 +47,19 @@ name = "Layering (Guide 5)"
 type = "layers"
 layers = ["hfnet.gateway | hfnet.sim", "hfnet.apps", "hfnet.transport", "hfnet.adapters", "hfnet.link_api | hfnet.state", "hfnet.codec"]
 
+[[tool.importlinter.contracts]]
+name = "Adapters depend on link_api only (Guide 5)"
+type = "forbidden"
+source_modules = ["hfnet.adapters"]
+forbidden_modules = ["hfnet.codec", "hfnet.state"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "Applications use the transport API only (Guide 5)"
+type = "forbidden"
+source_modules = ["hfnet.apps"]
+forbidden_modules = ["hfnet.codec", "hfnet.state", "hfnet.link_api", "hfnet.adapters"]
+allow_indirect_imports = true
+
 [tool.ruff.lint.per-file-ignores]
 "vectors/generate_vectors.py" = ["E501", "E702", "E741"]
