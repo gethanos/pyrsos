@@ -1,4 +1,10 @@
-# HFNET application profile registry (CC BY-SA 4.0)
+# SPDX-License-Identifier: CC-BY-SA-4.0
+# HFNET application profile registry (spec 5.8). Ranges: 0x0001 HFNET-IM,
+# 0x0002-0x00FF interoperable, 0x0100-0x7FFF registered, 0x8000-0xFFFF
+# experimental. Interoperable and registered IDs require a published
+# definition and an open implementation (spec 15.3). Values are checked
+# against the defining document by tests/unit/test_spec_documents.py.
+
 [[profile]]
 id = 0x0001
 version = 1

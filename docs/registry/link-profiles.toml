@@ -1,8 +1,37 @@
-# HFNET link profile registry (CC BY-SA 4.0)
+# SPDX-License-Identifier: CC-BY-SA-4.0
+# HFNET link profile registry (spec 5.8). Ranges: 0x0001-0x00FF interoperable,
+# 0x0100-0x7FFF registered, 0x8000-0xFFFF experimental. Interoperable and
+# registered IDs require a published definition and an open implementation
+# (spec 15.3). Values are checked against the defining document by
+# tests/unit/test_spec_documents.py.
+
 [[profile]]
 id = 0x8001
 version = 1
 name = "HFNET-SIM"
 range = "experimental"
 definition = "HFNET Protocol Specification v1.0, Appendix A"
-rf = false
+rf = false                     # MUST NOT be used on RF (Appendix A)
+mtu = 256                      # A.1
+discovery_max = 128            # A.1
+frames_per_burst = [1, 8]      # A.1
+max_burst_s = 10               # A.1
+anti_replay_window = 64        # A.1
+link_arq = "none"              # A.1
+soft_combining = false         # A.1
+robust_mode = 0                # A.2
+
+[[profile.mode]]               # A.2
+mode = 0
+name = "ROBUST"
+rate_bps = 300
+
+[[profile.mode]]
+mode = 1
+name = "NORMAL"
+rate_bps = 1200
+
+[[profile.mode]]
+mode = 2
+name = "FAST"
+rate_bps = 2400
