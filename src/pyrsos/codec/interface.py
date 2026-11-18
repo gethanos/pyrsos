@@ -54,5 +54,6 @@ class DecodeContext:
 class Codec(Protocol):
     def encode(self, frame: Frame) -> bytes: ...
     def decode(self, data: bytes, ctx: DecodeContext) -> Frame:
-        """Steps 1-6 and 8 of spec 5.4; raises DecodeError. Session lookup,
-        DIR check and anti-replay belong to the transport."""
+        """Steps 1-6 and 8 of spec 5.4; raises DecodeError. Checks that need
+        session or station state belong to the transport: negotiation (step 4),
+        destination, Session ID lookup and DIR (step 6), anti-replay (step 7)."""
