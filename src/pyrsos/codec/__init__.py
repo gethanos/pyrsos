@@ -11,6 +11,7 @@ from pyrsos.codec.callsign import (
 )
 from pyrsos.codec.clock import Clock
 from pyrsos.codec.crc32c import append_crc, crc_ok
+from pyrsos.codec.envelopes import RawFrame, decode_envelope, encode_envelope
 from pyrsos.codec.interface import (
     Codec,
     DecodeAction,
@@ -31,12 +32,15 @@ __all__ = [
     "DiscoveryHeader",
     "Frame",
     "Header",
+    "RawFrame",
     "SessionHeader",
     "append_crc",
     "compare_callsigns",
     "crc_ok",
     "decode_callsign",
+    "decode_envelope",
     "encode_callsign",
+    "encode_envelope",
     "is_canonical",
     "lower_callsign",
     "valid_callsign_length",

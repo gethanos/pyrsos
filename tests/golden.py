@@ -6,12 +6,17 @@ Only reads the file; helpers that pick bytes out of a frame do so by the spec
 """
 
 import json
+import tomllib
 from functools import cache
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tests.spec_text import ROOT
 
 VECTORS = ROOT / "vectors" / "pyrsos-v1-vectors.json"
+LINK_PROFILES = ROOT / "docs" / "registry" / "link-profiles.toml"
+
+if TYPE_CHECKING:
+    from pyrsos.codec import DecodeContext
 
 
 @cache
@@ -38,3 +43,12 @@ def discovery_callsign_bytes(data: bytes) -> tuple[bytes, bytes]:
     src = data[7 : 7 + src_len]
     dst = data[7 + src_len : 7 + src_len + dst_len]
     return src, dst
+
+
+def ctx_sim() -> "DecodeContext":
+    """Decode context of the Pyrsos-SIM profile (spec Appendix A.1): MTU 256, discovery 128."""
+    from pyrsos.codec import DecodeContext
+
+    profile = tomllib.loads(LINK_PROFILES.read_text(encoding="utf-8"))["profile"]
+    sim = next(p for p in profile if p["name"] == "Pyrsos-SIM")
+    return DecodeContext(mtu=sim["mtu"], discovery_max=sim["discovery_max"])
