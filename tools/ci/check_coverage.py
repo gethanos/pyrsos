@@ -39,11 +39,11 @@ class Tally:
 
 
 def package_of(path: str) -> str | None:
-    """'src/hfnet/codec/crc32c.py' -> 'codec'; files outside a subpackage -> None."""
+    """'src/pyrsos/codec/crc32c.py' -> 'codec'; files outside a subpackage -> None."""
     parts = PurePosixPath(path.replace("\\", "/")).parts
-    if "hfnet" not in parts:
+    if "pyrsos" not in parts:
         return None
-    rest = parts[parts.index("hfnet") + 1 :]
+    rest = parts[parts.index("pyrsos") + 1 :]
     return rest[0] if len(rest) > 1 else None
 
 

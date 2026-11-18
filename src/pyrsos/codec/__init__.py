@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Wire codecs: CRC-32C, callsigns, envelopes, frame bodies, TLVs (Guide 5)."""
 
-from hfnet.codec.clock import Clock
-from hfnet.codec.interface import (
+from pyrsos.codec.clock import Clock
+from pyrsos.codec.interface import (
     Codec,
     DecodeAction,
     DecodeContext,

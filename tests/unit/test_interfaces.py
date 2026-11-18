@@ -7,8 +7,8 @@ import pkgutil
 
 import pytest
 
-import hfnet
-from hfnet.codec import (
+import pyrsos
+from pyrsos.codec import (
     DecodeAction,
     DecodeContext,
     DecodeError,
@@ -17,21 +17,21 @@ from hfnet.codec import (
     Header,
     SessionHeader,
 )
-from hfnet.codec.constants import WIRE_VERSION
-from hfnet.gateway.txcontrol import TxDenied, TxRequest
-from hfnet.link_api import JobEvent, JobState, Metrics, ProfileRef
-from hfnet.state import CancelTimer, SendFrame, StartTimer, Step, TimerFired
-from hfnet.transport import api
-from hfnet.transport.api import Accept, AppProfile, Outcome, Priority, RecordResult, Reject
+from pyrsos.codec.constants import WIRE_VERSION
+from pyrsos.gateway.txcontrol import TxDenied, TxRequest
+from pyrsos.link_api import JobEvent, JobState, Metrics, ProfileRef
+from pyrsos.state import CancelTimer, SendFrame, StartTimer, Step, TimerFired
+from pyrsos.transport import api
+from pyrsos.transport.api import Accept, AppProfile, Outcome, Priority, RecordResult, Reject
 
 
 def test_package_reexports_wire_version() -> None:
-    assert hfnet.WIRE_VERSION == WIRE_VERSION == 0x01
+    assert pyrsos.WIRE_VERSION == WIRE_VERSION == 0x01
 
 
 def test_every_module_imports() -> None:
-    names = [m.name for m in pkgutil.walk_packages(hfnet.__path__, "hfnet.")]
-    assert "hfnet.gateway.txcontrol.interface" in names
+    names = [m.name for m in pkgutil.walk_packages(pyrsos.__path__, "pyrsos.")]
+    assert "pyrsos.gateway.txcontrol.interface" in names
     for name in names:
         importlib.import_module(name)
 

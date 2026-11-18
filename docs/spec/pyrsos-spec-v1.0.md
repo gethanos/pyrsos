@@ -1,19 +1,19 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
-# HFNET Protocol Specification v1.0
+# Pyrsos Protocol Specification v1.0
 
-1.0 rev 4 · 2026-11-18 · SV1TEU (Athanasios Antonios Georgalas)
+1.0 rev 5 · 2026-11-18 · SV1TEU (Athanasios Antonios Georgalas)
 
-HFNET v1.0 is the implementation baseline: a decentralized, modem-independent transport for amateur HF radio that offers applications reliable records, unreliable datagrams and logical channels, with HFNET Instant Messaging (HFNET-IM) as the first application profile. It supersedes all v0.x drafts; nothing has been deployed, so no backward compatibility is kept and the wire version restarts at `0x01`.
+Pyrsos v1.0 is the implementation baseline: a decentralized, modem-independent transport for amateur HF radio that offers applications reliable records, unreliable datagrams and logical channels, with Pyrsos Instant Messaging (Pyrsos-IM) as the first application profile. The name is Greek: a *pyrsos* (πυρσός) is a signal torch, the fire beacons with which ancient Greeks relayed messages across long distances. Drafts up to v1.0 rev 4 used the working name HFNET. It supersedes all v0.x drafts; nothing has been deployed, so no backward compatibility is kept and the wire version restarts at `0x01`.
 
 ## 1. Status and conventions
 
-**Status.** Ready for implementation (revision 2). Every decision needed to build the core stack is made; nothing in this document is waiting for an answer. The wire format in sections 4 to 8, 10 and Appendix A is frozen for the reference implementation; it becomes a public interoperability freeze once a second, independent codec reproduces the full vector file (section 14.1). Timer values are simulation defaults until RF measurements replace them. Section 12 (QSY) is an optional extension outside core conformance. The companion **HFNET Implementation Guide v1.0** defines the code-level interfaces, technology stack and task plan; this document stays the only normative source for anything on the wire.
+**Status.** Ready for implementation since revision 2. Every decision needed to build the core stack is made; nothing in this document is waiting for an answer. The wire format in sections 4 to 8, 10 and Appendix A is frozen for the reference implementation; it becomes a public interoperability freeze once a second, independent codec reproduces the full vector file (section 14.1). Timer values are simulation defaults until RF measurements replace them. Section 12 (QSY) is an optional extension outside core conformance. The companion **Pyrsos Implementation Guide v1.0** defines the code-level interfaces, technology stack and task plan; this document stays the only normative source for anything on the wire.
 
 **Scope.** This document specifies:
 
-- the HFNET transport: discovery, sessions, channels, reliable records, datagrams, flow control, liveness and recovery;
+- the Pyrsos transport: discovery, sessions, channels, reliable records, datagrams, flow control, liveness and recovery;
 - the requirements every modem/link profile and modem adapter must meet;
-- the HFNET-IM application profile;
+- the Pyrsos-IM application profile;
 - the optional QSY extension, the gateway safety rules and the conformance suite.
 
 It does not define a waveform, a modem, routing, relaying, store-and-forward, group messaging, voice or encryption.
@@ -36,9 +36,9 @@ It does not define a waveform, a modem, routing, relaying, store-and-forward, gr
 | --- | --- |
 | Station | One amateur station identified by a canonical callsign |
 | Initiator / responder | The station that sent / accepted the SESSION\_REQUEST |
-| Frame | One HFNET protocol data unit, delimited by the link profile |
+| Frame | One Pyrsos protocol data unit, delimited by the link profile |
 | Burst | One or more frames sent in a single transmission (one PTT period) |
-| MTU | Largest HFNET frame the session's link profile carries in every mode |
+| MTU | Largest Pyrsos frame the session's link profile carries in every mode |
 | Channel | A logical stream inside a session, bound to one application profile |
 | Record | An application data unit delivered reliably, whole or not at all |
 | Datagram | An application data unit sent once, with no delivery guarantee |
@@ -47,11 +47,11 @@ It does not define a waveform, a modem, routing, relaying, store-and-forward, gr
 
 ## 2. Goals, principles and non-goals
 
-HFNET is an open, reusable radio transport; instant messaging is its first workload, not its purpose. Every design choice below is judged against interoperability, airtime cost and bounded behaviour under HF fading.
+Pyrsos is an open, reusable radio transport; instant messaging is its first workload, not its purpose. Every design choice below is judged against interoperability, airtime cost and bounded behaviour under HF fading.
 
 **Goals**
 
-1. Work today with existing open modems behind adapters, and later with independently developed or HFNET-native modems, without changing applications.
+1. Work today with existing open modems behind adapters, and later with independently developed or Pyrsos-native modems, without changing applications.
 2. Give every application the same transport services (reliable records, datagrams, channels, flow control) so no application reimplements fragmentation or retransmission.
 3. Behave predictably on HF: half-duplex, fading, asymmetric paths, collisions, long and variable delay.
 4. Be implementable from this text and its vectors alone, in any language, without the reference implementation.
@@ -74,14 +74,14 @@ HFNET is an open, reusable radio transport; instant messaging is its first workl
 
 ## 3. Architecture and layer contracts
 
-HFNET has three protocol layers with strict ownership: applications own meaning, the transport owns delivery, and the link profile owns the air. Dependencies run downward only; a lower layer reports capabilities and events upward but never calls application code or interprets application payloads.
+Pyrsos has three protocol layers with strict ownership: applications own meaning, the transport owns delivery, and the link profile owns the air. Dependencies run downward only; a lower layer reports capabilities and events upward but never calls application code or interprets application payloads.
 
 ### 3.1 Layers
 
 | Layer | Owns | Must not own |
 | --- | --- | --- |
-| Application profile (HFNET-IM first) | Payload format and meaning, application IDs, durable acceptance, receipts, user-facing state | Fragmentation, retransmission, sessions, radio, modem, PTT |
-| HFNET transport | Discovery, presence, sessions, channels, reliable records, datagrams, duplicate and stale-frame detection, flow control, scheduling, liveness, recovery, QSY coordination | Modulation, FEC, link ARQ internals, audio, PTT |
+| Application profile (Pyrsos-IM first) | Payload format and meaning, application IDs, durable acceptance, receipts, user-facing state | Fragmentation, retransmission, sessions, radio, modem, PTT |
+| Pyrsos transport | Discovery, presence, sessions, channels, reliable records, datagrams, duplicate and stale-frame detection, flow control, scheduling, liveness, recovery, QSY coordination | Modulation, FEC, link ARQ internals, audio, PTT |
 | Modem/link profile and adapter | Waveform, synchronization, FEC, burst framing, frame delimiting, link ARQ, link ACKs, half-duplex turn timing, rate adaptation, soft combining, link metrics | Application meaning, record delivery, sessions |
 
 The gateway wraps these layers. It hosts the application API, the transport state machines, the adapters, radio control, persistence and the transmit controller (section 13.3). It is not a fourth protocol layer.
@@ -99,8 +99,8 @@ Reliable byte streams are a reserved future service, to be layered on records wi
 
 |  | Link ARQ | Record ARQ |
 | --- | --- | --- |
-| Owner | Link profile or modem | HFNET transport |
-| Unit | An encoded HFNET frame | A record fragment |
+| Owner | Link profile or modem | Pyrsos transport |
+| Unit | An encoded Pyrsos frame | A record fragment |
 | Retransmission | Identical frame bytes, same transport sequence number | Same channel, record ID, fragment index, count and bytes; new frame, new sequence number |
 | Confirms | Frame reached the peer modem | Fragment held (PARTIAL), record complete (RECEIVED), application committed (ACCEPTED) |
 
@@ -108,7 +108,7 @@ A link ACK never implies record delivery. Record ARQ MUST NOT retransmit a fragm
 
 ### 3.4 Link profiles
 
-A link profile is the complete over-the-air definition of how HFNET frames are carried: waveform, modes, framing, link ARQ and timing. Two stations interoperate only if both implement the same profile ID and version; sharing an adapter API does not make different waveforms decodable. Section 11 lists what every profile MUST define.
+A link profile is the complete over-the-air definition of how Pyrsos frames are carried: waveform, modes, framing, link ARQ and timing. Two stations interoperate only if both implement the same profile ID and version; sharing an adapter API does not make different waveforms decodable. Section 11 lists what every profile MUST define.
 
 ### 3.5 Modem adapter contract
 
@@ -117,7 +117,7 @@ The adapter is the local, asynchronous boundary between the transport and one mo
 An adapter MUST provide:
 
 1. **Version and capabilities.** Adapter API version; supported link profiles and versions; MTU; modes; native link ARQ; soft combining; timing capabilities (section 3.6); metric support.
-2. **Exact frame boundaries.** Each receive event delivers exactly one complete HFNET frame or an explicit decode failure. Stream-oriented modems MUST be normalized by the adapter without merging or splitting frames.
+2. **Exact frame boundaries.** Each receive event delivers exactly one complete Pyrsos frame or an explicit decode failure. Stream-oriented modems MUST be normalized by the adapter without merging or splitting frames.
 3. **Transmit jobs with a lifecycle.** Each submitted burst gets a unique job ID and reports these distinct events in order, omitting only those the modem cannot observe: `accepted`, `queued`, `ptt_on`, `tx_started`, `tx_completed`, `link_acked` (native ARQ only), and exactly one terminal event of `completed`, `failed` or `cancelled`. Command acceptance is never evidence of transmission. `tx_completed` is local and never evidence of remote delivery.
 4. **Backpressure.** A declared maximum queue depth, current depth on request, and refusal (not silent drop) when full.
 5. **Cancellation.** Cancel a queued job with a defined result; cancelling an on-air job reports whether any bytes were transmitted.
@@ -312,7 +312,7 @@ Link profiles and application profiles are each named by a 16-bit ID plus an 8-b
 | ID range | Link profiles | Application profiles |
 | --- | --- | --- |
 | `0x0000` | Invalid | Invalid |
-| `0x0001`-`0x00FF` | Interoperable, assigned after modem evaluation | `0x0001` = HFNET-IM; rest interoperable |
+| `0x0001`-`0x00FF` | Interoperable, assigned after modem evaluation | `0x0001` = Pyrsos-IM; rest interoperable |
 | `0x0100`-`0x7FFF` | Registered | Registered |
 | `0x8000`-`0xFFFF` | Experimental, no interoperability claim | Experimental |
 
@@ -552,7 +552,7 @@ A set bit means held in this session; a clear bit confirms nothing. The sender a
 
 When all fragments are held, the transport hands the record to the channel's application and reports RECEIVED until the application answers:
 
-- **Accept.** The application has taken responsibility for the record. For profiles that require durability (HFNET-IM does), the application MUST have committed the record and its duplicate-suppression state atomically to persistent storage first. The transport then reports ACCEPTED.
+- **Accept.** The application has taken responsibility for the record. For profiles that require durability (Pyrsos-IM does), the application MUST have committed the record and its duplicate-suppression state atomically to persistent storage first. The transport then reports ACCEPTED.
 - **Reject** with a reason. The transport reports REJECTED.
 
 If the application cannot answer within a configured time (simulation default 30 s), the transport reports REJECTED 0x84. This makes "the transport has the bytes" (RECEIVED) and "the application owns them" (ACCEPTED) distinct, observable states.
@@ -588,7 +588,7 @@ The scheduler is not on the wire, but conforming implementations SHOULD follow i
 
 ## 8. Liveness, recovery and disconnect
 
-The initiator drives liveness and recovery and the responder answers, so the two stations never compete for the channel to probe each other. A session is preserved through short outages and replaced by a new session when recovery fails or state was lost; application data survives either way because records are retried and HFNET-IM deduplicates by message UID.
+The initiator drives liveness and recovery and the responder answers, so the two stations never compete for the channel to probe each other. A session is preserved through short outages and replaced by a new session when recovery fails or state was lost; application data survives either way because records are retried and Pyrsos-IM deduplicates by message UID.
 
 ### 8.1 LINK\_PROBE (0x20) and LINK\_PROBE\_REPLY (0x21)
 
@@ -621,7 +621,7 @@ Recovery uses discovery-envelope frames, so they carry both callsigns (useful fo
 2. Ask the link profile to fall back to the robust mode in both directions.
 3. Send RESUME, then repeat with exponential backoff and jitter (simulation defaults: first gap 10 s, cap 60 s) within a recovery budget of at most 8 attempts and 180 s.
 4. On RESUME\_ACK status 0, or on any valid session frame from the responder: return to CONNECTED, resend LINK\_PROBE with POLL to collect RECORD\_ACK state, then resume sending only what is still missing.
-5. On status 1 or 2, or when the budget runs out: close the session and report unconfirmed records to their applications. The application decides whether to open a new session (HFNET-IM does, automatically, when configured).
+5. On status 1 or 2, or when the budget runs out: close the session and report unconfirmed records to their applications. The application decides whether to open a new session (Pyrsos-IM does, automatically, when configured).
 
 **Responder.**
 
@@ -738,13 +738,13 @@ No duplicate frame ever restarts a transaction timer or moves a deadline.
 
 Link-ARQ timers, record ACK timeout and turnaround timing come from the link profile and are distinct counters from those above.
 
-## 10. HFNET-IM application profile (ID 0x0001, version 1)
+## 10. Pyrsos-IM application profile (ID 0x0001, version 1)
 
-HFNET-IM is now a thin profile: one reliable record per message, a 64-bit message UID that survives session changes, and "delivered" meaning the peer committed the message to its durable inbox. Fragmentation, retransmission and flow control come from the transport.
+Pyrsos-IM is now a thin profile: one reliable record per message, a 64-bit message UID that survives session changes, and "delivered" meaning the peer committed the message to its durable inbox. Fragmentation, retransmission and flow control come from the transport.
 
 ### 10.1 Channel
 
-An HFNET-IM channel carries reliable records only, in the interactive scheduling class. One channel per session is normal; a station MAY refuse a second (status 3).
+An Pyrsos-IM channel carries reliable records only, in the interactive scheduling class. One channel per session is normal; a station MAY refuse a second (status 3).
 
 Channel parameter TLV 0x10, Maximum text length: 2 bytes, 1 to 4096, the largest text this station will receive. Each station SHOULD send it in its channel parameters (session setup or CHANNEL\_OPEN / CHANNEL\_OPEN\_REPLY); when absent the value is 4096. A sender MUST NOT send a MESSAGE longer than the peer's value.
 
@@ -801,7 +801,7 @@ Duplicate entries are retained for at least the retention period (open decision;
 
 A message in Pending retry is sent again, with the same UID, in the current or a later session, until it is Delivered or its expiry (simulation default 24 h) passes. The receiver's duplicate store guarantees it is shown at most once. Ordering for display uses the created time, then arrival order.
 
-HFNET-IM makes no claim that a message was read. A read receipt, if added, will be IM type 0x02 under a new channel parameter, not a change to delivery semantics.
+Pyrsos-IM makes no claim that a message was read. A read receipt, if added, will be IM type 0x02 under a new channel parameter, not a change to delivery semantics.
 
 ## 11. Link profile requirements
 
@@ -809,9 +809,9 @@ A link profile is registered only when it defines every item in this section; th
 
 ### 11.1 Framing and MTU
 
-- The profile MUST deliver each HFNET frame's exact bytes with exact boundaries. If the waveform uses fixed-size or padded frames, the profile defines its own length or padding scheme below HFNET.
+- The profile MUST deliver each Pyrsos frame's exact bytes with exact boundaries. If the waveform uses fixed-size or padded frames, the profile defines its own length or padding scheme below Pyrsos.
 - The profile declares a session MTU (minimum 64 bytes) that it can carry in every mode of its rate ladder, natively or by internal segmentation. The MTU is fixed for the life of a session, so record fragments never need re-cutting after a rate change.
-- The profile MAY pack several HFNET frames into one burst and SHOULD do so in faster modes; this is how throughput scales without enlarging fragments.
+- The profile MAY pack several Pyrsos frames into one burst and SHOULD do so in faster modes; this is how throughput scales without enlarging fragments.
 - The profile declares a maximum discovery-frame size carried in its robust mode.
 
 ### 11.2 Robust mode
@@ -820,7 +820,7 @@ Every profile defines a robust mode at least as robust as its most robust data m
 
 ### 11.3 Link ARQ
 
-The profile states whether the modem provides native link ARQ, the profile implements it, or there is none (record ARQ is then the only recovery and jobs never report link\_acked), and defines link ACK format, window, timers, retry limit and backoff. A link retransmission repeats identical HFNET frame bytes. The adapter reports per job whether the frame was link-acknowledged, failed after retries, or sent without link ARQ.
+The profile states whether the modem provides native link ARQ, the profile implements it, or there is none (record ARQ is then the only recovery and jobs never report link\_acked), and defines link ACK format, window, timers, retry limit and backoff. A link retransmission repeats identical Pyrsos frame bytes. The adapter reports per job whether the frame was link-acknowledged, failed after retries, or sent without link ARQ.
 
 Modems that run their own connection-oriented ARQ (ARDOP ARQ mode, for example) may be used: the modem connection carries the session's frames, while discovery frames use the modem's broadcast or FEC mode. The profile documents both mappings.
 
@@ -929,7 +929,7 @@ A QSY proposal reserves nothing and authorizes nothing. Operator authorization a
 
 ## 13. Security, gateway and regulation
 
-HFNET v1 provides integrity against accidental errors, stale-frame rejection and bounded resource use, and nothing more on the air: no confidentiality, no authentication. The real security boundary is the gateway, which alone can key a transmitter.
+Pyrsos v1 provides integrity against accidental errors, stale-frame rejection and bounded resource use, and nothing more on the air: no confidentiality, no authentication. The real security boundary is the gateway, which alone can key a transmitter.
 
 ### 13.1 Threat model
 
@@ -963,7 +963,7 @@ Every transmission passes through one transmit controller that enforces operator
 
 ### 13.4 Persistence
 
-SQLite is the initial store. Persisted: station observations, sessions history, HFNET-IM messages with UIDs and states, the duplicate store, idempotency keys, profiles and settings. Transport session state is not persisted; after a restart the gateway reconciles radio state first and starts new sessions, and HFNET-IM retries unconfirmed messages under their original UIDs.
+SQLite is the initial store. Persisted: station observations, sessions history, Pyrsos-IM messages with UIDs and states, the duplicate store, idempotency keys, profiles and settings. Transport session state is not persisted; after a restart the gateway reconciles radio state first and starts new sessions, and Pyrsos-IM retries unconfirmed messages under their original UIDs.
 
 ### 13.5 Regulatory review
 
@@ -975,7 +975,7 @@ An experimental profile with its own security features (for example encryption r
 
 ## 14. Conformance
 
-An implementation conforms to HFNET v1 core when it reproduces every valid vector byte for byte, rejects every invalid vector as stated, and passes the core test catalogue in the deterministic simulator. The normative vector set is the file `vectors/hfnet-v1-vectors.json`: 29 valid frames covering every frame type, 32 invalid frames (one or more per validation rule), 7 HFNET-IM record cases, anti-replay window sequences and callsign-ordering cases. It is produced by `vectors/generate_vectors.py`, which builds every byte by hand from this document and never imports the codec; all CRCs were cross-checked against an independent CRC-32C library.
+An implementation conforms to Pyrsos v1 core when it reproduces every valid vector byte for byte, rejects every invalid vector as stated, and passes the core test catalogue in the deterministic simulator. The normative vector set is the file `vectors/pyrsos-v1-vectors.json`: 29 valid frames covering every frame type, 32 invalid frames (one or more per validation rule), 7 Pyrsos-IM record cases, anti-replay window sequences and callsign-ordering cases. It is produced by `vectors/generate_vectors.py`, which builds every byte by hand from this document and never imports the codec; all CRCs were cross-checked against an independent CRC-32C library.
 
 ### 14.1 Vector format and rules
 
@@ -988,13 +988,13 @@ The session vectors use Session ID `0x3A7C51E2` between initiator `SV1TEU` (half
   {"id": "V-BEACON-001", "envelope": "discovery", "source": "SV1TEU", "sequence": 1,
    "frame_hex": "010100000106005356315445550000020E1000010203800101030300010101044B4D313802E52A8C"},
   {"id": "V-SESSION-REQUEST-001", "envelope": "discovery", "source": "SV1TEU", "destination": "DL1ABC", "sequence": 2,
-   "description": "Request 1, half 0x3A7C, offer 0x8001 v1, channel 1 = HFNET-IM v1 with max text 4096",
+   "description": "Request 1, half 0x3A7C, offer 0x8001 v1, channel 1 = Pyrsos-IM v1 with max text 4096",
    "frame_hex": "01020000020606535631544555444C3141424300013A7C0002000010000040018001010100010104100210003CB09E97"},
   {"id": "V-SESSION-ACCEPT-001", "envelope": "discovery", "source": "DL1ABC", "destination": "SV1TEU", "sequence": 7,
    "description": "Session 0x3A7C51E2, link 0x8001 v1, channel 1 accepted, responder max text 1024",
    "frame_hex": "01030000070606444C3141424353563154455500013A7C51E2000200001000004080010101000410020400EB162C55"},
   {"id": "V-RECORD-SINGLE-IM-001", "envelope": "session", "flags": "02", "sequence": 0,
-   "description": "Channel 1 record 0: HFNET-IM MESSAGE 'ΓΕΙΑ 73'",
+   "description": "Channel 1 record 0: Pyrsos-IM MESSAGE 'ΓΕΙΑ 73'",
    "frame_hex": "0130023A7C51E20000010000010123456789ABCDEF6AFC41C0CE93CE95CE99CE912037331F8AA9D0"},
   {"id": "V-RECORD-ACK-MULTI-001", "envelope": "session", "flags": "01", "sequence": 2,
    "description": "Credit 40; record 2 RECEIVED; record 3 REJECTED 0x84; record 4 PARTIAL fragments 8 and 10",
@@ -1023,7 +1023,7 @@ Before any RF trial each candidate link profile is also run through a Watterson-
 
 1. Every session reaches CONNECTED or CLOSED at both ends within a bounded time for any finite loss pattern.
 2. No frame waits on a missing sequence number; no sequence number is reused for different bytes.
-3. A record is reported ACCEPTED only after the receiving application accepted it; an HFNET-IM message is never shown twice.
+3. A record is reported ACCEPTED only after the receiving application accepted it; an Pyrsos-IM message is never shown twice.
 4. A link ACK never changes record state.
 5. Every retry loop, cache, buffer and timer is bounded; no duplicate frame restarts a timer.
 6. A station never acts on a frame with an unknown Session ID or wrong DIR.
@@ -1084,11 +1084,11 @@ Before any RF trial each candidate link profile is also run through a Watterson-
 | L05 | Recovery | One-sided loss either way | Returns to CONNECTED without new session |
 | L06 | Disconnect | Duplicate DISCONNECT; callsign mismatch | ACK resent; mismatch ignored |
 | L07 | Errors | ERROR in reply to ERROR | No ERROR sent |
-| M01 | HFNET-IM | Greek multi-fragment message | Exact text delivered |
-| M02 | HFNET-IM | Invalid UTF-8 | REJECTED 0x10 |
-| M03 | HFNET-IM | Same UID in a new session | Accepted, shown once |
-| M04 | HFNET-IM | Inbox commit failure | REJECTED 0x93; never ACCEPTED |
-| M05 | HFNET-IM | Crash after commit before ACK | Retry accepted as duplicate, shown once |
+| M01 | Pyrsos-IM | Greek multi-fragment message | Exact text delivered |
+| M02 | Pyrsos-IM | Invalid UTF-8 | REJECTED 0x10 |
+| M03 | Pyrsos-IM | Same UID in a new session | Accepted, shown once |
+| M04 | Pyrsos-IM | Inbox commit failure | REJECTED 0x93; never ACCEPTED |
+| M05 | Pyrsos-IM | Crash after commit before ACK | Retry accepted as duplicate, shown once |
 | K01 | Link | Link retransmission | Same bytes and sequence; no second processing |
 | K02 | Link | Adapter accepts job, TX fails | No TX-completion; record retried |
 | K03 | Link | Modem with and without native ARQ | Bounded link ARQ either way |
@@ -1120,14 +1120,14 @@ The Python reference implementation is built so that wire bugs, protocol bugs an
 
 | Package | Responsibility |
 | --- | --- |
-| `hfnet/codec/` | CRC-32C, envelopes, frame and TLV codecs, callsign representation |
-| `hfnet/transport/` | Anti-replay, sessions, channels, records, datagrams, flow control, scheduler, recovery, QSY |
-| `hfnet/state/` | Pure initiator, responder and QSY machines and timers |
-| `hfnet/link_api/` | Adapter contract, job lifecycle, profile registry, metrics model |
-| `hfnet/adapters/<name>/` | One adapter per modem: fake, loopback, then real modems |
-| `hfnet/apps/im/` | HFNET-IM codec, durable inbox, duplicate store, delivery states |
-| `hfnet/gateway/` | API, auth, persistence, radio control, transmit controller |
-| `hfnet/sim/` | Multi-station channel, fault models, deterministic runner |
+| `pyrsos/codec/` | CRC-32C, envelopes, frame and TLV codecs, callsign representation |
+| `pyrsos/transport/` | Anti-replay, sessions, channels, records, datagrams, flow control, scheduler, recovery, QSY |
+| `pyrsos/state/` | Pure initiator, responder and QSY machines and timers |
+| `pyrsos/link_api/` | Adapter contract, job lifecycle, profile registry, metrics model |
+| `pyrsos/adapters/<name>/` | One adapter per modem: fake, loopback, then real modems |
+| `pyrsos/apps/im/` | Pyrsos-IM codec, durable inbox, duplicate store, delivery states |
+| `pyrsos/gateway/` | API, auth, persistence, radio control, transmit controller |
+| `pyrsos/sim/` | Multi-station channel, fault models, deterministic runner |
 | `vectors/` and `tests/` | Shared JSON vectors and the conformance catalogue |
 
 ### 15.2 Milestones and gates
@@ -1137,29 +1137,29 @@ The Python reference implementation is built so that wire bugs, protocol bugs an
 3. **M2 Adapter contract.** Fake and loopback adapters with fault injection. Gate: K01 to K03 pass on the fake adapter.
 4. **M3 Sessions, channels, liveness, recovery.** Gate: S, H, L tests and A05 and invariants 1, 2, 5 to 7 in the simulator.
 5. **M4 Records, datagrams, flow control.** Gate: R, F, D tests; invariants 3, 4, 9.
-6. **M5 HFNET-IM and gateway.** Gate: M and G tests.
+6. **M5 Pyrsos-IM and gateway.** Gate: M and G tests.
 7. **M6 Multi-station simulation.** Gate: shared-channel scenarios with 10 or more stations stay within beacon occupancy targets and resolve glare.
 8. **M7 First real link profile.** Evaluate ARDOP, FreeDATA/Codec2 modes and other open modems on narrowband performance, MTU, burst behaviour, link ARQ, robust mode, timing uncertainty, Linux support and licence. Gate: one registered profile passes K04 and K05 in a Watterson simulation.
 9. **M8 RF trials.** Gate: regulatory review done; timers recalibrated from measured airtime and turnaround.
 10. **M9 Extensions.** QSY, tuned adaptive rate, new application profiles (file transfer, telemetry), store-and-forward as an application service.
 11. **M10 Independent interoperability.** Gate: a second implementation with a different adapter passes the full catalogue against the reference.
-12. **M11 Optional HFNET-native modem.** Just another link profile, with no special status.
+12. **M11 Optional Pyrsos-native modem.** Just another link profile, with no special status.
 
 ### 15.3 Governance and openness
 
-HFNET protects the amateur-radio ethic of shared knowledge with copyleft and open-registry rules, not with a non-commercial clause. A non-commercial clause would make HFNET non-free software, keep it out of Linux distributions, conflict with GPL code from other amateur projects, and impose the same kind of control HFNET exists to escape. Strong copyleft achieves the actual goal: nobody can turn HFNET code into a closed product or a closed hosted service.
+Pyrsos protects the amateur-radio ethic of shared knowledge with copyleft and open-registry rules, not with a non-commercial clause. A non-commercial clause would make Pyrsos non-free software, keep it out of Linux distributions, conflict with GPL code from other amateur projects, and impose the same kind of control Pyrsos exists to escape. Strong copyleft achieves the actual goal: nobody can turn Pyrsos code into a closed product or a closed hosted service.
 
 | Asset | Licence or rule | Effect |
 | --- | --- | --- |
 | Reference implementation (transport, adapters, gateway, simulator, tools) | GNU AGPL-3.0-or-later | Anyone may use, study, modify and share. Whoever distributes it, or runs a modified version as a network service, must publish the complete source under the same licence |
 | Specification, registries, golden vectors and generator | CC BY-SA 4.0 | Derived specifications stay open under the same terms |
-| The protocol itself | Open Protocol Pledge (`PROTOCOL-PLEDGE.md`) | Anyone may implement HFNET royalty-free; contributors promise not to assert patents against any implementation |
+| The protocol itself | Open Protocol Pledge (`PROTOCOL-PLEDGE.md`) | Anyone may implement Pyrsos royalty-free; contributors promise not to assert patents against any implementation |
 | Contributions | Developer Certificate of Origin (signed-off commits), no CLA | Copyright stays with each contributor, so no single party can ever relicense the code as closed |
-| Interoperable and registered IDs (link and application profiles `0x0001`-`0x7FFF`, see 5.8) | Granted only to profiles with a fully published over-the-air definition and at least one implementation under an OSI-approved licence | A closed waveform can never become an interoperable HFNET profile; it stays in the experimental range |
-| The names "HFNET" and "HFNET compatible" | Project policy: used only for implementations that pass the conformance suite and publish their source under an OSI-approved licence | The project endorses and lists only open implementations |
+| Interoperable and registered IDs (link and application profiles `0x0001`-`0x7FFF`, see 5.8) | Granted only to profiles with a fully published over-the-air definition and at least one implementation under an OSI-approved licence | A closed waveform can never become an interoperable Pyrsos profile; it stays in the experimental range |
+| The names "Pyrsos" and "Pyrsos compatible" | Project policy: used only for implementations that pass the conformance suite and publish their source under an OSI-approved licence | The project endorses and lists only open implementations |
 
 - **Public artifacts.** Specification, registries, vectors and conformance suite live in one public repository with the reference implementation.
-- **Change process.** Numbered HFNET Enhancement Proposals (HEPs) with rationale, wire impact and new vectors. Envelope or core-frame changes need a wire-version review; changes inside one application or link profile do not.
+- **Change process.** Numbered Pyrsos Enhancement Proposals (HEPs) with rationale, wire impact and new vectors. Envelope or core-frame changes need a wire-version review; changes inside one application or link profile do not.
 - **Experimental registry range.** First come, first served, no review.
 - **Independence.** No proprietary modem protocol is ever reverse-engineered or required, and no implementation, maintainer or vendor is privileged by the specification.
 
@@ -1171,12 +1171,12 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Item | Decision now | Revisited when |
 | --- | --- | --- |
-| Link profile for development | `0x8001` HFNET-SIM v1 (Appendix A) | Never on RF; real profiles registered after the M7 modem evaluation |
+| Link profile for development | `0x8001` Pyrsos-SIM v1 (Appendix A) | Never on RF; real profiles registered after the M7 modem evaluation |
 | MTU, link timers, rate ladder | Appendix A values | Per real profile, from measurement |
 | Anti-replay window | 64 | Per real profile |
 | Beacon airtime and interval | Formula in 6.2; simulated T\_b = 2.0 s | After measuring real beacon airtime |
 | Session, recovery and record timers | Section 9.4 | After RF trials (M8) |
-| HFNET-IM duplicate retention / message expiry | 30 days / 24 h | After field use |
+| Pyrsos-IM duplicate retention / message expiry | 30 days / 24 h | After field use |
 | Authentication | None in v1, not planned | Only via a HEP after a regulatory check |
 | Licensing and governance | Section 15.3 | Fixed |
 | Regulatory review | A task before RF trials (M8); every RF behaviour is configurable, so code structure does not depend on its outcome | Before M8 |
@@ -1190,7 +1190,7 @@ Nothing is open for development: every item below is a decided default that meas
 | LINK\_RECOVERY had no procedure | Review P0 | Adopted: RESUME/RESUME\_ACK, initiator-driven, bounded budget (8.3) | One mechanism for link loss and failed QSY; restarted peers answer "unknown session" |
 | Session handle reuse lets stale frames hit a new session | Review P0 | Adopted differently: 32-bit ID from two random, locally unique halves | Same protection as a 64-bit nonce for 4 bytes per frame instead of 8+, and no collision check |
 | Profile version not negotiated; responder cannot know initiator's profiles | Review P0 | Adopted: ID + version, ordered offer list, deterministic selection (6.4) | Exact interop identity; no guessing |
-| Reliability owned by HFNET-IM | Review P0 | Adopted: reliable records and datagrams in the transport (7) | Future applications reuse it; IM shrinks to message semantics |
+| Reliability owned by Pyrsos-IM | Review P0 | Adopted: reliable records and datagrams in the transport (7) | Future applications reuse it; IM shrinks to message semantics |
 | Transport receipt vs application acceptance | Review | Adopted: RECEIVED vs ACCEPTED statuses (7.5) | Keeps the v0.5.2 durable-inbox guarantee without withholding a bitmap bit |
 | Logical channels | Review (future) | Adopted now, 1 byte per data frame | Adding them later would change every data frame |
 | Flow control, priorities, airtime fairness, cancellation, expiry | Review | Adopted: credit on the wire (7.7), scheduler as local SHOULD (7.9) | Only credit must interoperate; scheduling is local policy |
@@ -1220,7 +1220,7 @@ Nothing is open for development: every item below is a decided default that meas
 | Session envelope overhead | 17 bytes | 13 bytes |
 | Session identity | Pair tag (4) + handle (2) | Session ID (4), two random halves |
 | Sequence semantics | Ordered delivery | Anti-replay only |
-| Reliability | Inside HFNET-IM | Transport records + datagrams |
+| Reliability | Inside Pyrsos-IM | Transport records + datagrams |
 | Applications per session | One | Many, via channels |
 | Delivery confirmation | Withheld final bitmap bit or subtype-2 ACK | RECEIVED vs ACCEPTED status |
 | Flow control | None | Receiver credit |
@@ -1232,14 +1232,15 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Revision | Date | Changes |
 | --- | --- | --- |
+| 1.0 rev 5 | 2026-11-18 | Project renamed from HFNET to Pyrsos (decision 0004); profile names Pyrsos-IM and Pyrsos-SIM, vector file `vectors/pyrsos-v1-vectors.json`. No wire change |
 | 1.0 rev 4 | 2026-11-18 | Editorial, no wire change: 5.5 points DATAGRAM to section 7.8 (decision 0003) |
 | 1.0 rev 3 | 2026-11-17 | Editorial, no wire change; first repository edition. 15.2: A05 moves from the M1 to the M3 gate (decision 0001). 15.3: the open-implementation rule names both ID classes of 5.8, interoperable and registered (decision 0002) |
-| 1.0 rev 2 | 2026-11-17 | Ready for implementation: per-channel parameter blocks in session setup and channel replies; receiver record-ID window; RECORD\_SINGLE rule; datagram size; link ARQ "none"; CHANNEL\_CLOSE reasons; Appendix A HFNET-SIM profile; full vector file; licence and governance decided; open decisions converted to decided defaults |
+| 1.0 rev 2 | 2026-11-17 | Ready for implementation: per-channel parameter blocks in session setup and channel replies; receiver record-ID window; RECORD\_SINGLE rule; datagram size; link ARQ "none"; CHANNEL\_CLOSE reasons; Appendix A Pyrsos-SIM profile; full vector file; licence and governance decided; open decisions converted to decided defaults |
 | 1.0 rev 1 | 2026-11-17 | Redesign from v0.5.2 and external review (16.2, 16.3) |
 
-## Appendix A. Link profile 0x8001 v1: HFNET-SIM
+## Appendix A. Link profile 0x8001 v1: Pyrsos-SIM
 
-HFNET-SIM is the experimental link profile that the fake adapter, the loopback adapter and the simulator implement. Every transport and HFNET-IM test before M7 runs on it. It MUST NOT be used on RF.
+Pyrsos-SIM is the experimental link profile that the fake adapter, the loopback adapter and the simulator implement. Every transport and Pyrsos-IM test before M7 runs on it. It MUST NOT be used on RF.
 
 ### A.1 Parameters
 
@@ -1267,16 +1268,16 @@ HFNET-SIM is the experimental link profile that the fake adapter, the loopback a
 
 Burst airtime is `0.5 s preamble + 8 x burst_bytes / rate`, where `burst_bytes` is the full burst format in A.3. The simulator uses this model for scheduling, occupancy and timers.
 
-### A.3 Burst format (below HFNET)
+### A.3 Burst format (below Pyrsos)
 
 | Field | Size |
 | --- | --: |
 | Burst type (0x00 data, 0x01 RATE\_REQUEST, 0x02 RATE\_ACCEPT, 0x03 RATE\_CONFIRM) | 1 |
 | Mode | 1 |
-| Data burst: frame count (1-8), then per frame length (2) and the HFNET frame | rest |
+| Data burst: frame count (1-8), then per frame length (2) and the Pyrsos frame | rest |
 | Rate burst: transaction ID (1), requested mode (1) | 2 |
 
-The simulator decides per burst, from its channel model, whether the whole burst is lost or delivered; delivered bursts are split back into exact HFNET frames. Rate bursts always use mode 0.
+The simulator decides per burst, from its channel model, whether the whole burst is lost or delivered; delivered bursts are split back into exact Pyrsos frames. Rate bursts always use mode 0.
 
 ### A.4 Half-duplex timing
 

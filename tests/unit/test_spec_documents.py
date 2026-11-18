@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The repository's machine-readable copies agree with the specification text.
 
-docs/spec/hfnet-spec-v1.0.md is authoritative (decision 0002). Registry files
+docs/spec/pyrsos-spec-v1.0.md is authoritative (decision 0002). Registry files
 and the conformance catalogue repeat some of its values for code and CI; these
 tests fail as soon as either side changes without the other.
 """
@@ -16,8 +16,8 @@ import pytest
 from tests.spec_text import section, table
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = ROOT / "docs" / "spec" / "hfnet-spec-v1.0.md"
-GUIDE = ROOT / "docs" / "guide" / "hfnet-guide-v1.0.md"
+SPEC = ROOT / "docs" / "spec" / "pyrsos-spec-v1.0.md"
+GUIDE = ROOT / "docs" / "guide" / "pyrsos-guide-v1.0.md"
 REGISTRY = ROOT / "docs" / "registry"
 CATALOGUE = ROOT / "tests" / "conformance" / "catalogue.toml"
 
@@ -52,8 +52,8 @@ def test_documents_carry_spdx_header(path: Path) -> None:
 
 def test_spec_revision_history_lists_current_revision(spec: str) -> None:
     rows = table(spec, "16.4 Revision history")
-    assert rows[0]["Revision"] == "1.0 rev 4"
-    assert spec.splitlines()[3].startswith("1.0 rev 4 ")
+    assert rows[0]["Revision"] == "1.0 rev 5"
+    assert spec.splitlines()[3].startswith("1.0 rev 5 ")
 
 
 def test_frame_type_table_points_at_the_defining_sections(spec: str) -> None:
@@ -101,11 +101,11 @@ def test_app_profiles_unique_and_in_spec_ranges(spec: str) -> None:
         assert p["range"] == range_class(spec, p["id"], "Application profiles")
 
 
-def test_hfnet_im_entry_matches_section_10(spec: str) -> None:
+def test_pyrsos_im_entry_matches_section_10(spec: str) -> None:
     (im,) = [p for p in load("app-profiles.toml") if p["id"] == 0x0001]
-    assert im["name"] == "HFNET-IM"
+    assert im["name"] == "Pyrsos-IM"
     assert im["version"] == 1
-    section(spec, "10. HFNET-IM application profile (ID 0x0001, version 1)")
+    section(spec, "10. Pyrsos-IM application profile (ID 0x0001, version 1)")
 
 
 # --- link profile registry (spec 5.8, Appendix A) -----------------------------
@@ -119,7 +119,7 @@ def test_link_profiles_unique_and_in_spec_ranges(spec: str) -> None:
         assert p["range"] == range_class(spec, p["id"], "Link profiles")
 
 
-def test_hfnet_sim_entry_matches_appendix_a(spec: str) -> None:
+def test_pyrsos_sim_entry_matches_appendix_a(spec: str) -> None:
     (sim,) = [p for p in load("link-profiles.toml") if p["id"] == 0x8001]
     params = {r["Parameter"]: r["Value"] for r in table(spec, "A.1 Parameters")}
     assert (

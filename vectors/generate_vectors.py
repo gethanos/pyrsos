@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: CC-BY-SA-4.0
-"""HFNET v1 golden-vector generator.
+"""Pyrsos v1 golden-vector generator.
 
-Deliberately independent of the hfnet codec package: every frame is built
-by hand from the specification tables. Do not import hfnet here.
+Deliberately independent of the pyrsos codec package: every frame is built
+by hand from the specification tables. Do not import pyrsos here.
 Licence: CC BY-SA 4.0 (same as the specification).
 """
 
@@ -93,7 +93,7 @@ tl_loc = tlv(0x01, b"KM18")
 p = b"\x00" + be(0x0002, 2) + be(3600, 2) + be(0x0001, 2) + tl_link + tl_app + tl_loc
 beacon = V(
     "V-BEACON-001",
-    "Available, datagrams, TTL 3600 s, channel profile 1, link 0x8001 v1, HFNET-IM v1, locator KM18",
+    "Available, datagrams, TTL 3600 s, channel profile 1, link 0x8001 v1, Pyrsos-IM v1, locator KM18",
     "discovery",
     disc(0x01, 1, I, None, p),
     p,
@@ -132,7 +132,7 @@ p = (
 )
 req = V(
     "V-SESSION-REQUEST-001",
-    "Request 1, half 0x3A7C, caps 0x0002, max record 4096, credit 64, offer 0x8001 v1, channel 1 = HFNET-IM v1 with max text 4096",
+    "Request 1, half 0x3A7C, caps 0x0002, max record 4096, credit 64, offer 0x8001 v1, channel 1 = Pyrsos-IM v1 with max text 4096",
     "discovery",
     disc(0x02, 2, I, R, p),
     p,
@@ -305,7 +305,7 @@ V(
 p = b"\x02" + be(0x0001, 2) + b"\x01" + im_params
 V(
     "V-CHANNEL-OPEN-001",
-    "Initiator opens channel 2 for HFNET-IM v1",
+    "Initiator opens channel 2 for Pyrsos-IM v1",
     "session",
     sess(0x26, 0x02, 5, p),
     p,
@@ -353,7 +353,7 @@ im_msg = b"\x01" + bytes.fromhex("0123456789ABCDEF") + be(ts, 4) + text
 p = b"\x01" + be(0, 2) + im_msg
 V(
     "V-RECORD-SINGLE-IM-001",
-    "Channel 1 record 0: HFNET-IM MESSAGE UID 0123456789ABCDEF, 2026-11-17T12:00:00Z, 'ΓΕΙΑ 73'",
+    "Channel 1 record 0: Pyrsos-IM MESSAGE UID 0123456789ABCDEF, 2026-11-17T12:00:00Z, 'ΓΕΙΑ 73'",
     "session",
     sess(0x30, 0x02, 0, p),
     p,
@@ -805,7 +805,7 @@ X(
     "12.2",
 )
 
-# ---------- HFNET-IM record vectors (record bytes, no envelope) ----------
+# ---------- Pyrsos-IM record vectors (record bytes, no envelope) ----------
 im_valid = [
     dict(
         id="IM-MESSAGE-001",
@@ -898,16 +898,16 @@ compare_vectors = [
 ]
 
 doc = dict(
-    spec="HFNET Protocol Specification v1.0",
+    spec="Pyrsos Protocol Specification v1.0",
     wire_version=1,
     licence="CC BY-SA 4.0",
-    generated_by="vectors/generate_vectors.py (independent of the hfnet codec)",
+    generated_by="vectors/generate_vectors.py (independent of the pyrsos codec)",
     crc32c_check=dict(input_ascii="123456789", crc="E3069283"),
     context=dict(
         initiator=I,
         responder=R,
         session_id=f"{SID:08X}",
-        link_profile="0x8001 v1 (HFNET-SIM)",
+        link_profile="0x8001 v1 (Pyrsos-SIM)",
         note="Discovery-envelope sequences shown are per source station and arbitrary; session sequences are per direction.",
     ),
     frames_valid=valid,
@@ -917,7 +917,7 @@ doc = dict(
     anti_replay=window_vectors,
     callsign_order=compare_vectors,
 )
-with open(pathlib.Path(__file__).with_name("hfnet-v1-vectors.json"), "w", encoding="utf-8") as f:
+with open(pathlib.Path(__file__).with_name("pyrsos-v1-vectors.json"), "w", encoding="utf-8") as f:
     json.dump(doc, f, indent=2, ensure_ascii=False)
 print(
     len(valid),

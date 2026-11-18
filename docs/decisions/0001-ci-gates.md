@@ -27,7 +27,7 @@ the guide and the specification do not answer exactly.
    - A05 (delayed frame from an earlier session) needs Session ID lookup in the
      transport, so it is required at M3 (T3.6), not M1. Spec 15.2 is updated to
      match: M1 gate "A01 to A04", M3 gate "S, H, L tests and A05".
-   - K04 is required at M4 on HFNET-SIM (T4.9) and is run again on the first
+   - K04 is required at M4 on Pyrsos-SIM (T4.9) and is run again on the first
      real profile at M7, as spec 15.2 already says. K05 is required at M7.
    - Q01 to Q05 are required only when `claimed_extensions` contains `qsy`.
 3. **Layer packages exist from the start.** Empty `codec`, `state`, `transport`,

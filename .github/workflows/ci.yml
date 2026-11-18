@@ -76,7 +76,7 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: "3.12"
-      # The generator is independent of hfnet and uses only the standard library.
+      # The generator is independent of pyrsos and uses only the standard library.
       - run: uv run --no-project python vectors/generate_vectors.py
         env:
           UV_LOCKED: "false" # no project, so no lockfile to check

@@ -15,7 +15,7 @@ be authoritative, and the machine-readable files that repeat spec values
 ## Decisions
 
 1. **The repository copies are authoritative.**
-   `docs/spec/hfnet-spec-v1.0.md` and `docs/guide/hfnet-guide-v1.0.md` are the
+   `docs/spec/pyrsos-spec-v1.0.md` and `docs/guide/pyrsos-guide-v1.0.md` are the
    documents; the drafts they were exported from are historical and are not
    edited again. Specification changes go through pull requests (with a HEP
    when they are visible on the air, spec 15.3); guide changes are normal pull
@@ -31,7 +31,7 @@ be authoritative, and the machine-readable files that repeat spec values
      both classes, which is what the stated range already covered. No ID,
      frame or procedure changes, and the vectors are unchanged.
 4. **Registry files carry the registered values.** `link-profiles.toml` holds
-   the Appendix A parameters of HFNET-SIM (MTU, discovery maximum, burst
+   the Appendix A parameters of Pyrsos-SIM (MTU, discovery maximum, burst
    limits, anti-replay window, link ARQ, soft combining, robust mode, modes)
    following the 11.8 registration checklist, so code can load them (T1.1, T2.3).
 5. **Tests tie the copies to the text.** `tests/unit/test_spec_documents.py`

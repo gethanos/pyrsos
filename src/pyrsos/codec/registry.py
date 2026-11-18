@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Registries of HFNET v1 as enums, with the specification's numbers and names.
+"""Registries of Pyrsos v1 as enums, with the specification's numbers and names.
 
 Every enum here is checked against the specification text by
 tests/unit/test_registry_enums.py, so a renumbering on either side fails CI.
-Application-profile registries (HFNET-IM types and reasons) live with their
-profile in hfnet.apps.
+Application-profile registries (Pyrsos-IM types and reasons) live with their
+profile in pyrsos.apps.
 """
 
 import enum
 
-from hfnet.codec.constants import (
+from pyrsos.codec.constants import (
     DISCOVERY_TYPE_MAX,
     PROFILE_ID_INTEROPERABLE_MAX,
     PROFILE_ID_INVALID,
@@ -114,13 +114,13 @@ class ProfileClass(enum.Enum):
 class LinkProfileId(enum.IntEnum):
     """docs/registry/link-profiles.toml."""
 
-    HFNET_SIM = 0x8001
+    PYRSOS_SIM = 0x8001
 
 
 class AppProfileId(enum.IntEnum):
     """docs/registry/app-profiles.toml; spec 5.8."""
 
-    HFNET_IM = 0x0001
+    PYRSOS_IM = 0x0001
 
 
 class StationStatus(enum.IntEnum):

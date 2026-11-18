@@ -1,18 +1,23 @@
-# HFNET
+# Pyrsos
 
 An open HF data protocol by SV1TEU.
 
-HFNET is an open, modem-independent data transport for amateur HF radio.
+A *pyrsos* (πυρσός) is a signal torch: ancient Greeks relayed messages across
+long distances with chains of fire beacons. Pyrsos learns from the HF data
+systems before it and keeps that knowledge open for those after it. The
+project was developed under the working name HFNET until November 2026.
+
+Pyrsos is an open, modem-independent data transport for amateur HF radio.
 Applications get reliable records, datagrams and logical channels; the first
-application is HFNET Instant Messaging (HFNET-IM). Any modem can carry HFNET
+application is Pyrsos Instant Messaging (Pyrsos-IM). Any modem can carry Pyrsos
 through an adapter and an openly published link profile.
 
-Amateur radio is about sharing knowledge. HFNET is built so that no single
+Amateur radio is about sharing knowledge. Pyrsos is built so that no single
 developer, vendor or closed waveform can ever control it.
 
 ## Documents
-- `docs/spec/`  HFNET Protocol Specification v1.0 (normative)
-- `docs/guide/` HFNET Implementation Guide v1.0 (reference implementation)
+- `docs/spec/`  Pyrsos Protocol Specification v1.0 (normative)
+- `docs/guide/` Pyrsos Implementation Guide v1.0 (reference implementation)
 - `vectors/`    golden vectors and their independent generator
 
 ## Licences

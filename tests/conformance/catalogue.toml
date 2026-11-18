@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: CC-BY-SA-4.0
-# HFNET conformance catalogue, machine-readable copy of spec 14.4.
+# Pyrsos conformance catalogue, machine-readable copy of spec 14.4.
 #
 # milestone: first milestone whose gate requires a passing test for the ID
 #            (spec 15.2 and Guide 8; see docs/decisions/0001).
@@ -66,11 +66,11 @@ F01 = { milestone = "M4", area = "Flow", test = "Credit 0" }
 F02 = { milestone = "M4", area = "Flow", test = "Sender exceeds credit" }
 D01 = { milestone = "M4", area = "Datagram", test = "Datagram without capability" }
 K04 = { milestone = "M4", area = "Link", test = "Receiver-driven upshift, lost first burst" }
-M01 = { milestone = "M5", area = "HFNET-IM", test = "Greek multi-fragment message" }
-M02 = { milestone = "M5", area = "HFNET-IM", test = "Invalid UTF-8" }
-M03 = { milestone = "M5", area = "HFNET-IM", test = "Same UID in a new session" }
-M04 = { milestone = "M5", area = "HFNET-IM", test = "Inbox commit failure" }
-M05 = { milestone = "M5", area = "HFNET-IM", test = "Crash after commit before ACK" }
+M01 = { milestone = "M5", area = "Pyrsos-IM", test = "Greek multi-fragment message" }
+M02 = { milestone = "M5", area = "Pyrsos-IM", test = "Invalid UTF-8" }
+M03 = { milestone = "M5", area = "Pyrsos-IM", test = "Same UID in a new session" }
+M04 = { milestone = "M5", area = "Pyrsos-IM", test = "Inbox commit failure" }
+M05 = { milestone = "M5", area = "Pyrsos-IM", test = "Crash after commit before ACK" }
 G01 = { milestone = "M5", area = "Gateway", test = "Browser reconnect with same idempotency key" }
 G02 = { milestone = "M5", area = "Gateway", test = "Restart mid-transmission" }
 G03 = { milestone = "M5", area = "Gateway", test = "Unauthenticated remote client" }

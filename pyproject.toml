@@ -1,7 +1,7 @@
 [project]
-name = "hfnet"
+name = "pyrsos"
 version = "0.0.1"
-description = "HFNET reference implementation: open data transport for amateur HF radio"
+description = "Pyrsos reference implementation: open data transport for amateur HF radio"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "AGPL-3.0-or-later"
@@ -48,7 +48,7 @@ xfail_strict = true
 
 [tool.coverage.run]
 branch = true
-source = ["hfnet"]
+source = ["pyrsos"]
 
 [tool.coverage.report]
 show_missing = true
@@ -57,25 +57,25 @@ skip_covered = true
 exclude_also = ["class .*\\(Protocol\\):", "\\.\\.\\.$"]
 
 [tool.importlinter]
-root_package = "hfnet"
+root_package = "pyrsos"
 
 [[tool.importlinter.contracts]]
 name = "Layering (Guide 5)"
 type = "layers"
-layers = ["hfnet.gateway | hfnet.sim", "hfnet.apps", "hfnet.transport", "hfnet.adapters", "hfnet.link_api | hfnet.state", "hfnet.codec"]
+layers = ["pyrsos.gateway | pyrsos.sim", "pyrsos.apps", "pyrsos.transport", "pyrsos.adapters", "pyrsos.link_api | pyrsos.state", "pyrsos.codec"]
 
 [[tool.importlinter.contracts]]
 name = "Adapters depend on link_api only (Guide 5)"
 type = "forbidden"
-source_modules = ["hfnet.adapters"]
-forbidden_modules = ["hfnet.codec", "hfnet.state"]
+source_modules = ["pyrsos.adapters"]
+forbidden_modules = ["pyrsos.codec", "pyrsos.state"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "Applications use the transport API only (Guide 5)"
 type = "forbidden"
-source_modules = ["hfnet.apps"]
-forbidden_modules = ["hfnet.codec", "hfnet.state", "hfnet.link_api", "hfnet.adapters"]
+source_modules = ["pyrsos.apps"]
+forbidden_modules = ["pyrsos.codec", "pyrsos.state", "pyrsos.link_api", "pyrsos.adapters"]
 allow_indirect_imports = true
 
 [tool.ruff.lint.per-file-ignores]

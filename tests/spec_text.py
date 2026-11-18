@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = ROOT / "docs" / "spec" / "hfnet-spec-v1.0.md"
+SPEC = ROOT / "docs" / "spec" / "pyrsos-spec-v1.0.md"
 
 
 def spec_text() -> str:

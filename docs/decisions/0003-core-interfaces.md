@@ -7,7 +7,7 @@
 
 ## Context
 
-T1.1 puts the Guide 6 signatures into `src/hfnet/` unchanged and adds the wire
+T1.1 puts the Guide 6 signatures into `src/pyrsos/` unchanged and adds the wire
 constants and registry enums. Doing so raised placement and tooling questions,
 and the cross-checks against the specification found one wrong reference.
 
@@ -21,7 +21,7 @@ and the cross-checks against the specification found one wrong reference.
    `codec/constants.py`; every spec registry with numeric codes is an `IntEnum`
    (or `IntFlag` for capability bits) in `codec/registry.py`, named after the
    spec's words. Simulation timer defaults (spec 9.4) are not wire constants and
-   arrive with the machines that use them (M3, M4). HFNET-IM types and reasons
+   arrive with the machines that use them (M3, M4). Pyrsos-IM types and reasons
    arrive with the profile in `apps/im` (T5.1), because applications may not
    import `codec`.
 3. **Tests against the text.** `tests/unit/codec/test_registry_enums.py` parses

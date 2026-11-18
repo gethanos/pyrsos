@@ -66,7 +66,7 @@ class AdapterCapabilities:
 
 @dataclass(frozen=True, slots=True)
 class TxJob:
-    frames: tuple[bytes, ...]  # whole HFNET frames for one burst
+    frames: tuple[bytes, ...]  # whole Pyrsos frames for one burst
     robust: bool
     pollable_last: bool  # last frame carries POLL
 
@@ -82,7 +82,7 @@ class JobEvent:
 
 @dataclass(frozen=True, slots=True)
 class RxFrame:
-    data: bytes  # exactly one HFNET frame
+    data: bytes  # exactly one Pyrsos frame
     mode: int
     at_ms: int  # RX completion
     snr_db: float | None

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Wire constants of HFNET v1 (Guide 5.1: magic numbers live here or in a profile).
+"""Wire constants of Pyrsos v1 (Guide 5.1: magic numbers live here or in a profile).
 
 Simulation defaults for timers and budgets are not wire constants; they belong
 to the state machines and link profiles that use them.

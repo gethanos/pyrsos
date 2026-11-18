@@ -5,7 +5,7 @@ __pycache__/
 .ruff_cache/
 .pytest_cache/
 .coverage
-*.hfcap
+*.pyrcap
 *.sqlite3
 coverage.json
 conformance-report.json
