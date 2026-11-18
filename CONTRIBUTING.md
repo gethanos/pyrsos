@@ -3,8 +3,10 @@
 ## Sign-off (DCO)
 Every commit must carry a `Signed-off-by:` line (`git commit -s`), certifying
 the Developer Certificate of Origin 1.1 (https://developercertificate.org/).
-There is no CLA: copyright stays with each contributor, so the code can never
-be relicensed as closed source by anyone.
+There is no CLA. Contributors keep the copyright in their contributions, so
+the project cannot relicense them under different terms on its own.
+Contributing does not confer ownership of the project or authority over its
+decisions (`PROTOCOL-PLEDGE.md`, point 5).
 
 ## What goes where
 - Changes visible on the air (frames, procedures, registries) need an Pyrsos

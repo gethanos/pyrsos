@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # Pyrsos Protocol Specification v1.0
 
-1.0 rev 6 · 2026-11-18 · SV1TEU (Athanasios Antonios Georgalas)
+1.0 rev 7 · 2026-11-18 · SV1TEU (Athanasios Antonios Georgalas)
 
 Pyrsos v1.0 is the implementation baseline: a decentralized, modem-independent transport for amateur HF radio that offers applications reliable records, unreliable datagrams and logical channels, with Pyrsos Instant Messaging (Pyrsos-IM) as the first application profile. The name is Greek: a *pyrsos* (πυρσός) is a signal torch, the fire beacons with which ancient Greeks relayed messages across long distances. Drafts up to v1.0 rev 4 used the working name HFNET. It supersedes all v0.x drafts; nothing has been deployed, so no backward compatibility is kept and the wire version restarts at `0x01`.
 
@@ -1161,14 +1161,15 @@ Pyrsos protects the amateur-radio ethic of shared knowledge with copyleft and op
 | --- | --- | --- |
 | Reference implementation (transport, adapters, gateway, simulator, tools) | GNU AGPL-3.0-or-later | Anyone may use, study, modify and share. Whoever distributes it, or runs a modified version as a network service, must publish the complete source under the same licence |
 | Specification, registries, golden vectors and generator | CC BY-SA 4.0 | Derived specifications stay open under the same terms |
-| The protocol itself | Open Protocol Pledge (`PROTOCOL-PLEDGE.md`) | Anyone may implement Pyrsos royalty-free; contributors promise not to assert patents against any implementation |
-| Contributions | Developer Certificate of Origin (signed-off commits), no CLA | Copyright stays with each contributor, so no single party can ever relicense the code as closed |
+| The protocol itself | Open Protocol Pledge (`PROTOCOL-PLEDGE.md`) | Anyone may implement Pyrsos without fee or permission |
+| Contributions | Developer Certificate of Origin (signed-off commits), no CLA | Contributors keep the copyright in their contributions, so the project cannot relicense them on its own |
 | Interoperable and registered IDs (link and application profiles `0x0001`-`0x7FFF`, see 5.8) | Granted only to profiles with a fully published over-the-air definition and at least one implementation under an OSI-approved licence | A closed waveform can never become an interoperable Pyrsos profile; it stays in the experimental range |
 | The names "Pyrsos" and "Pyrsos compatible" | Project policy: used only for implementations that pass the conformance suite and publish their source under an OSI-approved licence | The project endorses and lists only open implementations |
 
 - **Public artifacts.** Specification, registries, vectors and conformance suite live in one public repository with the reference implementation.
 - **Change process.** Numbered Pyrsos Enhancement Proposals (HEPs) with rationale, wire impact and new vectors. Envelope or core-frame changes need a wire-version review; changes inside one application or link profile do not.
 - **Experimental registry range.** First come, first served, no review.
+- **Decisions.** The project maintainer, currently SV1TEU, has final authority over HEPs, assignments of interoperable and registered IDs, and the use of the Pyrsos names. Contributions, participation and technical review do not confer ownership of the project or authority over its decisions.
 - **Independence.** No proprietary modem protocol is ever reverse-engineered or required, and no implementation, maintainer or vendor is privileged by the specification.
 
 ## 16. Open decisions and changes from v0.5.2
@@ -1240,6 +1241,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Revision | Date | Changes |
 | --- | --- | --- |
+| 1.0 rev 7 | 2026-11-18 | Governance, no wire change (decision 0008). 15.3: the contributor patent promise is withdrawn; the project maintainer has final authority over HEPs, interoperable and registered IDs and the Pyrsos names, and contributions confer no authority; the contributions row no longer claims relicensing is impossible |
 | 1.0 rev 6 | 2026-11-18 | Review fixes (decision 0005). 4.4: discovery anti-replay state expires after a 120 s idle limit, and a station is silent on discovery for that long after start-up, so a restart within the peer's presence TTL is never judged stale; new test A06. 6.2: busy-channel deferral is bounded. 7.3: reassembly budget default. 13.3: duty-cycle window and radio health during transmission. Wire format unchanged |
 | 1.0 rev 5 | 2026-11-18 | Project renamed from HFNET to Pyrsos (decision 0004); profile names Pyrsos-IM and Pyrsos-SIM, vector file `vectors/pyrsos-v1-vectors.json`. No wire change |
 | 1.0 rev 4 | 2026-11-18 | Editorial, no wire change: 5.5 points DATAGRAM to section 7.8 (decision 0003) |
