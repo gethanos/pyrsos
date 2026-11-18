@@ -52,8 +52,19 @@ def test_documents_carry_spdx_header(path: Path) -> None:
 
 def test_spec_revision_history_lists_current_revision(spec: str) -> None:
     rows = table(spec, "16.4 Revision history")
-    assert rows[0]["Revision"] == "1.0 rev 3"
-    assert spec.splitlines()[3].startswith("1.0 rev 3 ")
+    assert rows[0]["Revision"] == "1.0 rev 4"
+    assert spec.splitlines()[3].startswith("1.0 rev 4 ")
+
+
+def test_frame_type_table_points_at_the_defining_sections(spec: str) -> None:
+    for row in table(spec, "5.5 Frame types"):
+        ref = row["Section"]
+        if not re.fullmatch(r"\d+(\.\d+)?", ref):
+            continue
+        prefix = f"{ref} " if "." in ref else f"{ref}. "
+        body = section(spec, prefix, with_heading=True).replace("\\_", "_")
+        for name in row["Type"].replace("\\_", "_").split(","):
+            assert name.strip() in body, (row["Value"], name, ref)
 
 
 def test_spec_uses_wire_version_of_the_vectors(spec: str) -> None:

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # HFNET Protocol Specification v1.0
 
-1.0 rev 3 · 2026-11-17 · SV1TEU (Athanasios Antonios Georgalas)
+1.0 rev 4 · 2026-11-18 · SV1TEU (Athanasios Antonios Georgalas)
 
 HFNET v1.0 is the implementation baseline: a decentralized, modem-independent transport for amateur HF radio that offers applications reliable records, unreliable datagrams and logical channels, with HFNET Instant Messaging (HFNET-IM) as the first application profile. It supersedes all v0.x drafts; nothing has been deployed, so no backward compatibility is kept and the wire version restarts at `0x01`.
 
@@ -275,7 +275,7 @@ Before allocating any payload or reassembly memory, a receiver MUST, in order:
 | 0x31 | RECORD\_FRAGMENT | Session | 7.2 |
 | 0x32 | RECORD\_ACK | Session | 7.4 |
 | 0x33 | RECORD\_CANCEL | Session | 7.6 |
-| 0x34 | DATAGRAM | Session | 7.7 |
+| 0x34 | DATAGRAM | Session | 7.8 |
 | 0x40-0x44 | QSY\_PROPOSE, QSY\_ACCEPT, QSY\_REJECT, QSY\_COMMIT, QSY\_COMMIT\_ACK | Session | 12 |
 | 0xF0-0xFF | Experimental | Session | Local only |
 
@@ -1232,6 +1232,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Revision | Date | Changes |
 | --- | --- | --- |
+| 1.0 rev 4 | 2026-11-18 | Editorial, no wire change: 5.5 points DATAGRAM to section 7.8 (decision 0003) |
 | 1.0 rev 3 | 2026-11-17 | Editorial, no wire change; first repository edition. 15.2: A05 moves from the M1 to the M3 gate (decision 0001). 15.3: the open-implementation rule names both ID classes of 5.8, interoperable and registered (decision 0002) |
 | 1.0 rev 2 | 2026-11-17 | Ready for implementation: per-channel parameter blocks in session setup and channel replies; receiver record-ID window; RECORD\_SINGLE rule; datagram size; link ARQ "none"; CHANNEL\_CLOSE reasons; Appendix A HFNET-SIM profile; full vector file; licence and governance decided; open decisions converted to decided defaults |
 | 1.0 rev 1 | 2026-11-17 | Redesign from v0.5.2 and external review (16.2, 16.3) |

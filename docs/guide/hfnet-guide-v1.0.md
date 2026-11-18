@@ -120,7 +120,7 @@ hfnet/
     generate_vectors.py    independent generator (never imports hfnet)
     hfnet-v1-vectors.json
   src/hfnet/
-    codec/                 crc32c, callsign, envelopes, frames, tlv
+    codec/                 constants, registry, clock, interface; then crc32c, callsign, envelopes, frames, tlv
     state/                 pure machines: session, channel, records, qsy, timers
     transport/             runtime wiring: anti-replay, scheduler, flow control
     link_api/              adapter protocol, job lifecycle, metrics, profiles
@@ -149,14 +149,16 @@ hfnet/
 
 ### 5.2 Errors
 
-- **Codec** raises `DecodeError(rule: str, reason: DecodeReason)`, where `rule` is the spec reference (for example `"5.4/8"`) and `reason` maps to discard, reject-with-ERROR or silent. Callers never inspect messages.
+- **Codec** raises `DecodeError(rule, action, error_code)` (section 6.2), where `rule` is the spec reference (for example `"5.4/8"`), `action` says whether to discard silently or discard and send ERROR, and `error_code` is the spec 5.9 code for ERROR. Callers never inspect messages.
 - **State machines** never raise for protocol input. Invalid input is an event that produces actions (discard, send ERROR) and is counted in metrics. Exceptions inside a machine are bugs.
 - **Adapters** never raise into the transport; failures become lifecycle and health events.
 - **Gateway** maps internal failures to API problem responses (RFC 9457) and never to a transmission.
 
 ## 6. Core interfaces
 
-These signatures are the contracts between packages; they pass `mypy --strict` as written and go into `src/hfnet/` unchanged in task T1.1. Implementations may add private helpers but may not change a public signature without updating this section.
+These signatures are the contracts between packages; they pass `mypy --strict` as written and went into `src/hfnet/` unchanged in task T1.1. Implementations may add private helpers but may not change a public signature without updating this section.
+
+Where they live: 6.1 in `codec/clock.py`, 6.2 in `codec/interface.py`, 6.3 in `state/interface.py`, 6.4 in `link_api/interface.py`, 6.5 in `transport/api.py`, 6.6 in `gateway/txcontrol/interface.py` and 6.7 in `transport/acktimer.py`; each package re-exports its public names. Wire constants are in `codec/constants.py` and the spec registries (frame types, capabilities, TLV types, reason and status codes, profile IDs) are `IntEnum`s in `codec/registry.py`. `transport/api.py` re-exports `ProfileRef`, so applications never import `link_api` (decision 0003).
 
 ### 6.1 Clock (`hfnet/codec/clock.py`)
 
