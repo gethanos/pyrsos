@@ -2,6 +2,7 @@
 """Wire codecs: CRC-32C, callsigns, envelopes, frame bodies, TLVs (Guide 5)."""
 
 from pyrsos.codec.clock import Clock
+from pyrsos.codec.crc32c import append_crc, crc_ok
 from pyrsos.codec.interface import (
     Codec,
     DecodeAction,
@@ -23,4 +24,6 @@ __all__ = [
     "Frame",
     "Header",
     "SessionHeader",
+    "append_crc",
+    "crc_ok",
 ]
