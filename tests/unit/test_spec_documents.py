@@ -8,57 +8,18 @@ tests fail as soon as either side changes without the other.
 
 import re
 import tomllib
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from tests.spec_text import section, table
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = ROOT / "docs" / "spec" / "hfnet-spec-v1.0.md"
 GUIDE = ROOT / "docs" / "guide" / "hfnet-guide-v1.0.md"
 REGISTRY = ROOT / "docs" / "registry"
 CATALOGUE = ROOT / "tests" / "conformance" / "catalogue.toml"
-
-
-def section(text: str, heading: str) -> str:
-    """Body of the Markdown section whose heading starts with ``heading``."""
-    lines = text.splitlines()
-    for i, line in enumerate(lines):
-        m = re.match(r"^(#+) (.*)$", line)
-        if m and m.group(2).startswith(heading):
-            level = len(m.group(1))
-            body = []
-            for nxt in lines[i + 1 :]:
-                n = re.match(r"^(#+) ", nxt)
-                if n and len(n.group(1)) <= level:
-                    break
-                body.append(nxt)
-            return "\n".join(body)
-    raise AssertionError(f"section {heading!r} not found")
-
-
-def tables(body: str) -> Iterator[list[dict[str, str]]]:
-    """Pipe tables of a section as lists of {header: cell} rows."""
-    block: list[str] = []
-    for line in [*body.splitlines(), ""]:
-        if line.startswith("|"):
-            block.append(line)
-            continue
-        if len(block) >= 2:
-            split = [[c.strip() for c in row.strip("|").split("|")] for row in block]
-            header = split[0]
-            yield [dict(zip(header, row, strict=True)) for row in split[2:]]
-        block = []
-
-
-def table(text: str, heading: str, n: int = 0) -> list[dict[str, str]]:
-    return list(tables(section(text, heading)))[n]
-
-
-@pytest.fixture(scope="module")
-def spec() -> str:
-    return SPEC.read_text(encoding="utf-8")
 
 
 def load(name: str) -> list[dict[str, Any]]:
@@ -92,7 +53,7 @@ def test_documents_carry_spdx_header(path: Path) -> None:
 def test_spec_revision_history_lists_current_revision(spec: str) -> None:
     rows = table(spec, "16.4 Revision history")
     assert rows[0]["Revision"] == "1.0 rev 3"
-    assert "1.0 rev 3" in spec.splitlines()[3]
+    assert spec.splitlines()[3].startswith("1.0 rev 3 ")
 
 
 def test_spec_uses_wire_version_of_the_vectors(spec: str) -> None:
