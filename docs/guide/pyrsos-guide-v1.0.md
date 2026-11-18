@@ -21,7 +21,7 @@ The Markdown files in the repository are the authoritative copies of both docume
 
 ### 1.1 How we build together
 
-- **Repository.** `github.com/gethanos/pyrsos`, private until a proof of concept exists, then public; default branch `main`, protected; every change through a pull request with green CI.
+- **Repository.** `github.com/gethanos/pyrsos`, private until the codec passes every golden vector in two independent implementations (T0.4), then public; default branch `main`, protected; every change through a pull request with green CI.
 - **One task per session.** Each working session names one task ID from section 8 (for example `T1.3`). Claude clones the public repository in its sandbox, implements the task with its tests, runs the full test suite, and returns a patch series (`git format-patch`) plus a short summary. Thanos reviews, applies, signs off (DCO) and pushes.
 - **Definition of done** for every task: code, type-checked, tests for every rule touched (with conformance IDs), vectors pass, CI green, docs updated if an interface changed.
 - **Spec questions found while coding** are never resolved silently in code. Claude records the decision in a short HEP-style note in `docs/decisions/` within the same patch, and the specification is updated to match.
