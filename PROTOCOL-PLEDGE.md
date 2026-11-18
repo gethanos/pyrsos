@@ -13,8 +13,12 @@
    source code is public under an OSI-approved licence.
 4. No Pyrsos specification or profile will ever require reverse-engineering
    or licensing a proprietary modem protocol.
-5. The maintainer (SV1TEU) decides on enhancement proposals, registry
-   assignments and the use of the names "Pyrsos" and "Pyrsos compatible".
+5. The project maintainer, currently SV1TEU, has final authority over
+   enhancement proposals, registry assignments and the use of the names
+   "Pyrsos" and "Pyrsos compatible". Contributions, participation and
+   technical review do not confer ownership of the project or authority over
+   its decisions.
 
 This pledge covers the protocol. The reference implementation's code is
-licensed separately under the GNU AGPL-3.0-or-later.
+licensed separately under the GNU AGPL-3.0-or-later. This pledge grants no
+patent rights and gives no warranty against patent claims by anyone.

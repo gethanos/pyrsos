@@ -18,10 +18,17 @@ direction.
 ## Decisions
 
 1. Pledge point 2 is removed; spec 15.3 no longer mentions it.
-2. The maintainer (SV1TEU) decides on enhancement proposals, interoperable
-   and registered ID assignments and use of the Pyrsos names (pledge point 5,
-   spec 15.3).
-3. The repository opens after T0.4 (Guide 1.1), matching the roadmap.
+2. The project maintainer, currently SV1TEU, has final authority over
+   enhancement proposals, interoperable and registered ID assignments and use
+   of the Pyrsos names (pledge point 5, spec 15.3). The role is named rather
+   than the person, so a deliberate succession needs no rewrite.
+   Contributions, participation and review confer no ownership or authority.
+3. The pledge says it grants no patent rights and no warranty against
+   patent claims.
+4. Relicensing stated precisely: without a CLA the project cannot relicense
+   contributions on its own; contributors themselves still can. The earlier
+   "never by anyone" was an overclaim.
+5. The repository opens after T0.4 (Guide 1.1), matching the roadmap.
 
 ## Limits, for the record
 
