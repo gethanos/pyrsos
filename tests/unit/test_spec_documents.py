@@ -52,8 +52,8 @@ def test_documents_carry_spdx_header(path: Path) -> None:
 
 def test_spec_revision_history_lists_current_revision(spec: str) -> None:
     rows = table(spec, "16.4 Revision history")
-    assert rows[0]["Revision"] == "1.0 rev 5"
-    assert spec.splitlines()[3].startswith("1.0 rev 5 ")
+    assert rows[0]["Revision"] == "1.0 rev 6"
+    assert spec.splitlines()[3].startswith("1.0 rev 6 ")
 
 
 def test_frame_type_table_points_at_the_defining_sections(spec: str) -> None:
@@ -85,9 +85,9 @@ def test_catalogue_milestones_follow_spec_15_2_gates(spec: str) -> None:
     ids = tomllib.loads(CATALOGUE.read_text(encoding="utf-8"))["ids"]
     gates = section(spec, "15.2 Milestones and gates")
     assert "M1 Codecs.** Gate: tests C01 to C09 and A01 to A04 pass" in gates
-    assert "Gate: S, H, L tests and A05" in gates
+    assert "Gate: S, H, L tests, A05 and A06" in gates
     assert {ids[f"A0{n}"]["milestone"] for n in range(1, 5)} == {"M1"}
-    assert ids["A05"]["milestone"] == "M3"
+    assert ids["A05"]["milestone"] == ids["A06"]["milestone"] == "M3"
 
 
 # --- application profile registry (spec 5.8, 10) ------------------------------

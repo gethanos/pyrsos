@@ -40,7 +40,7 @@ def result(nodeid: str, *ids: str, outcome: str = "passed") -> cc.TestResult:
 def test_repository_catalogue_matches_spec_14_4() -> None:
     data = tomllib.loads(CATALOGUE.read_text(encoding="utf-8"))
     cat = cc.load_catalogue(data)
-    prefixes = {"C": 9, "A": 5, "S": 10, "H": 2, "R": 12, "F": 2, "D": 1}
+    prefixes = {"C": 9, "A": 6, "S": 10, "H": 2, "R": 12, "F": 2, "D": 1}
     prefixes |= {"L": 7, "M": 5, "K": 5, "G": 3, "Q": 5}
     for prefix, count in prefixes.items():
         expected = {f"{prefix}{n:02d}" for n in range(1, count + 1)}
@@ -110,7 +110,7 @@ def test_conformance_main_end_to_end(tmp_path: Path, capsys: pytest.CaptureFixtu
     report = tmp_path / "r.json"
     report.write_text('{"tests": []}', encoding="utf-8")
     assert cc.main(["--catalogue", str(CATALOGUE), "--report", str(report)]) == 0
-    assert "66 catalogue IDs" in capsys.readouterr().out
+    assert "67 catalogue IDs" in capsys.readouterr().out
 
 
 def test_conformance_plugin_writes_report(pytester: pytest.Pytester) -> None:

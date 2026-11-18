@@ -29,7 +29,7 @@ Header: TypeAlias = DiscoveryHeader | SessionHeader
 @dataclass(frozen=True, slots=True)
 class Frame:
     header: Header
-    body: object  # one frozen dataclass per frame type, e.g. RecordAck
+    body: object  # one frozen dataclass per frame type; T1.5 narrows this to their union
 
 
 class DecodeAction(enum.Enum):

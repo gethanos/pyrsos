@@ -17,9 +17,11 @@ When the guide and the specification disagree on anything observable on the air,
 
 The Markdown files in the repository are the authoritative copies of both documents; earlier drafts kept elsewhere are historical (decision 0002).
 
+**Design goal: one-time station setup.** An operator configures the station once, in the gateway, and every Pyrsos application uses it. Choosing the radio model and its USB port is enough for radios with built-in USB; nobody should need to understand Hamlib, `rigctld`, serial parameters, PTT interfaces, audio devices or modem settings to start (section 4.1).
+
 ### 1.1 How we build together
 
-- **Repository.** Public at `github.com/gethanos/pyrsos`, default branch `main`, protected; every change through a pull request with green CI.
+- **Repository.** `github.com/gethanos/pyrsos`, private until a proof of concept exists, then public; default branch `main`, protected; every change through a pull request with green CI.
 - **One task per session.** Each working session names one task ID from section 8 (for example `T1.3`). Claude clones the public repository in its sandbox, implements the task with its tests, runs the full test suite, and returns a patch series (`git format-patch`) plus a short summary. Thanos reviews, applies, signs off (DCO) and pushes.
 - **Definition of done** for every task: code, type-checked, tests for every rule touched (with conformance IDs), vectors pass, CI green, docs updated if an interface changed.
 - **Spec questions found while coding** are never resolved silently in code. Claude records the decision in a short HEP-style note in `docs/decisions/` within the same patch, and the specification is updated to match.
@@ -64,11 +66,12 @@ Pyrsos borrows proven mechanisms and avoids known failure patterns; nothing belo
 | ARDOP | Control frames must be robust whatever the data mode | Robust mode (spec 11.2) |
 | ARDOP | The receiver's quality reports drive speed changes | Receiver-driven rate (spec 11.5, Appendix A.5) |
 | ARDOP | Listen before transmitting and use a busy detector | Channel access (spec 6.2), transmit controller |
-| VARA | One closed implementation, gated speed and blocked integrations leave the whole community dependent on one party | Copyleft, open registry rule, Open Protocol Pledge (spec 15.3) |
-| PACTOR | Memory ARQ (combining repeated copies) is a large gain on fading channels | Soft-combining hook; link retries are byte-identical (spec 11.7) |
+| VARA | A closed implementation makes every application depend on one developer's decisions | Open adapter API, an independently implementable specification and golden vectors (spec 3.5, 14) |
+| VARA | Licence terms set by one party decide who may use, redistribute or build on it | Copyleft, open registry rule, Open Protocol Pledge (spec 15.3) |
+| PACTOR | Memory ARQ (combining repeated copies) is a large gain on fading channels | Combining stays inside the modem; Pyrsos keeps link retransmissions byte-identical so a modem can combine them, and each link profile declares whether it does (spec 11.7) |
 | Winlink B2F | Stable message IDs prevent duplicates across reconnects | Pyrsos-IM 64-bit UID and duplicate store (spec 10) |
 | Reticulum | A generic resource transfer frees applications from reliability code | Reliable records (spec 7) |
-| Reticulum | Built-in encryption conflicts with amateur rules | No encryption; lab boundary (spec 13.6) |
+| Reticulum | Built-in encryption can make a protocol unsuitable in some amateur-radio contexts, depending on national rules | No encryption in v1; encryption research only behind the lab boundary (spec 13.1, 13.6) |
 | TCP | Head-of-line blocking stalls unrelated data | Sequence numbers are anti-replay only (spec 4.4) |
 | TCP | Adaptive retransmission timers with Karn's rule (never time a retransmitted unit) | Record ACK timeout estimator (section 6.7 of this guide, Appendix A.4) |
 | QUIC | Connection IDs, ACK ranges, and never reusing a packet number | Session ID, aggregated ACKs, new sequence for every new frame |
@@ -79,25 +82,55 @@ Pyrsos borrows proven mechanisms and avoids known failure patterns; nothing belo
 
 ## 4. Real RF problems and how the code handles them
 
-Most field failures of HF data systems come from the station, not the protocol: PTT, audio levels, RF in the shack, clocks. The gateway treats each as an expected event with a defined response, and the simulator injects each one.
+Most field failures of HF data systems come from the station, not the protocol: PTT, audio levels, RF in the shack, clocks. The gateway treats each as an expected event with a defined response. The last column says how the handling is verified, because a mechanism in the code, a simulated fault and a protected real station are different claims:
 
-| Problem in the field | Symptom | Handling in Pyrsos code | Simulator fault |
+- **Unit:** a software transition or calculation, tested in isolation.
+- **Sim:** behaviour under a fault the simulator injects (named in brackets).
+- **HIL:** hardware in the loop, a real radio and adapter into a dummy load.
+- **RF:** a field test over a real radio path (M8).
+
+| Problem in the field | Symptom | Handling in Pyrsos code | Verified by |
 | --- | --- | --- | --- |
-| PTT latency and T/R relay time | First part of a burst lost; peer answers into own TX | Profile PTT latency and turnaround guard; nothing sent before the guard ends | PTT latency, turnaround |
-| Stuck PTT (software crash, RF on the CAT cable) | Carrier for minutes | Transmit controller watchdog: max burst duration, PTT timeout, state readback via rigctld, unkey on any adapter or gateway fault | Adapter crash mid-burst |
-| RF feedback into USB, serial or audio | CAT drops, USB resets, garbled decodes while transmitting | Adapter `degraded`/`restarting` events; radio health check before every key-up; transmission inhibited until healthy | Radio disconnect during TX |
-| ALC overdrive | Splatter, wide signal, poor decodes at the peer | Station setup check in the gateway (documented audio-level procedure), metrics trend warning on low peer SNR | Not simulated (operator setup) |
-| AGC recovery after own transmission | Missed start of the peer's reply | Turnaround guard includes AGC recovery | Turnaround |
-| Sound-card sample-rate offset and drift | Timing drift, decode failures on long bursts | Modem responsibility; adapter reports decode failures and timing uncertainty | Timestamp error |
-| Frequency offset and drift | Decode failures | Modem responsibility; channel profile tolerances | Not applicable |
-| QSB fades of seconds to minutes | Burst losses in clusters | Gilbert-Elliott testing, record ARQ with backoff, recovery budget | Burst loss |
-| QRM and impulsive noise | Random frame losses, false busy | Advisory channel assessment, bounded backoff, never blind retransmission | Independent loss, busy false positives |
-| Asymmetric paths (power, antennas, local noise) | One side hears, the other does not | Receiver-driven rate per direction; initiator-driven recovery | Asymmetric loss |
-| Hidden terminals | Collisions with stations the sender cannot hear | Randomized backoff, short bursts, no channel reservation claims | Multi-station hidden-terminal scenario |
-| Long and variable delays | Premature timeouts | Adaptive ACK timeout with Karn's rule and exponential backoff | Delay distribution |
-| Gateway or power restart | Lost session state, possible stuck PTT | PTT released at start-up; sessions not resumed; IM resends by UID | Gateway restart |
-| Duty cycle and transmitter heating | Power fold-back, failures on long transfers | Duty-cycle limit in the transmit controller | Not simulated (configuration) |
-| Unattended automatic operation | Regulatory exposure | Operator authorization per channel profile; beacons and auto-accept disabled by default | Configuration tests |
+| PTT latency and T/R relay time | First part of a burst lost; peer answers into own TX | PTT latency and turnaround guard from the link profile and the radio profile, applied before every transmission in both directions; nothing sent before the guard ends | Sim (PTT latency, turnaround); HIL |
+| Stuck PTT (software crash, RF on the CAT cable) | Carrier for minutes | Layered release paths, below; state readback via `rigctld` | Unit; Sim (adapter crash mid-burst); HIL (process kill and USB unplug while keyed) |
+| RF feedback into USB, serial or audio | CAT drops, USB resets, garbled decodes while transmitting | Radio and adapter health monitored before and during every transmission; any loss of radio control or adapter health aborts the transmission and releases PTT; transmission inhibited until recovery is verified (spec 13.3) | Sim (radio disconnect during TX); HIL |
+| ALC overdrive | Splatter, wide signal, poor decodes at the peer | Operator setup, not protocol: guided level calibration in the station setup (4.1) and, where the radio reports ALC over CAT, a warning when it rises during transmission. Low peer SNR alone does not indicate ALC problems | HIL (calibration); RF |
+| AGC recovery after own transmission | Missed start of the peer's reply | Turnaround guard includes AGC recovery; the value comes from the radio profile, because it varies by radio and settings | Sim (turnaround); RF |
+| Sound-card sample-rate offset and drift | Timing drift, decode failures on long bursts | Modem responsibility; adapter reports decode failures and timing uncertainty | Sim (timestamp error); RF |
+| Frequency offset and drift | Decode failures | Modem responsibility; each link profile states its offset tolerance and the adapter reports decode failures when it is exceeded | Watterson channel simulation (M7); RF |
+| QSB fades of seconds to minutes | Burst losses in clusters | Record ARQ with backoff, recovery budget; Gilbert-Elliott parameters chosen to give fade lengths of seconds to minutes | Sim (burst loss); Watterson (M7); RF |
+| QRM and impulsive noise | Random frame losses, false busy | Advisory channel assessment; busy deferral bounded at the maximum deferral, then a failed try the operator can see (spec 6.2); never blind retransmission | Sim (independent loss, busy false positives) |
+| Asymmetric paths (power, antennas, local noise) | One side hears, the other does not | Receiver-driven rate per direction; initiator-driven recovery | Sim (asymmetric loss) |
+| Hidden terminals | Collisions with stations the sender cannot hear | Randomized backoff and short bursts reduce collisions but cannot prevent them; no channel reservation is claimed | Sim (multi-station hidden terminals) |
+| Long and variable delays | Premature timeouts | Adaptive ACK timeout with Karn's rule and capped exponential backoff, bounded 3 to 60 s (6.7); fragment retries bounded (spec 7.6) | Unit (ACK timer); Sim (delay distribution) |
+| Gateway or power restart | Lost session state, possible stuck PTT | PTT released and verified unkeyed at start-up; discovery silence for the idle limit (spec 4.4); sessions not resumed; IM resends by UID | Sim (gateway restart); HIL |
+| Duty cycle and transmitter heating | Power fold-back, failures on long transfers | Maximum continuous key-down from the link profile and cumulative airtime per rolling window (default 10 minutes, fraction per radio profile); every transmission counts, control and retries included (spec 13.3) | Unit (airtime accounting); HIL |
+| Unattended automatic operation | Regulatory exposure | Operator authorization per channel profile; beacons and auto-accept disabled by default. Compliance stays the operator's responsibility | Unit (configuration) |
+
+**PTT release paths.** No single mechanism can unkey a radio after every failure, so the gateway layers them, from normal to last resort:
+
+1. **Transmit controller watchdog.** Ends every transmission at its planned airtime or the maximum key-down, whichever comes first, and verifies PTT off through readback.
+2. **Emergency release.** On any adapter, `rigctld` or USB fault, the controller drops PTT by the most direct path it has: an unkey command, or dropping the serial RTS/DTR line.
+3. **Fail-safe PTT line.** PTT on a serial RTS/DTR line drops by itself when the gateway process dies, because the operating system closes the port; PTT keyed by a CAT command does not. Station setup (4.1) therefore prefers a hardware PTT line where the station has one, and says so where it has not.
+4. **The radio's own transmit time-out timer.** The last line of defence, independent of any software; the setup checklist asks the operator to enable it.
+5. **Start-up verification.** After any restart the gateway confirms the radio is unkeyed before it enables transmission.
+
+Software can still hang in ways it cannot detect itself; layers 3 and 4 exist for that case.
+
+### 4.1 Station setup (gateway)
+
+Radio configuration belongs to the gateway, never to an application. Applications reference the station radio and see its state (connected, healthy, busy, transmitting); they never open a serial port, key the radio or ask to transmit, because only the transmit controller decides what goes on air (spec 13.2, 13.3).
+
+| Part | Responsibility |
+| --- | --- |
+| Radio profiles | Data files shipped with the gateway, not a specification registry, because radios do not affect interoperability. Each profile is a thin layer over Hamlib: Hamlib model, USB identifiers for detection, recommended PTT method, audio device hints, turnaround and AGC allowances, duty-cycle fraction, level settings, a per-model menu checklist, and who verified it on real hardware |
+| Device discovery | Lists serial and audio devices by stable identity (`/dev/serial/by-id`, USB vendor, product and serial number), never by names like `/dev/ttyUSB0`; pairs a radio's USB sound card with its serial port through their position in the USB tree. Detection only suggests a model: the gateway connects, the radio identifies itself through Hamlib, and the operator confirms |
+| Station configuration | One declarative file owned by the gateway: radio, PTT method, audio devices, levels and limits. Applications hold no CAT or audio settings |
+| Connection manager | Starts, watches and restarts `rigctld` invisibly; reports `radio.*` events; feeds radio health to the transmit controller |
+| Setup wizard | Choose the radio model and its USB port, then: connection test, PTT test into a dummy load, guided ALC and level calibration, and the model's checklist (radio menu settings, enabling the transmit time-out timer). A manual mode covers unusual stations |
+| API | Extends `/api/v1/radio` with discovered devices, radio profiles and a connection test, all operator-only |
+
+Radios without built-in USB audio need an external interface; their serial and audio devices are separate, and the wizard asks for both. Modem audio settings for real link profiles (M7) reuse the same discovery. The first version targets Linux; Windows and macOS discovery follow.
 
 ## 5. Repository layout and conventions
 
@@ -195,7 +228,7 @@ Header: TypeAlias = DiscoveryHeader | SessionHeader
 @dataclass(frozen=True, slots=True)
 class Frame:
     header: Header
-    body: object  # one frozen dataclass per frame type, e.g. RecordAck
+    body: object  # one frozen dataclass per frame type; T1.5 narrows this to their union
 
 
 class DecodeAction(enum.Enum):
@@ -262,13 +295,16 @@ class TimerFired(Event):
 
 
 @dataclass(frozen=True, slots=True)
-class Step:
-    state: object  # the machine's new immutable state
+class Step[S]:
+    state: S  # the machine's new immutable state
     actions: tuple[Action, ...] = ()
 
 
-class Machine(Protocol):
-    def step(self, state: object, event: Event, now_ms: int) -> Step:
+class Machine[S, E: Event](Protocol):
+    """One machine type per state type S and event type E, so a machine can
+    never be handed another machine's state or events (decision 0005)."""
+
+    def step(self, state: S, event: E, now_ms: int) -> Step[S]:
         """Pure: same inputs give the same outputs. No I/O, no clock, no randomness
         except through values carried in the event."""
 ```
@@ -276,6 +312,8 @@ class Machine(Protocol):
 Random values the spec requires (Session ID halves, Request IDs, backoff jitter) are drawn by the runtime and passed in events, so every simulator run replays exactly from its seed.
 
 ### 6.4 Modem adapter (`pyrsos/link_api/`)
+
+All times in adapter events are in the gateway's clock domain: an adapter receives the injected `Clock` (6.1) when it is constructed, and every `at_ms` it reports is a `Clock.monotonic_ms()` value. An adapter whose modem supplies its own timestamps converts them before reporting, and states the conversion error in its timing declaration (spec 3.6). The simulator gives each station its own clock, so the same rule makes timing faults reproducible.
 
 ```python
 class JobState(enum.Enum):
@@ -462,7 +500,7 @@ class RecordTicket(Protocol):
 class Channel(Protocol):
     number: int
     peer: str
-    peer_params: dict[int, bytes]  # peer's parameter TLVs (spec 6.4)
+    peer_params: Mapping[int, bytes]  # peer's parameter TLVs (spec 6.4), read-only
 
     async def send_record(
         self, data: bytes, *, priority: Priority = Priority.NORMAL, expires_ms: int | None = None
@@ -475,9 +513,14 @@ class Channel(Protocol):
 class AppProfile:
     profile_id: int
     version: int
-    own_params: dict[int, bytes] = field(default_factory=dict)
+    own_params: Mapping[int, bytes] = field(default_factory=lambda: MappingProxyType({}))
     on_record: RecordHandler | None = None
     on_datagram: Callable[[int, bytes], None] | None = None
+
+    def __post_init__(self) -> None:
+        # A frozen dataclass is only as immutable as its fields: copy the caller's
+        # mapping into a read-only view so later changes to it cannot leak in.
+        object.__setattr__(self, "own_params", MappingProxyType(dict(self.own_params)))
 
 
 class Transport(Protocol):
@@ -629,7 +672,7 @@ Development starts with T0.1 and proceeds in order; each task fits one working s
 | ID | Task | Done when |
 | --- | --- | --- |
 | T3.1 | Initiator and responder machines (spec 9.1, 9.2) including glare and duplicates | Every table row has a test |
-| T3.2 | Beacons, presence states, channel-access backoff | Beacon interval within the 6.2 formula in simulation |
+| T3.2 | Beacons, presence states, channel-access backoff and bounded busy deferral, discovery idle limit and start-up silence | Beacon interval within the 6.2 formula in simulation; A06 |
 | T3.3 | Channels: open, reply, close, number ranges, parameter TLVs | H01, H02 |
 | T3.4 | Keepalive, silence detection, RESUME recovery, unknown-session fast fail | L01 to L05 |
 | T3.5 | DISCONNECT, ERROR, CALLSIGN\_ID scheduling | L06, L07 |
@@ -641,7 +684,7 @@ Development starts with T0.1 and proceeds in order; each task fits one working s
 | ID | Task | Done when |
 | --- | --- | --- |
 | T4.1 | Record sender: SINGLE vs fragments, ACK timer (6.7), selective retransmission | R01, R04 |
-| T4.2 | Receiver: reassembly, budgets, record-ID window, completed cache | R02, R05, R06, R11 |
+| T4.2 | Receiver: reassembly, budgets (incomplete-record count and reassembly bytes, spec 7.3), record-ID window, completed cache | R02, R05, R06, R11 |
 | T4.3 | RECORD\_ACK aggregation, POLL handling, piggybacking | R03, R09 |
 | T4.4 | Application acceptance path (RECEIVED, ACCEPTED, REJECTED, timeout) | R07, R08 |
 | T4.5 | Credit flow control | F01, F02 |
@@ -657,13 +700,13 @@ Development starts with T0.1 and proceeds in order; each task fits one working s
 | T5.1 | Pyrsos-IM codec and strict UTF-8 validation | IM vectors |
 | T5.2 | SQLite store, migrations, atomic inbox plus duplicate entry, WAL with full sync | M04, M05 |
 | T5.3 | IM sender states, retry across sessions by UID, expiry | M01 to M03 |
-| T5.4 | Gateway configuration, start-up safety (PTT off, radio check), logging | G02 |
+| T5.4 | Gateway configuration (declarative station file, 4.1), start-up safety (PTT off and verified, radio check, discovery silence), logging | G02 |
 | T5.5 | REST API, tokens and roles, idempotency keys, rate limits | G01, G03 |
 | T5.6 | WebSocket events | Events match spec 13.2 |
 | T5.7 | Minimal web UI: stations, sessions, conversations | Usable end to end in the simulator |
-| T5.8 | Real transmit controller with Hamlib rigctld and serial PTT | Hardware-in-the-loop test with a dummy load |
+| T5.8 | Real transmit controller with Hamlib rigctld and serial PTT; layered PTT release (section 4), duty-cycle accounting, health monitoring during transmission | Hardware-in-the-loop test with a dummy load, including process kill and USB unplug while keyed |
 | T5.9 | End-to-end two-gateway simulation over Pyrsos-SIM | Gate M5: all M and G tests |
 
 ### M6 onward
 
-M6 builds the multi-station scenarios (10 or more stations, hidden terminals, capture) and publishes a performance report. M7 evaluates real modems and registers the first interoperable link profile; M8 is RF trials after the regulatory review; M9 to M11 follow spec 15.2. Tasks for those milestones are written when M6 closes, using measurements from the simulator.
+M6 builds the multi-station scenarios (10 or more stations, hidden terminals, capture) and publishes a performance report. M7 evaluates real modems and registers the first interoperable link profile; M8 is RF trials after the regulatory review; M9 to M11 follow spec 15.2. Tasks for those milestones are written when M6 closes, using measurements from the simulator. The first task after the M5 gate is station setup (section 4.1): radio profiles, device discovery, audio pairing and the setup wizard. It is done when, on a clean Linux machine with real hardware, a radio with built-in USB is set up in under five minutes by choosing only its model and USB port. It must be finished before M7, whose modem setup reuses its discovery.

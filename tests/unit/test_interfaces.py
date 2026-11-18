@@ -4,6 +4,7 @@
 import dataclasses
 import importlib
 import pkgutil
+from pathlib import Path
 
 import pytest
 
@@ -76,8 +77,7 @@ def test_transport_api_values() -> None:
     assert RecordResult(Outcome.DELIVERY_UNKNOWN).reject_reason is None
     assert Reject(0x93).reason & 0x80
     assert Accept() == Accept()
-    a, b = AppProfile(0x0001, 1), AppProfile(0x0001, 1)
-    assert a.own_params == {} and a.own_params is not b.own_params
+    assert AppProfile(0x0001, 1).own_params == {}
     # Applications reach ProfileRef through the transport API only (Guide 5).
     assert api.ProfileRef is ProfileRef
 
@@ -86,3 +86,43 @@ def test_tx_controller_values() -> None:
     e = TxDenied("duty_cycle")
     assert (str(e), e.reason) == ("duty_cycle", "duty_cycle")
     assert TxRequest(1, 14_105_000, (300, 2800), 4000).occupied_hz == (300, 2800)
+
+
+def test_app_profile_params_are_a_read_only_copy() -> None:
+    params = {0x10: b"\x10\x00"}
+    profile = AppProfile(0x0001, 1, own_params=params)
+    params[0x10] = b"\x00\x01"  # the caller's dict changes later
+    assert profile.own_params == {0x10: b"\x10\x00"}
+    with pytest.raises(TypeError):
+        profile.own_params[0x10] = b""  # type: ignore[index]
+
+
+MACHINE_SNIPPET = """
+from dataclasses import dataclass
+from pyrsos.state import Event, Machine, Step, TimerFired
+
+@dataclass(frozen=True, slots=True)
+class SessionEvent(Event): ...
+
+class SessionMachine:
+    def step(self, state: int, event: SessionEvent, now_ms: int) -> Step[int]:
+        return Step(state + 1)
+
+ok: Machine[int, SessionEvent] = SessionMachine()
+ok.step(0, SessionEvent(), 0)
+ok.step(0, TimerFired("t", 0), 0)
+wrong_state: Machine[str, SessionEvent] = SessionMachine()
+"""
+
+
+def test_machine_generics_reject_foreign_events_and_states(tmp_path: Path) -> None:
+    from mypy import api as mypy_api
+
+    snippet = tmp_path / "snippet.py"
+    snippet.write_text(MACHINE_SNIPPET, encoding="utf-8")
+    out, _, status = mypy_api.run(["--strict", "--no-incremental", str(snippet)])
+    errors = [line for line in out.splitlines() if ": error:" in line]
+    assert status == 1
+    assert len(errors) == 2, out
+    assert any(":14:" in e and "TimerFired" in e for e in errors), out
+    assert any(":15:" in e for e in errors), out

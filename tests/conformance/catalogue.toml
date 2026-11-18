@@ -28,6 +28,7 @@ A02 = { milestone = "M1", area = "Anti-replay", test = "Gap: 11 to 13 processed 
 A03 = { milestone = "M1", area = "Anti-replay", test = "Duplicate inside window: not reprocessed" }
 A04 = { milestone = "M1", area = "Anti-replay", test = "Frame older than window: discarded" }
 A05 = { milestone = "M3", area = "Anti-replay", test = "Delayed frame from a previous session: discarded" }
+A06 = { milestone = "M3", area = "Anti-replay", test = "Restart within presence TTL: silent, then accepted" }
 K01 = { milestone = "M2", area = "Link", test = "Link retransmission: same bytes and sequence, no second processing" }
 K02 = { milestone = "M2", area = "Link", test = "Adapter accepts job, TX fails: record retried" }
 K03 = { milestone = "M2", area = "Link", test = "Modem with and without native ARQ: bounded link ARQ" }

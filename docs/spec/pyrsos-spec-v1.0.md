@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # Pyrsos Protocol Specification v1.0
 
-1.0 rev 5 · 2026-11-18 · SV1TEU (Athanasios Antonios Georgalas)
+1.0 rev 6 · 2026-11-18 · SV1TEU (Athanasios Antonios Georgalas)
 
 Pyrsos v1.0 is the implementation baseline: a decentralized, modem-independent transport for amateur HF radio that offers applications reliable records, unreliable datagrams and logical channels, with Pyrsos Instant Messaging (Pyrsos-IM) as the first application profile. The name is Greek: a *pyrsos* (πυρσός) is a signal torch, the fire beacons with which ancient Greeks relayed messages across long distances. Drafts up to v1.0 rev 4 used the working name HFNET. It supersedes all v0.x drafts; nothing has been deployed, so no backward compatibility is kept and the wire version restarts at `0x01`.
 
@@ -174,7 +174,7 @@ Each frame carries a 16-bit sequence number. There are two sequence spaces:
 
 | Space | Scope | Start |
 | --- | --- | --- |
-| Discovery | One per source station, shared by all discovery-envelope frames it sends | Random; receiver state expires after the source's presence TTL |
+| Discovery | One per source station, shared by all discovery-envelope frames it sends | Random; receiver state expires after the discovery idle limit |
 | Session | One per session per direction | 0 |
 
 Sequence numbers exist to discard duplicates and stale frames. They impose no delivery order: a receiver MUST NOT hold a valid frame back because an earlier sequence number is missing. This removes the v0.5.2 deadlock in which a permanently lost frame blocked every later frame, including the record retransmission that would have repaired it.
@@ -188,7 +188,7 @@ Sequence numbers exist to discard duplicates and stale frames. They impose no de
 5. Else if `65536 - d < W`: older but new. Accept and set its bit.
 6. Else: stale. Discard.
 
-The discovery space uses the same algorithm per source callsign, with state dropped when the source's presence expires, so a restarted station is never judged stale.
+The discovery space uses the same algorithm per source callsign. A receiver drops its state for a source when it has accepted no discovery-envelope frame from that source for the discovery idle limit (simulation default 120 s). A station MUST NOT send discovery-envelope frames during the first discovery idle limit after it starts. Together these rules mean a restarted station, whose random start may look older than its previous sequence, is never judged stale. The limit only has to outlast link retransmissions and delivery delays, not presence, which is tracked separately (6.2).
 
 **Sender rules.** A link-layer retransmission repeats the identical frame bytes, sequence number included. Every newly built frame, including a record-level retransmission, takes the next sequence number. A sender MUST NOT send different frame bytes under a sequence number already used in that direction.
 
@@ -359,7 +359,7 @@ Each station uses one operator-selected discovery channel per band, taken from a
 
 **Beacon interval.** With N estimated stations, measured beacon airtime T\_b and target occupancy C (simulation default 5%), the mean interval is `T_i >= N x T_b / C`, randomized by plus or minus 25%, and `TTL >= 2.5 x T_i`. T\_b is measured on the real link profile.
 
-**Channel access.** Before any transmission on a shared channel the gateway listens for a configurable minimum period, uses modem busy detection where available, and applies randomized backoff. Repeated discovery-envelope attempts (SESSION\_REQUEST, RESUME) use binary exponential backoff with full jitter, capped (simulation defaults: base 3 s, cap 60 s). Channel assessment is advisory; HF hidden terminals mean a quiet channel here may be busy at the peer, and nothing reserves a channel.
+**Channel access.** Before any transmission on a shared channel the gateway listens for a configurable minimum period, uses modem busy detection where available, and applies randomized backoff. Repeated discovery-envelope attempts (SESSION\_REQUEST, RESUME) use binary exponential backoff with full jitter, capped (simulation defaults: base 3 s, cap 60 s). Channel assessment is advisory; HF hidden terminals mean a quiet channel here may be busy at the peer, and nothing reserves a channel. Waiting for a busy channel is bounded: if the channel stays busy for the maximum deferral (simulation default 30 s), the attempt counts as a failed try under the backoff above and the operator is told the channel is busy. A station never transmits because it has waited long enough.
 
 ### 6.3 SESSION\_REQUEST (0x02)
 
@@ -509,7 +509,7 @@ Because a sender never has more than 256 records outstanding and uses consecutiv
 
 ### 7.3 Receiver rules
 
-- Hold at most a configured number of incomplete records per session (simulation default 8) and a fixed total reassembly budget. Incomplete records expire after a configured time without progress (simulation default 300 s).
+- Hold at most a configured number of incomplete records per session (simulation default 8) and a fixed total reassembly budget per session (simulation default 256 KiB of fragment bytes). Incomplete records expire after a configured time without progress (simulation default 300 s).
 - Fragment custody is session-scoped and in memory. If the session ends, incomplete records are discarded and the sender retries in a new session. Only application acceptance (7.5) is durable.
 - Keep, per channel, the outcome of at least the 256 most recently completed record IDs, so a retransmission or poll after a lost ACK gets the same final status again.
 
@@ -735,6 +735,9 @@ No duplicate frame ever restarts a transaction timer or moves a deadline.
 | DISCONNECT retries | 3 |
 | Stale-frame horizon (Session ID half reuse) | 24 h |
 | Relative timing bound | 2 s |
+| Discovery idle limit and start-up silence (4.4) | 120 s |
+| Maximum channel-access deferral (6.2) | 30 s |
+| Reassembly budget per session (7.3) | 256 KiB |
 
 Link-ARQ timers, record ACK timeout and turnaround timing come from the link profile and are distinct counters from those above.
 
@@ -961,6 +964,10 @@ Suggested resources: `/api/v1/status`, `/radio`, `/stations`, `/sessions`, `/ses
 
 Every transmission passes through one transmit controller that enforces operator authorization, band and occupied-bandwidth limits, minimum listen period and energy threshold, maximum transmit duration, duty-cycle limits, a hardware or software PTT timeout with PTT state verification, emergency stop, and safe behaviour on browser disconnects, adapter failures and gateway restarts: PTT never stays keyed, and queued transmissions are cancelled rather than replayed blindly after a restart.
 
+**Duty cycle.** The controller enforces two limits: the maximum continuous key-down (from the link profile) and the cumulative transmit time within a rolling window (default 10 minutes, with the permitted fraction configured per radio). Every transmission counts toward both, control frames and retransmissions included, because the transmitter heats the same whatever it sends. A transmission that would exceed either limit is delayed, not truncated.
+
+**Radio health during transmission.** Radio and adapter health are monitored before and during every transmission. Any loss of radio control or adapter health aborts the transmission and releases PTT; transmission stays inhibited until recovery is verified.
+
 ### 13.4 Persistence
 
 SQLite is the initial store. Persisted: station observations, sessions history, Pyrsos-IM messages with UIDs and states, the duplicate store, idempotency keys, profiles and settings. Transport session state is not persisted; after a restart the gateway reconciles radio state first and starts new sessions, and Pyrsos-IM retries unconfirmed messages under their original UIDs.
@@ -1050,6 +1057,7 @@ Before any RF trial each candidate link profile is also run through a Watterson-
 | A03 | Anti-replay | Duplicate inside window | Payload not reprocessed; duplicate response only |
 | A04 | Anti-replay | Frame older than window | Discarded |
 | A05 | Anti-replay | Delayed frame from a previous session of the same pair | Discarded (unknown Session ID) |
+| A06 | Anti-replay | Station restarts within the peer's presence TTL, with a new random discovery sequence | Silent for the discovery idle limit; its next frames are accepted |
 | S01 | Session | Normal setup | Both CONNECTED after 2 frames + implicit confirm |
 | S02 | Session | Lost ACCEPT | Retry gets cached ACCEPT; one session |
 | S03 | Session | Lost first initiator frame | Responder stays ACCEPTED; next frame connects it |
@@ -1135,7 +1143,7 @@ The Python reference implementation is built so that wire bugs, protocol bugs an
 1. **M0 Spec freeze for core.** Gate: this document reviewed; vectors extended per 14.1 and reproduced by a second, independent codec (for example Rust or C).
 2. **M1 Codecs.** Gate: tests C01 to C09 and A01 to A04 pass; fuzzing finds no crash or unbounded allocation.
 3. **M2 Adapter contract.** Fake and loopback adapters with fault injection. Gate: K01 to K03 pass on the fake adapter.
-4. **M3 Sessions, channels, liveness, recovery.** Gate: S, H, L tests and A05 and invariants 1, 2, 5 to 7 in the simulator.
+4. **M3 Sessions, channels, liveness, recovery.** Gate: S, H, L tests, A05 and A06, and invariants 1, 2, 5 to 7 in the simulator.
 5. **M4 Records, datagrams, flow control.** Gate: R, F, D tests; invariants 3, 4, 9.
 6. **M5 Pyrsos-IM and gateway.** Gate: M and G tests.
 7. **M6 Multi-station simulation.** Gate: shared-channel scenarios with 10 or more stations stay within beacon occupancy targets and resolve glare.
@@ -1232,6 +1240,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Revision | Date | Changes |
 | --- | --- | --- |
+| 1.0 rev 6 | 2026-11-18 | Review fixes (decision 0005). 4.4: discovery anti-replay state expires after a 120 s idle limit, and a station is silent on discovery for that long after start-up, so a restart within the peer's presence TTL is never judged stale; new test A06. 6.2: busy-channel deferral is bounded. 7.3: reassembly budget default. 13.3: duty-cycle window and radio health during transmission. Wire format unchanged |
 | 1.0 rev 5 | 2026-11-18 | Project renamed from HFNET to Pyrsos (decision 0004); profile names Pyrsos-IM and Pyrsos-SIM, vector file `vectors/pyrsos-v1-vectors.json`. No wire change |
 | 1.0 rev 4 | 2026-11-18 | Editorial, no wire change: 5.5 points DATAGRAM to section 7.8 (decision 0003) |
 | 1.0 rev 3 | 2026-11-17 | Editorial, no wire change; first repository edition. 15.2: A05 moves from the M1 to the M3 gate (decision 0001). 15.3: the open-implementation rule names both ID classes of 5.8, interoperable and registered (decision 0002) |

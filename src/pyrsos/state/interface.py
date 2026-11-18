@@ -40,12 +40,15 @@ class TimerFired(Event):
 
 
 @dataclass(frozen=True, slots=True)
-class Step:
-    state: object  # the machine's new immutable state
+class Step[S]:
+    state: S  # the machine's new immutable state
     actions: tuple[Action, ...] = ()
 
 
-class Machine(Protocol):
-    def step(self, state: object, event: Event, now_ms: int) -> Step:
+class Machine[S, E: Event](Protocol):
+    """One machine type per state type S and event type E, so a machine can
+    never be handed another machine's state or events (decision 0005)."""
+
+    def step(self, state: S, event: E, now_ms: int) -> Step[S]:
         """Pure: same inputs give the same outputs. No I/O, no clock, no randomness
         except through values carried in the event."""

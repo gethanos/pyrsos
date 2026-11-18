@@ -6,8 +6,9 @@ so they never need pyrsos.link_api.
 """
 
 import enum
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Protocol, TypeAlias
 
 from pyrsos.link_api import ProfileRef
@@ -87,7 +88,7 @@ class RecordTicket(Protocol):
 class Channel(Protocol):
     number: int
     peer: str
-    peer_params: dict[int, bytes]  # peer's parameter TLVs (spec 6.4)
+    peer_params: Mapping[int, bytes]  # peer's parameter TLVs (spec 6.4), read-only
 
     async def send_record(
         self, data: bytes, *, priority: Priority = Priority.NORMAL, expires_ms: int | None = None
@@ -100,9 +101,14 @@ class Channel(Protocol):
 class AppProfile:
     profile_id: int
     version: int
-    own_params: dict[int, bytes] = field(default_factory=dict)
+    own_params: Mapping[int, bytes] = field(default_factory=lambda: MappingProxyType({}))
     on_record: RecordHandler | None = None
     on_datagram: Callable[[int, bytes], None] | None = None
+
+    def __post_init__(self) -> None:
+        # A frozen dataclass is only as immutable as its fields: copy the caller's
+        # mapping into a read-only view so later changes to it cannot leak in.
+        object.__setattr__(self, "own_params", MappingProxyType(dict(self.own_params)))
 
 
 class Transport(Protocol):
