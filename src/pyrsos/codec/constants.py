@@ -22,6 +22,9 @@ CRC32C_INIT: Final = 0xFFFFFFFF
 CRC32C_XOROUT: Final = 0xFFFFFFFF
 CRC32C_CHECK: Final = 0xE3069283  # CRC-32C of ASCII "123456789"
 
+# spec 4.2: Session ID, two 16-bit halves.
+SESSION_ID_MODULUS: Final = 1 << 32
+
 # spec 4.4: sequence numbers and the anti-replay window.
 SEQUENCE_MODULUS: Final = 1 << 16
 SEQUENCE_HALF: Final = 1 << 15  # 0 < d < 32768 means "newer"

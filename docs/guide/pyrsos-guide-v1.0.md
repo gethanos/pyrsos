@@ -253,8 +253,9 @@ class DecodeContext:
 class Codec(Protocol):
     def encode(self, frame: Frame) -> bytes: ...
     def decode(self, data: bytes, ctx: DecodeContext) -> Frame:
-        """Steps 1-6 and 8 of spec 5.4; raises DecodeError. Session lookup,
-        DIR check and anti-replay belong to the transport."""
+        """Steps 1-6 and 8 of spec 5.4; raises DecodeError. Checks that need
+        session or station state belong to the transport: negotiation (step 4),
+        destination, Session ID lookup and DIR (step 6), anti-replay (step 7)."""
 ```
 
 Each frame body is its own frozen dataclass named after the frame type (`Beacon`, `SessionRequest`, `RecordAck`, ...) with fields in spec order and spec names. `encode(decode(x)) == x` for every valid vector.
@@ -650,8 +651,8 @@ Development starts with T0.1 and proceeds in order; each task fits one working s
 | T1.1 | Interfaces of section 6, constants, registry enums | `mypy --strict` clean |
 | T1.2 | CRC-32C (table-driven plus optional accelerator); callsign validation and ordering | C01, C06, callsign-order vectors |
 | T1.3 | Both envelopes, flags, validation steps 1-6 | C03 to C05 |
-| T1.4 | TLV codec, BEACON, SESSION\_REQUEST/ACCEPT/REJECT, RESUME, RESUME\_ACK | Discovery vectors, C07 to C09 |
-| T1.5 | All session-envelope frame bodies | All session vectors |
+| T1.4 | TLV codec, BEACON, SESSION\_REQUEST/ACCEPT/REJECT, RESUME, RESUME\_ACK | Discovery vectors, C07 to C09; C05 covers X-TRAILING-001 |
+| T1.5 | All session-envelope frame bodies | All session vectors; C05 covers X-TRUNC-001 |
 | T1.6 | Vector conformance runner over the whole JSON file | C02; every invalid vector |
 | T1.7 | Anti-replay window | A01 to A04, W vectors |
 | T1.8 | Property tests and decoder fuzzing | Gate M1: no crash or over-allocation in 100,000 cases per decoder |
