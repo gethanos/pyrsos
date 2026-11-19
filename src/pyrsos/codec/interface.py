@@ -1,9 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Codec contract (Guide 6.2). Frame bodies are in frames.py (T1.4, T1.5)."""
 
+from __future__ import annotations
+
 import enum
 from dataclasses import dataclass
-from typing import Protocol, TypeAlias
+from typing import TYPE_CHECKING, Protocol, TypeAlias
+
+if TYPE_CHECKING:  # frames.py imports this module
+    from pyrsos.codec.frames import Body
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +42,7 @@ class ProfileRef:
 @dataclass(frozen=True, slots=True)
 class Frame:
     header: Header
-    body: object  # one frozen dataclass per frame type; T1.5 narrows this to their union
+    body: Body  # one frozen dataclass per frame type (frames.py)
 
 
 class DecodeAction(enum.Enum):
