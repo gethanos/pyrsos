@@ -6,6 +6,9 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Protocol, TypeAlias
 
+# ProfileRef is defined with the codec, because frames carry profiles (decision 0009).
+from pyrsos.codec.interface import ProfileRef as ProfileRef
+
 
 class JobState(enum.Enum):
     ACCEPTED = "accepted"
@@ -33,12 +36,6 @@ class ErrorCategory(enum.Enum):
     MODEM = "modem"
     TIMEOUT = "timeout"
     INTERNAL = "internal"
-
-
-@dataclass(frozen=True, slots=True)
-class ProfileRef:
-    profile_id: int
-    version: int
 
 
 @dataclass(frozen=True, slots=True)

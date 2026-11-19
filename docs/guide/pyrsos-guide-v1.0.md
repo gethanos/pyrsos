@@ -191,7 +191,7 @@ pyrsos/
 
 These signatures are the contracts between packages; they pass `mypy --strict` as written and went into `src/pyrsos/` unchanged in task T1.1. Implementations may add private helpers but may not change a public signature without updating this section.
 
-Where they live: 6.1 in `codec/clock.py`, 6.2 in `codec/interface.py`, 6.3 in `state/interface.py`, 6.4 in `link_api/interface.py`, 6.5 in `transport/api.py`, 6.6 in `gateway/txcontrol/interface.py` and 6.7 in `transport/acktimer.py`; each package re-exports its public names. Wire constants are in `codec/constants.py` and the spec registries (frame types, capabilities, TLV types, reason and status codes, profile IDs) are `IntEnum`s in `codec/registry.py`. `transport/api.py` re-exports `ProfileRef`, so applications never import `link_api` (decision 0003).
+Where they live: 6.1 in `codec/clock.py`, 6.2 in `codec/interface.py`, 6.3 in `state/interface.py`, 6.4 in `link_api/interface.py`, 6.5 in `transport/api.py`, 6.6 in `gateway/txcontrol/interface.py` and 6.7 in `transport/acktimer.py`; each package re-exports its public names. Wire constants are in `codec/constants.py` and the spec registries (frame types, capabilities, TLV types, reason and status codes, profile IDs) are `IntEnum`s in `codec/registry.py`. `ProfileRef` is defined in `codec/interface.py`, because frames carry profiles, and re-exported by `link_api` and by `transport/api.py`, so applications never import `link_api` or `codec` (decisions 0003, 0009).
 
 ### 6.1 Clock (`pyrsos/codec/clock.py`)
 
@@ -223,6 +223,14 @@ class SessionHeader:
 
 
 Header: TypeAlias = DiscoveryHeader | SessionHeader
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileRef:
+    """A link or application profile: 16-bit ID and 8-bit version (spec 5.8)."""
+
+    profile_id: int
+    version: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -258,7 +266,7 @@ class Codec(Protocol):
         destination, Session ID lookup and DIR (step 6), anti-replay (step 7)."""
 ```
 
-Each frame body is its own frozen dataclass named after the frame type (`Beacon`, `SessionRequest`, `RecordAck`, ...) with fields in spec order and spec names. `encode(decode(x)) == x` for every valid vector.
+Each frame body is its own frozen dataclass named after the frame type (`Beacon`, `SessionRequest`, `RecordAck`, ...) with fields in spec order and spec names, in `codec/frames.py`; TLVs are in `codec/tlv.py`. `FrameCodec` implements `Codec` over `decode_frame` and `encode_frame`. `encode(decode(x)) == x` for every valid vector, and for every frame the decoder accepts: unknown optional TLVs are kept as `Tlv` values in wire order, and the encoder refuses (`ValueError`) any frame the decoder would reject (decision 0009).
 
 ### 6.3 Pure state machines (`pyrsos/state/`)
 
@@ -345,10 +353,7 @@ class ErrorCategory(enum.Enum):
     INTERNAL = "internal"
 
 
-@dataclass(frozen=True, slots=True)
-class ProfileRef:
-    profile_id: int
-    version: int
+# ProfileRef (6.2) is re-exported here.
 
 
 @dataclass(frozen=True, slots=True)

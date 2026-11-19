@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Codec contract (Guide 6.2). Frame bodies arrive with T1.4 and T1.5."""
+"""Codec contract (Guide 6.2). Frame bodies are in frames.py (T1.4, T1.5)."""
 
 import enum
 from dataclasses import dataclass
@@ -24,6 +24,14 @@ class SessionHeader:
 
 
 Header: TypeAlias = DiscoveryHeader | SessionHeader
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileRef:
+    """A link or application profile: 16-bit ID and 8-bit version (spec 5.8)."""
+
+    profile_id: int
+    version: int
 
 
 @dataclass(frozen=True, slots=True)

@@ -64,7 +64,11 @@ PROFILE_ID_INTEROPERABLE_MAX: Final = 0x00FF
 PROFILE_ID_REGISTERED_MAX: Final = 0x7FFF
 PROFILE_ID_EXPERIMENTAL_MIN: Final = 0x8000
 
+# spec 6.1: BEACON presence TTL is nonzero.
+PRESENCE_TTL_MIN: Final = 1
+
 # spec 6.3, 6.4: session setup limits.
+MIN_LINK_OFFERS: Final = 1
 MAX_LINK_OFFERS: Final = 8
 MAX_SETUP_CHANNELS: Final = 8
 
@@ -103,3 +107,9 @@ MTU_MIN: Final = 64
 
 # spec 12.2: QSY.
 QSY_MAX_CANDIDATES: Final = 3
+
+# spec 5.7: Maidenhead locator TLV, 4/6/8/10 characters in pairs: field A-R,
+# square 0-9, subsquare A-X, then alternating 0-9 and A-X.
+LOCATOR_LENGTHS: Final = frozenset({4, 6, 8, 10})
+LOCATOR_FIELD_MAX: Final = "R"
+LOCATOR_SUBSQUARE_MAX: Final = "X"
