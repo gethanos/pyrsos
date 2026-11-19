@@ -9,22 +9,43 @@ import pytest
 
 import pyrsos.codec.crc32c as crcmod
 from pyrsos.codec import (
+    Beacon,
     DecodeAction,
     DecodeContext,
     DecodeError,
     DiscoveryHeader,
+    Frame,
+    MaidenheadLocator,
     SessionHeader,
+    SessionRequest,
+    Tlv,
     append_crc,
     crc_ok,
     decode_callsign,
     decode_envelope,
+    decode_frame,
     encode_envelope,
+    encode_frame,
 )
 from pyrsos.codec.constants import CRC_SIZE
 from pyrsos.codec.registry import FrameType
 from tests.golden import by_id, ctx_sim, discovery_callsign_bytes, frame
 
 CTX = ctx_sim()
+
+
+def body_discarded_by(data: bytes) -> str:
+    """The rule under which the full decoder (envelope and body) discards ``data``."""
+    with pytest.raises(DecodeError) as exc:
+        decode_frame(data, CTX)
+    assert exc.value.action is DecodeAction.DISCARD
+    return exc.value.rule
+
+
+def resealed(data: bytes, payload: bytes) -> bytes:
+    """Discovery ``data`` with its payload replaced, envelope unchanged, CRC valid."""
+    raw = decode_envelope(data, CTX)
+    return encode_envelope(raw.header, payload)
 
 
 def discarded_by(data: bytes, ctx: DecodeContext = CTX) -> str:
@@ -128,9 +149,19 @@ def test_C04_reserved_flag_set_discarded() -> None:
 def test_C05_truncated_trailing_above_mtu_rejected_before_allocation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # spec 5.4 step 1 and 14.4 C05, envelope part. The payload cases (X-TRUNC-001,
-    # X-TRAILING-001) are added here with the body codecs in T1.4 and T1.5.
+    # spec 5.4 steps 1 and 8, 14.4 C05. X-TRUNC-001 (LINK_PROBE) joins with the
+    # session bodies in T1.5.
     assert discarded_by(frame(by_id("X-SHORT-001"))) == "5.4/1"
+    # Trailing bytes (X-TRAILING-001) and truncation of the discovery bodies.
+    trailing = frame(by_id("X-TRAILING-001"))
+    decode_envelope(trailing, CTX)  # the envelope is valid; only the body is not
+    assert body_discarded_by(trailing) == "5.4/8"
+    for vid in ("V-SESSION-REJECT-001", "V-RESUME-001", "V-RESUME-ACK-001"):
+        data = frame(by_id(vid))
+        payload = bytes(decode_envelope(data, CTX).payload)
+        for n in range(len(payload)):
+            assert body_discarded_by(resealed(data, payload[:n])) == "5.4/8", (vid, n)
+        assert body_discarded_by(resealed(data, payload + b"\x00")) == "5.4/8", vid
     header = SessionHeader(FrameType.DATAGRAM, 0x3A7C51E2, 0, False, False)
     at_mtu = encode_envelope(header, b"\x01" * (CTX.mtu - 13))
     decode_envelope(at_mtu, CTX)
@@ -153,3 +184,82 @@ def test_C05_truncated_trailing_above_mtu_rejected_before_allocation(
     monkeypatch.undo()
     raw = decode_envelope(at_mtu, CTX)
     assert raw.payload.obj is at_mtu
+
+
+def beacon_with(*tlvs: bytes) -> bytes:
+    """V-BEACON-001's envelope and fixed fields followed by ``tlvs``."""
+    data = frame(by_id("V-BEACON-001"))
+    fixed = bytes(decode_envelope(data, CTX).payload)[:7]
+    return resealed(data, fixed + b"".join(tlvs))
+
+
+LINK_TLV = bytes.fromhex("0203800101")  # Link profiles: 0x8001 v1
+
+
+@pytest.mark.conformance("C07")
+def test_C07_unknown_optional_tlv_skipped_unknown_critical_rejects() -> None:
+    # spec 5.7 and 14.4 C07.
+    optional = frame(by_id("V-TLV-OPTIONAL-001"))
+    decoded = decode_frame(optional, CTX)
+    assert isinstance(decoded.body, Beacon)
+    assert decoded.body.tlvs[1] == Tlv(0x45, b"\xaa\xbb")  # skipped, kept for re-encoding
+    assert encode_frame(decoded) == optional
+    assert body_discarded_by(frame(by_id("X-TLV-CRIT-001"))) == "5.7"
+    # Every unknown base type, optional and critical, in a BEACON.
+    for base in [0x00, *range(0x04, 0x80)]:
+        body = decode_frame(beacon_with(LINK_TLV, bytes([base, 1, 0xAA])), CTX).body
+        assert isinstance(body, Beacon)
+        assert body.tlvs[1] == Tlv(base, b"\xaa"), base
+        assert body_discarded_by(beacon_with(LINK_TLV, bytes([0x80 | base, 0]))) == "5.7", base
+    # A known type marked critical is understood, so it is accepted.
+    known = decode_frame(beacon_with(bytes([0x82, 3, 0x80, 0x01, 1]), b"\x81\x04KM18"), CTX)
+    assert isinstance(known.body, Beacon)
+    assert known.body.tlvs[1] == MaidenheadLocator("KM18", critical=True)
+    # Session TLVs of SESSION_REQUEST know no type in v1, not even 0x01-0x03.
+    request = frame(by_id("V-SESSION-REQUEST-001"))
+    payload = bytes(decode_envelope(request, CTX).payload)
+    skipped = decode_frame(resealed(request, payload + b"\x01\x04KM18"), CTX)
+    assert isinstance(skipped.body, SessionRequest)
+    assert skipped.body.tlvs == (Tlv(0x01, b"KM18"),)
+    assert body_discarded_by(resealed(request, payload + b"\x81\x00")) == "5.7"
+
+
+@pytest.mark.conformance("C08")
+def test_C08_tlvs_not_filling_payload_exactly_rejected() -> None:
+    # spec 5.7 and 14.4 C08: a length past the end, or a type byte with no length.
+    assert body_discarded_by(frame(by_id("X-TLV-OVERRUN-001"))) == "5.7"
+    assert body_discarded_by(beacon_with(LINK_TLV, b"\x45")) == "5.7"
+    assert body_discarded_by(beacon_with(LINK_TLV, b"\x45\x03\xaa\xbb")) == "5.7"
+    assert body_discarded_by(beacon_with(b"\x02\x04\x80\x01\x01")) == "5.7"
+    # Inside a per-channel parameter block: TLVs shorter or longer than the block.
+    request = frame(by_id("V-SESSION-REQUEST-001"))
+    payload = bytearray(decode_envelope(request, CTX).payload)
+    assert payload[20:] == b"\x04\x10\x02\x10\x00"  # block length 4, TLV 0x10 of 2
+    payload[22] = 0x03  # the TLV now claims one byte more than the block holds
+    assert body_discarded_by(resealed(request, bytes(payload))) == "5.7"
+    payload[22] = 0x01  # the TLV ends one byte before the block does
+    assert body_discarded_by(resealed(request, bytes(payload))) == "5.7"
+
+
+@pytest.mark.conformance("C09")
+def test_C09_invalid_maidenhead_locator_rejects_beacon() -> None:
+    # spec 5.7 and 14.4 C09.
+    assert body_discarded_by(frame(by_id("X-LOCATOR-001"))) == "5.7"
+    assert body_discarded_by(frame(by_id("X-LOCATOR-002"))) == "5.7"
+    for bad in (b"KM1", b"KM18L", b"km18", b"SM18", b"KM18YA", b"KM18LAA0", b"KM18LA00ZA", b""):
+        tlv = bytes([0x01, len(bad)]) + bad
+        assert body_discarded_by(beacon_with(LINK_TLV, tlv)) == "5.7", bad
+        assert body_discarded_by(beacon_with(LINK_TLV, b"\x81" + tlv[1:])) == "5.7", bad
+    for good in ("KM18", "KM18LA", "KM18LA00", "KM18LA00XX"):
+        tlv = bytes([0x01, len(good)]) + good.encode()
+        body = decode_frame(beacon_with(LINK_TLV, tlv), CTX).body
+        assert isinstance(body, Beacon)
+        assert body.tlvs[1] == MaidenheadLocator(good)
+    # The encoder never builds such a beacon.
+    beacon = decode_frame(frame(by_id("V-BEACON-001")), CTX)
+    assert isinstance(beacon.body, Beacon)
+    bad_body = Beacon(
+        0, beacon.body.capabilities, 1, 1, (*beacon.body.tlvs[:2], MaidenheadLocator("KZ18"))
+    )
+    with pytest.raises(ValueError, match="locator"):
+        encode_frame(Frame(beacon.header, bad_body))
