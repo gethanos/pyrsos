@@ -149,9 +149,17 @@ def test_C04_reserved_flag_set_discarded() -> None:
 def test_C05_truncated_trailing_above_mtu_rejected_before_allocation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # spec 5.4 steps 1 and 8, 14.4 C05. X-TRUNC-001 (LINK_PROBE) joins with the
-    # session bodies in T1.5.
+    # spec 5.4 steps 1 and 8, 14.4 C05.
     assert discarded_by(frame(by_id("X-SHORT-001"))) == "5.4/1"
+    # Truncated payload (X-TRUNC-001): the envelope is valid, the body is cut.
+    truncated = frame(by_id("X-TRUNC-001"))
+    decode_envelope(truncated, CTX)
+    assert body_discarded_by(truncated) == "5.4/8"
+    probe = frame(by_id("V-LINK-PROBE-001"))
+    probe_payload = bytes(decode_envelope(probe, CTX).payload)
+    for n in range(len(probe_payload)):
+        cut = encode_envelope(decode_envelope(probe, CTX).header, probe_payload[:n])
+        assert body_discarded_by(cut) == "5.4/8", n
     # Trailing bytes (X-TRAILING-001) and truncation of the discovery bodies.
     trailing = frame(by_id("X-TRAILING-001"))
     decode_envelope(trailing, CTX)  # the envelope is valid; only the body is not
