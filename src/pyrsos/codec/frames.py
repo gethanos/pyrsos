@@ -10,7 +10,7 @@ decoder accepts.
 T1.4 covers the discovery-envelope frames. The session-envelope bodies arrive
 with T1.5; until then their types raise NotImplementedError here.
 
-What the codec rejects and what it leaves to the state machines (decision 0008):
+What the codec rejects and what it leaves to the state machines (decision 0009):
 the codec rejects a payload it cannot parse, a count or value outside the range
 its spec table states, and a code whose meaning the receiver cannot act on
 (RESUME cause, RESUME_ACK status). It keeps codes whose handling does not depend

@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
-# 0008 Discovery frame bodies and TLVs
+# 0009 Discovery frame bodies and TLVs
 
 - Task: T1.4
 - Status: accepted

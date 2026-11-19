@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Protocol, TypeAlias
 
-# ProfileRef is defined with the codec, because frames carry profiles (decision 0008).
+# ProfileRef is defined with the codec, because frames carry profiles (decision 0009).
 from pyrsos.codec.interface import ProfileRef as ProfileRef
 
 

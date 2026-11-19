@@ -4,7 +4,7 @@
 A TLV list is checked in two passes: ``split_tlvs`` walks the type and length
 bytes and proves the TLVs fill the payload exactly, without copying anything;
 only then are values decoded. Which base types are known depends on where the
-list sits (spec 5.7 "Allowed in"; decision 0008):
+list sits (spec 5.7 "Allowed in"; decision 0009):
 
 - BEACON knows the Maidenhead locator, Link profiles and Application profiles.
 - Session TLVs of SESSION_REQUEST and SESSION_ACCEPT know none in v1.

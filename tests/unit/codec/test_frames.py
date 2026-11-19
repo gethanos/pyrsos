@@ -249,7 +249,7 @@ def test_parameter_block_length_past_the_payload() -> None:
 
 def test_beacon_keeps_unknown_status_and_capability_bits() -> None:
     # spec 6.1: unknown status values display as unavailable; reserved capability
-    # bits are never in effect (5.6), so the codec keeps both (decision 0008).
+    # bits are never in effect (5.6), so the codec keeps both (decision 0009).
     body = dataclasses.replace(BEACON, status=0xFF, capabilities=Capability(0xFFFF))
     assert roundtrip(body) == body
 
@@ -272,7 +272,7 @@ def test_beacon_tlvs_keep_wire_order_duplicates_and_critical_marks() -> None:
         LinkProfiles((SIM, ProfileRef(0x0002, 3))),
         ApplicationProfiles((IM,), critical=True),
         Tlv(0x45, b""),
-        LinkProfiles(()),  # spec 5.7 does not forbid an empty or repeated TLV (decision 0008)
+        LinkProfiles(()),  # spec 5.7 does not forbid an empty or repeated TLV (decision 0009)
         MaidenheadLocator("JN58TD72"),
     )
     body = dataclasses.replace(BEACON, tlvs=tlvs)
@@ -366,7 +366,7 @@ def test_request_parameter_blocks() -> None:
 
 
 def test_request_session_tlvs_are_all_unknown_in_v1() -> None:
-    # spec 6.3: none defined. Even 0x01-0x03 are unknown outside BEACON (decision 0008).
+    # spec 6.3: none defined. Even 0x01-0x03 are unknown outside BEACON (decision 0009).
     body = dataclasses.replace(REQUEST, tlvs=(Tlv(0x01, b"KM18"), Tlv(0x7F, b"\x00")))
     assert roundtrip(body) == body
     for critical in (0x81, 0x82, 0x90, 0xFF):
@@ -395,7 +395,7 @@ def test_request_field_ranges() -> None:
 
 def test_accept_leaves_the_initiator_checks_to_the_initiator() -> None:
     # spec 6.4: echo, offered profile, capability subset and channel count are
-    # verified by the initiator, so the codec decodes any of them (decision 0008).
+    # verified by the initiator, so the codec decodes any of them (decision 0009).
     odd = dataclasses.replace(
         ACCEPT,
         request_id=0,
