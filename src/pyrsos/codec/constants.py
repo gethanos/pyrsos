@@ -86,9 +86,12 @@ MAX_OUTSTANDING_RECORDS: Final = 256  # per channel, sender side
 RECORD_ID_WINDOW: Final = 256  # receiver window and completed-ID cache
 FRAGMENT_COUNT_MIN: Final = 2
 FRAGMENT_COUNT_MAX: Final = 0xFFFF
+FRAGMENT_BYTES_MIN: Final = 1
 
 # spec 7.4: RECORD_ACK.
+RECORD_ACK_MIN_ENTRIES: Final = 1
 RECORD_ACK_MAX_ENTRIES: Final = 16
+RECORD_ACK_BITMAP_MIN_LEN: Final = 1  # bytes
 RECORD_ACK_BITMAP_MAX_LEN: Final = 32  # bytes
 REJECT_RETRYABLE: Final = 0x80  # bit 7 of a reject reason
 APP_REJECT_REASON_MIN: Final = 0x10
@@ -96,9 +99,12 @@ APP_REJECT_REASON_MAX: Final = 0x3F
 
 # spec 7.8: DATAGRAM payload is 1 to MTU - 14 bytes (envelope 13 + channel 1).
 DATAGRAM_OVERHEAD: Final = SESSION_OVERHEAD + 1
+DATAGRAM_PAYLOAD_MIN: Final = 1
 
 # spec 8.1: SNR byte is signed dB in 2500 Hz; 0x80 means unknown.
 SNR_UNKNOWN: Final = 0x80
+SNR_MIN_DB: Final = -127  # signed byte without the 0x80 marker
+SNR_MAX_DB: Final = 127
 TRANSITION_ID_NONE: Final = 0
 UTC_UNKNOWN: Final = 0
 
@@ -106,6 +112,7 @@ UTC_UNKNOWN: Final = 0
 MTU_MIN: Final = 64
 
 # spec 12.2: QSY.
+QSY_MIN_CANDIDATES: Final = 1
 QSY_MAX_CANDIDATES: Final = 3
 
 # spec 5.7: Maidenhead locator TLV, 4/6/8/10 characters in pairs: field A-R,

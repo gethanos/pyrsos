@@ -16,7 +16,7 @@ VECTORS = ROOT / "vectors" / "pyrsos-v1-vectors.json"
 LINK_PROFILES = ROOT / "docs" / "registry" / "link-profiles.toml"
 
 if TYPE_CHECKING:
-    from pyrsos.codec import DecodeContext, DiscoveryHeader, ProfileRef, Tlv
+    from pyrsos.codec import DecodeContext, DiscoveryHeader, ProfileRef, SessionHeader, Tlv
 
 
 @cache
@@ -146,4 +146,111 @@ def discovery_expectation(vector: dict[str, Any]) -> tuple["DiscoveryHeader", ob
     else:
         assert ftype is FrameType.RESUME_ACK
         body = ResumeAck(int(f["session_id"], 16), ResumeStatus(f["status"]), f["credit"])
+    return header, body
+
+
+def _held_bitmap(base: int, held: list[int]) -> bytes:
+    """The shortest PARTIAL bitmap marking ``held`` (spec 7.4: bit k = base + k)."""
+    bits = [i - base for i in held]
+    out = bytearray(max(bits) // 8 + 1)
+    for k in bits:
+        out[k // 8] |= 1 << (k % 8)
+    return bytes(out)
+
+
+def _ack_entry(e: dict[str, Any]) -> object:
+    from pyrsos.codec import AckAccepted, AckPartial, AckReceived, AckRejected
+
+    ch, rid, status = e["channel"], e["record_id"], e["status"]
+    if status == "PARTIAL":
+        return AckPartial(ch, rid, e["base"], _held_bitmap(e["base"], e["held"]))
+    if status == "REJECTED":
+        return AckRejected(ch, rid, int(e["reason"], 16))
+    return {"RECEIVED": AckReceived, "ACCEPTED": AckAccepted}[status](ch, rid)
+
+
+def session_expectation(vector: dict[str, Any]) -> tuple["SessionHeader", object]:
+    """Header and body a decoder must produce for a session vector (spec 14.1)."""
+    from pyrsos.codec import (
+        CallsignId,
+        ChannelClose,
+        ChannelOpen,
+        ChannelOpenReply,
+        Datagram,
+        Disconnect,
+        DisconnectAck,
+        Error,
+        LinkProbe,
+        LinkProbeReply,
+        ProfileRef,
+        QsyAccept,
+        QsyCandidate,
+        QsyCommit,
+        QsyCommitAck,
+        QsyPropose,
+        QsyReject,
+        RecordAck,
+        RecordCancel,
+        RecordFragment,
+        RecordSingle,
+        SessionHeader,
+    )
+    from pyrsos.codec.registry import FrameType
+
+    f = vector["fields"]
+    ftype = FrameType[f["type"]]
+    flags = f["flags"]
+    header = SessionHeader(
+        ftype, int(vector["session_id"], 16), f["sequence"], bool(flags["dir"]), bool(flags["poll"])
+    )
+    simple: dict[FrameType, tuple[type, tuple[str, ...]]] = {
+        FrameType.LINK_PROBE: (LinkProbe, ("probe_id", "transition_id", "utc")),
+        FrameType.LINK_PROBE_REPLY: (
+            LinkProbeReply,
+            ("probe_id", "transition_id", "utc", "snr_db", "credit"),
+        ),
+        FrameType.CALLSIGN_ID: (CallsignId, ("callsign",)),
+        FrameType.DISCONNECT: (Disconnect, ("reason", "callsign")),
+        FrameType.DISCONNECT_ACK: (DisconnectAck, ("reason",)),
+        FrameType.ERROR: (Error, ("code", "ref_type", "ref_sequence")),
+        FrameType.CHANNEL_CLOSE: (ChannelClose, ("channel", "reason")),
+        FrameType.RECORD_CANCEL: (RecordCancel, ("channel", "record_id")),
+        FrameType.QSY_ACCEPT: (QsyAccept, ("transition_id", "index")),
+        FrameType.QSY_REJECT: (QsyReject, ("transition_id", "reason")),
+        FrameType.QSY_COMMIT: (
+            QsyCommit,
+            (
+                "transition_id",
+                "index",
+                "remaining_delay_100ms",
+                "confirmation_window_100ms",
+                "retries_remaining",
+            ),
+        ),
+        FrameType.QSY_COMMIT_ACK: (QsyCommitAck, ("transition_id", "index")),
+    }
+    body: object
+    if ftype in simple:
+        cls, names = simple[ftype]
+        body = cls(*(f[n] for n in names))
+    elif ftype is FrameType.CHANNEL_OPEN:
+        app = ProfileRef(int(f["app"], 16), f["version"])
+        body = ChannelOpen(f["channel"], app, _params(f["params"]))
+    elif ftype is FrameType.CHANNEL_OPEN_REPLY:
+        body = ChannelOpenReply(f["channel"], f["status"], _params(f["params"]))
+    elif ftype is FrameType.RECORD_SINGLE:
+        body = RecordSingle(f["channel"], f["record_id"], bytes.fromhex(f["record_hex"]))
+    elif ftype is FrameType.RECORD_FRAGMENT:
+        fragment = bytes.fromhex(f["fragment_hex"])
+        body = RecordFragment(f["channel"], f["record_id"], f["index"], f["count"], fragment)
+    elif ftype is FrameType.RECORD_ACK:
+        body = RecordAck(f["credit"], tuple(_ack_entry(e) for e in f["entries"]))
+    elif ftype is FrameType.DATAGRAM:
+        body = Datagram(f["channel"], bytes.fromhex(f["payload_hex"]))
+    else:
+        assert ftype is FrameType.QSY_PROPOSE
+        candidates = tuple(
+            QsyCandidate(c["dial_hz"], c["channel_profile"]) for c in f["candidates"]
+        )
+        body = QsyPropose(f["transition_id"], f["eval_window_100ms"], candidates)
     return header, body

@@ -236,7 +236,7 @@ class ProfileRef:
 @dataclass(frozen=True, slots=True)
 class Frame:
     header: Header
-    body: object  # one frozen dataclass per frame type; T1.5 narrows this to their union
+    body: Body  # union of the frame body dataclasses in frames.py
 
 
 class DecodeAction(enum.Enum):
@@ -266,7 +266,7 @@ class Codec(Protocol):
         destination, Session ID lookup and DIR (step 6), anti-replay (step 7)."""
 ```
 
-Each frame body is its own frozen dataclass named after the frame type (`Beacon`, `SessionRequest`, `RecordAck`, ...) with fields in spec order and spec names, in `codec/frames.py`; TLVs are in `codec/tlv.py`. `FrameCodec` implements `Codec` over `decode_frame` and `encode_frame`. `encode(decode(x)) == x` for every valid vector, and for every frame the decoder accepts: unknown optional TLVs are kept as `Tlv` values in wire order, and the encoder refuses (`ValueError`) any frame the decoder would reject (decision 0009).
+Each frame body is its own frozen dataclass named after the frame type (`Beacon`, `SessionRequest`, `RecordAck`, ...) with fields in spec order and spec names, in `codec/frames.py`; TLVs are in `codec/tlv.py`. `FrameCodec` implements `Codec` over `decode_frame` and `encode_frame`. The transport keeps the spec 5.4 order by calling `decode_envelope`, then its own steps 6 and 7, then `decode_body`, so it still has the header when a `DecodeError` asks for ERROR (decision 0010). `encode(decode(x)) == x` for every valid vector, and for every frame the decoder accepts: unknown optional TLVs are kept as `Tlv` values in wire order, and the encoder refuses (`ValueError`) any frame the decoder would reject (decision 0009).
 
 ### 6.3 Pure state machines (`pyrsos/state/`)
 

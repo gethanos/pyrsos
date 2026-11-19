@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Discovery frame bodies and TLVs: spec 5.4 step 8, 5.7, 6.1, 6.3-6.5, 8.3 (T1.4)."""
+"""Discovery bodies, TLVs, codec API: spec 5.4 step 8, 5.7, 6.1, 6.3-6.5, 8.3 (T1.4)."""
 
 import dataclasses
 from typing import Any
@@ -23,7 +23,6 @@ from pyrsos.codec import (
     Resume,
     ResumeAck,
     SessionAccept,
-    SessionHeader,
     SessionReject,
     SessionRequest,
     Tlv,
@@ -180,21 +179,16 @@ def test_profile_ref_is_one_type_across_packages() -> None:
     assert LinkApiProfileRef is ProfileRef is TransportProfileRef
 
 
-def test_session_envelope_bodies_wait_for_t1_5() -> None:
-    probe = frame(by_id("V-LINK-PROBE-001"))
-    with pytest.raises(NotImplementedError, match="T1.5"):
-        decode_frame(probe, CTX)
-    with pytest.raises(NotImplementedError, match="T1.5"):
-        encode_frame(Frame(SessionHeader(FrameType.LINK_PROBE, 1, 1, False, True), object()))
-    with pytest.raises(NotImplementedError):
-        decode_body(0x00, memoryview(b""))
-
-
 def test_body_must_match_the_header_type() -> None:
     with pytest.raises(ValueError, match="SessionReject"):
         encode_frame(Frame(header(FrameType.SESSION_REJECT), RESUME))
     with pytest.raises(ValueError):
         encode_body(FrameType.BEACON, None)
+    with pytest.raises(ValueError, match="unknown frame type"):
+        encode_body(0x00, BEACON)
+    with pytest.raises(DecodeError) as exc:
+        decode_body(0xF0, memoryview(b""))
+    assert exc.value.rule == "5.4/4"
 
 
 @pytest.mark.parametrize("body", list(BODIES.values()), ids=lambda b: type(b).__name__)
