@@ -59,6 +59,7 @@ SESSION_REJECTS = {
     "X-FRAG-COUNT-001": ("7.2", DecodeAction.DISCARD, None),
     "X-FRAG-INDEX-001": ("7.2", DecodeAction.DISCARD, None),
     "X-FRAG-EMPTY-001": ("7.2", DecodeAction.DISCARD, None),
+    "X-RECORD-EMPTY-001": ("7.2", DecodeAction.DISCARD, None),
     "X-CHANNEL-0-001": ("7.1", DecodeAction.ERROR, ErrorCode.INVALID_CHANNEL),
     "X-ACK-COUNT-001": ("7.4", DecodeAction.DISCARD, None),
     "X-ACK-BITMAP-001": ("7.4", DecodeAction.DISCARD, None),
@@ -318,9 +319,13 @@ def test_structure_is_checked_before_the_channel() -> None:
 
 
 def test_record_single_sizes() -> None:
-    for record in (b"", b"\x00", bytes(CTX.mtu - 16)):
+    for record in (b"\x00", bytes(CTX.mtu - 16)):
         body = RecordSingle(1, 0xFFFF, record)
         assert roundtrip(body) == body
+    # spec rev 8, 7.2: at least one record byte, checked before the channel.
+    assert discarded(FrameType.RECORD_SINGLE, b"\x01\x00\x00") == "7.2"
+    assert discarded(FrameType.RECORD_SINGLE, b"\x00\x00\x00") == "7.2"
+    refused(RecordSingle(1, 0, b""), "at least one byte")
     refused(RecordSingle(1, 0x10000, b""))
     refused(RecordSingle(256, 0, b""))
 

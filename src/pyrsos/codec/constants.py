@@ -87,6 +87,7 @@ RECORD_ID_WINDOW: Final = 256  # receiver window and completed-ID cache
 FRAGMENT_COUNT_MIN: Final = 2
 FRAGMENT_COUNT_MAX: Final = 0xFFFF
 FRAGMENT_BYTES_MIN: Final = 1
+RECORD_BYTES_MIN: Final = 1  # RECORD_SINGLE, spec rev 8
 
 # spec 7.4: RECORD_ACK.
 RECORD_ACK_MIN_ENTRIES: Final = 1

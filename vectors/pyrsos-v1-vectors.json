@@ -811,6 +811,13 @@
       "spec_rule": "6.1"
     },
     {
+      "id": "X-BEACON-EMPTYLINK-001",
+      "description": "Beacon whose only Link profiles TLV lists no profile",
+      "frame_hex": "010100000106005356315445550000020E100001020001044B4D3138DCEC8566",
+      "expected": "discard",
+      "spec_rule": "6.1"
+    },
+    {
       "id": "X-BEACON-TTL0-001",
       "description": "Beacon with presence TTL 0",
       "frame_hex": "0101000001060053563154455500000200000001020380010187F25A8A",
@@ -877,6 +884,13 @@
       "id": "X-FRAG-EMPTY-001",
       "description": "RECORD_FRAGMENT with no fragment bytes",
       "frame_hex": "0131003A7C51E2000701000100000002A10957FF",
+      "expected": "discard",
+      "spec_rule": "7.2"
+    },
+    {
+      "id": "X-RECORD-EMPTY-001",
+      "description": "RECORD_SINGLE with no record bytes",
+      "frame_hex": "0130003A7C51E20007010000B8D4BA3A",
       "expected": "discard",
       "spec_rule": "7.2"
     },

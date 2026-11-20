@@ -51,6 +51,7 @@ DISCOVERY_VECTORS = [v for v in vectors()["frames_valid"] if v["envelope"] == "d
 BODY_REJECTS = {
     "X-TRAILING-001": "5.4/8",
     "X-BEACON-NOLINK-001": "6.1",
+    "X-BEACON-EMPTYLINK-001": "6.1",
     "X-BEACON-TTL0-001": "6.1",
     "X-TLV-CRIT-001": "5.7",
     "X-TLV-OVERRUN-001": "5.7",
@@ -271,6 +272,19 @@ def test_beacon_tlvs_keep_wire_order_duplicates_and_critical_marks() -> None:
     )
     body = dataclasses.replace(BEACON, tlvs=tlvs)
     assert roundtrip(body) == body
+
+
+def test_beacon_link_profiles_must_name_a_profile() -> None:
+    # spec rev 8, 6.1: the Link profiles TLVs together list at least one profile.
+    empty = dataclasses.replace(BEACON, tlvs=(LinkProfiles(()), LinkProfiles((), critical=True)))
+    with pytest.raises(ValueError, match="listing a profile"):
+        frame_of(empty)
+    payload = payload_of(BEACON)[:7] + encode_tlv(0x02, b"") + encode_tlv(0x82, b"")
+    assert rule_of(payload, FrameType.BEACON) == "6.1"
+    split = dataclasses.replace(
+        BEACON, tlvs=(LinkProfiles(()), MaidenheadLocator("KM18"), LinkProfiles((SIM,)))
+    )
+    assert roundtrip(split) == split
 
 
 def test_beacon_profile_list_must_be_whole_entries() -> None:
