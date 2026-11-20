@@ -119,25 +119,8 @@ def payload_of(body: Any) -> bytes:
 def test_discovery_vector_decodes_to_its_fields_and_reencodes(vector: dict[str, Any]) -> None:
     data = frame(vector)
     decoded = decode_frame(data, CTX)
-    want_header, want_body = discovery_expectation(vector)
-    assert decoded.header == want_header
-    body = decoded.body
-    if isinstance(want_body, Beacon):
-        # A skipped TLV is named by its type only in the vector.
-        assert isinstance(body, Beacon)
-        assert len(body.tlvs) == len(want_body.tlvs)
-        for got, want in zip(body.tlvs, want_body.tlvs, strict=True):
-            if isinstance(want, tuple):
-                assert isinstance(got, Tlv)
-                assert (got.type, got.critical) == (want[1], False)
-            else:
-                assert got == want
-        body = dataclasses.replace(body, tlvs=())
-        want_body = dataclasses.replace(want_body, tlvs=())
-    assert body == want_body
-    assert (
-        bytes(encode_body(decoded.header.type, decoded.body)).hex().upper() == vector["payload_hex"]
-    )
+    assert (decoded.header, decoded.body) == discovery_expectation(vector)
+    assert encode_body(decoded.header.type, decoded.body).hex().upper() == vector["payload_hex"]
     assert encode_frame(decoded) == data
 
 

@@ -696,7 +696,8 @@
           },
           {
             "type": 69,
-            "skipped": true
+            "skipped": true,
+            "value_hex": "AABB"
           }
         ]
       },

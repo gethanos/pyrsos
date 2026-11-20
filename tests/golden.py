@@ -16,7 +16,14 @@ VECTORS = ROOT / "vectors" / "pyrsos-v1-vectors.json"
 LINK_PROFILES = ROOT / "docs" / "registry" / "link-profiles.toml"
 
 if TYPE_CHECKING:
-    from pyrsos.codec import DecodeContext, DiscoveryHeader, ProfileRef, SessionHeader, Tlv
+    from pyrsos.codec import (
+        DecodeContext,
+        DiscoveryHeader,
+        Frame,
+        ProfileRef,
+        SessionHeader,
+        Tlv,
+    )
 
 
 @cache
@@ -81,13 +88,15 @@ def _beacon_tlv(t: dict[str, Any]) -> object:
         return LinkProfiles(tuple(_ref(p) for p in t["link_profiles"]))
     if "app_profiles" in t:
         return ApplicationProfiles(tuple(_ref(p) for p in t["app_profiles"]))
+    from pyrsos.codec import Tlv
+
     assert t.get("skipped") is True, t
-    return ("skipped", t["type"])  # the vector names the type only; tests check the type
+    return Tlv(t["type"], bytes.fromhex(t["value_hex"]))  # kept unread (spec 5.7)
 
 
 def discovery_expectation(vector: dict[str, Any]) -> tuple["DiscoveryHeader", object]:
     """Header and body a decoder must produce for a discovery vector, built from
-    the JSON fields only (spec 14.1). Skipped TLVs appear as ("skipped", type)."""
+    the JSON fields only (spec 14.1)."""
     from pyrsos.codec import (
         Beacon,
         ChannelRequest,
@@ -254,3 +263,14 @@ def session_expectation(vector: dict[str, Any]) -> tuple["SessionHeader", object
         )
         body = QsyPropose(f["transition_id"], f["eval_window_100ms"], candidates)
     return header, body
+
+
+def expectation(vector: dict[str, Any]) -> "Frame":
+    """The frame a valid vector's fields describe, built without the codec."""
+    from pyrsos.codec import Frame
+
+    if vector["envelope"] == "discovery":
+        header, body = discovery_expectation(vector)
+    else:
+        header, body = session_expectation(vector)
+    return Frame(header, body)  # type: ignore[arg-type]
