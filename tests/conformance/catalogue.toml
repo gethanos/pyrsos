@@ -5,6 +5,8 @@
 #            (spec 15.2 and Guide 8; see docs/decisions/0001).
 # extension: set only for tests that apply to an optional extension; such IDs
 #            are required only once the implementation claims the extension.
+#            The reference implementation claims "qsy" when it closes the M6
+#            gate (spec 15.2, decision 0011).
 #
 # enforced_milestone is raised by the task that closes a milestone's gate
 # (T1.8 sets "M1", T2.6 "M2", ...). CI gate 7 (Guide 7.4) then requires exactly
@@ -76,8 +78,8 @@ G01 = { milestone = "M5", area = "Gateway", test = "Browser reconnect with same 
 G02 = { milestone = "M5", area = "Gateway", test = "Restart mid-transmission" }
 G03 = { milestone = "M5", area = "Gateway", test = "Unauthenticated remote client" }
 K05 = { milestone = "M7", area = "Link", test = "Adapter swap" }
-Q01 = { milestone = "M9", area = "QSY", test = "Lost COMMIT / lost COMMIT_ACK", extension = "qsy" }
-Q02 = { milestone = "M9", area = "QSY", test = "Duplicate or delayed COMMIT", extension = "qsy" }
-Q03 = { milestone = "M9", area = "QSY", test = "Responder never got COMMIT", extension = "qsy" }
-Q04 = { milestone = "M9", area = "QSY", test = "Timing error sweep 0 to 5 s", extension = "qsy" }
-Q05 = { milestone = "M9", area = "QSY", test = "Adapter fails timing bound", extension = "qsy" }
+Q01 = { milestone = "M6", area = "QSY", test = "Lost COMMIT / lost COMMIT_ACK", extension = "qsy" }
+Q02 = { milestone = "M6", area = "QSY", test = "Duplicate or delayed COMMIT", extension = "qsy" }
+Q03 = { milestone = "M6", area = "QSY", test = "Responder never got COMMIT", extension = "qsy" }
+Q04 = { milestone = "M6", area = "QSY", test = "Timing error sweep 0 to 5 s", extension = "qsy" }
+Q05 = { milestone = "M6", area = "QSY", test = "Adapter fails timing bound", extension = "qsy" }

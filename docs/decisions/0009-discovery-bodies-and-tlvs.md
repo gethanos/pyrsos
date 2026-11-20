@@ -77,6 +77,8 @@ violation, and the vectors need some of them answered.
 
 ## Open points for the specification
 
+Settled in spec rev 8 (decision 0011), which supersedes this list where the two differ.
+
 None of these changes a valid vector; each would change spec text and some
 would add invalid vectors (and the counts in 14), so they are left for a spec
 revision rather than settled here.

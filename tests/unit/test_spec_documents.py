@@ -52,8 +52,8 @@ def test_documents_carry_spdx_header(path: Path) -> None:
 
 def test_spec_revision_history_lists_current_revision(spec: str) -> None:
     rows = table(spec, "16.4 Revision history")
-    assert rows[0]["Revision"] == "1.0 rev 7"
-    assert spec.splitlines()[3].startswith("1.0 rev 7 ")
+    assert rows[0]["Revision"] == "1.0 rev 8"
+    assert spec.splitlines()[3].startswith("1.0 rev 8 ")
 
 
 def test_frame_type_table_points_at_the_defining_sections(spec: str) -> None:
@@ -88,6 +88,12 @@ def test_catalogue_milestones_follow_spec_15_2_gates(spec: str) -> None:
     assert "Gate: S, H, L tests, A05 and A06" in gates
     assert {ids[f"A0{n}"]["milestone"] for n in range(1, 5)} == {"M1"}
     assert ids["A05"]["milestone"] == ids["A06"]["milestone"] == "M3"
+    # rev 8: QSY is built and tested in simulation at M6 (decision 0011).
+    assert "M6 Multi-station simulation and QSY.**" in gates
+    assert "Q01 to Q05 pass" in gates
+    qsy = {k: v for k, v in ids.items() if k.startswith("Q")}
+    assert set(qsy) == {f"Q0{n}" for n in range(1, 6)}
+    assert {(v["milestone"], v["extension"]) for v in qsy.values()} == {("M6", "qsy")}
 
 
 # --- application profile registry (spec 5.8, 10) ------------------------------
