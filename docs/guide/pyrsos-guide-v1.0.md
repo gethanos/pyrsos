@@ -609,7 +609,7 @@ Every spec rule is tested at the cheapest level that can prove it, and every con
 
 | Level | Location | What it proves | Tools |
 | --- | --- | --- | --- |
-| Vectors | `tests/conformance/test_vectors.py` | Byte-exact encode and decode of every valid vector; every invalid vector rejected with the stated action | pytest, parametrized from the JSON file |
+| Vectors | `tests/conformance/test_vectors.py` | Byte-exact encode and decode of every valid vector; every invalid vector rejected with the stated action | `tests/vector_runner.py` over any `Codec` (decision 0012), pytest |
 | Unit | `tests/unit/` | Single functions: CRC, callsign rules, anti-replay, bitmap logic, ACK timer | pytest |
 | Property | `tests/property/` | Round-trip `decode(encode(f)) == f` for generated frames; decoder never crashes or over-allocates on arbitrary bytes; anti-replay never accepts a duplicate | hypothesis |
 | State machine | `tests/unit/state/` | Every row of the spec state tables, as table-driven tests (state, event) -> (actions, next state) | pytest |
