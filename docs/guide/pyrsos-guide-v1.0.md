@@ -191,7 +191,7 @@ pyrsos/
 
 These signatures are the contracts between packages; they pass `mypy --strict` as written and went into `src/pyrsos/` unchanged in task T1.1. Implementations may add private helpers but may not change a public signature without updating this section.
 
-Where they live: 6.1 in `codec/clock.py`, 6.2 in `codec/interface.py`, 6.3 in `state/interface.py`, 6.4 in `link_api/interface.py`, 6.5 in `transport/api.py`, 6.6 in `gateway/txcontrol/interface.py` and 6.7 in `transport/acktimer.py`; each package re-exports its public names. Wire constants are in `codec/constants.py` and the spec registries (frame types, capabilities, TLV types, reason and status codes, profile IDs) are `IntEnum`s in `codec/registry.py`. `ProfileRef` is defined in `codec/interface.py`, because frames carry profiles, and re-exported by `link_api` and by `transport/api.py`, so applications never import `link_api` or `codec` (decisions 0003, 0009).
+Where they live: 6.1 in `codec/clock.py`, 6.2 in `codec/interface.py`, 6.3 in `state/interface.py`, 6.4 in `link_api/interface.py`, 6.5 in `transport/api.py`, 6.6 in `gateway/txcontrol/interface.py` 6.7 in `transport/acktimer.py` and 6.8 in `transport/antireplay.py`; each package re-exports its public names. Wire constants are in `codec/constants.py` and the spec registries (frame types, capabilities, TLV types, reason and status codes, profile IDs) are `IntEnum`s in `codec/registry.py`. `ProfileRef` is defined in `codec/interface.py`, because frames carry profiles, and re-exported by `link_api` and by `transport/api.py`, so applications never import `link_api` or `codec` (decisions 0003, 0009).
 
 ### 6.1 Clock (`pyrsos/codec/clock.py`)
 
@@ -598,6 +598,40 @@ class AckTimer:
     def on_timeout(self) -> None:
         self.backoff = min(self.backoff + 1, 6)
 ```
+
+### 6.8 Anti-replay window (`pyrsos/transport/antireplay.py`)
+
+```python
+class Verdict(enum.Enum):
+    ACCEPT = "accept"  # process the frame
+    DUPLICATE = "duplicate"  # do not process again; only the duplicate response (spec 9.3)
+    STALE = "stale"  # discard
+
+
+@dataclass(slots=True)
+class ReplayWindow:
+    """Spec 4.4 for one sequence space (a session direction, or one source's
+    discovery frames). The bitmap is one integer of ``window`` bits."""
+
+    window: int  # from the link profile, 32 to 1024
+    highest: int | None = None
+    bitmap: int = 0
+
+    def check(self, seq: int) -> Verdict: ...  # classifies, and records an accepted seq
+
+
+@dataclass(slots=True)
+class DiscoveryReplay:
+    """One ReplayWindow per source callsign, dropped after the discovery idle limit."""
+
+    window: int
+    idle_limit_ms: int = 120_000  # spec 4.4, 9.4
+
+    def check(self, source: str, seq: int, now_ms: int) -> Verdict: ...
+    def expire(self, now_ms: int) -> None: ...
+```
+
+The transport calls `check` once per frame at step 7 of spec 5.4, after `decode_envelope` and its own step 6 and before `decode_body` (decision 0013).
 
 The round trip is measured from the adapter's `tx_completed` event of the burst carrying POLL to the first RECORD\_ACK that covers it, so PTT and queue delay do not distort the estimate.
 
