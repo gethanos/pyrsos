@@ -89,7 +89,7 @@ bodies = st.one_of(
         st.builds(ChannelOpenReply, u8, st.integers(1, 0xFF), st.just(())),
     ),
     st.builds(ChannelClose, u8, u8),
-    st.builds(RecordSingle, data_channel, u16, st.binary(max_size=40)),
+    st.builds(RecordSingle, data_channel, u16, data),
     fragments(),
     st.builds(RecordAck, u16, st.lists(ack_entries, min_size=1, max_size=16).map(tuple)),
     st.builds(RecordCancel, data_channel, u16),

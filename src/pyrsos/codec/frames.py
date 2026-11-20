@@ -48,6 +48,7 @@ from pyrsos.codec.constants import (
     RECORD_ACK_BITMAP_MIN_LEN,
     RECORD_ACK_MAX_ENTRIES,
     RECORD_ACK_MIN_ENTRIES,
+    RECORD_BYTES_MIN,
     SNR_MAX_DB,
     SNR_MIN_DB,
     SNR_UNKNOWN,
@@ -96,7 +97,7 @@ class Beacon:
     capabilities: Capability
     presence_ttl: int  # seconds, nonzero
     channel_profile: int
-    tlvs: tuple[BeaconTlv, ...]  # wire order; the Link profiles TLV is mandatory
+    tlvs: tuple[BeaconTlv, ...]  # wire order; must list at least one link profile
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,14 +226,20 @@ class _Reader:
 # ----------------------------------------------------------------- decoders
 
 
+def _lists_a_link_profile(tlvs: tuple[BeaconTlv, ...]) -> bool:
+    # spec 5.7: repeated Link profiles TLVs add to one list, which 6.1 requires
+    # to name at least one profile.
+    return any(isinstance(t, LinkProfiles) and t.profiles for t in tlvs)
+
+
 def _decode_beacon(view: memoryview) -> Beacon:
     r = _Reader(view)
     status, caps, ttl, channel_profile = r.fixed(_BEACON)
     if ttl < PRESENCE_TTL_MIN:
         raise _reject("6.1")  # spec 6.1: presence TTL nonzero
     tlvs = decode_beacon_tlvs(r.rest())
-    if not any(isinstance(t, LinkProfiles) for t in tlvs):
-        raise _reject("6.1")  # spec 6.1: the Link profiles TLV MUST be present
+    if not _lists_a_link_profile(tlvs):
+        raise _reject("6.1")  # spec 6.1: Link profiles TLVs list at least one profile
     return Beacon(status, Capability(caps), ttl, channel_profile, tlvs)
 
 
@@ -338,8 +345,8 @@ def _params(params: tuple[Tlv, ...]) -> bytes:
 
 
 def _encode_beacon(b: Beacon) -> bytes:
-    if not any(isinstance(t, LinkProfiles) for t in b.tlvs):
-        raise ValueError("BEACON needs a Link profiles TLV (spec 6.1)")
+    if not _lists_a_link_profile(b.tlvs):
+        raise ValueError("BEACON needs a Link profiles TLV listing a profile (spec 6.1)")
     fixed = (
         _u(b.status, 8, "status", "6.1"),
         _u(b.capabilities, 16, "capabilities", "5.6"),
@@ -513,7 +520,7 @@ class RecordSingle:
 
     channel: int
     record_id: int
-    record: bytes
+    record: bytes  # at least 1 byte
 
 
 @dataclass(frozen=True, slots=True)
@@ -777,8 +784,11 @@ def _decode_channel_close(view: memoryview) -> ChannelClose:
 def _decode_record_single(view: memoryview) -> RecordSingle:
     r = _Reader(view)
     channel, record_id = r.fixed(_RECORD_HEAD)
+    record = r.rest()
+    if len(record) < RECORD_BYTES_MIN:
+        raise _reject("7.2")  # spec 7.2: at least one record byte
     _data_channel(channel)
-    return RecordSingle(channel, record_id, bytes(r.rest()))
+    return RecordSingle(channel, record_id, bytes(record))
 
 
 def _fragment_ok(index: int, count: int, size: int) -> bool:
@@ -954,6 +964,8 @@ def _record_head(channel: int, record_id: int) -> bytes:
 
 
 def _encode_record_single(s: RecordSingle) -> bytes:
+    if len(s.record) < RECORD_BYTES_MIN:
+        raise ValueError("a RECORD_SINGLE carries at least one byte (spec 7.2)")
     return _record_head(s.channel, s.record_id) + s.record
 
 

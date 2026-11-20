@@ -61,6 +61,8 @@ ERROR.
 
 ## Open points for the specification
 
+Settled in spec rev 8 (decision 0011), which supersedes this list where the two differ.
+
 - Spec 7.2 requires at least one fragment byte but says nothing about an empty
   RECORD\_SINGLE. The codec accepts a zero-length record; whether one is
   meaningful is the application profile's question (Pyrsos-IM records are

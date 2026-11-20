@@ -654,6 +654,13 @@ X(
     "6.1",
 )
 X(
+    "X-BEACON-EMPTYLINK-001",
+    "Beacon whose only Link profiles TLV lists no profile",
+    disc(0x01, 1, I, None, bp + tlv(0x02, b"") + tl_loc),
+    "discard",
+    "6.1",
+)
+X(
     "X-BEACON-TTL0-001",
     "Beacon with presence TTL 0",
     disc(0x01, 1, I, None, b"\x00" + be(2, 2) + be(0, 2) + be(1, 2) + tl_link),
@@ -752,6 +759,13 @@ X(
     "X-FRAG-EMPTY-001",
     "RECORD_FRAGMENT with no fragment bytes",
     sess(0x31, 0x00, 7, b"\x01" + be(1, 2) + be(0, 2) + be(2, 2)),
+    "discard",
+    "7.2",
+)
+X(
+    "X-RECORD-EMPTY-001",
+    "RECORD_SINGLE with no record bytes",
+    sess(0x30, 0x00, 7, b"\x01" + be(0, 2)),
     "discard",
     "7.2",
 )

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # Pyrsos Protocol Specification v1.0
 
-1.0 rev 7 · 2026-11-18 · SV1TEU (Athanasios Antonios Georgalas)
+1.0 rev 8 · 2026-11-20 · SV1TEU (Athanasios Antonios Georgalas)
 
 Pyrsos v1.0 is the implementation baseline: a decentralized, modem-independent transport for amateur HF radio that offers applications reliable records, unreliable datagrams and logical channels, with Pyrsos Instant Messaging (Pyrsos-IM) as the first application profile. The name is Greek: a *pyrsos* (πυρσός) is a signal torch, the fire beacons with which ancient Greeks relayed messages across long distances. Drafts up to v1.0 rev 4 used the working name HFNET. It supersedes all v0.x drafts; nothing has been deployed, so no backward compatibility is kept and the wire version restarts at `0x01`.
 
@@ -248,7 +248,13 @@ Before allocating any payload or reassembly memory, a receiver MUST, in order:
 5. Check reserved flag bits. Set: discard.
 6. Discovery: validate callsign lengths and representation, and that the destination is this station or broadcast. Session: look up the Session ID among open sessions, then check DIR. Unknown ID or wrong DIR: discard.
 7. Apply the anti-replay window (section 4.4).
-8. Parse the payload with exact length checks for the type. Truncated, overlong or trailing bytes: discard, or send ERROR where section 8.6 requires it.
+8. Parse the payload with exact length checks for the type, and check every field against the range its table states, except the SESSION\_ACCEPT fields the initiator verifies (6.4). Truncated, overlong or trailing bytes, or a field out of range: discard, or send ERROR where section 8.6 requires it.
+
+**Unassigned values.** A receiver keeps going on an unassigned value whenever its handling does not depend on the exact value, and rejects the frame (step 8) only where it cannot act without knowing it:
+
+- read as the generic value: SESSION\_REJECT reason (as 0, unspecified), channel status (as a refusal), DISCONNECT, DISCONNECT\_ACK and CHANNEL\_CLOSE reason (as 0, normal), QSY\_REJECT reason (as 0); BEACON status follows 6.1;
+- kept and reported unchanged: ERROR code and offending type, record reject reasons (retryable only with bit 7 set, 7.4);
+- frame invalid: RESUME cause and RESUME\_ACK status (8.3), RECORD\_ACK entry status (7.4).
 
 ### 5.5 Frame types
 
@@ -290,16 +296,20 @@ All other values are reserved. A future frame type MUST be gated by a negotiated
 | 2 | Synchronized UTC available |
 | 3-15 | Reserved, zero |
 
-A capability is in effect only when both stations set it in SESSION\_REQUEST and SESSION\_ACCEPT. Link capabilities (native ARQ, soft combining, adaptive rate) belong to the link profile definition, and application capabilities to channel parameters; they never use these bits.
+A capability is in effect only when both stations set it in SESSION\_REQUEST and SESSION\_ACCEPT. Senders set reserved bits to zero and receivers ignore them, so a bit defined later is never in effect with a station that predates it. Link capabilities (native ARQ, soft combining, adaptive rate) belong to the link profile definition, and application capabilities to channel parameters; they never use these bits.
 
 ### 5.7 TLV extensions
 
 BEACON, SESSION\_REQUEST, SESSION\_ACCEPT, CHANNEL\_OPEN and CHANNEL\_OPEN\_REPLY end with zero or more TLVs, and so does each per-channel parameter block in session setup (6.3, 6.4): Type (1), Length (1), Value. Bit 7 of Type marks a critical TLV; the low 7 bits are the base type. An unknown optional TLV is skipped; an unknown critical TLV rejects the frame. TLVs MUST exactly fill the remaining payload.
 
+A base type is known only where the "Allowed in" column lists it; anywhere else it is unknown. A known TLV with an invalid value rejects the frame whether or not it is critical. A TLV may appear more than once in a list: repeated Link profiles or Application profiles TLVs add to one list, and if the Maidenhead locator appears more than once the first is used.
+
+Application-profile parameters (0x10-0x3F) are read by the channel's application profile, not by the transport. A critical parameter that the profile does not understand refuses the channel, not the frame: a CHANNEL\_OPEN or channel request gets status 2 (unsupported version), and a reply or accepted channel result makes the opener close the channel (CHANNEL\_CLOSE reason 1).
+
 | Base | Name | Value | Allowed in |
 | --: | --- | --- | --- |
 | 0x01 | Maidenhead locator | ASCII, 4/6/8/10 chars, uppercase, standard ranges (fields A-R, squares 0-9, subsquares A-X, then alternating 0-9 and A-X) | BEACON |
-| 0x02 | Link profiles | n x (profile ID 2, version 1) | BEACON (mandatory) |
+| 0x02 | Link profiles | n x (profile ID 2, version 1) | BEACON (mandatory, at least one profile) |
 | 0x03 | Application profiles | n x (profile ID 2, version 1) | BEACON |
 | 0x10-0x3F | Application-profile parameters | Defined by the application profile | Per-channel parameter blocks, CHANNEL\_OPEN, CHANNEL\_OPEN\_REPLY |
 | 0x40-0x6F | Reserved | - | - |
@@ -347,7 +357,7 @@ A session is set up in two frames: SESSION\_REQUEST offers link profiles and ope
 | Transport capabilities | 2 |
 | Presence TTL, seconds (nonzero) | 2 |
 | Channel profile | 2 |
-| TLVs; the Link profiles TLV (0x02) MUST be present | rest |
+| TLVs; Link profiles TLVs (0x02) MUST list at least one profile | rest |
 
 Unknown status values display as unavailable. Status is advisory and may be stale: a busy beacon does not forbid a SESSION\_REQUEST, and an available beacon does not promise acceptance.
 
@@ -398,7 +408,7 @@ Parameter TLVs always describe the sending station's own limits for that channel
 
 - The responder selects the first offer, in the initiator's order, that it supports in exactly that version. It MUST NOT pick a profile that was not offered.
 - The responder answers every requested channel; accepting the session while rejecting some or all channels is valid.
-- The initiator MUST verify the echoed Request ID and initiator half, that the profile was offered, that capabilities are a subset, and that the channel count matches. On any mismatch it treats the session as failed, sends nothing on the session, and reports "unsupported feature".
+- The initiator MUST verify the echoed Request ID and initiator half, that the responder half is nonzero, that the profile was offered, that capabilities are a subset, and that the channel count matches. On any mismatch it treats the session as failed, sends nothing on the session, and reports "unsupported feature".
 - Both stations transmit session-envelope frames in the link profile's robust mode until the profile's rate procedure moves a direction upward.
 
 ### 6.5 SESSION\_REJECT (0x04)
@@ -421,7 +431,7 @@ Parameter TLVs always describe the sending station's own limits for that channel
 | 7 | Resource limit |
 | 8 | Policy (station not permitted) |
 
-A station that cannot take a request MUST answer with SESSION\_REJECT rather than stay silent. Unsupported versions are discarded silently because no common format exists to answer in.
+An unassigned reason is read as 0. A station that cannot take a request MUST answer with SESSION\_REJECT rather than stay silent. Unsupported versions are discarded silently because no common format exists to answer in.
 
 ### 6.6 Confirmation
 
@@ -464,6 +474,8 @@ Split ranges mean both stations can open channels at once without glare.
 | 4 | Declined by policy or operator |
 | 5 | Channel number in use or out of range |
 
+An unassigned status is a refusal. A CHANNEL\_OPEN for channel 0, 255 or a number outside the opener's range gets status 5. A record frame (RECORD\_SINGLE, RECORD\_FRAGMENT, RECORD\_CANCEL) on channel 0 or 255 is answered with ERROR 0x0003 (8.6).
+
 A duplicate CHANNEL\_OPEN for an open channel with the same profile resends the cached reply. Records in flight on a closing channel end as REJECTED (reason 0x03).
 
 ### 7.2 Record data frames
@@ -476,7 +488,7 @@ Record IDs are 16-bit, per channel and per direction, starting at 0 and incremen
 | --- | --: |
 | Channel | 1 |
 | Record ID | 2 |
-| Record bytes | rest |
+| Record bytes (at least 1) | rest |
 
 **RECORD\_FRAGMENT (0x31)** carries one fragment of a longer record:
 
@@ -523,7 +535,7 @@ One RECORD\_ACK can report on several records, so a station answers a whole rece
 | Entry count (1-16) | 1 |
 | Entries | rest |
 
-Entry: Channel (1), Record ID (2), Status (1), then a status-specific tail.
+Entry: Channel (1), Record ID (2), Status (1), then a status-specific tail. An unassigned status makes the frame invalid, because its tail length is unknown.
 
 | Status | Name | Tail | Meaning |
 | --: | --- | --- | --- |
@@ -612,8 +624,10 @@ Recovery uses discovery-envelope frames, so they carry both callsigns (useful fo
 
 | Frame | Fields |
 | --- | --- |
-| RESUME (0x05) | Session ID (4), cause (1: 0 link loss, 1 QSY failure), transition ID (2, 0 if cause 0) |
+| RESUME (0x05) | Session ID (4), cause (1: 0 link loss, 1 QSY failure), transition ID (2: 0 if cause 0, the failed transition's nonzero ID if cause 1) |
 | RESUME\_ACK (0x06) | Session ID (4), status (1: 0 resumed, 1 unknown session, 2 closing), receive credit (2) |
+
+An unassigned cause or status, or a transition ID that does not fit the cause, makes the frame invalid.
 
 **Initiator (LINK\_RECOVERY).**
 
@@ -654,6 +668,8 @@ Reasons: 0 normal, 1 operator request, 2 link failure, 3 radio failure, 4 protoc
 | Offending sequence number | 2 |
 
 ERROR is sent only in a session, only for a frame that passed CRC and session lookup, and at most once per offending sequence number. An ERROR never triggers an ERROR. Errors are diagnostic: correct behaviour never depends on receiving one.
+
+In v1 exactly two cases require ERROR: a record frame on channel 0 or 255 (0x0003, 7.1) and a record ID too far ahead of the receiver's window (0x0005, 7.2 rule 4). Every other invalid session frame is discarded silently.
 
 ## 9. State machines
 
@@ -868,7 +884,7 @@ A profile registration contains: ID and version, waveform reference and licence,
 
 ## 12. QSY extension (optional)
 
-QSY moves an established session from the discovery channel to a working channel on the same band and keeps every record, channel and sequence space intact. It is enabled only when both stations negotiate capability bit 0, both adapters meet the timing bound (3.6), and the regulatory review (13.5) has cleared automatic frequency changes. It is not required for v1 conformance and SHOULD be implemented after the core transport is proven on air.
+QSY moves an established session from the discovery channel to a working channel on the same band and keeps every record, channel and sequence space intact. It is enabled only when both stations negotiate capability bit 0, both adapters meet the timing bound (3.6), and the regulatory review (13.5) has cleared automatic frequency changes. It is not required for v1 conformance. The reference implementation builds and tests it in simulation at milestone M6 (15.2); it is used on air only after the M8 regulatory review.
 
 ### 12.1 Frequencies and candidates
 
@@ -884,7 +900,7 @@ Frequencies are the transceiver's USB dial frequency in Hz. The link profile def
 | QSY\_COMMIT (0x43) | Transition ID (2), candidate index (1), remaining delay (2, 100 ms), confirmation window (2, 100 ms), retries remaining (1) |
 | QSY\_COMMIT\_ACK (0x44) | Transition ID (2), candidate index (1) |
 
-Transition IDs are chosen by the initiator, nonzero, incremented per new transaction with serial arithmetic; only the initiator may propose. Reject reasons: 0 no suitable candidate, 1 frequency not permitted, 2 channel occupied, 3 local radio limitation, 4 operator declined, 5 conflicting duplicate, 6 another transaction active.
+Transition IDs are chosen by the initiator, nonzero, incremented per new transaction with serial arithmetic; only the initiator may propose. A QSY frame with transition ID 0 is invalid. Reject reasons: 0 no suitable candidate, 1 frequency not permitted, 2 channel occupied, 3 local radio limitation, 4 operator declined, 5 conflicting duplicate, 6 another transaction active.
 
 ### 12.3 Procedure
 
@@ -982,7 +998,7 @@ An experimental profile with its own security features (for example encryption r
 
 ## 14. Conformance
 
-An implementation conforms to Pyrsos v1 core when it reproduces every valid vector byte for byte, rejects every invalid vector as stated, and passes the core test catalogue in the deterministic simulator. The normative vector set is the file `vectors/pyrsos-v1-vectors.json`: 29 valid frames covering every frame type, 32 invalid frames (one or more per validation rule), 7 Pyrsos-IM record cases, anti-replay window sequences and callsign-ordering cases. It is produced by `vectors/generate_vectors.py`, which builds every byte by hand from this document and never imports the codec; all CRCs were cross-checked against an independent CRC-32C library.
+An implementation conforms to Pyrsos v1 core when it reproduces every valid vector byte for byte, rejects every invalid vector as stated, and passes the core test catalogue in the deterministic simulator. The normative vector set is the file `vectors/pyrsos-v1-vectors.json`: 29 valid frames covering every frame type, 34 invalid frames (one or more per validation rule), 7 Pyrsos-IM record cases, anti-replay window sequences and callsign-ordering cases. It is produced by `vectors/generate_vectors.py`, which builds every byte by hand from this document and never imports the codec; all CRCs were cross-checked against an independent CRC-32C library.
 
 ### 14.1 Vector format and rules
 
@@ -1146,10 +1162,10 @@ The Python reference implementation is built so that wire bugs, protocol bugs an
 4. **M3 Sessions, channels, liveness, recovery.** Gate: S, H, L tests, A05 and A06, and invariants 1, 2, 5 to 7 in the simulator.
 5. **M4 Records, datagrams, flow control.** Gate: R, F, D tests; invariants 3, 4, 9.
 6. **M5 Pyrsos-IM and gateway.** Gate: M and G tests.
-7. **M6 Multi-station simulation.** Gate: shared-channel scenarios with 10 or more stations stay within beacon occupancy targets and resolve glare.
+7. **M6 Multi-station simulation and QSY.** QSY (section 12) is built and tested on Pyrsos-SIM. Gate: shared-channel scenarios with 10 or more stations stay within beacon occupancy targets and resolve glare; Q01 to Q05 pass; the scenarios run with and without QSY and the report states the difference.
 8. **M7 First real link profile.** Evaluate ARDOP, FreeDATA/Codec2 modes and other open modems on narrowband performance, MTU, burst behaviour, link ARQ, robust mode, timing uncertainty, Linux support and licence. Gate: one registered profile passes K04 and K05 in a Watterson simulation.
-9. **M8 RF trials.** Gate: regulatory review done; timers recalibrated from measured airtime and turnaround.
-10. **M9 Extensions.** QSY, tuned adaptive rate, new application profiles (file transfer, telemetry), store-and-forward as an application service.
+9. **M8 RF trials.** Gate: regulatory review done, including automatic frequency changes (13.5); timers recalibrated from measured airtime and turnaround. QSY stays off on air until the review clears it and a link profile meets the timing bound (3.6).
+10. **M9 Extensions.** QSY enabled on air where M8 cleared it, tuned adaptive rate, new application profiles (file transfer, telemetry), store-and-forward as an application service.
 11. **M10 Independent interoperability.** Gate: a second implementation with a different adapter passes the full catalogue against the reference.
 12. **M11 Optional Pyrsos-native modem.** Just another link profile, with no special status.
 
@@ -1241,6 +1257,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Revision | Date | Changes |
 | --- | --- | --- |
+| 1.0 rev 8 | 2026-11-20 | QSY earlier and rule clarifications (decision 0011). 15.2: QSY is built and tested in simulation at M6 (Q01 to Q05 move from M9), used on air only after the M8 review; 12 says so. Clarified, wire format unchanged: field ranges in 5.4 step 8 and unassigned values; the initiator also verifies a nonzero responder half (6.4); reserved capability bits ignored (5.6); where a TLV type is known, repeated TLVs, invalid known values and critical application parameters (5.7); unassigned reasons and statuses (6.5, 7.1, 7.4, 8.3); RESUME transition ID by cause (8.3); the two cases that require ERROR (7.1, 8.6); QSY transition ID 0 invalid (12.2). New rules with invalid vectors: a BEACON lists at least one link profile (X-BEACON-EMPTYLINK-001) and RECORD\_SINGLE carries at least one byte (X-RECORD-EMPTY-001) |
 | 1.0 rev 7 | 2026-11-18 | Governance, no wire change (decision 0008). 15.3: the contributor patent promise is withdrawn; the project maintainer has final authority over HEPs, interoperable and registered IDs and the Pyrsos names, and contributions confer no authority; the contributions row no longer claims relicensing is impossible |
 | 1.0 rev 6 | 2026-11-18 | Review fixes (decision 0005). 4.4: discovery anti-replay state expires after a 120 s idle limit, and a station is silent on discovery for that long after start-up, so a restart within the peer's presence TTL is never judged stale; new test A06. 6.2: busy-channel deferral is bounded. 7.3: reassembly budget default. 13.3: duty-cycle window and radio health during transmission. Wire format unchanged |
 | 1.0 rev 5 | 2026-11-18 | Project renamed from HFNET to Pyrsos (decision 0004); profile names Pyrsos-IM and Pyrsos-SIM, vector file `vectors/pyrsos-v1-vectors.json`. No wire change |
