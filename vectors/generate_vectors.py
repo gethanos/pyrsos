@@ -687,7 +687,10 @@ V(
         capabilities=2,
         presence_ttl=3600,
         channel_profile=1,
-        tlvs=[dict(type=2, link_profiles=[["0x8001", 1]]), dict(type=0x45, skipped=True)],
+        tlvs=[
+            dict(type=2, link_profiles=[["0x8001", 1]]),
+            dict(type=0x45, skipped=True, value_hex="AABB"),
+        ],
     ),
     source=I,
     destination=None,
