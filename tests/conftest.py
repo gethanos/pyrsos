@@ -13,6 +13,12 @@ import re
 from pathlib import Path
 
 import pytest
+from hypothesis import settings
+
+# Hypothesis profiles (Guide 7.3). "default" is the CI budget; "nightly" runs
+# the property tests longer. Decoder fuzz tests set their own case count from
+# PYRSOS_FUZZ_EXAMPLES (tests/property/test_fuzz_decoders.py).
+settings.register_profile("nightly", max_examples=10_000, deadline=None)
 
 _ID_RE = re.compile(r"^[A-Z][0-9]{2}$")
 
