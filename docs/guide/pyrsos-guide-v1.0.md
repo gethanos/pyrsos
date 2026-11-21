@@ -656,8 +656,9 @@ A scenario is a TOML file: stations and their configuration, channel model per p
 
 ### 7.3 Fuzzing
 
-- Hypothesis-driven structured fuzzing of every decoder runs in CI with a fixed budget per test.
-- A nightly job runs longer Hypothesis campaigns. Any crash, hang or allocation above the frame size becomes a regression test with the minimal failing input.
+- Hypothesis-driven structured fuzzing of every decoder (`tests/property/test_fuzz_decoders.py`) runs in CI with 1,000 cases per decoder. Inputs are arbitrary bytes, frames resealed with a valid CRC around random payloads, and golden vectors with bytes changed and the CRC recomputed, so they reach the body parsers.
+- Every case must end in a result that re-encodes to the same bytes or in `DecodeError`, within 500 ms and within an allocation of 4 KiB plus 128 bytes per input byte, measured with `tracemalloc` (decision 0014). No declared length or count can make a decoder allocate beyond its input.
+- A nightly job (`.github/workflows/nightly.yml`) runs 100,000 cases per decoder, the M1 gate budget, and the other property tests with the `nightly` Hypothesis profile. Any crash, hang or allocation over the bound becomes an `@example` regression test with the minimal failing input.
 
 ### 7.4 CI gates (every pull request)
 

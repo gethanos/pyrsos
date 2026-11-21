@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Nightly fuzzing of Implementation Guide 7.3: every decoder with 100,000 cases
+# (the M1 gate budget) and the other property tests with 10,000. A failure here
+# becomes an @example regression test in tests/property (decision 0014).
+name: Nightly
+
+on:
+  schedule:
+    - cron: "17 2 * * *" # 02:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UV_LOCKED: "1"
+  UV_VERSION: "0.13.5"
+  FORCE_COLOR: "1"
+
+jobs:
+  fuzz:
+    name: "Decoder fuzzing and long property runs"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+      - run: uv sync
+      - name: "Fuzz every decoder, 100,000 cases each"
+        env:
+          PYRSOS_FUZZ_EXAMPLES: "100000"
+        run: >-
+          uv run pytest tests/property
+          -p no:cacheprovider
+          --hypothesis-profile=nightly
+          --hypothesis-show-statistics
