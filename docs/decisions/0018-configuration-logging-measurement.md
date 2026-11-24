@@ -1,14 +1,14 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
-# 0018 Practices adopted from a review of Mercury
+# 0018 Configuration, logging and measurement practices
 
-- Task: review before T2.2
+- Task: with T2.2
 - Status: accepted
 - Wire impact: none
 
 ## Context
 
-Mercury (github.com/Rhizomatica/mercury), an open HF modem, was reviewed for
-practices worth adopting in Pyrsos.
+Practices for the gateway and for measurement, adopted after reviewing the
+open HF modem Mercury (github.com/Rhizomatica/mercury).
 
 ## Decisions
 
