@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Beacon scheduling (spec 6.1, 6.2, 4.4; T3.2).
+
+The mean interval keeps beacons within the target share of channel time:
+``T_i >= N x T_b / C`` for N stations, beacon airtime T_b and occupancy C,
+randomized by plus or minus 25 %, and the advertised TTL is at least
+2.5 x T_i. The first beacon waits for the start-up silence (spec 4.4).
+Beacons are off unless the operator turns them on (Guide 4).
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+
+from pyrsos.codec import Beacon, DiscoveryHeader, Frame
+from pyrsos.codec.registry import Capability, FrameType, StationStatus
+from pyrsos.codec.tlv import BeaconTlv
+from pyrsos.state.interface import CancelTimer, Event, SendFrame, StartBackoff, Step, TimerFired
+
+DISCOVERY_IDLE_LIMIT_MS = 120_000  # spec 4.4, 9.4: also the start-up silence
+TTL_FACTOR_NUM, TTL_FACTOR_DEN = 5, 2  # spec 6.2: TTL >= 2.5 x T_i
+TTL_MAX_S = 0xFFFF  # 2-byte field (spec 6.1)
+
+
+def beacon_interval_ms(stations: int, airtime_ms: int, occupancy: float) -> int:
+    """Spec 6.2: the mean interval N x T_b / C, rounded up."""
+    if stations < 1 or airtime_ms <= 0 or not 0.0 < occupancy <= 1.0:
+        raise ValueError("need at least one station, a positive airtime and 0 < C <= 1")
+    return -(-stations * airtime_ms * 1000 // round(occupancy * 1000))
+
+
+def presence_ttl_s(interval_ms: int) -> int:
+    """Spec 6.2: at least 2.5 x T_i, in whole seconds, rounded up."""
+    ttl = -(-interval_ms * TTL_FACTOR_NUM // (TTL_FACTOR_DEN * 1000))
+    return max(1, min(TTL_MAX_S, ttl))
+
+
+@dataclass(frozen=True, slots=True)
+class BeaconConfig:
+    callsign: str
+    capabilities: Capability
+    channel_profile: int
+    tlvs: tuple[BeaconTlv, ...]  # link profiles (mandatory), applications, locator
+    airtime_ms: int = 2_000  # T_b, measured on the link profile (spec 16.1: 2.0 s in simulation)
+    occupancy: float = 0.05  # C (spec 6.2 simulation default)
+    startup_silence_ms: int = DISCOVERY_IDLE_LIMIT_MS
+
+
+@dataclass(frozen=True, slots=True)
+class BeaconState:
+    enabled: bool = False
+    started_ms: int | None = None
+    stations: int = 1  # N: this station and the others heard recently
+    status: StationStatus = StationStatus.AVAILABLE
+    sent: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class BeaconsOn(Event):
+    """The operator turns beacons on (Guide 4: off by default)."""
+
+
+@dataclass(frozen=True, slots=True)
+class BeaconsOff(Event):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class StationStarted(Event):
+    """The station started: the start-up silence runs from now (spec 4.4)."""
+
+
+@dataclass(frozen=True, slots=True)
+class StationsHeard(Event):
+    """Recent stations other than this one (presence, spec 6.2)."""
+
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class StatusChanged(Event):
+    status: StationStatus
+
+
+@dataclass(frozen=True, slots=True)
+class BeaconScheduler:
+    config: BeaconConfig
+
+    def interval_ms(self, state: BeaconState) -> int:
+        return beacon_interval_ms(state.stations, self.config.airtime_ms, self.config.occupancy)
+
+    def step(self, state: BeaconState, event: Event, now_ms: int) -> Step[BeaconState]:
+        if isinstance(event, StationStarted):
+            new = replace(state, started_ms=now_ms)
+            return Step(new, self._schedule_first(new, now_ms) if new.enabled else ())
+        if isinstance(event, BeaconsOn) and not state.enabled:
+            new = replace(state, enabled=True)
+            return Step(
+                new, self._schedule_first(new, now_ms) if new.started_ms is not None else ()
+            )
+        if isinstance(event, BeaconsOff):
+            return Step(replace(state, enabled=False), (CancelTimer("beacon"),))
+        if isinstance(event, StationsHeard):
+            return Step(replace(state, stations=max(1, event.count + 1)))
+        if isinstance(event, StatusChanged):
+            return Step(replace(state, status=event.status))
+        if isinstance(event, TimerFired) and event.name == "beacon" and state.enabled:
+            return self._send(state)
+        return Step(state)
+
+    def _schedule_first(self, state: BeaconState, now_ms: int) -> tuple[StartBackoff, ...]:
+        assert state.started_ms is not None
+        silence_left = max(0, state.started_ms + self.config.startup_silence_ms - now_ms)
+        # After the silence, start anywhere within one interval, so stations
+        # that start together do not beacon together.
+        return (StartBackoff("beacon", silence_left, self.interval_ms(state)),)
+
+    def _send(self, state: BeaconState) -> Step[BeaconState]:
+        interval = self.interval_ms(state)
+        body = Beacon(
+            int(state.status),
+            self.config.capabilities,
+            presence_ttl_s(interval),
+            self.config.channel_profile,
+            self.config.tlvs,
+        )
+        frame = Frame(DiscoveryHeader(FrameType.BEACON, 0, self.config.callsign, None), body)
+        # Spec 6.2: randomized by plus or minus 25 %, uniform in [0.75, 1.25] x T_i.
+        low, spread = interval * 3 // 4, interval // 2
+        return Step(
+            replace(state, sent=state.sent + 1),
+            (SendFrame(frame), StartBackoff("beacon", low, spread)),
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class StartupSilence:
+    """Spec 4.4: no discovery-envelope frame in the first discovery idle limit
+    after start-up. The runtime holds every discovery frame until ``until_ms``;
+    session-envelope frames are not affected."""
+
+    started_ms: int
+    silence_ms: int = DISCOVERY_IDLE_LIMIT_MS
+
+    @property
+    def until_ms(self) -> int:
+        return self.started_ms + self.silence_ms
+
+    def allows(self, frame: Frame, now_ms: int) -> bool:
+        return not isinstance(frame.header, DiscoveryHeader) or now_ms >= self.until_ms

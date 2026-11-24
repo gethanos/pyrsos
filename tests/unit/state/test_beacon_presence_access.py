@@ -1,0 +1,224 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Beacon scheduling, presence and channel access: spec 6.1, 6.2, 4.4 (T3.2)."""
+
+import pytest
+
+from pyrsos.codec import Beacon, DiscoveryHeader, Frame, LinkProbe, ProfileRef, SessionHeader
+from pyrsos.codec.registry import Capability, FrameType, StationStatus
+from pyrsos.codec.tlv import LinkProfiles
+from pyrsos.state import (
+    Access,
+    AccessState,
+    BeaconConfig,
+    BeaconScheduler,
+    BeaconsOff,
+    BeaconsOn,
+    BeaconState,
+    CancelTimer,
+    ChannelAccess,
+    ChannelBusy,
+    ChannelQuiet,
+    Notify,
+    Presence,
+    PresenceTable,
+    SendFrame,
+    Sent,
+    StartBackoff,
+    StartTimer,
+    StartupSilence,
+    StationsHeard,
+    StationStarted,
+    StatusChanged,
+    TimerFired,
+    WantToSend,
+    beacon_interval_ms,
+    presence_ttl_s,
+)
+
+CFG = BeaconConfig("SV1TEU", Capability.DATAGRAM, 7, (LinkProfiles((ProfileRef(0x8001, 1),)),))
+SCHED = BeaconScheduler(CFG)
+
+
+# ------------------------------------------------------------------ formula
+
+
+def test_interval_and_ttl_follow_spec_6_2() -> None:
+    assert beacon_interval_ms(1, 2_000, 0.05) == 40_000  # N x T_b / C
+    assert beacon_interval_ms(10, 2_000, 0.05) == 400_000
+    assert beacon_interval_ms(3, 1_500, 0.10) == 45_000
+    assert presence_ttl_s(40_000) == 100  # 2.5 x T_i
+    assert presence_ttl_s(40_001) == 101  # rounded up, never below 2.5 x T_i
+    assert presence_ttl_s(100_000_000) == 0xFFFF  # the field's limit
+    assert presence_ttl_s(1) == 1
+    for bad in ((0, 2_000, 0.05), (1, 0, 0.05), (1, 2_000, 0.0), (1, 2_000, 1.5)):
+        with pytest.raises(ValueError):
+            beacon_interval_ms(*bad)
+
+
+# --------------------------------------------------------------- scheduler
+
+
+def started(at: int = 0, enabled: bool = True) -> BeaconState:
+    state = SCHED.step(BeaconState(), StationStarted(), at).state
+    return SCHED.step(state, BeaconsOn(), at).state if enabled else state
+
+
+def test_beacons_are_off_by_default() -> None:
+    step = SCHED.step(BeaconState(), StationStarted(), 0)
+    assert step.actions == () and not step.state.enabled
+    assert SCHED.step(step.state, TimerFired("beacon", 200_000), 200_000).actions == ()
+
+
+def test_first_beacon_waits_for_the_startup_silence() -> None:
+    on_then_start = SCHED.step(
+        SCHED.step(BeaconState(), BeaconsOn(), 0).state, StationStarted(), 5_000
+    )
+    assert on_then_start.actions == (StartBackoff("beacon", 120_000, 40_000),)
+    later = SCHED.step(started(enabled=False), BeaconsOn(), 100_000)  # 20 s of silence left
+    assert later.actions == (StartBackoff("beacon", 20_000, 40_000),)
+    after = SCHED.step(started(enabled=False), BeaconsOn(), 500_000)
+    assert after.actions == (StartBackoff("beacon", 0, 40_000),)
+    assert SCHED.step(BeaconState(), BeaconsOn(), 0).actions == ()  # not started yet
+    again = SCHED.step(started(), BeaconsOn(), 1)
+    assert again.actions == ()  # already on
+
+
+def test_beacon_frame_and_next_interval() -> None:
+    step = SCHED.step(started(), TimerFired("beacon", 130_000), 130_000)
+    frame, timer = step.actions
+    assert isinstance(frame, SendFrame)
+    assert frame.frame == Frame(
+        DiscoveryHeader(FrameType.BEACON, 0, "SV1TEU", None),
+        Beacon(0, Capability.DATAGRAM, 100, 7, CFG.tlvs),
+    )
+    assert timer == StartBackoff("beacon", 30_000, 20_000)  # [30 s, 50 s] = 40 s +/- 25 %
+    assert step.state.sent == 1
+
+
+def test_more_stations_and_status_change_the_beacon() -> None:
+    state = SCHED.step(started(), StationsHeard(4), 0).state
+    state = SCHED.step(state, StatusChanged(StationStatus.BUSY), 0).state
+    frame, timer = SCHED.step(state, TimerFired("beacon", 200_000), 200_000).actions
+    assert isinstance(frame, SendFrame) and isinstance(frame.frame.body, Beacon)
+    assert frame.frame.body.status == 1 and frame.frame.body.presence_ttl == 500  # T_i 200 s
+    assert timer == StartBackoff("beacon", 150_000, 100_000)
+    assert SCHED.step(state, StationsHeard(0), 0).state.stations == 1
+
+
+def test_beacons_off_stops_them() -> None:
+    step = SCHED.step(started(), BeaconsOff(), 10)
+    assert step.actions == (CancelTimer("beacon"),)
+    assert SCHED.step(step.state, TimerFired("beacon", 200_000), 200_000).actions == ()
+    assert SCHED.step(step.state, TimerFired("other", 1), 1).actions == ()
+
+
+def test_startup_silence_blocks_discovery_frames_only() -> None:
+    silence = StartupSilence(started_ms=10_000)
+    beacon = Frame(
+        DiscoveryHeader(FrameType.BEACON, 0, "SV1TEU", None), Beacon(0, Capability(0), 1, 0, ())
+    )
+    probe = Frame(SessionHeader(FrameType.LINK_PROBE, 1, 0, False, True), LinkProbe(1, 0, 0))
+    assert silence.until_ms == 130_000
+    assert not silence.allows(beacon, 129_999) and silence.allows(beacon, 130_000)
+    assert silence.allows(probe, 10_000)
+
+
+# ----------------------------------------------------------------- presence
+
+
+def test_presence_recent_stale_expired() -> None:
+    table = PresenceTable(default_ttl_s=300, retention_ms=3_600_000)
+    assert table.presence("DL1ABC", 0) is Presence.EXPIRED  # never heard
+    table.heard("DL1ABC", 1_000, beacon_ttl_s=100)
+    assert table.presence("DL1ABC", 100_999) is Presence.RECENT
+    assert table.presence("DL1ABC", 101_000) is Presence.STALE
+    assert table.presence("DL1ABC", 3_601_000) is Presence.EXPIRED
+    table.heard("DL1ABC", 150_000)  # any valid frame refreshes; the beacon's TTL stays
+    assert table.presence("DL1ABC", 249_999) is Presence.RECENT
+    table.heard("K1A", 0)  # never beaconed: the default TTL
+    assert table.presence("K1A", 299_999) is Presence.RECENT
+    assert table.presence("K1A", 300_000) is Presence.STALE
+    table.heard("K1A", 0)  # an older report never moves it back
+    assert table.recent(200_000) == ["DL1ABC", "K1A"]
+    table.expire(3_650_000)
+    assert len(table) == 1  # K1A forgotten, DL1ABC heard later is still listed
+
+
+def test_reachable_only_after_a_two_way_exchange() -> None:
+    table = PresenceTable()
+    table.heard("DL1ABC", 0, beacon_ttl_s=100)
+    assert not table.reachable("DL1ABC", 1)
+    table.exchanged("DL1ABC", 10)
+    assert table.reachable("DL1ABC", 20)
+    assert not table.reachable("DL1ABC", table.retention_ms + 10)
+    assert not table.reachable("K1A", 0)
+
+
+# ----------------------------------------------------------- channel access
+
+ACCESS = ChannelAccess(listen_ms=300, backoff_ms=2_000, max_deferral_ms=30_000)
+
+
+def test_quiet_channel_listen_backoff_clear() -> None:
+    s = ACCESS.step(AccessState(), WantToSend(), 1_000)
+    assert s.state.phase is Access.LISTENING
+    assert s.actions == (StartTimer("deferral", 31_000), StartTimer("listen", 1_000))
+    s = ACCESS.step(s.state, TimerFired("listen", 1_000), 1_000)
+    assert s.state.phase is Access.BACKING_OFF and s.actions == (StartBackoff("backoff", 0, 2_000),)
+    s = ACCESS.step(s.state, TimerFired("backoff", 2_200), 2_200)
+    assert s.state.phase is Access.CLEAR
+    assert s.actions == (CancelTimer("deferral"), Notify("clear_to_send"))
+    s = ACCESS.step(s.state, Sent(), 3_000)
+    assert s.state.phase is Access.IDLE
+
+
+def test_recent_activity_extends_the_listen_period() -> None:
+    state = ACCESS.step(AccessState(), ChannelQuiet(), 5_000).state
+    s = ACCESS.step(state, WantToSend(), 5_100)
+    assert StartTimer("listen", 5_300) in s.actions  # quiet for 300 ms first
+
+
+def test_busy_restarts_listening_and_quiet_resumes() -> None:
+    s = ACCESS.step(AccessState(), WantToSend(), 0)
+    s = ACCESS.step(s.state, TimerFired("listen", 0), 0)
+    s = ACCESS.step(s.state, ChannelBusy(), 500)  # heard a station during backoff
+    assert s.state.phase is Access.LISTENING and s.actions == (CancelTimer("backoff"),)
+    assert ACCESS.step(s.state, TimerFired("backoff", 900), 900).state.phase is Access.LISTENING
+    assert ACCESS.step(s.state, TimerFired("listen", 900), 900).state.phase is Access.LISTENING
+    s = ACCESS.step(s.state, ChannelQuiet(), 4_000)
+    assert s.actions == (StartTimer("listen", 4_300),)
+    busy_while_listening = ACCESS.step(s.state, ChannelBusy(), 4_100)
+    assert busy_while_listening.actions == (CancelTimer("listen"),)
+
+
+def test_want_while_busy_waits_for_quiet() -> None:
+    busy = ACCESS.step(AccessState(), ChannelBusy(), 0).state
+    s = ACCESS.step(busy, WantToSend(), 100)
+    assert s.actions == (StartTimer("deferral", 30_100),)
+    assert ACCESS.step(AccessState(), ChannelQuiet(), 0).state.phase is Access.IDLE
+
+
+def test_busy_deferral_is_bounded() -> None:
+    # Spec 6.2: after the maximum deferral the attempt fails and the operator
+    # is told; it never transmits just because it waited long enough.
+    s = ACCESS.step(ACCESS.step(AccessState(), ChannelBusy(), 0).state, WantToSend(), 0)
+    s = ACCESS.step(s.state, TimerFired("deferral", 30_000), 30_000)
+    assert s.state.phase is Access.FAILED
+    assert Notify("channel_busy") in s.actions
+    assert ACCESS.step(s.state, TimerFired("backoff", 30_001), 30_001).state.phase is Access.FAILED
+    retry = ACCESS.step(s.state, WantToSend(), 40_000)  # the next try under 6.2 backoff
+    assert retry.state.phase is Access.LISTENING
+    clear = ACCESS.step(
+        ACCESS.step(
+            ACCESS.step(AccessState(), WantToSend(), 0).state, TimerFired("listen", 0), 0
+        ).state,
+        TimerFired("backoff", 10),
+        10,
+    ).state
+    assert ACCESS.step(clear, TimerFired("deferral", 30_000), 30_000).state.phase is Access.CLEAR
+
+
+def test_other_events_change_nothing() -> None:
+    state = ACCESS.step(AccessState(), WantToSend(), 0).state
+    assert ACCESS.step(state, StationsHeard(3), 1).state == state
+    assert ACCESS.step(state, WantToSend(), 1).actions == ()  # already trying
