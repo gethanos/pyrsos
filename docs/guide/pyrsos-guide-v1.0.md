@@ -454,6 +454,8 @@ class ModemAdapter(Protocol):
 
 `adapters/fake/` is the scripted test double of this contract (decision 0017). Nothing happens on its own: a submitted job gets a script of lifecycle states, and the test emits them with `step` or `finish`; received frames, receive failures, health changes and metrics are injected the same way. Events carry the injected clock's time. The default scripts are legal lifecycles, and a test that needs a misbehaving adapter passes its own script. `link_api` re-exports `Clock` (6.1), so adapters never import the codec.
 
+`adapters/sim/` holds the Pyrsos-SIM parameters of spec Appendix A, checked against the link profile registry, and the A.3 burst codec; the encoder refuses a burst the profile cannot carry, including one longer than 10 s in its mode. `adapters/loopback/` sends each job as one burst over a perfect in-memory link to every other attached adapter, which decodes it back into exact frames (decision 0019). It loses, delays and reorders nothing; the channel models (T2.4) and the simulator (T2.5) add that.
+
 ### 6.5 Application API (`pyrsos/transport/api.py`)
 
 ```python
