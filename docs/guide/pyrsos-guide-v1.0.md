@@ -452,6 +452,8 @@ class ModemAdapter(Protocol):
 
 `link_api/lifecycle.py` checks every adapter against items 3 to 5 of spec 3.5 (decision 0016). `JobTracker` accepts a job's events only in the order of `JobState`, with unobservable ones omitted and exactly one terminal event; `link_acked` only when the adapter declares link ARQ; timestamps that never go back; an error category only on `failed`; and `bytes_on_air` on every `cancelled`, `True` once `tx_completed` was reported. An illegal event is returned as a `Violation`, changes nothing, and is handled by the runtime as an adapter fault. `submit_job` refuses with `QueueFull` when `queue_depth()` is at `max_queue`, before calling the adapter, and registers the returned job ID before it yields. An adapter therefore MUST NOT emit any event for a job before `submit()` has returned its ID.
 
+`adapters/fake/` is the scripted test double of this contract (decision 0017). Nothing happens on its own: a submitted job gets a script of lifecycle states, and the test emits them with `step` or `finish`; received frames, receive failures, health changes and metrics are injected the same way. Events carry the injected clock's time. The default scripts are legal lifecycles, and a test that needs a misbehaving adapter passes its own script. `link_api` re-exports `Clock` (6.1), so adapters never import the codec.
+
 ### 6.5 Application API (`pyrsos/transport/api.py`)
 
 ```python
