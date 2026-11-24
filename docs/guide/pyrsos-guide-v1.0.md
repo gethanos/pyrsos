@@ -577,6 +577,8 @@ class TransmitController(Protocol):
     async def emergency_stop(self) -> None: ...
 ```
 
+`gateway/txcontrol/dutycycle.py` accounts the two spec 13.3 limits, and `gateway/txcontrol/sim.py` is the simulated controller (decision 0022). `request` checks, in order: inhibit, radio health, another transmission keyed, operator authorization of the channel profile, the band edges of the occupied passband, the listen period, the key-down limit and the duty cycle; a refusal names its reason and keys nothing, and `retry_at` says when the duty cycle will allow it. A grant checks again when it keys, arms the watchdog for the planned airtime or the key-down limit, whichever is shorter, and on exit unkeys, reads PTT back and counts the key-down time. A PTT that stays keyed, a radio fault or an emergency stop drops PTT by the direct path and inhibits transmission until `recovered()` reads the radio back unkeyed and healthy. The real controller (T5.8) keeps these rules over Hamlib and serial PTT.
+
 ### 6.7 Record ACK timer (`pyrsos/transport/acktimer.py`)
 
 ```python
