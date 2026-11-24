@@ -1,0 +1,246 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Duty cycle and the simulated transmit controller: spec 13.3, Guide 4 (T2.6)."""
+
+import asyncio
+
+import pytest
+
+from pyrsos.gateway.txcontrol import (
+    DutyCycle,
+    SimRadio,
+    SimTransmitController,
+    TxDenied,
+    TxPolicy,
+    TxRequest,
+)
+from pyrsos.sim import Simulation
+
+BAND = (14_000_000, 14_350_000)
+REQ = TxRequest(
+    channel_profile=1, dial_hz=14_100_000, occupied_hz=(300, 2800), est_airtime_ms=2_000
+)
+
+
+# ----------------------------------------------------------------- duty cycle
+
+
+def test_duty_budget_and_usage() -> None:
+    d = DutyCycle(max_keydown_ms=10_000, fraction=0.25, window_ms=60_000)
+    assert d.budget_ms == 15_000
+    d.record(0, 10_000)
+    assert d.used_ms(10_000) == 10_000
+    assert d.used_ms(65_000) == 5_000  # the first 5 s left the window
+    assert d.used_ms(70_000) == 0
+
+
+def test_duty_allows_and_delays_rather_than_truncates() -> None:
+    d = DutyCycle(max_keydown_ms=10_000, fraction=0.25, window_ms=60_000)
+    d.record(0, 10_000)
+    assert d.allows(10_000, 5_000)  # 10 + 5 = 15 s: exactly the budget
+    assert not d.allows(10_000, 6_000)
+    t = d.next_allowed_ms(10_000, 6_000)
+    assert t is not None and d.allows(t, 6_000) and not d.allows(t - 1, 6_000)
+    assert not d.allows(0, 10_001)  # longer than the key-down limit
+    assert d.next_allowed_ms(0, 10_001) is None
+    # 10 s used: a 9 s burst fits once 4 s of the old one left its window.
+    assert not d.allows(0, 9_000) and d.next_allowed_ms(0, 9_000) == 55_000
+
+
+def test_duty_never_exceeds_the_budget_under_greedy_use() -> None:
+    d = DutyCycle(max_keydown_ms=8_000, fraction=0.3, window_ms=30_000)
+    t = 0
+    for _ in range(200):
+        start = d.next_allowed_ms(t, 8_000)
+        assert start is not None
+        d.record(start, start + 8_000)
+        t = start + 8_000
+        for probe in range(max(0, t - 30_000), t + 1, 500):
+            assert d.used_ms(probe) <= d.budget_ms
+
+
+def test_duty_validation() -> None:
+    for kw in (
+        {"max_keydown_ms": 0, "fraction": 0.5},
+        {"max_keydown_ms": 1, "fraction": 0.0},
+        {"max_keydown_ms": 1, "fraction": 1.5},
+    ):
+        with pytest.raises(ValueError):
+            DutyCycle(**kw)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        DutyCycle(1, 0.5, window_ms=0)
+    with pytest.raises(ValueError):
+        DutyCycle(1000, 0.5).record(10, 5)
+    assert DutyCycle(1000, 0.5).next_allowed_ms(0, 1000) == 0
+
+
+# ------------------------------------------------------------------ controller
+
+
+def setup(
+    *, fraction: float = 1.0, listen_ms: int = 0, last: int | None = None
+) -> tuple[Simulation, SimRadio, SimTransmitController]:
+    sim = Simulation(1)
+    radio = SimRadio()
+    policy = TxPolicy(frozenset({1}), {1: BAND}, DutyCycle(10_000, fraction, 60_000), listen_ms)
+    clock = sim.add_station("A").clock
+    return sim, radio, SimTransmitController(clock, sim, radio, policy, lambda: last)
+
+
+async def transmit(ctl: SimTransmitController, req: TxRequest = REQ) -> None:
+    """Keys for just under the planned airtime, as an adapter that finishes on time."""
+    async with await ctl.request(req):
+        assert ctl.radio.keyed
+        sim = ctl.scheduler
+        assert isinstance(sim, Simulation)
+        sim.run(until_ms=sim.now_ms + req.est_airtime_ms - 1)
+
+
+def denied(ctl: SimTransmitController, req: TxRequest = REQ) -> str:
+    with pytest.raises(TxDenied) as exc:
+        asyncio.run(ctl.request(req))
+    return exc.value.reason
+
+
+def test_a_grant_keys_on_entry_and_unkeys_on_exit() -> None:
+    sim, radio, ctl = setup()
+    asyncio.run(transmit(ctl))
+    assert not radio.keyed and radio.keyed_count == 1
+    assert [what for _, what in ctl.log] == ["keyed", "unkeyed end"]
+    sim.run()  # the watchdog finds nothing left to cut
+
+
+def test_unkeys_even_when_the_body_raises() -> None:
+    _, radio, ctl = setup()
+
+    async def failing() -> None:
+        async with await ctl.request(REQ):
+            raise RuntimeError("adapter failed")
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(failing())
+    assert not radio.keyed and ctl._active is None
+
+
+def test_watchdog_ends_a_transmission_at_its_planned_airtime() -> None:
+    sim, radio, ctl = setup()
+    grant = asyncio.run(ctl.request(REQ))
+    asyncio.run(grant.__aenter__())
+    sim.run()  # nobody exits the grant; the watchdog fires at 2 s
+    assert not radio.keyed and grant.cut_by_watchdog and grant.ended_at == 2_000
+    asyncio.run(grant.__aexit__(None, None, None))  # a late exit changes nothing
+    assert ctl.policy.duty.used_ms(2_000) == 2_000
+
+
+def test_watchdog_caps_at_the_key_down_limit() -> None:
+    sim, _, ctl = setup()
+    assert denied(ctl, TxRequest(1, REQ.dial_hz, REQ.occupied_hz, 10_001)) == "max_keydown"
+
+
+@pytest.mark.parametrize(
+    ("req", "reason"),
+    [
+        (TxRequest(2, 14_100_000, (300, 2800), 1000), "not_authorized"),
+        (TxRequest(1, 13_999_600, (300, 2800), 1000), "band"),  # low edge below the band
+        (TxRequest(1, 14_348_000, (300, 2800), 1000), "band"),  # high edge above it
+    ],
+)
+def test_authorization_and_band_edges(req: TxRequest, reason: str) -> None:
+    assert denied(setup()[2], req) == reason
+
+
+def test_band_needs_a_configured_channel_profile() -> None:
+    sim = Simulation(1)
+    policy = TxPolicy(frozenset({7}), {}, DutyCycle(10_000, 1.0))
+    ctl = SimTransmitController(sim.add_station("A").clock, sim, SimRadio(), policy)
+    assert denied(ctl, TxRequest(7, 14_100_000, (300, 2800), 1000)) == "band"
+
+
+def test_listen_period() -> None:
+    sim, _, ctl = setup(listen_ms=500, last=0)
+    sim.run(until_ms=400)
+    assert denied(ctl) == "listen"
+    sim.run(until_ms=500)
+    asyncio.run(transmit(ctl))
+
+
+def test_duty_cycle_denies_and_says_when() -> None:
+    sim, _, ctl = setup(fraction=0.1)  # 6 s per minute
+    asyncio.run(transmit(ctl))
+    asyncio.run(transmit(ctl))
+    asyncio.run(transmit(ctl))  # just under 6 s used
+    assert ctl.policy.duty.used_ms(sim.now_ms) == 3 * 1_999
+    assert denied(ctl) == "duty_cycle"
+    at = ctl.retry_at(REQ)
+    assert at is not None and at > sim.now_ms
+    sim.run(until_ms=at)
+    asyncio.run(transmit(ctl))
+
+
+def test_one_transmission_at_a_time() -> None:
+    _, _, ctl = setup()
+
+    async def nested() -> str:
+        async with await ctl.request(REQ):
+            try:
+                await ctl.request(REQ)
+            except TxDenied as e:
+                return e.reason
+        return "none"
+
+    assert asyncio.run(nested()) == "busy"
+
+
+def test_conditions_are_checked_again_when_keying() -> None:
+    _, radio, ctl = setup()
+    grant = asyncio.run(ctl.request(REQ))
+    radio.healthy = False
+    with pytest.raises(TxDenied):
+        asyncio.run(grant.__aenter__())
+    assert not radio.keyed
+
+
+def test_stuck_ptt_is_released_hard_and_inhibits() -> None:
+    _, radio, ctl = setup()
+    radio.stuck = True
+    asyncio.run(transmit(ctl))
+    assert not radio.keyed  # dropped by the direct path
+    assert ctl.inhibited == "ptt_stuck"
+    assert denied(ctl) == "inhibited"
+    assert ctl.recovered()
+    asyncio.run(transmit(ctl))
+
+
+def test_radio_fault_during_transmission() -> None:
+    _, radio, ctl = setup()
+
+    async def faulty() -> None:
+        async with await ctl.request(REQ):
+            ctl.radio_fault()
+            assert not radio.keyed
+
+    asyncio.run(faulty())
+    assert ctl.inhibited == "radio_fault"
+    assert not ctl.recovered()  # still unhealthy
+    radio.healthy = True
+    assert denied(ctl) == "inhibited"
+    assert ctl.recovered()
+    asyncio.run(transmit(ctl))
+
+
+def test_emergency_stop_and_unhealthy_radio() -> None:
+    _, radio, ctl = setup()
+
+    async def stopped() -> None:
+        async with await ctl.request(REQ):
+            await ctl.emergency_stop()
+            assert not radio.keyed
+
+    asyncio.run(stopped())
+    assert ctl.inhibited == "emergency_stop"
+    asyncio.run(ctl.emergency_stop())  # again, with nothing keyed
+    assert ctl.recovered()
+    radio.healthy = False
+    assert denied(ctl) == "radio_unhealthy"
+    radio.healthy, radio.keyed = True, True  # keyed by something else
+    assert denied(ctl) == "busy"
+    assert not ctl.recovered()

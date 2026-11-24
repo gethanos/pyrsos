@@ -1,0 +1,216 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Simulated transmit controller with watchdog and duty cycle (spec 13.3; T2.6).
+
+The one path to PTT (Guide 6.6). ``request`` checks, in order: emergency
+stop and inhibit, radio health, another transmission still keyed, operator
+authorization of the channel profile, band edges of the occupied passband,
+the listen period, the key-down limit and the duty cycle; any failure raises
+``TxDenied`` and keys nothing. A grant keys the simulated radio on entry,
+arms a watchdog for the planned airtime or the key-down limit, whichever is
+shorter, and on exit unkeys, verifies PTT off by readback and records the
+key-down time for the duty cycle, even when the body raised.
+
+A radio that stays keyed after an unkey, or a radio fault during a
+transmission, makes the controller drop PTT by the most direct path and
+inhibit transmission until ``recovered()`` confirms the radio is unkeyed
+(Guide 4, PTT release paths). It reads time from the injected clock and
+schedules the watchdog on an injected scheduler, so the simulator runs it
+exactly.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Protocol
+
+from pyrsos.codec.clock import Clock
+from pyrsos.gateway.txcontrol.dutycycle import DutyCycle
+from pyrsos.gateway.txcontrol.interface import TxDenied, TxRequest
+
+
+class Scheduler(Protocol):
+    def schedule(self, at_ms: int, action: Callable[[], None]) -> None: ...
+
+
+@dataclass(slots=True)
+class SimRadio:
+    """A radio's PTT as the controller sees it, with faults to inject."""
+
+    keyed: bool = False
+    healthy: bool = True
+    stuck: bool = False  # an unkey command does not take effect
+    keyed_count: int = 0
+
+    def key(self) -> None:
+        self.keyed = True
+        self.keyed_count += 1
+
+    def unkey(self) -> None:
+        if not self.stuck:
+            self.keyed = False
+
+    def hard_release(self) -> None:
+        """The most direct path, such as dropping the serial PTT line."""
+        self.keyed = False
+
+
+@dataclass(frozen=True, slots=True)
+class TxPolicy:
+    """Operator authorization and limits for one station (spec 13.3)."""
+
+    authorized: frozenset[int]  # channel profiles the operator authorized
+    bands_hz: Mapping[int, tuple[int, int]]  # channel profile -> allowed edges, absolute Hz
+    duty: DutyCycle = field(compare=False)
+    listen_ms: int = 0  # minimum quiet time before keying
+
+
+@dataclass(slots=True)
+class SimGrant:
+    """One authorized transmission; keys on entry, always unkeys on exit."""
+
+    controller: SimTransmitController
+    request: TxRequest
+    keyed_at: int | None = None
+    ended_at: int | None = None
+    cut_by_watchdog: bool = False
+
+    async def __aenter__(self) -> SimGrant:
+        self.controller._key(self)
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        self.controller._unkey(self, "end")
+
+    @property
+    def keyed(self) -> bool:
+        return self.keyed_at is not None and self.ended_at is None
+
+
+class SimTransmitController:
+    """``TransmitController`` over a ``SimRadio`` (Guide 6.6)."""
+
+    def __init__(
+        self,
+        clock: Clock,
+        scheduler: Scheduler,
+        radio: SimRadio,
+        policy: TxPolicy,
+        last_activity_ms: Callable[[], int | None] = lambda: None,
+    ) -> None:
+        self.clock = clock
+        self.scheduler = scheduler
+        self.radio = radio
+        self.policy = policy
+        self.last_activity_ms = last_activity_ms  # when the channel was last heard busy
+        self.inhibited: str | None = None  # reason, until recovered()
+        self.log: list[tuple[int, str]] = []  # (time, what happened), for tests and captures
+        self._active: SimGrant | None = None
+
+    # -------------------------------------------------------------- contract
+
+    async def request(self, req: TxRequest) -> SimGrant:
+        reason = self._refusal(req)
+        if reason is not None:
+            self.log.append((self._now(), f"denied {reason}"))
+            raise TxDenied(reason)
+        return SimGrant(self, req)
+
+    async def emergency_stop(self) -> None:
+        self._drop("emergency_stop")
+
+    # ---------------------------------------------------------------- checks
+
+    def _refusal(self, req: TxRequest) -> str | None:
+        now = self._now()
+        if self.inhibited is not None:
+            return "inhibited"
+        if not self.radio.healthy:
+            return "radio_unhealthy"
+        if self._active is not None or self.radio.keyed:
+            return "busy"
+        if req.channel_profile not in self.policy.authorized:
+            return "not_authorized"
+        edges = self.policy.bands_hz.get(req.channel_profile)
+        low, high = req.dial_hz + req.occupied_hz[0], req.dial_hz + req.occupied_hz[1]
+        if edges is None or low < edges[0] or high > edges[1]:
+            return "band"
+        last = self.last_activity_ms()
+        if last is not None and now - last < self.policy.listen_ms:
+            return "listen"
+        if req.est_airtime_ms > self.policy.duty.max_keydown_ms:
+            return "max_keydown"
+        if not self.policy.duty.allows(now, req.est_airtime_ms):
+            return "duty_cycle"
+        return None
+
+    def retry_at(self, req: TxRequest) -> int | None:
+        """When the duty cycle would allow ``req``; None if never."""
+        return self.policy.duty.next_allowed_ms(self._now(), req.est_airtime_ms)
+
+    # ------------------------------------------------------------------- PTT
+
+    def _key(self, grant: SimGrant) -> None:
+        reason = self._refusal(grant.request)  # time may have passed since request()
+        if reason is not None:
+            raise TxDenied(reason)
+        now = self._now()
+        self.radio.key()
+        grant.keyed_at = now
+        self._active = grant
+        limit = min(grant.request.est_airtime_ms, self.policy.duty.max_keydown_ms)
+        self.scheduler.schedule(now + limit, lambda: self._watchdog(grant))
+        self.log.append((now, "keyed"))
+
+    def _watchdog(self, grant: SimGrant) -> None:
+        if grant.keyed:
+            grant.cut_by_watchdog = True
+            self._unkey(grant, "watchdog")
+
+    def _unkey(self, grant: SimGrant, why: str) -> None:
+        if not grant.keyed:
+            return
+        now = self._now()
+        self.radio.unkey()
+        assert grant.keyed_at is not None
+        grant.ended_at = now
+        self._active = None
+        self.policy.duty.record(grant.keyed_at, now)
+        self.log.append((now, f"unkeyed {why}"))
+        if self.radio.keyed:  # readback: PTT did not drop
+            self._drop("ptt_stuck")
+
+    def radio_fault(self) -> None:
+        """The radio or its control link failed (spec 13.3): stop at once."""
+        self.radio.healthy = False
+        self._drop("radio_fault")
+
+    def _drop(self, reason: str) -> None:
+        now = self._now()
+        if self._active is not None:
+            grant = self._active
+            self._active = None
+            assert grant.keyed_at is not None
+            grant.ended_at = now
+            self.policy.duty.record(grant.keyed_at, now)
+        self.radio.hard_release()
+        self.inhibited = reason
+        self.log.append((now, f"inhibited {reason}"))
+
+    def recovered(self) -> bool:
+        """Re-enables transmission only when the radio reads back unkeyed and healthy."""
+        if self.radio.keyed or not self.radio.healthy:
+            return False
+        self.inhibited = None
+        self.log.append((self._now(), "recovered"))
+        return True
+
+    def _now(self) -> int:
+        return self.clock.monotonic_ms()
+
+
+if TYPE_CHECKING:
+    from pyrsos.gateway.txcontrol.interface import TransmitController
+
+    def _conforms(controller: SimTransmitController) -> TransmitController:
+        return controller  # mypy proves the simulated controller implements Guide 6.6
