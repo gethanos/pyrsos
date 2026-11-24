@@ -1,0 +1,395 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Channels of one session (spec 7.1, 5.7, 9.3; T3.3).
+
+The initiator opens channels 1-127 and the responder 128-254, so both can
+open at once without glare. Channels from session setup are numbered 1, 2,
+3 ... in request order. A CHANNEL_OPEN gets a CHANNEL_OPEN_REPLY whose status
+says why it was refused; a duplicate OPEN for an open channel with the same
+profile gets the cached reply. A CHANNEL_CLOSE is answered with a CLOSE for
+the same channel, and closing is retried a bounded number of times. Records
+in flight on a closing channel end REJECTED 0x03, which the record machines
+learn from ``ChannelClosed``.
+"""
+
+from __future__ import annotations
+
+import enum
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from types import MappingProxyType
+
+from pyrsos.codec import (
+    ChannelClose,
+    ChannelOpen,
+    ChannelOpenReply,
+    Frame,
+    ProfileRef,
+    SessionHeader,
+)
+from pyrsos.codec.constants import (
+    CHANNEL_INITIATOR_MAX,
+    CHANNEL_INITIATOR_MIN,
+    CHANNEL_RESPONDER_MAX,
+    CHANNEL_RESPONDER_MIN,
+)
+from pyrsos.codec.frames import Body, ChannelRequest, ChannelResult
+from pyrsos.codec.registry import ChannelCloseReason, ChannelStatus, FrameType
+from pyrsos.codec.tlv import Tlv
+from pyrsos.state.interface import (
+    Action,
+    CancelTimer,
+    Event,
+    Notify,
+    SendFrame,
+    StartBackoff,
+    Step,
+    TimerFired,
+)
+from pyrsos.state.session import FrameReceived
+
+OPEN_RETRIES = 3  # bounded like CHANNEL_CLOSE (spec 7.1)
+CLOSE_RETRIES = 3  # spec 7.1 simulation default
+RETRY_WAIT_MS = 6_000  # the Pyrsos-SIM initial ACK timeout (A.4)
+MAX_OPEN = 8  # channels open at once before "resource limit"
+
+
+@dataclass(frozen=True, slots=True)
+class AppSupport:
+    """An application profile this station serves on a channel."""
+
+    app: ProfileRef
+    params: tuple[Tlv, ...] = ()  # this station's own parameter TLVs (spec 6.4)
+    understood: frozenset[int] = frozenset()  # parameter base types the application reads
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelConfig:
+    responder: bool  # this station's role, which fixes its number range and DIR
+    session_id: int
+    apps: tuple[AppSupport, ...] = ()
+    max_open: int = MAX_OPEN
+
+
+class ChannelPhase(enum.Enum):
+    OPENING = "opening"
+    OPEN = "open"
+    CLOSING = "closing"
+    CLOSED = "closed"
+
+
+@dataclass(frozen=True, slots=True)
+class Channel:
+    number: int
+    app: ProfileRef
+    phase: ChannelPhase
+    ours: bool  # this station opened it
+    own_params: tuple[Tlv, ...] = ()
+    peer_params: tuple[Tlv, ...] = ()
+    reply: ChannelOpenReply | None = None  # cached, for a duplicate OPEN (spec 9.3)
+    attempts: int = 0
+    reason: int = 0  # close reason while CLOSING
+    closed_by_us: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelsState:
+    channels: Mapping[int, Channel] = field(default_factory=lambda: MappingProxyType({}))
+
+    def get(self, number: int) -> Channel | None:
+        return self.channels.get(number)
+
+    def open_numbers(self) -> list[int]:
+        return sorted(n for n, c in self.channels.items() if c.phase is ChannelPhase.OPEN)
+
+    def _with(self, channel: Channel) -> ChannelsState:
+        return ChannelsState(MappingProxyType({**self.channels, channel.number: channel}))
+
+
+# ------------------------------------------------------------------- events
+
+
+@dataclass(frozen=True, slots=True)
+class SetupChannels(Event):
+    """The channels requested and answered in session setup (spec 6.3, 6.4)."""
+
+    requests: tuple[ChannelRequest, ...]
+    results: tuple[ChannelResult, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class OpenChannel(Event):
+    app: ProfileRef
+
+
+@dataclass(frozen=True, slots=True)
+class CloseChannel(Event):
+    number: int
+    reason: int = ChannelCloseReason.NORMAL
+
+
+@dataclass(frozen=True, slots=True)
+class SessionEnding(Event):
+    """The session is closing: every channel ends (reason 3, spec 7.1)."""
+
+
+# ------------------------------------------------------------------ actions
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelClosed(Action):
+    """Records in flight on this channel end REJECTED 0x03 (spec 7.1, H02)."""
+
+    number: int
+
+
+# -------------------------------------------------------------- the machine
+
+
+def _range(responder: bool) -> range:
+    if responder:
+        return range(CHANNEL_RESPONDER_MIN, CHANNEL_RESPONDER_MAX + 1)
+    return range(CHANNEL_INITIATOR_MIN, CHANNEL_INITIATOR_MAX + 1)
+
+
+def _understood(params: tuple[Tlv, ...], support: AppSupport) -> bool:
+    """Spec 5.7: a critical parameter the application does not read refuses the channel."""
+    return all(not t.critical or t.base in support.understood for t in params)
+
+
+@dataclass(frozen=True, slots=True)
+class Channels:
+    config: ChannelConfig
+
+    def step(self, state: ChannelsState, event: Event, now_ms: int) -> Step[ChannelsState]:
+        if isinstance(event, SetupChannels):
+            return self._setup(state, event)
+        if isinstance(event, OpenChannel):
+            return self._open(state, event.app)
+        if isinstance(event, CloseChannel):
+            return self._close(state, event.number, event.reason)
+        if isinstance(event, SessionEnding):
+            return self._end_all(state)
+        if isinstance(event, TimerFired):
+            return self._timer(state, event.name)
+        if isinstance(event, FrameReceived):
+            return self._frame(state, event.frame)
+        return Step(state)
+
+    # -------------------------------------------------------------- helpers
+
+    def _support(self, app: ProfileRef) -> AppSupport | None:
+        return next((s for s in self.config.apps if s.app == app), None)
+
+    def _send(self, body: Body, ftype: FrameType) -> SendFrame:
+        header = SessionHeader(ftype, self.config.session_id, 0, self.config.responder, False)
+        return SendFrame(Frame(header, body))
+
+    def _active(self, state: ChannelsState) -> int:
+        return sum(1 for c in state.channels.values() if c.phase is not ChannelPhase.CLOSED)
+
+    # ---------------------------------------------------------------- setup
+
+    def _setup(self, state: ChannelsState, event: SetupChannels) -> Step[ChannelsState]:
+        new: ChannelsState = state
+        actions: list[Action] = []
+        for number, (req, res) in enumerate(
+            zip(event.requests, event.results, strict=True), start=1
+        ):
+            if res.status != ChannelStatus.ACCEPTED:
+                continue
+            support = self._support(req.app)
+            ours = not self.config.responder  # the initiator requested them
+            own, peer = (req.params, res.params) if ours else (res.params, req.params)
+            channel = Channel(number, req.app, ChannelPhase.OPEN, ours, own, peer)
+            new = new._with(channel)
+            if ours and (support is None or not _understood(res.params, support)):
+                step = self._close(new, number, ChannelCloseReason.APPLICATION_ERROR)
+                new, actions = step.state, [*actions, *step.actions]
+            else:
+                actions.append(Notify("channel_open", number))
+        return Step(new, tuple(actions))
+
+    # ----------------------------------------------------------------- open
+
+    def _open(self, state: ChannelsState, app: ProfileRef) -> Step[ChannelsState]:
+        support = self._support(app)
+        free = next((n for n in _range(self.config.responder) if self._reusable(state, n)), None)
+        if support is None or free is None or self._active(state) >= self.config.max_open:
+            return Step(state, (Notify("channel_refused", None, None),))
+        channel = Channel(free, app, ChannelPhase.OPENING, True, support.params)
+        actions = (
+            self._send(ChannelOpen(free, app, support.params), FrameType.CHANNEL_OPEN),
+            StartBackoff(f"open:{free}", RETRY_WAIT_MS, 0),
+        )
+        return Step(state._with(channel), actions)
+
+    def _reusable(self, state: ChannelsState, number: int) -> bool:
+        channel = state.get(number)
+        return channel is None or channel.phase is ChannelPhase.CLOSED
+
+    def _on_open(self, state: ChannelsState, body: ChannelOpen) -> Step[ChannelsState]:
+        number, existing = body.channel, state.get(body.channel)
+        if existing is not None and existing.phase is not ChannelPhase.CLOSED:
+            if not existing.ours and existing.app == body.app and existing.reply is not None:
+                return Step(state, (self._send(existing.reply, FrameType.CHANNEL_OPEN_REPLY),))
+            return self._refuse(state, number, ChannelStatus.CHANNEL_NUMBER_IN_USE_OR_OUT_OF_RANGE)
+        if number not in _range(not self.config.responder):  # 0, 255 or this station's range
+            return self._refuse(state, number, ChannelStatus.CHANNEL_NUMBER_IN_USE_OR_OUT_OF_RANGE)
+        support = self._support(body.app)
+        if support is None:
+            versions = [s for s in self.config.apps if s.app.profile_id == body.app.profile_id]
+            status = (
+                ChannelStatus.UNSUPPORTED_VERSION
+                if versions
+                else ChannelStatus.UNSUPPORTED_APPLICATION_PROFILE
+            )
+            return self._refuse(state, number, status)
+        if not _understood(body.params, support):
+            return self._refuse(state, number, ChannelStatus.UNSUPPORTED_VERSION)
+        if self._active(state) >= self.config.max_open:
+            return self._refuse(state, number, ChannelStatus.RESOURCE_LIMIT)
+        reply = ChannelOpenReply(number, ChannelStatus.ACCEPTED, support.params)
+        channel = Channel(
+            number, body.app, ChannelPhase.OPEN, False, support.params, body.params, reply
+        )
+        actions = (self._send(reply, FrameType.CHANNEL_OPEN_REPLY), Notify("channel_open", number))
+        return Step(state._with(channel), actions)
+
+    def _refuse(self, state: ChannelsState, number: int, status: int) -> Step[ChannelsState]:
+        return Step(
+            state, (self._send(ChannelOpenReply(number, status, ()), FrameType.CHANNEL_OPEN_REPLY),)
+        )
+
+    def _on_reply(self, state: ChannelsState, body: ChannelOpenReply) -> Step[ChannelsState]:
+        channel = state.get(body.channel)
+        if channel is None or not channel.ours or channel.phase is not ChannelPhase.OPENING:
+            return Step(state)
+        cancel = CancelTimer(f"open:{channel.number}")
+        if body.status != ChannelStatus.ACCEPTED:
+            closed = replace(channel, phase=ChannelPhase.CLOSED)
+            return Step(
+                state._with(closed),
+                (cancel, Notify("channel_refused", channel.number, body.status)),
+            )
+        opened = replace(channel, phase=ChannelPhase.OPEN, peer_params=body.params, attempts=0)
+        support = self._support(channel.app)
+        assert support is not None
+        if not _understood(body.params, support):  # spec 5.7: the opener closes, reason 1
+            step = self._close(
+                state._with(opened), channel.number, ChannelCloseReason.APPLICATION_ERROR
+            )
+            return Step(step.state, (cancel, *step.actions))
+        return Step(state._with(opened), (cancel, Notify("channel_open", channel.number)))
+
+    # ---------------------------------------------------------------- close
+
+    def _close(self, state: ChannelsState, number: int, reason: int) -> Step[ChannelsState]:
+        channel = state.get(number)
+        if channel is None or channel.phase in (ChannelPhase.CLOSING, ChannelPhase.CLOSED):
+            return Step(state)
+        closing = replace(
+            channel, phase=ChannelPhase.CLOSING, reason=reason, attempts=0, closed_by_us=True
+        )
+        return Step(
+            state._with(closing),
+            (
+                CancelTimer(f"open:{number}"),
+                self._send(ChannelClose(number, reason), FrameType.CHANNEL_CLOSE),
+                StartBackoff(f"close:{number}", RETRY_WAIT_MS, 0),
+                ChannelClosed(number),
+            ),
+        )
+
+    def _on_close(self, state: ChannelsState, body: ChannelClose) -> Step[ChannelsState]:
+        channel = state.get(body.channel)
+        if channel is None:
+            return Step(state)
+        if channel.phase is ChannelPhase.CLOSING:  # the peer's answer to our CLOSE
+            done = replace(channel, phase=ChannelPhase.CLOSED)
+            return Step(
+                state._with(done),
+                (CancelTimer(f"close:{channel.number}"), Notify("channel_closed", channel.number)),
+            )
+        answer = self._send(ChannelClose(channel.number, body.reason), FrameType.CHANNEL_CLOSE)
+        if channel.phase is ChannelPhase.CLOSED:
+            # A duplicate of the peer's CLOSE gets the answer again; a late copy of
+            # the peer's answer to our own CLOSE gets nothing, so CLOSEs never ping-pong.
+            return Step(state, () if channel.closed_by_us else (answer,))
+        done = replace(channel, phase=ChannelPhase.CLOSED, closed_by_us=False)
+        return Step(
+            state._with(done),
+            (
+                CancelTimer(f"open:{channel.number}"),
+                answer,
+                ChannelClosed(channel.number),
+                Notify("channel_closed", channel.number, body.reason),
+            ),
+        )
+
+    def _end_all(self, state: ChannelsState) -> Step[ChannelsState]:
+        actions: list[Action] = []
+        new = state
+        for number, channel in sorted(state.channels.items()):
+            if channel.phase is ChannelPhase.CLOSED:
+                continue
+            new = new._with(replace(channel, phase=ChannelPhase.CLOSED, closed_by_us=True))
+            timers = (CancelTimer(f"open:{number}"), CancelTimer(f"close:{number}"))
+            actions += [*timers, ChannelClosed(number)]
+        return Step(new, tuple(actions))
+
+    # --------------------------------------------------------------- timers
+
+    def _timer(self, state: ChannelsState, name: str) -> Step[ChannelsState]:
+        kind, _, number_text = name.partition(":")
+        if kind not in ("open", "close") or not number_text.isdigit():
+            return Step(state)
+        channel = state.get(int(number_text))
+        if channel is None:
+            return Step(state)
+        if kind == "open" and channel.phase is ChannelPhase.OPENING:
+            if channel.attempts >= OPEN_RETRIES:
+                failed = replace(channel, phase=ChannelPhase.CLOSED)
+                return Step(state._with(failed), (Notify("channel_refused", channel.number, None),))
+            again = replace(channel, attempts=channel.attempts + 1)
+            open_body = ChannelOpen(channel.number, channel.app, channel.own_params)
+            return Step(
+                state._with(again),
+                (
+                    self._send(open_body, FrameType.CHANNEL_OPEN),
+                    StartBackoff(name, RETRY_WAIT_MS, 0),
+                ),
+            )
+        if kind == "close" and channel.phase is ChannelPhase.CLOSING:
+            if channel.attempts >= CLOSE_RETRIES:  # spec 7.1: bounded, then closed regardless
+                done = replace(channel, phase=ChannelPhase.CLOSED)
+                return Step(state._with(done), (Notify("channel_closed", channel.number),))
+            again = replace(channel, attempts=channel.attempts + 1)
+            close_body = ChannelClose(channel.number, channel.reason)
+            return Step(
+                state._with(again),
+                (
+                    self._send(close_body, FrameType.CHANNEL_CLOSE),
+                    StartBackoff(name, RETRY_WAIT_MS, 0),
+                ),
+            )
+        return Step(state)
+
+    # --------------------------------------------------------------- frames
+
+    def _frame(self, state: ChannelsState, frame: Frame) -> Step[ChannelsState]:
+        h = frame.header
+        peer_dir = not self.config.responder
+        if (
+            not isinstance(h, SessionHeader)
+            or h.session_id != self.config.session_id
+            or h.dir_responder is not peer_dir
+        ):
+            return Step(state)
+        body = frame.body
+        if isinstance(body, ChannelOpen):
+            return self._on_open(state, body)
+        if isinstance(body, ChannelOpenReply):
+            return self._on_reply(state, body)
+        if isinstance(body, ChannelClose):
+            return self._on_close(state, body)
+        return Step(state)

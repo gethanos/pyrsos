@@ -23,6 +23,19 @@ from pyrsos.state.beacon import (
     beacon_interval_ms,
     presence_ttl_s,
 )
+from pyrsos.state.channels import (
+    AppSupport,
+    Channel,
+    ChannelClosed,
+    ChannelConfig,
+    ChannelPhase,
+    Channels,
+    ChannelsState,
+    CloseChannel,
+    OpenChannel,
+    SessionEnding,
+    SetupChannels,
+)
 from pyrsos.state.interface import (
     Action,
     CancelTimer,
@@ -58,6 +71,17 @@ from pyrsos.state.session import (
 )
 
 __all__ = [
+    "AppSupport",
+    "Channel",
+    "ChannelClosed",
+    "ChannelConfig",
+    "ChannelPhase",
+    "Channels",
+    "ChannelsState",
+    "CloseChannel",
+    "OpenChannel",
+    "SessionEnding",
+    "SetupChannels",
     "Access",
     "AccessState",
     "ChannelAccess",

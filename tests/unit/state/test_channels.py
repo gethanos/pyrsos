@@ -1,0 +1,288 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Channels: open, reply, close, number ranges and parameter TLVs (spec 7.1, 5.7; T3.3)."""
+
+from pyrsos.codec import (
+    ChannelClose,
+    ChannelOpen,
+    ChannelOpenReply,
+    Frame,
+    ProfileRef,
+    SessionHeader,
+)
+from pyrsos.codec.frames import ChannelRequest, ChannelResult
+from pyrsos.codec.registry import FrameType
+from pyrsos.codec.tlv import Tlv
+from pyrsos.state import (
+    AppSupport,
+    CancelTimer,
+    ChannelClosed,
+    ChannelConfig,
+    ChannelPhase,
+    Channels,
+    ChannelsState,
+    CloseChannel,
+    FrameReceived,
+    LinkLost,
+    Notify,
+    OpenChannel,
+    SendFrame,
+    SessionEnding,
+    SetupChannels,
+    StartBackoff,
+    Step,
+    TimerFired,
+)
+
+SID = 0x3A7C51E2
+IM = ProfileRef(0x0001, 1)
+IM2 = ProfileRef(0x0001, 2)
+TEL = ProfileRef(0x0100, 1)
+MAX_TEXT = Tlv(0x10, b"\x10\x00")
+IM_SUPPORT = AppSupport(IM, (MAX_TEXT,), frozenset({0x10}))
+INIT = Channels(ChannelConfig(False, SID, (IM_SUPPORT,)))
+RESP = Channels(ChannelConfig(True, SID, (IM_SUPPORT,)))
+
+
+def from_peer(body: object, me_responder: bool, sid: int = SID) -> FrameReceived:
+    """A frame from the other role of this session."""
+    return FrameReceived(
+        Frame(SessionHeader(FrameType.CHANNEL_OPEN, sid, 1, not me_responder, False), body)
+    )  # type: ignore[arg-type]
+
+
+def sent(step: Step[ChannelsState]) -> list[object]:
+    return [a.frame.body for a in step.actions if isinstance(a, SendFrame)]
+
+
+def run(machine: Channels, state: ChannelsState, *events: object) -> Step[ChannelsState]:
+    step = Step(state)
+    for event in events:
+        step = machine.step(step.state, event, 0)  # type: ignore[arg-type]
+    return step
+
+
+# -------------------------------------------------------------------- setup
+
+
+def test_setup_channels_are_numbered_from_one_in_request_order() -> None:
+    requests = (ChannelRequest(IM, (MAX_TEXT,)), ChannelRequest(TEL, ()), ChannelRequest(IM, ()))
+    results = (
+        ChannelResult(0, (Tlv(0x10, b"\x04\x00"),)),
+        ChannelResult(1, ()),
+        ChannelResult(0, ()),
+    )
+    step = INIT.step(ChannelsState(), SetupChannels(requests, results), 0)
+    assert step.state.open_numbers() == [1, 3]  # channel 2 was refused
+    one = step.state.get(1)
+    assert one is not None and one.ours and one.peer_params == (Tlv(0x10, b"\x04\x00"),)
+    assert step.actions == (Notify("channel_open", 1), Notify("channel_open", 3))
+    resp = RESP.step(ChannelsState(), SetupChannels(requests, results), 0).state
+    assert resp.open_numbers() == [1, 3] and resp.get(1).ours is False  # type: ignore[union-attr]
+
+
+def test_setup_result_with_a_critical_parameter_not_understood_is_closed() -> None:
+    # Spec 5.7: the opener closes the channel with reason 1.
+    step = INIT.step(
+        ChannelsState(),
+        SetupChannels((ChannelRequest(IM, ()),), (ChannelResult(0, (Tlv(0x95, b""),)),)),
+        0,
+    )
+    assert step.state.get(1).phase is ChannelPhase.CLOSING  # type: ignore[union-attr]
+    assert sent(step) == [ChannelClose(1, 1)]
+
+
+# --------------------------------------------------------------------- open
+
+
+def test_each_station_opens_in_its_own_range() -> None:
+    init = INIT.step(ChannelsState(), OpenChannel(IM), 0)
+    resp = RESP.step(ChannelsState(), OpenChannel(IM), 0)
+    assert (
+        sent(init) == [ChannelOpen(1, IM, (MAX_TEXT,))]
+        and StartBackoff("open:1", 6_000, 0) in init.actions
+    )
+    assert sent(resp) == [ChannelOpen(128, IM, (MAX_TEXT,))]
+    taken = run(
+        INIT,
+        ChannelsState(),
+        SetupChannels((ChannelRequest(IM, ()),), (ChannelResult(0, ()),)),
+        OpenChannel(IM),
+    )
+    assert sent(taken) == [ChannelOpen(2, IM, (MAX_TEXT,))]  # 1 is the setup channel
+
+
+def test_open_reply_accepted_or_refused() -> None:
+    opening = INIT.step(ChannelsState(), OpenChannel(IM), 0).state
+    ok = INIT.step(opening, from_peer(ChannelOpenReply(1, 0, (Tlv(0x10, b"\x02\x00"),)), False), 0)
+    assert ok.state.get(1).phase is ChannelPhase.OPEN  # type: ignore[union-attr]
+    assert ok.actions == (CancelTimer("open:1"), Notify("channel_open", 1))
+    no = INIT.step(opening, from_peer(ChannelOpenReply(1, 3, ()), False), 0)
+    assert (
+        no.state.get(1).phase is ChannelPhase.CLOSED
+        and Notify("channel_refused", 1, 3) in no.actions
+    )  # type: ignore[union-attr]
+    # The number is free again afterwards.
+    assert sent(INIT.step(no.state, OpenChannel(IM), 0)) == [ChannelOpen(1, IM, (MAX_TEXT,))]
+
+
+def test_reply_with_a_critical_parameter_not_understood_closes_with_reason_1() -> None:
+    opening = INIT.step(ChannelsState(), OpenChannel(IM), 0).state
+    step = INIT.step(opening, from_peer(ChannelOpenReply(1, 0, (Tlv(0xA0, b""),)), False), 0)
+    assert sent(step) == [ChannelClose(1, 1)] and ChannelClosed(1) in step.actions
+
+
+def test_open_is_retried_a_bounded_number_of_times() -> None:
+    state = INIT.step(ChannelsState(), OpenChannel(IM), 0).state
+    for i in range(3):
+        step = INIT.step(state, TimerFired("open:1", i), i)
+        assert sent(step) == [ChannelOpen(1, IM, (MAX_TEXT,))]
+        state = step.state
+    final = INIT.step(state, TimerFired("open:1", 9), 9)
+    assert (
+        final.state.get(1).phase is ChannelPhase.CLOSED
+        and Notify("channel_refused", 1, None) in final.actions
+    )  # type: ignore[union-attr]
+
+
+def test_cannot_open_an_unsupported_profile_or_past_the_limit() -> None:
+    assert INIT.step(ChannelsState(), OpenChannel(TEL), 0).actions == (Notify("channel_refused"),)
+    small = Channels(ChannelConfig(False, SID, (IM_SUPPORT,), max_open=1))
+    one = small.step(ChannelsState(), OpenChannel(IM), 0).state
+    assert small.step(one, OpenChannel(IM), 0).actions == (Notify("channel_refused"),)
+
+
+# ------------------------------------------------------------ incoming OPEN
+
+
+def reply_status(
+    machine: Channels, state: ChannelsState, body: ChannelOpen, me_responder: bool
+) -> object:
+    (reply,) = sent(machine.step(state, from_peer(body, me_responder), 0))
+    return reply
+
+
+def test_incoming_open_accepted_with_own_parameters() -> None:
+    step = RESP.step(ChannelsState(), from_peer(ChannelOpen(5, IM, (MAX_TEXT,)), True), 0)
+    assert sent(step) == [ChannelOpenReply(5, 0, (MAX_TEXT,))]
+    channel = step.state.get(5)
+    assert channel is not None and channel.peer_params == (MAX_TEXT,) and not channel.ours
+
+
+def test_incoming_open_refusals() -> None:
+    empty = ChannelsState()
+    # Status 5: 0, 255, or a number in the receiver's own range (spec 7.1).
+    for number in (0, 255, 128, 254):
+        assert reply_status(RESP, empty, ChannelOpen(number, IM, ()), True) == ChannelOpenReply(
+            number, 5, ()
+        )
+    assert reply_status(INIT, empty, ChannelOpen(5, IM, ()), False) == ChannelOpenReply(5, 5, ())
+    assert reply_status(RESP, empty, ChannelOpen(5, TEL, ()), True) == ChannelOpenReply(5, 1, ())
+    assert reply_status(RESP, empty, ChannelOpen(5, IM2, ()), True) == ChannelOpenReply(5, 2, ())
+    # Spec 5.7: a critical parameter the application does not read: status 2.
+    assert reply_status(
+        RESP, empty, ChannelOpen(5, IM, (Tlv(0x91, b""),)), True
+    ) == ChannelOpenReply(5, 2, ())
+    assert reply_status(
+        RESP, empty, ChannelOpen(5, IM, (Tlv(0x11, b""),)), True
+    ) == ChannelOpenReply(5, 0, (MAX_TEXT,))
+    small = Channels(ChannelConfig(True, SID, (IM_SUPPORT,), max_open=1))
+    full = small.step(empty, from_peer(ChannelOpen(1, IM, ()), True), 0).state
+    assert reply_status(small, full, ChannelOpen(2, IM, ()), True) == ChannelOpenReply(2, 3, ())
+
+
+def test_duplicate_open_gets_the_cached_reply_and_a_conflict_gets_status_5() -> None:
+    state = RESP.step(ChannelsState(), from_peer(ChannelOpen(5, IM, (MAX_TEXT,)), True), 0).state
+    assert reply_status(RESP, state, ChannelOpen(5, IM, (MAX_TEXT,)), True) == ChannelOpenReply(
+        5, 0, (MAX_TEXT,)
+    )
+    assert (
+        RESP.step(state, from_peer(ChannelOpen(5, IM, ()), True), 0).state == state
+    )  # no second channel
+    assert reply_status(RESP, state, ChannelOpen(5, IM2, ()), True) == ChannelOpenReply(5, 5, ())
+
+
+# -------------------------------------------------------------------- close
+
+
+def opened(machine: Channels, me_responder: bool) -> ChannelsState:
+    number = 7 if me_responder else 200
+    return machine.step(
+        ChannelsState(), from_peer(ChannelOpen(number, IM, ()), me_responder), 0
+    ).state
+
+
+def test_local_close_and_the_peers_answer() -> None:
+    state = INIT.step(ChannelsState(), from_peer(ChannelOpen(200, IM, ()), False), 0).state
+    step = INIT.step(state, CloseChannel(200), 0)
+    assert sent(step) == [ChannelClose(200, 0)] and ChannelClosed(200) in step.actions
+    assert step.state.get(200).phase is ChannelPhase.CLOSING  # type: ignore[union-attr]
+    done = INIT.step(step.state, from_peer(ChannelClose(200, 0), False), 0)
+    assert done.state.get(200).phase is ChannelPhase.CLOSED and sent(done) == []  # type: ignore[union-attr]
+    # A late copy of that answer gets nothing back: CLOSEs never ping-pong.
+    assert INIT.step(done.state, from_peer(ChannelClose(200, 0), False), 0).actions == ()
+
+
+def test_peer_close_is_answered_and_its_duplicates_answered_again() -> None:
+    state = opened(RESP, True)
+    step = RESP.step(state, from_peer(ChannelClose(7, 2), True), 0)
+    assert sent(step) == [ChannelClose(7, 2)]
+    assert ChannelClosed(7) in step.actions and Notify("channel_closed", 7, 2) in step.actions
+    again = RESP.step(step.state, from_peer(ChannelClose(7, 2), True), 0)
+    assert sent(again) == [ChannelClose(7, 2)] and again.state == step.state
+
+
+def test_close_is_retried_a_bounded_number_of_times() -> None:
+    state = RESP.step(opened(RESP, True), CloseChannel(7, 1), 0).state
+    for i in range(3):
+        step = RESP.step(state, TimerFired("close:7", i), i)
+        assert sent(step) == [ChannelClose(7, 1)]
+        state = step.state
+    final = RESP.step(state, TimerFired("close:7", 9), 9)
+    assert final.state.get(7).phase is ChannelPhase.CLOSED and sent(final) == []  # type: ignore[union-attr]
+
+
+def test_session_ending_closes_every_channel() -> None:
+    state = run(
+        INIT,
+        ChannelsState(),
+        SetupChannels(
+            (ChannelRequest(IM, ()), ChannelRequest(IM, ())),
+            (ChannelResult(0, ()), ChannelResult(0, ())),
+        ),
+        from_peer(ChannelOpen(200, IM, ()), False),
+    ).state
+    step = INIT.step(state, SessionEnding(), 0)
+    assert [a for a in step.actions if isinstance(a, ChannelClosed)] == [
+        ChannelClosed(1),
+        ChannelClosed(2),
+        ChannelClosed(200),
+    ]
+    assert sent(step) == [] and step.state.open_numbers() == []
+    assert INIT.step(step.state, SessionEnding(), 0).actions == ()
+
+
+# ------------------------------------------------------------- ignored input
+
+
+def test_frames_and_events_that_change_nothing() -> None:
+    state = opened(RESP, True)
+    for event in (
+        from_peer(ChannelClose(7, 0), True, sid=0x1),  # another session
+        FrameReceived(
+            Frame(SessionHeader(FrameType.CHANNEL_CLOSE, SID, 1, True, False), ChannelClose(7, 0))
+        ),  # own DIR
+        FrameReceived(Frame(SessionHeader(FrameType.LINK_PROBE, SID, 1, False, False), object())),  # type: ignore[arg-type]
+        from_peer(ChannelOpenReply(7, 0, ()), True),  # a reply for a channel it did not open
+        from_peer(ChannelOpenReply(99, 0, ()), True),
+        from_peer(ChannelClose(99, 0), True),  # unknown channel
+        TimerFired("open:7", 0),  # not opening
+        TimerFired("close:7", 0),  # not closing
+        TimerFired("close:99", 0),
+        TimerFired("keepalive", 0),
+        TimerFired("open:x", 0),
+        CloseChannel(99),
+        LinkLost(),  # an event for another machine
+    ):
+        assert RESP.step(state, event, 0) == Step(state), event
+    closing = RESP.step(state, CloseChannel(7), 0).state
+    assert RESP.step(closing, CloseChannel(7), 0) == Step(closing)
