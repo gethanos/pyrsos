@@ -82,7 +82,7 @@ Pyrsos is young. What exists today:
 | Golden test vectors and independent generator | Done |
 | Codec (milestone M1) | Done: every frame type, validation and anti-replay, with no failure in 100,000 fuzzed inputs per decoder |
 | Second independent codec in Rust | Next |
-| Adapter contract and simulator (M2) | Planned |
+| Adapter contract and simulator (M2) | In progress |
 | Sessions, records and flow control (M3, M4) | Planned |
 | Pyrsos-IM and gateway (M5) | Planned |
 | Multi-station simulation and QSY (M6) | Planned |
