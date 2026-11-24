@@ -450,6 +450,8 @@ class ModemAdapter(Protocol):
     def events(self) -> AsyncIterator[AdapterEvent]: ...
 ```
 
+`link_api/lifecycle.py` checks every adapter against items 3 to 5 of spec 3.5 (decision 0016). `JobTracker` accepts a job's events only in the order of `JobState`, with unobservable ones omitted and exactly one terminal event; `link_acked` only when the adapter declares link ARQ; timestamps that never go back; an error category only on `failed`; and `bytes_on_air` on every `cancelled`, `True` once `tx_completed` was reported. An illegal event is returned as a `Violation`, changes nothing, and is handled by the runtime as an adapter fault. `submit_job` refuses with `QueueFull` when `queue_depth()` is at `max_queue`, before calling the adapter, and registers the returned job ID before it yields. An adapter therefore MUST NOT emit any event for a job before `submit()` has returned its ID.
+
 ### 6.5 Application API (`pyrsos/transport/api.py`)
 
 ```python
