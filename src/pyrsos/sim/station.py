@@ -1,0 +1,216 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""A simulated station's Pyrsos-SIM adapter on the simulator's channel (T2.5).
+
+It sends one burst per job, in order and one at a time, with the half-duplex
+timing of spec Appendix A.4 and the airtime of A.2: PTT on, 50 ms latency,
+the burst on air, then 20 ms PTT-off latency before the next one. Bursts go
+through the channel models (T2.4). An arrival the station misses because it
+was transmitting is lost, never delivered later. Every frame sent, received
+or missed is written to the simulation's capture with the station's clock.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+from collections.abc import AsyncIterator
+from functools import partial
+from typing import TYPE_CHECKING
+
+from pyrsos.adapters.sim import profile as sim_profile
+from pyrsos.adapters.sim.burst import BurstError, DataBurst, decode_burst, encode_burst
+from pyrsos.link_api import (
+    AdapterCapabilities,
+    AdapterEvent,
+    ErrorCategory,
+    Health,
+    HealthEvent,
+    JobEvent,
+    JobState,
+    ModemAdapter,
+    ProfileRef,
+    QueueFull,
+    RxFailure,
+    RxFrame,
+    TxJob,
+)
+from pyrsos.sim.channel import Delivery
+from pyrsos.sim.clock import StationClock
+
+if TYPE_CHECKING:
+    from pyrsos.sim.runner import Simulation
+
+S = JobState
+PTT_ON_MS = 50  # A.4
+PTT_OFF_MS = 20  # A.4
+
+
+class SimAdapter:
+    """A ``ModemAdapter`` whose bursts travel through the simulated channel."""
+
+    def __init__(
+        self,
+        sim: Simulation,
+        name: str,
+        clock: StationClock,
+        capabilities: AdapterCapabilities,
+        data_mode: int,
+    ) -> None:
+        self.sim = sim
+        self.name = name
+        self.clock = clock
+        self.capabilities = capabilities
+        self.data_mode = data_mode
+        self.closed = False
+        self._next_id = 1
+        self._queue: deque[tuple[int, TxJob]] = deque()
+        self._busy = False
+        self._pending: deque[AdapterEvent] = deque()
+        self._wakeup: asyncio.Event | None = None
+
+    # ------------------------------------------------------------ the contract
+
+    async def open(self, profile: ProfileRef) -> AdapterCapabilities:
+        ok = profile in self.capabilities.profiles
+        self._emit(
+            HealthEvent(Health.READY) if ok else HealthEvent(Health.FAILED, ErrorCategory.CONFIG)
+        )
+        return self.capabilities
+
+    async def close(self) -> None:
+        self.closed = True
+        self._notify()
+
+    async def submit(self, job: TxJob) -> int:
+        if self.queue_depth() >= self.capabilities.max_queue:
+            raise QueueFull
+        job_id, self._next_id = self._next_id, self._next_id + 1
+        self._queue.append((job_id, job))
+        self.sim.schedule(self.sim.now_ms, self._next)  # after submit() returns (Guide 6.4)
+        return job_id
+
+    async def cancel(self, job_id: int) -> None:
+        """Cancels a job still waiting; one already keyed runs to its end."""
+        for entry in self._queue:
+            if entry[0] == job_id:
+                self._queue.remove(entry)
+                self._job(job_id, S.CANCELLED, bytes_on_air=False)
+                return
+
+    def queue_depth(self) -> int:
+        return len(self._queue)
+
+    def events(self) -> AsyncIterator[AdapterEvent]:
+        return self._events()
+
+    async def _events(self) -> AsyncIterator[AdapterEvent]:
+        while True:
+            while self._pending:
+                yield self._pending.popleft()
+            if self.closed:
+                return
+            self._wakeup = asyncio.Event()
+            await self._wakeup.wait()
+
+    def drain(self) -> list[AdapterEvent]:
+        out = list(self._pending)
+        self._pending.clear()
+        return out
+
+    # ------------------------------------------------------------ transmitting
+
+    def _next(self) -> None:
+        if self._busy or not self._queue:
+            return
+        job_id, job = self._queue.popleft()
+        mode = self.capabilities.robust_mode if job.robust else self.data_mode
+        self._job(job_id, S.ACCEPTED)
+        try:
+            burst = encode_burst(DataBurst(mode, job.frames))
+        except BurstError:
+            self._job(job_id, S.FAILED, error=ErrorCategory.CONFIG)
+            self.sim.schedule(self.sim.now_ms, self._next)
+            return
+        self._busy = True
+        self._job(job_id, S.QUEUED)
+        self._job(job_id, S.PTT_ON)
+        start = self.sim.now_ms + PTT_ON_MS
+        end = start + sim_profile.airtime_ms(len(burst), mode)
+        self.sim.schedule(start, partial(self._on_air, job_id, job, burst, mode, start, end))
+
+    def _on_air(
+        self, job_id: int, job: TxJob, burst: bytes, mode: int, start: int, end: int
+    ) -> None:
+        self._job(job_id, S.TX_STARTED)
+        for frame in job.frames:
+            self._record("tx", frame, mode)
+        for delivery in self.sim.channel.transmit(self.name, burst, start, end):
+            receiver = self.sim.stations[delivery.dst]
+            self.sim.schedule(delivery.end_ms, partial(receiver._arrive, delivery))
+        self.sim.schedule(end, partial(self._tx_done, job_id))
+
+    def _tx_done(self, job_id: int) -> None:
+        self._job(job_id, S.TX_COMPLETED)
+        self._job(job_id, S.COMPLETED)
+        self.sim.schedule(self.sim.now_ms + PTT_OFF_MS, self._unkeyed)
+
+    def _unkeyed(self) -> None:
+        self._busy = False
+        self._next()
+
+    # --------------------------------------------------------------- receiving
+
+    def _arrive(self, delivery: Delivery) -> None:
+        if self.closed:
+            return
+        try:
+            burst = decode_burst(delivery.burst)
+        except BurstError:
+            self._emit(RxFailure(None, self.clock.monotonic_ms()))
+            return
+        if not isinstance(burst, DataBurst):
+            return  # rate bursts: rate control arrives with T4.9
+        heard = self.sim.channel.heard(delivery)
+        for frame in burst.frames:
+            self._record("rx" if heard else "deaf", frame, burst.mode, delivery.src)
+            if heard:
+                self._emit(RxFrame(frame, burst.mode, self.clock.monotonic_ms(), None))
+
+    # ----------------------------------------------------------------- helpers
+
+    def _job(
+        self,
+        job_id: int,
+        state: JobState,
+        *,
+        error: ErrorCategory | None = None,
+        bytes_on_air: bool | None = None,
+    ) -> None:
+        self._emit(JobEvent(job_id, state, self.clock.monotonic_ms(), error, bytes_on_air))
+
+    def _record(self, direction: str, frame: bytes, mode: int, peer: str | None = None) -> None:
+        record = {
+            "t": self.sim.now_ms,
+            "station": self.name,
+            "clock": self.clock.monotonic_ms(),
+            "dir": direction,
+            "mode": mode,
+            "frame": frame.hex().upper(),
+        }
+        if peer is not None:
+            record["from"] = peer
+        self.sim.capture.add(**record)
+
+    def _emit(self, event: AdapterEvent) -> None:
+        self._pending.append(event)
+        self._notify()
+
+    def _notify(self) -> None:
+        if self._wakeup is not None:
+            self._wakeup.set()
+
+
+if TYPE_CHECKING:
+
+    def _conforms(adapter: SimAdapter) -> ModemAdapter:
+        return adapter  # mypy proves the simulated adapter implements Guide 6.4

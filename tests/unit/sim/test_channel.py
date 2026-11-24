@@ -203,3 +203,27 @@ def test_validation() -> None:
         ch.transmit("A", B, 50, 60)
     with pytest.raises(ValueError, match="already in use"):
         ch.set_path("A", "B", PathModel(loss=0.1))
+
+
+def test_fading_evolves_while_nothing_is_sent() -> None:
+    # Fades of 5 s on average, a burst only every 60 s: the channel moves on
+    # between bursts, so the loss share is unchanged and losses almost never
+    # follow each other (only when the state is bad again 60 s later).
+    ge = GilbertElliott(mean_good_ms=20_000, mean_bad_ms=5_000)
+    outcomes = [not ds for ds in send_many(channel(PathModel(fading=ge)), 40_000, 60_000)]
+    assert within_binomial(sum(outcomes), len(outcomes), ge.mean_loss)
+    after_loss = [b for a, b in zip(outcomes, outcomes[1:], strict=False) if a]
+    assert within_binomial(sum(after_loss), len(after_loss), ge.mean_loss)
+
+
+def test_traffic_on_other_paths_never_changes_a_path() -> None:
+    model = PathModel(loss=0.3, jitter_ms=40, fading=GilbertElliott(3_000, 1_000))
+    alone = send_many(channel(model, seed=9), 2_000)
+    busy = channel(model, seed=9, stations=("A", "B", "C"))
+    interleaved = []
+    for i in range(2_000):
+        busy.transmit("B", B, i * 1000 + 300, i * 1000 + 400)  # B to A and C
+        busy.transmit("C", B, i * 1000 + 500, i * 1000 + 600)  # C to A and B
+        a_out = busy.transmit("A", B, i * 1000, i * 1000 + 100)
+        interleaved.append([d for d in a_out if d.dst == "B"])
+    assert interleaved == alone
