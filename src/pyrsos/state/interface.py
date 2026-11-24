@@ -34,6 +34,27 @@ class CancelTimer(Action):
 
 
 @dataclass(frozen=True, slots=True)
+class StartBackoff(Action):
+    """A timer at now + ``base_ms`` + a random delay from 0 to ``jitter_ms``.
+
+    The runtime draws the delay from the run's seeded randomness (full
+    jitter, spec 6.2), so the machine stays pure (decision 0023)."""
+
+    name: str
+    base_ms: int
+    jitter_ms: int
+
+
+@dataclass(frozen=True, slots=True)
+class Notify(Action):
+    """Something the application or operator must learn (decision 0023)."""
+
+    kind: str  # e.g. "connected", "rejected", "unsupported_feature", "closed"
+    reason: int | None = None
+    retry_after_s: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class TimerFired(Event):
     name: str
     now_ms: int
