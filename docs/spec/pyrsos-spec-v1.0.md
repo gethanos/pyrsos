@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # Pyrsos Protocol Specification v1.0
 
-1.0 rev 8 · 2026-11-20 · SV1TEU (Athanasios Antonios Georgalas)
+1.0 rev 9 · 2026-11-24 · SV1TEU (Athanasios Antonios Georgalas)
 
 Pyrsos v1.0 is the implementation baseline: a decentralized, modem-independent transport for amateur HF radio that offers applications reliable records, unreliable datagrams and logical channels, with Pyrsos Instant Messaging (Pyrsos-IM) as the first application profile. The name is Greek: a *pyrsos* (πυρσός) is a signal torch, the fire beacons with which ancient Greeks relayed messages across long distances. Drafts up to v1.0 rev 4 used the working name HFNET. It supersedes all v0.x drafts; nothing has been deployed, so no backward compatibility is kept and the wire version restarts at `0x01`.
 
@@ -908,7 +908,7 @@ Transition IDs are chosen by the initiator, nonzero, incremented per new transac
 2. **Accept or reject.** The responder evaluates candidates within the evaluation window using its own measurements and channel profiles.
 3. **Commit.** The initiator sends QSY\_COMMIT. The transition instant is the end of that frame plus the remaining delay. Retransmitted COMMITs carry the remaining delay to the same instant.
 4. **Commit ACK.** The responder fixes its transition instant from the first valid COMMIT and answers QSY\_COMMIT\_ACK.
-5. **Retune.** At its own transition instant each station retunes and settles. The responder only listens.
+5. **Retune.** At its own transition instant each station retunes and settles. The responder only listens. Neither station keys a tuning carrier (13.3) during the rendezvous.
 6. **Rendezvous.** The initiator sends LINK\_PROBE carrying the transition ID, repeated at the link profile's rendezvous interval within the confirmation window. The responder answers each with LINK\_PROBE\_REPLY. The initiator is CONNECTED on the first reply; the responder is CONNECTED on the next valid initiator frame after its reply.
 
 **Timing anchors.** The initiator anchors on its TX-completion event for the COMMIT, the responder on its RX-completion event for the same frame, each on its own monotonic clock. The remaining delay MUST satisfy `delay >= retries x (COMMIT airtime + ACK airtime + 2 x turnaround) + retune and settle margin`. No UTC is needed.
@@ -976,21 +976,25 @@ The API is not part of the RF protocol, but these rules are normative for confor
 
 Suggested resources: `/api/v1/status`, `/radio`, `/stations`, `/sessions`, `/sessions/{id}/channels`, `/messages`, `/beacon`, with events `station.*`, `session.*`, `record.*`, `message.queued|sending|delivered|failed|pending_retry`, `radio.*`, `link.metrics`.
 
+**Antenna tuner.** An operator may ask the gateway to tune the station's antenna tuner for a given frequency. The gateway sets the radio to that frequency and starts the tuner through its own radio control, for example a radio's built-in tuner over CAT; the request names a frequency, never a PTT action. Results are reported as `radio.tune_started`, `radio.tune_completed` and `radio.tune_failed`. A station may also be configured to tune automatically before its first transmission on a frequency it has not tuned for.
+
 ### 13.3 Transmit controller
 
 Every transmission passes through one transmit controller that enforces operator authorization, band and occupied-bandwidth limits, minimum listen period and energy threshold, maximum transmit duration, duty-cycle limits, a hardware or software PTT timeout with PTT state verification, emergency stop, and safe behaviour on browser disconnects, adapter failures and gateway restarts: PTT never stays keyed, and queued transmissions are cancelled rather than replayed blindly after a restart.
 
 **Duty cycle.** The controller enforces two limits: the maximum continuous key-down (from the link profile) and the cumulative transmit time within a rolling window (default 10 minutes, with the permitted fraction configured per radio). Every transmission counts toward both, control frames and retransmissions included, because the transmitter heats the same whatever it sends. A transmission that would exceed either limit is delayed, not truncated.
 
+**Tuning carriers.** A tuning carrier is a transmission. It passes through the controller like any burst: an operator-authorized policy, band limits, the listen period, its own maximum duration from the station configuration, and both duty-cycle limits. It is never keyed while a session is exchanging frames or during a QSY rendezvous, and it ends at once when the tuner reports completion or failure.
+
 **Radio health during transmission.** Radio and adapter health are monitored before and during every transmission. Any loss of radio control or adapter health aborts the transmission and releases PTT; transmission stays inhibited until recovery is verified.
 
 ### 13.4 Persistence
 
-SQLite is the initial store. Persisted: station observations, sessions history, Pyrsos-IM messages with UIDs and states, the duplicate store, idempotency keys, profiles and settings. Transport session state is not persisted; after a restart the gateway reconciles radio state first and starts new sessions, and Pyrsos-IM retries unconfirmed messages under their original UIDs.
+SQLite is the initial store. Persisted: station observations (each with the dial frequency, channel profile and link profile it was made on), sessions history, Pyrsos-IM messages with UIDs and states, the duplicate store, idempotency keys, profiles and settings. Transport session state is not persisted; after a restart the gateway reconciles radio state first and starts new sessions, and Pyrsos-IM retries unconfirmed messages under their original UIDs.
 
 ### 13.5 Regulatory review
 
-A formal review is required before RF behaviour is frozen, covering Greek amateur regulations, the ITU Radio Regulations, IARU Region 1 band plans and guidance, beaconing, identification, permitted digital segments and bandwidths, automatic frequency changes, unattended and automatic operation, gateways and third-party traffic. A channel profile or automatic selection is never permission to transmit.
+A formal review is required before RF behaviour is frozen, covering Greek amateur regulations, the ITU Radio Regulations, IARU Region 1 band plans and guidance, beaconing, identification, permitted digital segments and bandwidths, automatic frequency changes, tuning carriers and automatic tuning, unattended and automatic operation, gateways and third-party traffic. A channel profile or automatic selection is never permission to transmit.
 
 ### 13.6 Lab boundary
 
@@ -1205,6 +1209,8 @@ Nothing is open for development: every item below is a decided default that meas
 | Authentication | None in v1, not planned | Only via a HEP after a regulatory check |
 | Licensing and governance | Section 15.3 | Fixed |
 | Regulatory review | A task before RF trials (M8); every RF behaviour is configurable, so code structure does not depend on its outcome | Before M8 |
+| Antenna tuning during QSY | A tuning carrier is never keyed in a rendezvous (12.3); how a station treats a candidate it cannot reach without one is open | When QSY is built (M6) |
+| Hardware beyond radio and tuner (external tuners, rotators, antenna switches) | Gateway hardware adapters, separate from modem adapters; outside this specification | When a station needs them |
 | Reliable streams, ordered delivery, read receipts, file transfer, store-and-forward | Deferred; records, channels and TLVs already leave room | When an application needs them |
 
 ### 16.2 Resolution of review findings
@@ -1257,6 +1263,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Revision | Date | Changes |
 | --- | --- | --- |
+| 1.0 rev 9 | 2026-11-24 | Antenna tuner support in the gateway (decision 0015), wire format unchanged: an operator tune request and its events (13.2); tuning carriers under the transmit controller, never during a session exchange or rendezvous (12.3, 13.3); tuning in the regulatory review (13.5); station observations keep their frequency and profiles (13.4); tuning during QSY and further station hardware added to 16.1 |
 | 1.0 rev 8 | 2026-11-20 | QSY earlier and rule clarifications (decision 0011). 15.2: QSY is built and tested in simulation at M6 (Q01 to Q05 move from M9), used on air only after the M8 review; 12 says so. Clarified, wire format unchanged: field ranges in 5.4 step 8 and unassigned values; the initiator also verifies a nonzero responder half (6.4); reserved capability bits ignored (5.6); where a TLV type is known, repeated TLVs, invalid known values and critical application parameters (5.7); unassigned reasons and statuses (6.5, 7.1, 7.4, 8.3); RESUME transition ID by cause (8.3); the two cases that require ERROR (7.1, 8.6); QSY transition ID 0 invalid (12.2). New rules with invalid vectors: a BEACON lists at least one link profile (X-BEACON-EMPTYLINK-001) and RECORD\_SINGLE carries at least one byte (X-RECORD-EMPTY-001) |
 | 1.0 rev 7 | 2026-11-18 | Governance, no wire change (decision 0008). 15.3: the contributor patent promise is withdrawn; the project maintainer has final authority over HEPs, interoperable and registered IDs and the Pyrsos names, and contributions confer no authority; the contributions row no longer claims relicensing is impossible |
 | 1.0 rev 6 | 2026-11-18 | Review fixes (decision 0005). 4.4: discovery anti-replay state expires after a 120 s idle limit, and a station is silent on discovery for that long after start-up, so a restart within the peer's presence TTL is never judged stale; new test A06. 6.2: busy-channel deferral is bounded. 7.3: reassembly budget default. 13.3: duty-cycle window and radio health during transmission. Wire format unchanged |
