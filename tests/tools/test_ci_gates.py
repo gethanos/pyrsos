@@ -107,18 +107,19 @@ def test_malformed_catalogue_rejected(data: dict[str, object]) -> None:
 
 
 def test_conformance_main_end_to_end(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    # The real catalogue enforces M1 since T1.8 (decision 0014): an empty
-    # report fails, and one passing test per M1 ID passes.
+    # The real catalogue enforces M2 since T2.6 (decision 0022): an empty
+    # report fails, and one passing test per required ID passes.
     report = tmp_path / "r.json"
     report.write_text('{"tests": []}', encoding="utf-8")
     assert cc.main(["--catalogue", str(CATALOGUE), "--report", str(report)]) == 1
     capsys.readouterr()
-    m1 = [f"C0{n}" for n in range(1, 10)] + [f"A0{n}" for n in range(1, 5)]
-    tests = [{"nodeid": f"t::{i}", "ids": [i], "outcome": "passed"} for i in m1]
+    required = [f"C0{n}" for n in range(1, 10)] + [f"A0{n}" for n in range(1, 5)]
+    required += ["K01", "K02", "K03"]
+    tests = [{"nodeid": f"t::{i}", "ids": [i], "outcome": "passed"} for i in required]
     report.write_text(json.dumps({"tests": tests}), encoding="utf-8")
     assert cc.main(["--catalogue", str(CATALOGUE), "--report", str(report)]) == 0
     out = capsys.readouterr().out
-    assert "enforced milestone M1, 13 required" in out
+    assert "enforced milestone M2, 16 required" in out
     assert "67 catalogue IDs" in out
 
 
