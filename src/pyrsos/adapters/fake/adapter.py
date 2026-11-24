@@ -22,6 +22,7 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from pyrsos.adapters.sim import profile as sim_profile
 from pyrsos.link_api import (
     AdapterCapabilities,
     AdapterEvent,
@@ -37,7 +38,6 @@ from pyrsos.link_api import (
     QueueFull,
     RxFailure,
     RxFrame,
-    TimingDecl,
     TxJob,
 )
 
@@ -64,18 +64,7 @@ Script = Callable[[int, TxJob], Sequence[JobState]]
 
 def pyrsos_sim_capabilities(link_arq: str = "none", max_queue: int = 8) -> AdapterCapabilities:
     """Capabilities shaped like Pyrsos-SIM (spec Appendix A)."""
-    return AdapterCapabilities(
-        api_version=1,
-        profiles=(ProfileRef(0x8001, 1),),
-        mtu=256,
-        discovery_max=128,
-        modes=(0, 1, 2),
-        robust_mode=0,
-        link_arq=link_arq,
-        soft_combining=False,
-        max_queue=max_queue,
-        timing=TimingDecl("burst_end", "burst_decoded", 10, 10, measured=False),
-    )
+    return sim_profile.capabilities(link_arq, max_queue)
 
 
 @dataclass(slots=True)
