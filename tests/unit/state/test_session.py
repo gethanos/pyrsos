@@ -15,6 +15,7 @@ from pyrsos.codec import (
     DiscoveryHeader,
     Frame,
     LinkProbe,
+    LinkProbeReply,
     ProfileRef,
     Resume,
     ResumeAck,
@@ -33,7 +34,9 @@ from pyrsos.state import (
     Connect,
     DeclineRequest,
     Delivered,
+    DuplicateReceived,
     FrameReceived,
+    FrameSent,
     Initiator,
     LinkLost,
     LocalDisconnect,
@@ -41,6 +44,7 @@ from pyrsos.state import (
     Phase,
     QsyEnded,
     QsyWanted,
+    RecordsOutstanding,
     RequestRobustMode,
     Responder,
     SendFrame,
@@ -51,6 +55,8 @@ from pyrsos.state import (
     StationConfig,
     Step,
     TimerFired,
+    UnknownResume,
+    UnknownResumeState,
 )
 
 ME, PEER = "SV1TEU", "DL1ABC"  # SV1TEU is higher than DL1ABC (spec 4.1)
@@ -231,7 +237,9 @@ def test_9_1_row09_keepalive_sends_link_probe_with_poll() -> None:
     step = INIT.step(init_connected(), TimerFired("keepalive", 300_100), 300_100)
     (probe,) = sent(step)
     assert probe.header.poll and probe.body == LinkProbe(2, 0, 0)  # type: ignore[union-attr]
-    assert step.state.phase is Phase.CONNECTED and StartTimer("keepalive", 600_100) in step.actions
+    # The reply is awaited for the probe wait (spec 8.2: unanswered probes count).
+    assert step.state.phase is Phase.CONNECTED and StartTimer("keepalive", 306_100) in step.actions
+    assert step.state.probes_unanswered == 1
 
 
 def test_9_1_row10_link_lost_suspends_requests_robust_and_sends_resume() -> None:
@@ -563,11 +571,79 @@ def test_remaining_frames_that_change_nothing() -> None:
 
 
 def test_connected_stations_pass_session_frames_on() -> None:
-    to_resp = sess(FrameType.LINK_PROBE, LinkProbe(4, 0, 0), False)
-    assert RESP.step(resp_connected(), to_resp, 40) == Step(
-        resp_connected(), (Delivered(to_resp.frame),)
+    to_resp = sess(FrameType.RECORD_SINGLE, object(), False)
+    step = RESP.step(resp_connected(), to_resp, 40)
+    assert step.state == resp_connected()
+    assert step.actions == (StartTimer("silence", 40 + 900_000), Delivered(to_resp.frame))
+    to_init = sess(FrameType.RECORD_SINGLE, object(), True)
+    step = INIT.step(init_connected(), to_init, 40)
+    assert step.actions == (StartTimer("keepalive", 300_040), Delivered(to_init.frame))
+
+
+# ----------------------------------------------------- liveness (spec 8.2)
+
+
+def test_initiator_declares_loss_after_three_unanswered_probes() -> None:
+    state, now = init_connected(), 300_100
+    for n in range(1, 4):
+        step = INIT.step(state, TimerFired("keepalive", now), now)
+        assert step.state.probes_unanswered == n and len(sent(step)) == 1
+        state, now = step.state, now + 6_000
+    step = INIT.step(state, TimerFired("keepalive", now), now)
+    assert step.state.phase is Phase.LINK_RECOVERY and notes(step)[-1] == Notify("link_lost")
+    answered = INIT.step(state, sess(FrameType.LINK_PROBE_REPLY, object(), True), now)
+    assert answered.state.probes_unanswered == 0
+
+
+def test_sending_restarts_the_idle_keepalive_unless_a_reply_is_awaited() -> None:
+    assert INIT.step(init_connected(), FrameSent(), 50_000).actions == (
+        StartTimer("keepalive", 350_000),
     )
-    to_init = sess(FrameType.LINK_PROBE, LinkProbe(4, 0, 0), True)
-    assert INIT.step(init_connected(), to_init, 40) == Step(
-        init_connected(), (Delivered(to_init.frame),)
-    )
+    waiting = INIT.step(init_connected(), TimerFired("keepalive", 300_100), 300_100).state
+    assert INIT.step(waiting, FrameSent(), 300_200) == Step(waiting)
+
+
+def test_records_outstanding_use_the_shorter_silence() -> None:
+    on = INIT.step(init_connected(), RecordsOutstanding(True), 1_000)
+    assert on.state.outstanding and on.actions == (StartTimer("silence", 121_000),)
+    assert INIT.step(on.state, RecordsOutstanding(True), 2_000).actions == ()
+    reply = INIT.step(on.state, sess(FrameType.LINK_PROBE_REPLY, object(), True), 5_000)
+    assert StartTimer("silence", 125_000) in reply.actions
+    lost = INIT.step(on.state, TimerFired("silence", 121_000), 121_000)
+    assert lost.state.phase is Phase.LINK_RECOVERY
+    off = INIT.step(on.state, RecordsOutstanding(False), 3_000)
+    assert off.actions == (CancelTimer("silence"),)
+    idle = INIT.step(request_sent(), RecordsOutstanding(True), 0)
+    assert idle.state.outstanding and idle.actions == ()
+
+
+def test_responder_silence_timeout_and_probe_replies() -> None:
+    state = resp_connected()
+    lost = RESP.step(state, TimerFired("silence", 900_020), 900_020)
+    assert lost.state.phase is Phase.LINK_RECOVERY and CancelTimer("silence") in lost.actions
+    probe = sess(FrameType.LINK_PROBE, LinkProbe(9, 0, 0), False)
+    step = RESP.step(state, probe, 100)
+    assert LinkProbeReply(9, 0, 0, None, 64) in [f.body for f in sent(step)]
+    dup = RESP.step(step.state, DuplicateReceived(probe.frame), 200)
+    assert [f.body for f in sent(dup)] == [LinkProbeReply(9, 0, 0, None, 64)]  # cached, spec 9.3
+    other = DuplicateReceived(sess(FrameType.LINK_PROBE, LinkProbe(8, 0, 0), False).frame)
+    assert RESP.step(step.state, other, 200).actions == ()
+    busy = RESP.step(state, RecordsOutstanding(True), 300)
+    assert busy.actions == (StartTimer("silence", 120_300),)
+    assert RESP.step(request_received(), RecordsOutstanding(True), 0).actions == ()
+
+
+def test_unknown_resume_is_answered_at_most_every_10_s_per_source() -> None:
+    station = UnknownResume(PEER)
+    resume = disc(ME, PEER, FrameType.RESUME, Resume(SID, ResumeCause.LINK_LOSS, 0)).frame
+    first = station.handle(UnknownResumeState(), resume, 0, ())
+    assert [f.body for f in sent(first)] == [ResumeAck(SID, ResumeStatus.UNKNOWN_SESSION, 0)]  # type: ignore[arg-type]
+    assert station.handle(first.state, resume, 9_999, ()).actions == ()
+    assert len(station.handle(first.state, resume, 10_000, ()).actions) == 1
+    assert (
+        station.handle(UnknownResumeState(), resume, 0, (SID,)).actions == ()
+    )  # held: the session answers
+    to_other = disc(ME, "K1A", FrameType.RESUME, Resume(SID, ResumeCause.LINK_LOSS, 0)).frame
+    assert station.handle(UnknownResumeState(), to_other, 0, ()).actions == ()
+    probe = sess(FrameType.LINK_PROBE, LinkProbe(1, 0, 0), False).frame
+    assert station.handle(UnknownResumeState(), probe, 0, ()).actions == ()

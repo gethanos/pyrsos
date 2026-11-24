@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Channels: open, reply, close, number ranges and parameter TLVs (spec 7.1, 5.7; T3.3)."""
 
+from dataclasses import replace
+from types import MappingProxyType
+
 from pyrsos.codec import (
     ChannelClose,
     ChannelOpen,
@@ -15,6 +18,7 @@ from pyrsos.codec.tlv import Tlv
 from pyrsos.state import (
     AppSupport,
     CancelTimer,
+    Channel,
     ChannelClosed,
     ChannelConfig,
     ChannelPhase,
@@ -121,8 +125,8 @@ def test_open_reply_accepted_or_refused() -> None:
         no.state.get(1).phase is ChannelPhase.CLOSED
         and Notify("channel_refused", 1, 3) in no.actions
     )  # type: ignore[union-attr]
-    # The number is free again afterwards.
-    assert sent(INIT.step(no.state, OpenChannel(IM), 0)) == [ChannelOpen(1, IM, (MAX_TEXT,))]
+    # The next channel takes the next number, not the one just closed.
+    assert sent(INIT.step(no.state, OpenChannel(IM), 0)) == [ChannelOpen(2, IM, (MAX_TEXT,))]
 
 
 def test_reply_with_a_critical_parameter_not_understood_closes_with_reason_1() -> None:
@@ -286,3 +290,54 @@ def test_frames_and_events_that_change_nothing() -> None:
         assert RESP.step(state, event, 0) == Step(state), event
     closing = RESP.step(state, CloseChannel(7), 0).state
     assert RESP.step(closing, CloseChannel(7), 0) == Step(closing)
+
+
+# ------------------------------------------------ number reuse, exactly once
+
+
+def test_numbers_rotate_and_a_closed_number_waits_out_the_quarantine() -> None:
+    # Record IDs restart at 0 on a new channel (spec 7.2), so a closed number
+    # is not reused while late frames of the old channel may still arrive.
+    small = Channels(ChannelConfig(False, SID, (IM_SUPPORT,)))
+    state = ChannelsState()
+    numbers = []
+    for t in range(3):
+        step = small.step(state, OpenChannel(IM), t)
+        (body,) = sent(step)
+        numbers.append(body.channel)  # type: ignore[attr-defined]
+        state = small.step(
+            step.state, from_peer(ChannelOpenReply(body.channel, 3, ()), False), t
+        ).state  # type: ignore[attr-defined]
+    assert numbers == [1, 2, 3]  # all three closed at once, yet never reused
+    near_end = replace(state, last_opened=127)
+    wrapped = small.step(near_end, OpenChannel(IM), 10)
+    assert sent(wrapped) == [ChannelOpen(4, IM, (MAX_TEXT,))]  # 1-3 still in quarantine
+    later = small.step(near_end, OpenChannel(IM), 600_002)
+    assert sent(later) == [ChannelOpen(1, IM, (MAX_TEXT,))]  # quarantine over
+
+
+def test_no_number_left_refuses_locally() -> None:
+
+    taken = {n: Channel(n, IM, ChannelPhase.CLOSED, True, closed_ms=0) for n in range(1, 128)}
+    state = ChannelsState(MappingProxyType(taken), last_opened=5)
+    big = Channels(ChannelConfig(False, SID, (IM_SUPPORT,), max_open=200))
+    assert big.step(state, OpenChannel(IM), 1_000).actions == (Notify("channel_refused"),)
+    unknown_time = ChannelsState(MappingProxyType({1: Channel(1, IM, ChannelPhase.CLOSED, True)}))
+    assert sent(big.step(unknown_time, OpenChannel(IM), 0)) == [ChannelOpen(2, IM, (MAX_TEXT,))]
+
+
+def test_session_ending_reports_each_channel_exactly_once() -> None:
+    state = run(
+        INIT,
+        ChannelsState(),
+        SetupChannels(
+            (ChannelRequest(IM, ()), ChannelRequest(IM, ())),
+            (ChannelResult(0, ()), ChannelResult(0, ())),
+        ),
+        OpenChannel(IM),  # channel 3, still opening
+    ).state
+    closing = INIT.step(state, CloseChannel(2), 0)  # reported now
+    assert [a for a in closing.actions if isinstance(a, ChannelClosed)] == [ChannelClosed(2)]
+    ending = INIT.step(closing.state, SessionEnding(), 0)
+    reported = [a.number for a in ending.actions if isinstance(a, ChannelClosed)]
+    assert reported == [1, 3]  # open and opening; channel 2 is not reported twice

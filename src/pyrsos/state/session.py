@@ -17,7 +17,9 @@ frame that also carries data on to the rest of the transport.
 from __future__ import annotations
 
 import enum
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 
 from pyrsos.codec import (
     Disconnect,
@@ -25,6 +27,7 @@ from pyrsos.codec import (
     DiscoveryHeader,
     Frame,
     LinkProbe,
+    LinkProbeReply,
     ProfileRef,
     Resume,
     ResumeAck,
@@ -62,6 +65,9 @@ class SessionTimers:
     operator_ms: int = 60_000
     accepted_idle_ms: int = 120_000
     keepalive_ms: int = 300_000
+    probe_wait_ms: int = 6_000  # for a LINK_PROBE_REPLY before the next probe (A.4 ACK timeout)
+    probe_limit: int = 3  # spec 8.2: unanswered probes before the link is lost
+    traffic_silence_ms: int = 120_000  # spec 8.2: the shorter silence timeout under traffic
     recovery_attempts: int = 8
     recovery_budget_ms: int = 180_000
     recovery_first_gap_ms: int = 10_000
@@ -69,6 +75,11 @@ class SessionTimers:
     relative_timing_bound_ms: int = 2_000
     disconnect_retries: int = 3
     disconnect_wait_ms: int = 6_000
+
+    @property
+    def silence_ms(self) -> int:
+        """Spec 8.2, 9.4: three keepalive intervals."""
+        return 3 * self.keepalive_ms
 
     @property
     def passive_deadline_ms(self) -> int:
@@ -143,6 +154,27 @@ class LinkLost(Event):
 
 
 @dataclass(frozen=True, slots=True)
+class FrameSent(Event):
+    """This station sent a frame on the session (any kind): idle time restarts."""
+
+
+@dataclass(frozen=True, slots=True)
+class RecordsOutstanding(Event):
+    """The record machines have, or no longer have, records awaiting an answer
+    (spec 8.2: the shorter silence timeout applies under traffic)."""
+
+    outstanding: bool
+
+
+@dataclass(frozen=True, slots=True)
+class DuplicateReceived(Event):
+    """A frame the anti-replay window found to be a duplicate (spec 4.4 step 4):
+    only the mandatory duplicate response of spec 9.3 follows."""
+
+    frame: Frame
+
+
+@dataclass(frozen=True, slots=True)
 class LocalDisconnect(Event):
     reason: int = 1  # spec 8.5: operator request
 
@@ -213,6 +245,9 @@ class SessionState:
     since_ms: int = 0  # start of LINK_RECOVERY
     probe_id: int = 0
     disconnect_reason: int = 0
+    probes_unanswered: int = 0  # initiator, spec 8.2
+    outstanding: bool = False  # records awaiting an answer
+    probe_reply: LinkProbeReply | None = None  # responder: the last reply, for a duplicate probe
 
     @property
     def session_id(self) -> int | None:
@@ -221,7 +256,17 @@ class SessionState:
 
 # ----------------------------------------------------------------- helpers
 
-_TIMERS = ("request", "operator", "idle", "keepalive", "recovery", "passive", "disconnect", "cache")
+_TIMERS = (
+    "request",
+    "operator",
+    "idle",
+    "keepalive",
+    "silence",
+    "recovery",
+    "passive",
+    "disconnect",
+    "cache",
+)
 
 
 def _cancel_all() -> tuple[Action, ...]:
@@ -279,6 +324,8 @@ class Initiator:
         self.cfg = config
 
     def step(self, state: SessionState, event: Event, now_ms: int) -> Step[SessionState]:
+        if isinstance(event, RecordsOutstanding) and state.phase is not Phase.CONNECTED:
+            return Step(replace(state, outstanding=event.outstanding))
         handler = {
             Phase.IDLE: self._idle,
             Phase.REQUEST_SENT: self._request_sent,
@@ -376,32 +423,60 @@ class Initiator:
     def _connected(self, state: SessionState, event: Event, now_ms: int) -> Step[SessionState]:
         t = self.cfg.timers
         if isinstance(event, TimerFired) and event.name == "keepalive":
-            new = replace(state, probe_id=(state.probe_id + 1) & 0xFFFF)
+            if state.probes_unanswered >= t.probe_limit:  # spec 8.2
+                return self._start_recovery(state, now_ms)
+            new = replace(
+                state,
+                probe_id=(state.probe_id + 1) & 0xFFFF,
+                probes_unanswered=state.probes_unanswered + 1,
+            )
             probe = _session(
                 new, False, FrameType.LINK_PROBE, LinkProbe(new.probe_id, 0, 0), poll=True
             )
-            return Step(new, (probe, StartTimer("keepalive", now_ms + t.keepalive_ms)))
+            return Step(new, (probe, StartTimer("keepalive", now_ms + t.probe_wait_ms)))
+        if isinstance(event, TimerFired) and event.name == "silence":
+            return self._start_recovery(state, now_ms)  # spec 8.2: silence under traffic
+        if isinstance(event, FrameSent):
+            if state.probes_unanswered:  # waiting for a reply: keep that timer
+                return Step(state)
+            return Step(state, (StartTimer("keepalive", now_ms + t.keepalive_ms),))
+        if isinstance(event, RecordsOutstanding):
+            new = replace(state, outstanding=event.outstanding)
+            if event.outstanding == state.outstanding:
+                return Step(new)
+            if event.outstanding:
+                return Step(new, (StartTimer("silence", now_ms + t.traffic_silence_ms),))
+            return Step(new, (CancelTimer("silence"),))
         if isinstance(event, LinkLost):
             return self._start_recovery(state, now_ms)
         if isinstance(event, QsyWanted):
             assert state.accept is not None
             if not state.accept.capabilities & Capability.QSY:
                 return Step(state, (Notify("qsy_not_negotiated"),))
-            return Step(replace(state, phase=Phase.QSY), (CancelTimer("keepalive"), StartQsy()))
+            stop = (CancelTimer("keepalive"), CancelTimer("silence"))
+            return Step(replace(state, phase=Phase.QSY), (*stop, StartQsy()))
         if isinstance(event, LocalDisconnect):
             return self._disconnect(state, event.reason, responder=False)
         if isinstance(event, FrameReceived) and _in_session(state, event.frame, True):
             if _disconnect_received(state, event.frame):
                 return _ack_disconnect(state, event.frame, responder=False)
-            return Step(state, (Delivered(event.frame),))
+            alive = self._alive(state, now_ms)
+            return Step(alive.state, (*alive.actions, Delivered(event.frame)))
         return Step(state)
+
+    def _alive(self, state: SessionState, now_ms: int) -> Step[SessionState]:
+        """A valid frame from the responder: probes answered, timers restart (spec 8.2)."""
+        t = self.cfg.timers
+        actions: list[Action] = [StartTimer("keepalive", now_ms + t.keepalive_ms)]
+        if state.outstanding:
+            actions.append(StartTimer("silence", now_ms + t.traffic_silence_ms))
+        return Step(replace(state, probes_unanswered=0), tuple(actions))
 
     def _qsy(self, state: SessionState, event: Event, now_ms: int) -> Step[SessionState]:
         if not isinstance(event, QsyEnded):
             return Step(state)
         if event.connected:
-            new = replace(state, phase=Phase.CONNECTED)
-            return Step(new, (StartTimer("keepalive", now_ms + self.cfg.timers.keepalive_ms),))
+            return self._alive(replace(state, phase=Phase.CONNECTED), now_ms)
         return self._start_recovery(state, now_ms)
 
     def _start_recovery(self, state: SessionState, now_ms: int) -> Step[SessionState]:
@@ -412,6 +487,7 @@ class Initiator:
             new,
             (
                 CancelTimer("keepalive"),
+                CancelTimer("silence"),
                 RequestRobustMode(),
                 self._resume(new),
                 StartBackoff("recovery", 0, self.cfg.timers.recovery_jitter_ms(0)),
@@ -451,19 +527,15 @@ class Initiator:
 
     def _resumed(self, state: SessionState, now_ms: int) -> Step[SessionState]:
         # Spec 8.3 step 4: back to CONNECTED, poll for RECORD_ACK state.
-        new = replace(
-            state, phase=Phase.CONNECTED, attempts=0, probe_id=(state.probe_id + 1) & 0xFFFF
-        )
-        probe = _session(new, False, FrameType.LINK_PROBE, LinkProbe(new.probe_id, 0, 0), poll=True)
-        return Step(
-            new,
-            (
-                CancelTimer("recovery"),
-                probe,
-                StartTimer("keepalive", now_ms + self.cfg.timers.keepalive_ms),
-                Notify("resumed"),
+        alive = self._alive(
+            replace(
+                state, phase=Phase.CONNECTED, attempts=0, probe_id=(state.probe_id + 1) & 0xFFFF
             ),
+            now_ms,
         )
+        new = alive.state
+        probe = _session(new, False, FrameType.LINK_PROBE, LinkProbe(new.probe_id, 0, 0), poll=True)
+        return Step(new, (CancelTimer("recovery"), probe, *alive.actions, Notify("resumed")))
 
     # DISCONNECT --------------------------------------------------------
 
@@ -487,6 +559,8 @@ class Responder:
         self.cfg = config
 
     def step(self, state: SessionState, event: Event, now_ms: int) -> Step[SessionState]:
+        if isinstance(event, RecordsOutstanding):
+            return self._outstanding(state, event.outstanding, now_ms)
         handler = {
             Phase.IDLE: self._idle,
             Phase.REQUEST_RECEIVED: self._request_received,
@@ -599,20 +673,52 @@ class Responder:
             accept = _discovery(self.cfg, state.peer, FrameType.SESSION_ACCEPT, state.accept)
             return Step(state, (accept,))
         if _in_session(state, event.frame, False):  # spec 6.6: the initiator confirmed
-            new = replace(state, phase=Phase.CONNECTED)
-            return Step(new, (CancelTimer("idle"), Notify("connected"), Delivered(event.frame)))
+            heard = self._heard(replace(state, phase=Phase.CONNECTED), event.frame, now_ms)
+            actions = (CancelTimer("idle"), Notify("connected"), *heard.actions)
+            return Step(heard.state, actions)
         return Step(state)
+
+    def _silence_ms(self, state: SessionState) -> int:
+        t = self.cfg.timers
+        return t.traffic_silence_ms if state.outstanding else t.silence_ms
+
+    def _heard(self, state: SessionState, frame: Frame, now_ms: int) -> Step[SessionState]:
+        """A valid initiator frame: the silence timer restarts (spec 8.2), a
+        LINK_PROBE is answered (spec 8.1), and the frame goes on."""
+        actions: list[Action] = [StartTimer("silence", now_ms + self._silence_ms(state))]
+        body = frame.body
+        if isinstance(body, LinkProbe):
+            reply = LinkProbeReply(body.probe_id, body.transition_id, 0, None, self.cfg.credit)
+            state = replace(state, probe_reply=reply)
+            actions.append(_session(state, True, FrameType.LINK_PROBE_REPLY, reply))
+        actions.append(Delivered(frame))
+        return Step(state, tuple(actions))
+
+    def _outstanding(
+        self, state: SessionState, outstanding: bool, now_ms: int
+    ) -> Step[SessionState]:
+        new = replace(state, outstanding=outstanding)
+        if state.phase is not Phase.CONNECTED or outstanding == state.outstanding:
+            return Step(new)
+        return Step(new, (StartTimer("silence", now_ms + self._silence_ms(new)),))
 
     # CONNECTED ---------------------------------------------------------
 
     def _connected(self, state: SessionState, event: Event, now_ms: int) -> Step[SessionState]:
-        if isinstance(event, LinkLost):
-            # Spec 8.3: stay passive, keep state, listen.
+        if isinstance(event, LinkLost) or (
+            isinstance(event, TimerFired) and event.name == "silence"
+        ):
+            # Spec 8.2, 8.3: no initiator frame for the silence timeout. Stay
+            # passive, keep state, listen.
             new = replace(state, phase=Phase.LINK_RECOVERY, since_ms=now_ms)
             deadline = now_ms + self.cfg.timers.passive_deadline_ms
-            return Step(new, (StartTimer("passive", deadline), Notify("link_lost")))
+            return Step(
+                new, (CancelTimer("silence"), StartTimer("passive", deadline), Notify("link_lost"))
+            )
         if isinstance(event, LocalDisconnect):
             return _start_disconnect(self.cfg, state, event.reason, responder=True)
+        if isinstance(event, DuplicateReceived):
+            return self._duplicate(state, event.frame)
         if not isinstance(event, FrameReceived):
             return Step(state)
         if self._resume_for_us(state, event.frame):
@@ -620,7 +726,19 @@ class Responder:
         if _in_session(state, event.frame, False):
             if _disconnect_received(state, event.frame):
                 return _ack_disconnect(state, event.frame, responder=True)
-            return Step(state, (Delivered(event.frame),))
+            return self._heard(state, event.frame, now_ms)
+        return Step(state)
+
+    def _duplicate(self, state: SessionState, frame: Frame) -> Step[SessionState]:
+        """Spec 9.3: a duplicate LINK_PROBE gets the cached reply."""
+        body, reply = frame.body, state.probe_reply
+        if (
+            _in_session(state, frame, False)
+            and isinstance(body, LinkProbe)
+            and reply is not None
+            and reply.probe_id == body.probe_id
+        ):
+            return Step(state, (_session(state, True, FrameType.LINK_PROBE_REPLY, reply),))
         return Step(state)
 
     def _resume_for_us(self, state: SessionState, frame: Frame) -> bool:
@@ -645,10 +763,12 @@ class Responder:
             return Step(state)
         if self._resume_for_us(state, event.frame):
             new = replace(state, phase=Phase.CONNECTED)
-            return Step(new, (CancelTimer("passive"), self._resume_ack(state), Notify("resumed")))
+            silence = StartTimer("silence", now_ms + self._silence_ms(new))
+            actions = (CancelTimer("passive"), self._resume_ack(state), silence, Notify("resumed"))
+            return Step(new, actions)
         if _in_session(state, event.frame, False):
-            new = replace(state, phase=Phase.CONNECTED)
-            return Step(new, (CancelTimer("passive"), Notify("resumed"), Delivered(event.frame)))
+            heard = self._heard(replace(state, phase=Phase.CONNECTED), event.frame, now_ms)
+            return Step(heard.state, (CancelTimer("passive"), Notify("resumed"), *heard.actions))
         return Step(state)
 
     # DISCONNECTING, CLOSED --------------------------------------------
@@ -727,3 +847,46 @@ def _ack_disconnect(state: SessionState, frame: Frame, responder: bool) -> Step[
     assert isinstance(body, Disconnect)
     ack = _session(state, responder, FrameType.DISCONNECT_ACK, DisconnectAck(body.reason))
     return _close(state, ack, kind="disconnected", reason=body.reason)
+
+
+# ------------------------------------------------ RESUME for unknown sessions
+
+UNKNOWN_SESSION_INTERVAL_MS = 10_000  # spec 9.2: at most one answer per 10 s per source
+
+
+@dataclass(frozen=True, slots=True)
+class UnknownResumeState:
+    answered_ms: Mapping[str, int] = field(default_factory=lambda: MappingProxyType({}))
+
+
+@dataclass(frozen=True, slots=True)
+class UnknownResume:
+    """Station level (spec 8.3, 9.2): a RESUME for a Session ID this station does
+    not hold, for example after a restart, is answered with RESUME_ACK status 1,
+    so the initiator starts a new session at once instead of exhausting its
+    recovery budget. At most one answer per source per 10 s."""
+
+    callsign: str
+    interval_ms: int = UNKNOWN_SESSION_INTERVAL_MS
+
+    def handle(
+        self,
+        state: UnknownResumeState,
+        frame: Frame,
+        now_ms: int,
+        open_sessions: Collection[int],
+    ) -> Step[UnknownResumeState]:
+        h, body = frame.header, frame.body
+        if not isinstance(h, DiscoveryHeader) or not isinstance(body, Resume):
+            return Step(state)
+        if h.destination != self.callsign or body.session_id in open_sessions:
+            return Step(state)
+        recent = {s: t for s, t in state.answered_ms.items() if now_ms - t < self.interval_ms}
+        if h.source in recent:
+            return Step(UnknownResumeState(MappingProxyType(recent)))
+        recent[h.source] = now_ms
+        ack = ResumeAck(body.session_id, ResumeStatus.UNKNOWN_SESSION, 0)
+        send = SendFrame(
+            Frame(DiscoveryHeader(FrameType.RESUME_ACK, 0, self.callsign, h.source), ack)
+        )
+        return Step(UnknownResumeState(MappingProxyType(recent)), (send,))
