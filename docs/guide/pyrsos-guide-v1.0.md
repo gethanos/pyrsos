@@ -302,6 +302,20 @@ class CancelTimer(Action):
 
 
 @dataclass(frozen=True, slots=True)
+class StartBackoff(Action):
+    name: str
+    base_ms: int  # the timer fires at now + base_ms + a random delay
+    jitter_ms: int  # from 0 to jitter_ms, drawn by the runtime (full jitter, spec 6.2)
+
+
+@dataclass(frozen=True, slots=True)
+class Notify(Action):
+    kind: str  # e.g. "connected", "rejected", "unsupported_feature", "closed"
+    reason: int | None = None
+    retry_after_s: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class TimerFired(Event):
     name: str
     now_ms: int
@@ -322,7 +336,9 @@ class Machine[S, E: Event](Protocol):
         except through values carried in the event."""
 ```
 
-Random values the spec requires (Session ID halves, Request IDs, backoff jitter) are drawn by the runtime and passed in events, so every simulator run replays exactly from its seed.
+Random values the spec requires are drawn by the runtime from the run's seed, so every simulator run replays exactly: Session ID halves and Request IDs arrive in events, and backoff jitter is drawn when the runtime executes a `StartBackoff` action.
+
+`state/session.py` holds the initiator and responder machines of spec 9.1 and 9.2 (decision 0023), one test per table row in `tests/unit/state/test_session.py`. They build frames with sequence number 0; the runtime stamps each new frame with the next number of its sequence space when sending it (spec 4.4, T3.6). Silence detection, records and channels are other machines, which talk to the session machines through events (`LinkLost`, `QsyEnded`) and actions (`Delivered`).
 
 ### 6.4 Modem adapter (`pyrsos/link_api/`)
 
