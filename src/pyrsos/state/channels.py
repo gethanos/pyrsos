@@ -51,6 +51,7 @@ OPEN_RETRIES = 3  # bounded like CHANNEL_CLOSE (spec 7.1)
 CLOSE_RETRIES = 3  # spec 7.1 simulation default
 RETRY_WAIT_MS = 6_000  # the Pyrsos-SIM initial ACK timeout (A.4)
 MAX_OPEN = 8  # channels open at once before "resource limit"
+REUSE_QUARANTINE_MS = 600_000  # a closed number is not opened again within this time
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,11 +90,13 @@ class Channel:
     attempts: int = 0
     reason: int = 0  # close reason while CLOSING
     closed_by_us: bool = False
+    closed_ms: int | None = None  # when it closed, for the reuse quarantine
 
 
 @dataclass(frozen=True, slots=True)
 class ChannelsState:
     channels: Mapping[int, Channel] = field(default_factory=lambda: MappingProxyType({}))
+    last_opened: int = 0  # the number this station opened last; the next one follows it
 
     def get(self, number: int) -> Channel | None:
         return self.channels.get(number)
@@ -102,7 +105,7 @@ class ChannelsState:
         return sorted(n for n, c in self.channels.items() if c.phase is ChannelPhase.OPEN)
 
     def _with(self, channel: Channel) -> ChannelsState:
-        return ChannelsState(MappingProxyType({**self.channels, channel.number: channel}))
+        return replace(self, channels=MappingProxyType({**self.channels, channel.number: channel}))
 
 
 # ------------------------------------------------------------------- events
@@ -164,15 +167,15 @@ class Channels:
         if isinstance(event, SetupChannels):
             return self._setup(state, event)
         if isinstance(event, OpenChannel):
-            return self._open(state, event.app)
+            return self._open(state, event.app, now_ms)
         if isinstance(event, CloseChannel):
             return self._close(state, event.number, event.reason)
         if isinstance(event, SessionEnding):
-            return self._end_all(state)
+            return self._end_all(state, now_ms)
         if isinstance(event, TimerFired):
-            return self._timer(state, event.name)
+            return self._timer(state, event.name, now_ms)
         if isinstance(event, FrameReceived):
-            return self._frame(state, event.frame)
+            return self._frame(state, event.frame, now_ms)
         return Step(state)
 
     # -------------------------------------------------------------- helpers
@@ -211,21 +214,37 @@ class Channels:
 
     # ----------------------------------------------------------------- open
 
-    def _open(self, state: ChannelsState, app: ProfileRef) -> Step[ChannelsState]:
+    def _open(self, state: ChannelsState, app: ProfileRef, now_ms: int) -> Step[ChannelsState]:
         support = self._support(app)
-        free = next((n for n in _range(self.config.responder) if self._reusable(state, n)), None)
+        free = self._next_number(state, now_ms)
         if support is None or free is None or self._active(state) >= self.config.max_open:
             return Step(state, (Notify("channel_refused", None, None),))
         channel = Channel(free, app, ChannelPhase.OPENING, True, support.params)
+        state = replace(state, last_opened=free)
         actions = (
             self._send(ChannelOpen(free, app, support.params), FrameType.CHANNEL_OPEN),
             StartBackoff(f"open:{free}", RETRY_WAIT_MS, 0),
         )
         return Step(state._with(channel), actions)
 
-    def _reusable(self, state: ChannelsState, number: int) -> bool:
-        channel = state.get(number)
-        return channel is None or channel.phase is ChannelPhase.CLOSED
+    def _next_number(self, state: ChannelsState, now_ms: int) -> int | None:
+        """The first usable number after the last one opened, wrapping around.
+
+        Record IDs start at 0 on every channel (spec 7.2), so a late frame from
+        a closed channel must never reach a new channel with the same number.
+        Numbers rotate through the range, and a closed number waits out the
+        quarantine before it is used again (decision 0026)."""
+        numbers = list(_range(self.config.responder))
+        start = numbers.index(state.last_opened) + 1 if state.last_opened in numbers else 0
+        for number in numbers[start:] + numbers[:start]:
+            channel = state.get(number)
+            if channel is None:
+                return number
+            if channel.phase is ChannelPhase.CLOSED:
+                closed = channel.closed_ms if channel.closed_ms is not None else now_ms
+                if now_ms - closed >= REUSE_QUARANTINE_MS:
+                    return number
+        return None
 
     def _on_open(self, state: ChannelsState, body: ChannelOpen) -> Step[ChannelsState]:
         number, existing = body.channel, state.get(body.channel)
@@ -260,13 +279,15 @@ class Channels:
             state, (self._send(ChannelOpenReply(number, status, ()), FrameType.CHANNEL_OPEN_REPLY),)
         )
 
-    def _on_reply(self, state: ChannelsState, body: ChannelOpenReply) -> Step[ChannelsState]:
+    def _on_reply(
+        self, state: ChannelsState, body: ChannelOpenReply, now_ms: int
+    ) -> Step[ChannelsState]:
         channel = state.get(body.channel)
         if channel is None or not channel.ours or channel.phase is not ChannelPhase.OPENING:
             return Step(state)
         cancel = CancelTimer(f"open:{channel.number}")
         if body.status != ChannelStatus.ACCEPTED:
-            closed = replace(channel, phase=ChannelPhase.CLOSED)
+            closed = replace(channel, phase=ChannelPhase.CLOSED, closed_ms=now_ms)
             return Step(
                 state._with(closed),
                 (cancel, Notify("channel_refused", channel.number, body.status)),
@@ -300,12 +321,14 @@ class Channels:
             ),
         )
 
-    def _on_close(self, state: ChannelsState, body: ChannelClose) -> Step[ChannelsState]:
+    def _on_close(
+        self, state: ChannelsState, body: ChannelClose, now_ms: int
+    ) -> Step[ChannelsState]:
         channel = state.get(body.channel)
         if channel is None:
             return Step(state)
         if channel.phase is ChannelPhase.CLOSING:  # the peer's answer to our CLOSE
-            done = replace(channel, phase=ChannelPhase.CLOSED)
+            done = replace(channel, phase=ChannelPhase.CLOSED, closed_ms=now_ms)
             return Step(
                 state._with(done),
                 (CancelTimer(f"close:{channel.number}"), Notify("channel_closed", channel.number)),
@@ -315,7 +338,7 @@ class Channels:
             # A duplicate of the peer's CLOSE gets the answer again; a late copy of
             # the peer's answer to our own CLOSE gets nothing, so CLOSEs never ping-pong.
             return Step(state, () if channel.closed_by_us else (answer,))
-        done = replace(channel, phase=ChannelPhase.CLOSED, closed_by_us=False)
+        done = replace(channel, phase=ChannelPhase.CLOSED, closed_by_us=False, closed_ms=now_ms)
         return Step(
             state._with(done),
             (
@@ -326,20 +349,24 @@ class Channels:
             ),
         )
 
-    def _end_all(self, state: ChannelsState) -> Step[ChannelsState]:
+    def _end_all(self, state: ChannelsState, now_ms: int) -> Step[ChannelsState]:
         actions: list[Action] = []
         new = state
         for number, channel in sorted(state.channels.items()):
             if channel.phase is ChannelPhase.CLOSED:
                 continue
-            new = new._with(replace(channel, phase=ChannelPhase.CLOSED, closed_by_us=True))
-            timers = (CancelTimer(f"open:{number}"), CancelTimer(f"close:{number}"))
-            actions += [*timers, ChannelClosed(number)]
+            closed = replace(
+                channel, phase=ChannelPhase.CLOSED, closed_by_us=True, closed_ms=now_ms
+            )
+            new = new._with(closed)
+            actions += [CancelTimer(f"open:{number}"), CancelTimer(f"close:{number}")]
+            if channel.phase is not ChannelPhase.CLOSING:  # a closing channel already reported it
+                actions.append(ChannelClosed(number))
         return Step(new, tuple(actions))
 
     # --------------------------------------------------------------- timers
 
-    def _timer(self, state: ChannelsState, name: str) -> Step[ChannelsState]:
+    def _timer(self, state: ChannelsState, name: str, now_ms: int) -> Step[ChannelsState]:
         kind, _, number_text = name.partition(":")
         if kind not in ("open", "close") or not number_text.isdigit():
             return Step(state)
@@ -348,7 +375,7 @@ class Channels:
             return Step(state)
         if kind == "open" and channel.phase is ChannelPhase.OPENING:
             if channel.attempts >= OPEN_RETRIES:
-                failed = replace(channel, phase=ChannelPhase.CLOSED)
+                failed = replace(channel, phase=ChannelPhase.CLOSED, closed_ms=now_ms)
                 return Step(state._with(failed), (Notify("channel_refused", channel.number, None),))
             again = replace(channel, attempts=channel.attempts + 1)
             open_body = ChannelOpen(channel.number, channel.app, channel.own_params)
@@ -361,7 +388,7 @@ class Channels:
             )
         if kind == "close" and channel.phase is ChannelPhase.CLOSING:
             if channel.attempts >= CLOSE_RETRIES:  # spec 7.1: bounded, then closed regardless
-                done = replace(channel, phase=ChannelPhase.CLOSED)
+                done = replace(channel, phase=ChannelPhase.CLOSED, closed_ms=now_ms)
                 return Step(state._with(done), (Notify("channel_closed", channel.number),))
             again = replace(channel, attempts=channel.attempts + 1)
             close_body = ChannelClose(channel.number, channel.reason)
@@ -376,7 +403,7 @@ class Channels:
 
     # --------------------------------------------------------------- frames
 
-    def _frame(self, state: ChannelsState, frame: Frame) -> Step[ChannelsState]:
+    def _frame(self, state: ChannelsState, frame: Frame, now_ms: int) -> Step[ChannelsState]:
         h = frame.header
         peer_dir = not self.config.responder
         if (
@@ -389,7 +416,7 @@ class Channels:
         if isinstance(body, ChannelOpen):
             return self._on_open(state, body)
         if isinstance(body, ChannelOpenReply):
-            return self._on_reply(state, body)
+            return self._on_reply(state, body, now_ms)
         if isinstance(body, ChannelClose):
-            return self._on_close(state, body)
+            return self._on_close(state, body, now_ms)
         return Step(state)
