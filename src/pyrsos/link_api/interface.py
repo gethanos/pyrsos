@@ -6,6 +6,10 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Protocol, TypeAlias
 
+# Adapters timestamp events on the injected gateway clock (Guide 6.4) and may
+# not import the codec, so the clock protocol is re-exported here (decision 0017).
+from pyrsos.codec.clock import Clock as Clock
+
 # ProfileRef is defined with the codec, because frames carry profiles (decision 0009).
 from pyrsos.codec.interface import ProfileRef as ProfileRef
 

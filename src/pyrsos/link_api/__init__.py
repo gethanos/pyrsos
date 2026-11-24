@@ -4,6 +4,7 @@
 from pyrsos.link_api.interface import (
     AdapterCapabilities,
     AdapterEvent,
+    Clock,
     ErrorCategory,
     Health,
     HealthEvent,
@@ -23,6 +24,7 @@ from pyrsos.link_api.lifecycle import Fault, JobTracker, Violation, submit_job
 __all__ = [
     "AdapterCapabilities",
     "AdapterEvent",
+    "Clock",
     "ErrorCategory",
     "Fault",
     "Health",
