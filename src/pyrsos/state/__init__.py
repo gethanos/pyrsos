@@ -1,6 +1,28 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Pure state machines and timers; no I/O, clock or randomness (Guide 5, 6.3)."""
 
+from pyrsos.state.access import (
+    Access,
+    AccessState,
+    ChannelAccess,
+    ChannelBusy,
+    ChannelQuiet,
+    Sent,
+    WantToSend,
+)
+from pyrsos.state.beacon import (
+    BeaconConfig,
+    BeaconScheduler,
+    BeaconsOff,
+    BeaconsOn,
+    BeaconState,
+    StartupSilence,
+    StationsHeard,
+    StationStarted,
+    StatusChanged,
+    beacon_interval_ms,
+    presence_ttl_s,
+)
 from pyrsos.state.interface import (
     Action,
     CancelTimer,
@@ -13,6 +35,7 @@ from pyrsos.state.interface import (
     Step,
     TimerFired,
 )
+from pyrsos.state.presence import Presence, PresenceTable
 from pyrsos.state.session import (
     AcceptRequest,
     BecomeResponder,
@@ -35,6 +58,26 @@ from pyrsos.state.session import (
 )
 
 __all__ = [
+    "Access",
+    "AccessState",
+    "ChannelAccess",
+    "ChannelBusy",
+    "ChannelQuiet",
+    "Sent",
+    "WantToSend",
+    "BeaconConfig",
+    "BeaconScheduler",
+    "BeaconsOff",
+    "BeaconsOn",
+    "BeaconState",
+    "StartupSilence",
+    "StationStarted",
+    "StationsHeard",
+    "StatusChanged",
+    "beacon_interval_ms",
+    "presence_ttl_s",
+    "Presence",
+    "PresenceTable",
     "AcceptRequest",
     "BecomeResponder",
     "Connect",
