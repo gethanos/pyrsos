@@ -664,6 +664,8 @@ Every spec rule is tested at the cheapest level that can prove it, and every con
 
 A scenario is a TOML file: stations and their configuration, channel model per path (independent loss, Gilbert-Elliott parameters, delay, asymmetric settings), faults with times, the actions to drive (connect, send N records of size S, disconnect), and the expected outcomes. The runner executes it for a list of seeds (CI: 50 seeds per scenario; nightly: 2000) and checks all invariants after each run. A failing seed is printed with a one-line command that replays it, and the run writes an `.pyrcap` capture.
 
+`sim/channel.py` provides the channel models (decision 0020). Each direction of each station pair is a separate path with its own model, applied per burst in this order: Gilbert-Elliott fading in continuous time (exponential good and bad durations, so fades last seconds to minutes whatever the traffic), independent loss, delay with uniform jitter, reordering by holding a burst back, and duplication. A station that transmits at any time during an arrival does not hear it (half-duplex). Each path draws from its own random stream derived from the seed and its endpoints, so the same seed gives the same deliveries and adding a station never changes another path.
+
 ### 7.3 Fuzzing
 
 - Hypothesis-driven structured fuzzing of every decoder (`tests/property/test_fuzz_decoders.py`) runs in CI with 1,000 cases per decoder. Inputs are arbitrary bytes, frames resealed with a valid CRC around random payloads, and golden vectors with bytes changed and the CRC recomputed, so they reach the body parsers.
