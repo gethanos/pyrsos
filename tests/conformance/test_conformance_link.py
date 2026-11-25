@@ -22,6 +22,7 @@ from pyrsos.codec import decode_body, decode_envelope
 from pyrsos.gateway.txcontrol import DutyCycle, SimRadio, SimTransmitController, TxPolicy, TxRequest
 from pyrsos.link_api import JobEvent, JobState, JobTracker, RxFrame, TxJob, submit_job
 from pyrsos.sim import Simulation
+from pyrsos.state import FrameNotSent, RecordSender, SenderConfig, SendFrame, SendRecord
 from pyrsos.transport.antireplay import ReplayWindow, Verdict
 from tests.golden import by_id, ctx_sim, frame
 
@@ -112,6 +113,16 @@ def test_K02_accepted_job_that_fails_reports_no_transmission_and_is_sent_again()
     assert sender.radio.keyed_count == 2
     # Both bursts count toward the duty cycle, the failed one included (spec 13.3).
     assert sender.controller.policy.duty.used_ms(sim.now_ms) == 2 * 1_000
+    # The record level (decision 0033): the record sender learns the burst did
+    # not go on the air and queues the same record frame again, as a new attempt.
+    tx = RecordSender(SenderConfig(0x3A7C51E2, False, 256, 4096, 64))
+    first_try = tx.step(tx.initial(), SendRecord(1, b"retry me"), 0)
+    (frame,) = [a.frame for a in first_try.actions if isinstance(a, SendFrame)]
+    retried = tx.step(first_try.state, FrameNotSent(frame), 10)
+    assert [a.frame for a in retried.actions if isinstance(a, SendFrame)] == [frame]
+    assert (
+        retried.state.records[(1, 0)].attempts == (2,) and not retried.state.records[(1, 0)].on_air
+    )
 
 
 @pytest.mark.conformance("K03")
