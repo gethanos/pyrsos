@@ -1,0 +1,280 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Record sender: spec 7.2, 7.4, 7.6, A.4 and decision 0033 (T4.1)."""
+
+from dataclasses import replace
+
+import pytest
+
+from pyrsos.codec import Frame, SessionHeader
+from pyrsos.codec.frames import (
+    AckAccepted,
+    AckPartial,
+    AckReceived,
+    AckRejected,
+    LinkProbe,
+    RecordAck,
+    RecordSingle,
+)
+from pyrsos.codec.registry import FrameType
+from pyrsos.state import (
+    CancelTimer,
+    ChannelGone,
+    FrameNotSent,
+    FrameReceived,
+    FrameSent,
+    Outcome,
+    RecordDone,
+    RecordRefused,
+    RecordSender,
+    Rtt,
+    SenderConfig,
+    SenderState,
+    SendFrame,
+    SendRecord,
+    SessionEnding,
+    StartTimer,
+    Step,
+    TimerFired,
+)
+
+SID = 0x3A7C51E2
+CFG = SenderConfig(SID, responder=False, mtu=256, peer_max_record=4096, initial_credit=64)
+TX = RecordSender(CFG)
+PART = 256 - 13 - 7  # fragment bytes per full fragment
+
+
+def frames(step: Step[SenderState]) -> list[Frame]:
+    return [a.frame for a in step.actions if isinstance(a, SendFrame)]
+
+
+def done(step: Step[SenderState]) -> list[RecordDone]:
+    return [a for a in step.actions if isinstance(a, RecordDone)]
+
+
+def ack(
+    *entries: object, credit: int = 64, responder: bool = True, sid: int = SID
+) -> FrameReceived:
+    header = SessionHeader(FrameType.RECORD_ACK, sid, 5, responder, False)
+    return FrameReceived(Frame(header, RecordAck(credit, entries)))  # type: ignore[arg-type]
+
+
+def bitmap(*held: int, base: int = 0) -> bytes:
+    out = bytearray(4)
+    for i in held:
+        out[(i - base) // 8] |= 1 << ((i - base) % 8)
+    return bytes(out)
+
+
+def send(data: bytes, state: SenderState | None = None, channel: int = 1) -> Step[SenderState]:
+    return TX.step(state or TX.initial(), SendRecord(channel, data), 0)
+
+
+def on_air(state: SenderState, fs: list[Frame], now: int = 0) -> Step[SenderState]:
+    actions: list[object] = []
+    for f in fs:
+        step = TX.step(state, FrameSent(f), now)
+        state, actions = step.state, [*actions, *step.actions]
+    return Step(state, tuple(actions))  # type: ignore[arg-type]
+
+
+# -------------------------------------------------------------- splitting
+
+
+def test_single_when_it_fits_the_mtu_otherwise_full_fragments() -> None:
+    assert TX.split(b"x" * (256 - 16)) == (b"x" * 240,)  # 13 + 3 + 240 = 256
+    parts = TX.split(b"y" * (241 + PART))
+    assert [len(p) for p in parts] == [PART, PART, 241 + PART - 2 * PART]
+    assert b"".join(parts) == b"y" * (241 + PART)
+
+
+def test_a_new_record_is_numbered_and_polled() -> None:
+    step = send(b"hello")
+    (frame,) = frames(step)
+    assert frame.header == SessionHeader(FrameType.RECORD_SINGLE, SID, 0, False, True)
+    assert frame.body == RecordSingle(1, 0, b"hello")
+    second = send(b"again", step.state)
+    assert frames(second)[0].body == RecordSingle(1, 1, b"again")
+    other = send(b"x", second.state, channel=2)
+    assert frames(other)[0].body == RecordSingle(2, 0, b"x")  # IDs per channel
+
+
+def test_fragments_poll_only_the_last_frame() -> None:
+    fs = frames(send(b"z" * (2 * PART + 10)))
+    assert [f.body.index for f in fs] == [0, 1, 2]  # type: ignore[union-attr]
+    assert [f.header.poll for f in fs] == [False, False, True]  # type: ignore[union-attr]
+    assert all(f.body.count == 3 for f in fs)  # type: ignore[union-attr]
+
+
+def test_records_that_cannot_start_are_refused_locally() -> None:
+    assert send(b"").actions == (RecordRefused(1, "size"),)
+    assert send(b"x" * 4097).actions == (RecordRefused(1, "size"),)
+    state = TX.initial()
+    for _ in range(256):
+        state = send(b"x", state).state
+    assert send(b"x", state).actions == (RecordRefused(1, "outstanding"),)
+    assert send(b"x", state, channel=2).actions != (RecordRefused(2, "outstanding"),)
+
+
+# --------------------------------------------------------------- credit
+
+
+def test_new_fragments_stay_within_the_credit() -> None:
+    tight = RecordSender(replace(CFG, initial_credit=2))
+    step = tight.step(tight.initial(), SendRecord(1, b"c" * (4 * PART)), 0)
+    assert [f.body.index for f in frames(step)] == [0, 1]  # type: ignore[union-attr]
+    assert step.state.credit == 0
+    opened = tight.step(step.state, ack(AckPartial(1, 0, 0, bitmap(0, 1)), credit=5), 100)
+    assert [f.body.index for f in frames(opened)] == [2, 3]  # type: ignore[union-attr]
+    assert opened.state.credit == 3
+
+
+# ----------------------------------------------------------- ACK waiting
+
+
+def test_the_ack_wait_starts_when_the_polled_frame_is_on_the_air() -> None:
+    step = send(b"z" * (2 * PART + 10))
+    fs = frames(step)
+    first = TX.step(step.state, FrameSent(fs[0]), 500)
+    assert first.actions == ()  # not polled: no wait yet
+    last = on_air(first.state, fs[1:], 2_000)
+    assert last.actions == (StartTimer("ack:1:0", 8_000),)  # initial 6 s (A.4)
+
+
+def test_partial_acks_accumulate_and_only_missing_fragments_are_resent() -> None:
+    step = send(b"z" * (4 * PART))
+    fs = frames(step)
+    state = on_air(step.state, fs).state
+    state = TX.step(state, ack(AckPartial(1, 0, 0, bitmap(0, 2))), 1_000).state
+    state = TX.step(state, ack(AckPartial(1, 0, 0, bitmap(3))), 1_100).state
+    resend = TX.step(state, TimerFired("ack:1:0", 7_000), 7_000)
+    (again,) = frames(resend)
+    assert again.body == fs[1].body and again.header.poll  # identical bytes (R04)
+    assert resend.state.rtt.backoff == 1
+
+
+def test_bits_beyond_the_count_or_for_a_single_record_are_ignored() -> None:
+    step = send(b"z" * (2 * PART))
+    state = on_air(step.state, frames(step)).state
+    wild = TX.step(state, ack(AckPartial(1, 0, 0, bitmap(0, 5))), 10).state
+    assert wild.records[(1, 0)].held == frozenset()
+    single = send(b"s")
+    s_state = on_air(single.state, frames(single)).state
+    assert (
+        TX.step(s_state, ack(AckPartial(1, 0, 0, bitmap(0))), 10).state.records[(1, 0)].held
+        == frozenset()
+    )
+
+
+def test_received_stops_retransmission() -> None:
+    step = send(b"z" * (2 * PART))
+    state = on_air(step.state, frames(step)).state
+    got = TX.step(state, ack(AckReceived(1, 0)), 900)
+    assert CancelTimer("ack:1:0") in got.actions and got.state.records[(1, 0)].received
+    assert frames(TX.step(got.state, TimerFired("ack:1:0", 9_000), 9_000)) == []
+
+
+def test_accepted_and_rejected_end_the_record() -> None:
+    step = send(b"hi")
+    state = on_air(step.state, frames(step)).state
+    ok = TX.step(state, ack(AckAccepted(1, 0)), 1_200)
+    assert done(ok) == [RecordDone(1, 0, Outcome.ACCEPTED)] and ok.state.records == {}
+    no = TX.step(state, ack(AckRejected(1, 0, 0x91)), 1_200)
+    assert done(no) == [RecordDone(1, 0, Outcome.REJECTED, 0x91)]
+
+
+def test_round_trips_are_measured_with_karns_rule() -> None:
+    step = send(b"hi")
+    state = on_air(step.state, frames(step), 1_000).state
+    sampled = TX.step(state, ack(AckReceived(1, 0)), 3_000).state
+    assert sampled.rtt == Rtt(2_000.0, 1_000.0, 0)
+    assert sampled.rtt.timeout_ms() == 6_000  # 2 s + 4 x 1 s
+    resent = TX.step(state, TimerFired("ack:1:0", 7_000), 7_000)
+    late = on_air(resent.state, frames(resent), 7_100).state
+    after = TX.step(late, ack(AckReceived(1, 0)), 9_000).state
+    assert after.rtt.srtt is None  # ambiguous: not timed
+    assert Rtt(None, 0.0, 6).timeout_ms() == 60_000 and Rtt().timed_out().backoff == 1
+
+
+def test_acks_for_others_change_nothing() -> None:
+    step = send(b"hi")
+    state = on_air(step.state, frames(step)).state
+    assert TX.step(state, ack(AckAccepted(1, 0), responder=False), 1) == Step(state)  # own DIR
+    assert TX.step(state, ack(AckAccepted(1, 0), sid=1), 1) == Step(state)
+    unknown = TX.step(state, ack(AckAccepted(9, 9)), 1)
+    assert done(unknown) == [] and unknown.state.records == state.records
+    probe = Frame(SessionHeader(FrameType.LINK_PROBE, SID, 1, True, True), LinkProbe(1, 0, 0))
+    assert TX.step(state, FrameReceived(probe), 1) == Step(state)
+    assert TX.step(state, FrameSent(probe), 1) == Step(state)
+    assert TX.step(state, FrameNotSent(probe), 1) == Step(state)
+    assert TX.step(state, TimerFired("ack:7:7", 1), 1) == Step(state)
+    assert TX.step(state, FrameSent(), 1) == Step(state)
+
+
+# ------------------------------------------------------------- failures
+
+
+def test_a_frame_that_did_not_go_out_is_queued_again() -> None:
+    step = send(b"hi")
+    (frame,) = frames(step)
+    again = TX.step(step.state, FrameNotSent(frame), 10)
+    assert frames(again) == [frame] and again.state.records[(1, 0)].attempts == (2,)
+
+
+def test_retries_are_bounded_per_fragment() -> None:
+    step = send(b"z" * (2 * PART))
+    state = on_air(step.state, frames(step)).state
+    for n in range(6):
+        resend = TX.step(state, TimerFired("ack:1:0", n), n)
+        assert len(frames(resend)) == 2
+        state = on_air(resend.state, frames(resend), n).state
+    final = TX.step(state, TimerFired("ack:1:0", 99), 99)
+    assert done(final) == [RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN)]
+
+
+def test_never_on_the_air_ends_as_not_sent() -> None:
+    step = send(b"hi")
+    (frame,) = frames(step)
+    state = step.state
+    for _ in range(6):
+        state = TX.step(state, FrameNotSent(frame), 1).state
+    final = TX.step(state, FrameNotSent(frame), 2)
+    assert done(final) == [RecordDone(1, 0, Outcome.NOT_SENT)]
+
+
+def test_channel_closed_and_session_end() -> None:
+    a = send(b"one")
+    b = send(b"two", on_air(a.state, frames(a)).state, channel=2)
+    gone = TX.step(b.state, ChannelGone(1), 5)
+    assert done(gone) == [RecordDone(1, 0, Outcome.REJECTED, 0x03)]
+    assert (2, 0) in gone.state.records
+    ending = TX.step(b.state, SessionEnding(), 6)
+    assert done(ending) == [
+        RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN),
+        RecordDone(2, 0, Outcome.NOT_SENT),
+    ]
+
+
+@pytest.mark.parametrize("entry", [AckReceived(1, 0), AckAccepted(1, 0)])
+def test_timer_after_the_end_does_nothing(entry: object) -> None:
+    step = send(b"hi")
+    state = on_air(step.state, frames(step)).state
+    after = TX.step(state, ack(entry), 1).state
+    assert frames(TX.step(after, TimerFired("ack:1:0", 99), 99)) == []
+
+
+def test_remaining_paths() -> None:
+    # A second round-trip sample smooths (spec A.4).
+    assert Rtt(2_000.0, 1_000.0, 0).sample(4_000) == Rtt(2_250.0, 1_250.0, 0)
+    # Frames of records that already ended change nothing.
+    step = send(b"hi")
+    (frame,) = frames(step)
+    ended = TX.step(on_air(step.state, [frame]).state, ack(AckAccepted(1, 0)), 1).state
+    assert TX.step(ended, FrameSent(frame), 2) == Step(ended)
+    assert TX.step(ended, FrameNotSent(frame), 2) == Step(ended)
+    # A timeout while every missing fragment is still waiting in the queue sends nothing more.
+    big = send(b"z" * (2 * PART))
+    fs = frames(big)
+    half = TX.step(big.state, FrameSent(fs[1]), 3).state  # fragment 0 still queued
+    half = TX.step(half, ack(AckPartial(1, 0, 0, bitmap(1))), 4).state  # and 1 is held
+    waiting = TX.step(half, TimerFired("ack:1:0", 9), 9)
+    assert frames(waiting) == []

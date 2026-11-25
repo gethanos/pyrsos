@@ -1,0 +1,407 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Record sender of one session (spec 7.2, 7.4, 7.6, A.4; T4.1).
+
+The sender splits each record into RECORD_SINGLE or fragments that fill the
+MTU, numbers records per channel from 0, and sends new fragments only within
+the peer's credit. When the polled last frame of a round is on the air
+(``FrameSent``), it waits for a RECORD_ACK up to the ACK timeout measured
+from the round trips (spec A.4, decision 0033); on timeout it resends only
+the fragments not yet held, each as a new frame, with POLL on the last one.
+Held indexes accumulate and never clear; RECEIVED stops retransmission;
+ACCEPTED and REJECTED end the record. Retries are bounded per fragment.
+
+A frame whose burst did not go on the air (``FrameNotSent``) is queued again
+as a new attempt. A closed channel ends its records REJECTED 0x03, and the
+session ending ends the rest as "delivery unknown" or "not sent".
+"""
+
+from __future__ import annotations
+
+import enum
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
+from types import MappingProxyType
+
+from pyrsos.codec import Frame, SessionHeader
+from pyrsos.codec.constants import SESSION_OVERHEAD
+from pyrsos.codec.frames import (
+    AckAccepted,
+    AckPartial,
+    AckReceived,
+    AckRejected,
+    Body,
+    RecordAck,
+    RecordFragment,
+    RecordSingle,
+)
+from pyrsos.codec.registry import FrameType
+from pyrsos.state.channels import SessionEnding
+from pyrsos.state.interface import (
+    Action,
+    CancelTimer,
+    Event,
+    SendFrame,
+    StartTimer,
+    Step,
+    TimerFired,
+)
+from pyrsos.state.session import FrameNotSent, FrameReceived, FrameSent
+
+SINGLE_OVERHEAD = SESSION_OVERHEAD + 3  # channel, record ID
+FRAGMENT_OVERHEAD = SESSION_OVERHEAD + 7  # channel, record ID, index, count
+MAX_OUTSTANDING = 256  # per channel (spec 7.2)
+FRAGMENT_RETRIES = 6  # spec 7.6 simulation default
+ACK_INITIAL_MS, ACK_MIN_MS, ACK_MAX_MS, ACK_MAX_BACKOFF = 6_000, 3_000, 60_000, 6  # A.4
+
+
+class Outcome(enum.Enum):
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    DELIVERY_UNKNOWN = "delivery_unknown"
+    NOT_SENT = "not_sent"
+
+
+@dataclass(frozen=True, slots=True)
+class SenderConfig:
+    session_id: int
+    responder: bool  # this station's role: its DIR
+    mtu: int  # largest frame on this session's link profile
+    peer_max_record: int  # the peer's declared maximum record size (spec 6.3, 6.4)
+    initial_credit: int  # the peer's credit from session setup
+    retries: int = FRAGMENT_RETRIES
+
+
+@dataclass(frozen=True, slots=True)
+class Rtt:
+    """The ACK timeout estimator of spec A.4, as an immutable value."""
+
+    srtt: float | None = None
+    rttvar: float = 0.0
+    backoff: int = 0
+
+    def timeout_ms(self) -> int:
+        base = ACK_INITIAL_MS if self.srtt is None else self.srtt + 4 * self.rttvar
+        return int(min(ACK_MAX_MS, max(ACK_MIN_MS, base) * 2**self.backoff))
+
+    def sample(self, rtt_ms: int) -> Rtt:
+        if self.srtt is None:
+            return Rtt(float(rtt_ms), rtt_ms / 2, 0)
+        rttvar = 0.75 * self.rttvar + 0.25 * abs(self.srtt - rtt_ms)
+        return Rtt(0.875 * self.srtt + 0.125 * rtt_ms, rttvar, 0)
+
+    def timed_out(self) -> Rtt:
+        return replace(self, backoff=min(self.backoff + 1, ACK_MAX_BACKOFF))
+
+
+@dataclass(frozen=True, slots=True)
+class OutRecord:
+    channel: int
+    record_id: int
+    parts: tuple[bytes, ...]  # one part: RECORD_SINGLE
+    held: frozenset[int] = frozenset()
+    queued: frozenset[int] = frozenset()  # handed to the runtime, not yet on the air
+    on_air: frozenset[int] = frozenset()  # went on the air at least once
+    attempts: tuple[int, ...] = ()  # per part
+    received: bool = False
+    retransmitted: bool = False  # Karn: no RTT sample once anything was resent
+    polled_ms: int | None = None  # when the polled frame of the round went out
+
+    @property
+    def single(self) -> bool:
+        return len(self.parts) == 1
+
+
+@dataclass(frozen=True, slots=True)
+class SenderState:
+    records: Mapping[tuple[int, int], OutRecord] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    next_id: Mapping[int, int] = field(default_factory=lambda: MappingProxyType({}))
+    credit: int = 0
+    rtt: Rtt = Rtt()
+
+    def outstanding(self, channel: int) -> int:
+        return sum(1 for (ch, _) in self.records if ch == channel)
+
+
+# ------------------------------------------------------------------- events
+
+
+@dataclass(frozen=True, slots=True)
+class SendRecord(Event):
+    channel: int
+    data: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelGone(Event):
+    """The channel closed: its records end REJECTED 0x03 (spec 7.1, H02)."""
+
+    number: int
+
+
+# ------------------------------------------------------------------ actions
+
+
+@dataclass(frozen=True, slots=True)
+class RecordDone(Action):
+    """A record's final outcome, for the application (spec 7.4 to 7.6)."""
+
+    channel: int
+    record_id: int
+    outcome: Outcome
+    reason: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RecordRefused(Action):
+    """``SendRecord`` could not start: too large for the peer, or 256 records
+    already outstanding on the channel. Nothing was numbered or sent."""
+
+    channel: int
+    why: str
+
+
+# -------------------------------------------------------------- the machine
+
+
+def _timer(channel: int, record_id: int) -> str:
+    return f"ack:{channel}:{record_id}"
+
+
+@dataclass(frozen=True, slots=True)
+class RecordSender:
+    config: SenderConfig
+
+    def initial(self) -> SenderState:
+        return SenderState(credit=self.config.initial_credit)
+
+    def step(self, state: SenderState, event: Event, now_ms: int) -> Step[SenderState]:
+        if isinstance(event, SendRecord):
+            return self._new(state, event)
+        if isinstance(event, FrameSent) and event.frame is not None:
+            return self._on_air(state, event.frame, now_ms)
+        if isinstance(event, FrameNotSent):
+            return self._not_sent(state, event.frame)
+        if isinstance(event, FrameReceived) and isinstance(event.frame.body, RecordAck):
+            return self._ack(state, event.frame, now_ms)
+        if isinstance(event, TimerFired) and event.name.startswith("ack:"):
+            return self._timeout(state, event.name)
+        if isinstance(event, ChannelGone):
+            return self._end(state, lambda r: r.channel == event.number, Outcome.REJECTED, 0x03)
+        if isinstance(event, SessionEnding):
+            return self._end(state, lambda r: True, None, None)
+        return Step(state)
+
+    # ------------------------------------------------------------ helpers
+
+    def split(self, data: bytes) -> tuple[bytes, ...]:
+        """Spec 7.2: RECORD_SINGLE if it fits the MTU, otherwise fragments that
+        fill the MTU except the last."""
+        if SINGLE_OVERHEAD + len(data) <= self.config.mtu:
+            return (data,)
+        size = self.config.mtu - FRAGMENT_OVERHEAD
+        return tuple(data[i : i + size] for i in range(0, len(data), size))
+
+    def _frame(self, record: OutRecord, index: int, poll: bool) -> SendFrame:
+        cfg = self.config
+        body: Body
+        if record.single:
+            ftype = FrameType.RECORD_SINGLE
+            body = RecordSingle(record.channel, record.record_id, record.parts[0])
+        else:
+            ftype = FrameType.RECORD_FRAGMENT
+            count = len(record.parts)
+            body = RecordFragment(
+                record.channel, record.record_id, index, count, record.parts[index]
+            )
+        header = SessionHeader(ftype, cfg.session_id, 0, cfg.responder, poll)
+        return SendFrame(Frame(header, body))
+
+    @staticmethod
+    def _with(state: SenderState, record: OutRecord) -> SenderState:
+        key = (record.channel, record.record_id)
+        return replace(state, records=MappingProxyType({**state.records, key: record}))
+
+    @staticmethod
+    def _without(state: SenderState, record: OutRecord) -> SenderState:
+        key = (record.channel, record.record_id)
+        return replace(
+            state, records=MappingProxyType({k: v for k, v in state.records.items() if k != key})
+        )
+
+    @staticmethod
+    def _locate(frame: Frame) -> tuple[int, int, int] | None:
+        body = frame.body
+        if isinstance(body, RecordSingle):
+            return body.channel, body.record_id, 0
+        if isinstance(body, RecordFragment):
+            return body.channel, body.record_id, body.index
+        return None
+
+    # ------------------------------------------------------------- sending
+
+    def _new(self, state: SenderState, event: SendRecord) -> Step[SenderState]:
+        if not 1 <= len(event.data) <= self.config.peer_max_record:
+            return Step(state, (RecordRefused(event.channel, "size"),))
+        if state.outstanding(event.channel) >= MAX_OUTSTANDING:
+            return Step(state, (RecordRefused(event.channel, "outstanding"),))
+        record_id = state.next_id.get(event.channel, 0)
+        parts = self.split(event.data)
+        record = OutRecord(event.channel, record_id, parts, attempts=(0,) * len(parts))
+        next_ids = MappingProxyType({**state.next_id, event.channel: (record_id + 1) & 0xFFFF})
+        return self._send_new(replace(self._with(state, record), next_id=next_ids))
+
+    def _send_new(self, state: SenderState) -> Step[SenderState]:
+        """New fragments, oldest record first, within the credit (spec 7.7);
+        POLL on the last frame sent."""
+        frames: list[tuple[OutRecord, int]] = []
+        credit = state.credit
+        for key in sorted(state.records, key=lambda k: (k[0], k[1])):
+            record = state.records[key]
+            fresh = [
+                i
+                for i in range(len(record.parts))
+                if record.attempts[i] == 0 and i not in record.queued
+            ]
+            take = fresh[: max(0, credit)]
+            credit -= len(take)
+            frames += [(record, i) for i in take]
+        if not frames:
+            return Step(state)
+        new = replace(state, credit=credit)
+        actions: list[Action] = []
+        for n, (record, index) in enumerate(frames):
+            current = new.records[(record.channel, record.record_id)]
+            attempts = tuple(a + 1 if i == index else a for i, a in enumerate(current.attempts))
+            new = self._with(
+                new, replace(current, queued=current.queued | {index}, attempts=attempts)
+            )
+            actions.append(self._frame(current, index, poll=n == len(frames) - 1))
+        return Step(new, tuple(actions))
+
+    def _on_air(self, state: SenderState, frame: Frame, now_ms: int) -> Step[SenderState]:
+        where = self._locate(frame)
+        if where is None:
+            return Step(state)
+        channel, record_id, index = where
+        record = state.records.get((channel, record_id))
+        if record is None:
+            return Step(state)
+        record = replace(record, queued=record.queued - {index}, on_air=record.on_air | {index})
+        if not frame.header.poll or record.received:  # type: ignore[union-attr]
+            return Step(self._with(state, record))
+        # The polled frame is on the air: the round is out, the ACK wait begins.
+        record = replace(record, polled_ms=now_ms)
+        timer = StartTimer(_timer(channel, record_id), now_ms + state.rtt.timeout_ms())
+        return Step(self._with(state, record), (timer,))
+
+    def _not_sent(self, state: SenderState, frame: Frame) -> Step[SenderState]:
+        where = self._locate(frame)
+        if where is None:
+            return Step(state)
+        channel, record_id, index = where
+        record = state.records.get((channel, record_id))
+        if record is None or index in record.held or record.received:
+            return Step(state)
+        record = replace(record, queued=record.queued - {index})
+        return self._resend(self._with(state, record), record, [index])
+
+    def _resend(
+        self, state: SenderState, record: OutRecord, indexes: list[int]
+    ) -> Step[SenderState]:
+        """New frames for parts already sent once; no credit used (spec 7.7)."""
+        if any(record.attempts[i] > self.config.retries for i in indexes):
+            return self._finish(state, record, self._exhausted(record), None)
+        attempts = tuple(a + 1 if i in indexes else a for i, a in enumerate(record.attempts))
+        record = replace(
+            record, attempts=attempts, queued=record.queued | set(indexes), retransmitted=True
+        )
+        frames = [self._frame(record, i, poll=n == len(indexes) - 1) for n, i in enumerate(indexes)]
+        return Step(self._with(state, record), tuple(frames))
+
+    @staticmethod
+    def _exhausted(record: OutRecord) -> Outcome:
+        return Outcome.DELIVERY_UNKNOWN if record.on_air else Outcome.NOT_SENT
+
+    # --------------------------------------------------------- acknowledgement
+
+    def _ack(self, state: SenderState, frame: Frame, now_ms: int) -> Step[SenderState]:
+        h, body = frame.header, frame.body
+        assert isinstance(body, RecordAck)
+        if not isinstance(h, SessionHeader) or h.session_id != self.config.session_id:
+            return Step(state)
+        if h.dir_responder is self.config.responder:
+            return Step(state)  # our own direction
+        state = replace(state, credit=body.credit)
+        actions: list[Action] = []
+        for entry in body.entries:
+            record = state.records.get((entry.channel, entry.record_id))
+            if record is None:
+                continue
+            if record.polled_ms is not None and not record.retransmitted:  # Karn
+                state = replace(state, rtt=state.rtt.sample(now_ms - record.polled_ms))
+                record = replace(record, polled_ms=None)
+                state = self._with(state, record)
+            step = self._entry(state, record, entry)
+            state, actions = step.state, [*actions, *step.actions]
+        more = self._send_new(state)  # credit may have opened
+        return Step(more.state, (*actions, *more.actions))
+
+    def _entry(self, state: SenderState, record: OutRecord, entry: object) -> Step[SenderState]:
+        if isinstance(entry, AckAccepted):
+            return self._finish(state, record, Outcome.ACCEPTED, None)
+        if isinstance(entry, AckRejected):
+            return self._finish(state, record, Outcome.REJECTED, entry.reason)
+        if isinstance(entry, AckReceived):
+            received = replace(record, received=True, held=frozenset(range(len(record.parts))))
+            return Step(
+                self._with(state, received),
+                (CancelTimer(_timer(record.channel, record.record_id)),),
+            )
+        if isinstance(entry, AckPartial):
+            held = entry.held()
+            if record.single or any(i >= len(record.parts) for i in held):
+                return Step(state)  # spec 7.4: such an entry is ignored
+            record = replace(record, held=record.held | set(held))
+            return Step(self._with(state, record))
+        return Step(state)  # pragma: no cover - the four entry types are exhaustive
+
+    def _timeout(self, state: SenderState, name: str) -> Step[SenderState]:
+        _, channel_text, record_text = name.split(":")
+        record = state.records.get((int(channel_text), int(record_text)))
+        if record is None or record.received:
+            return Step(state)
+        state = replace(state, rtt=state.rtt.timed_out())
+        missing = [
+            i for i in sorted(record.on_air) if i not in record.held and i not in record.queued
+        ]
+        if not missing:
+            return Step(state)
+        return self._resend(state, record, missing)
+
+    # -------------------------------------------------------------- endings
+
+    def _finish(
+        self, state: SenderState, record: OutRecord, outcome: Outcome, reason: int | None
+    ) -> Step[SenderState]:
+        done = RecordDone(record.channel, record.record_id, outcome, reason)
+        cancel = CancelTimer(_timer(record.channel, record.record_id))
+        return Step(self._without(state, record), (cancel, done))
+
+    def _end(
+        self,
+        state: SenderState,
+        which: Callable[[OutRecord], bool],
+        outcome: Outcome | None,
+        reason: int | None,
+    ) -> Step[SenderState]:
+        actions: list[Action] = []
+        for key in sorted(state.records):
+            record = state.records[key]
+            if not which(record):
+                continue
+            result = outcome if outcome is not None else self._exhausted(record)
+            step = self._finish(state, record, result, reason)
+            state, actions = step.state, [*actions, *step.actions]
+        return Step(state, tuple(actions))

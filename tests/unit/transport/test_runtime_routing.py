@@ -185,3 +185,27 @@ def test_a_repeat_of_a_queued_frame_waits_as_one_copy() -> None:
     queued = [f for f, _, _ in a.runtime._tx if f.header.type == FrameType.SESSION_REQUEST]
     assert len(queued) <= 1
     assert any("repeat of queued SESSION_REQUEST" in what for _, what in a.runtime.log)
+
+
+def test_records_through_the_runtime() -> None:
+    from pyrsos.state import Outcome, RecordDone
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    rt = a.runtime
+    assert rt.send_record(999, 1, b"x") is None  # no such session
+    assert rt.send_record(key, 7, b"x") is None  # channel 7 is not open
+    assert rt.send_record(key, 1, b"") is None  # refused: size
+    assert rt.send_record(key, 1, b"first") == 0
+    # The burst carrying it fails: the same frame is queued again (K02).
+    frame = next(f for f, _, _ in rt._tx if f.header.type == FrameType.RECORD_SINGLE)
+    rt._tx.clear()
+    rt._in_flight, rt._transmitting = frame, True
+    rt.transmitted(False)
+    assert any(f.body == frame.body for f, _, _ in rt._tx) or rt._in_flight is not None
+    # The session ends: its outstanding record ends without a delivery report.
+    rt.disconnect(key)
+    sim.run(until_ms=sim.now_ms + 60_000)
+    outcomes = [r for _, _, r in rt.record_results if isinstance(r, RecordDone)]
+    assert outcomes and outcomes[-1].outcome in (Outcome.DELIVERY_UNKNOWN, Outcome.NOT_SENT)

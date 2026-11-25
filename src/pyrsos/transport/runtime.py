@@ -70,7 +70,9 @@ from pyrsos.state import (
     CancelTimer,
     ChannelAccess,
     ChannelBusy,
+    ChannelClosed,
     ChannelConfig,
+    ChannelGone,
     ChannelQuiet,
     Channels,
     ChannelsState,
@@ -80,6 +82,7 @@ from pyrsos.state import (
     ErrorReporter,
     ErrorState,
     Event,
+    FrameNotSent,
     FrameReceived,
     FrameSent,
     Identification,
@@ -91,8 +94,14 @@ from pyrsos.state import (
     Offence,
     Phase,
     PresenceTable,
+    RecordDone,
+    RecordRefused,
+    RecordSender,
     Responder,
+    SenderConfig,
+    SenderState,
     SendFrame,
+    SendRecord,
     Sent,
     SessionDown,
     SessionEnding,
@@ -165,6 +174,8 @@ class Session:
     channels: ChannelsState | None = None
     channels_machine: Channels | None = None
     errors: ErrorState | None = None
+    records: SenderState | None = None
+    records_machine: RecordSender | None = None
     errors_machine: ErrorReporter | None = None
     identity: IdentificationState = field(default_factory=IdentificationState)
     up: bool = False
@@ -198,6 +209,7 @@ class StationRuntime:
         self.log: list[tuple[int, str]] = []  # runtime decisions, for operators and tests
         self.sessions: dict[int, Session] = {}
         self.closed: list[tuple[int, int, int | None]] = []  # (time, key, Session ID)
+        self.record_results: list[tuple[int, int, Any]] = []  # (time, key, RecordDone/Refused)
         self.presence = PresenceTable()
         self._discovery_replay = DiscoveryReplay(config.anti_replay_window)
         self._discovery_sequence = rng.randrange(SEQUENCE_SPACE)  # spec 4.4: random start
@@ -379,6 +391,8 @@ class StationRuntime:
             self._post(("channels", session.key), FrameReceived(frame))
         if session.errors is not None:
             self._post(("errors", session.key), FrameReceived(frame))
+        if session.records is not None:
+            self._post(("records", session.key), FrameReceived(frame))
 
     def _initiator_for(self, peer: str, request_id: int) -> Session | None:
         return next(
@@ -444,6 +458,11 @@ class StationRuntime:
             error_step = session.errors_machine.step(session.errors, event, now)
             session.errors = error_step.state
             self._execute(target, error_step.actions)
+        elif kind == "records" and session.records_machine is not None:
+            assert session.records is not None
+            record_step = session.records_machine.step(session.records, event, now)
+            session.records = record_step.state
+            self._execute(target, record_step.actions)
         elif kind == "ident":
             ident_step = self._ident.step(session.identity, event, now)
             session.identity = ident_step.state
@@ -466,6 +485,11 @@ class StationRuntime:
                 self._enqueue(owner, action.frame)
             elif isinstance(action, Notify):
                 self._notify(owner, action)
+            elif isinstance(action, ChannelClosed):
+                # Records in flight on the channel end REJECTED 0x03 (H02).
+                self._post(("records", owner[1]), ChannelGone(action.number))
+            elif isinstance(action, RecordDone | RecordRefused):
+                self.record_results.append((self.now(), owner[1], action))
             elif isinstance(action, BecomeResponder):
                 self._new_responder(action.request, auto_accept=True)  # spec 6.7
             else:
@@ -576,6 +600,17 @@ class StationRuntime:
         session.channels = ChannelsState()
         session.errors_machine = ErrorReporter(state.session_id, session.responder)
         session.errors = ErrorState()
+        peer_cfg = state.accept if not session.responder else state.request
+        sender = RecordSender(
+            SenderConfig(
+                state.session_id,
+                session.responder,
+                self.cfg.context.mtu,
+                peer_cfg.max_record,
+                peer_cfg.credit,
+            )
+        )
+        session.records_machine, session.records = sender, sender.initial()
         self.presence.exchanged(state.peer, self.now())
         setup = SetupChannels(state.request.channels, state.accept.channels)
         self._post(("channels", session.key), setup)
@@ -597,6 +632,8 @@ class StationRuntime:
         # their last frames (CLOSE, the final CALLSIGN_ID) are queued now.
         if session.channels is not None:
             self._post(("channels", session.key), SessionEnding())
+        if session.records is not None:
+            self._post(("records", session.key), SessionEnding())
         if session.up and self.cfg.identification:
             self._post(("ident", session.key), SessionDown())
         self.scheduler.schedule(
@@ -696,8 +733,9 @@ class StationRuntime:
         any, sends it again later."""
         index = self._next_allowed()
         if index is not None:
-            frame, _, _ = self._tx[index]
+            frame, _, key = self._tx[index]
             del self._tx[index]
+            self._not_sent(frame, key)
             self.log.append(
                 (self.now(), f"channel busy: {FrameType(frame.header.type).name} not sent")
             )
@@ -725,7 +763,9 @@ class StationRuntime:
         )
         for session in list(self.sessions.values()):
             if isinstance(header, SessionHeader) and header.session_id == session.session_id:
-                self._post(("session", session.key), FrameSent())
+                self._post(("session", session.key), FrameSent(frame))
+                if session.records is not None:
+                    self._post(("records", session.key), FrameSent(frame))
             if carries_callsign and session.identity.session_id is not None:
                 self._post(("ident", session.key), CallsignSent())
         self._drain()
@@ -742,4 +782,31 @@ class StationRuntime:
             self._sent(frame)
         elif not ok:
             self.log.append((self.now(), "burst failed"))
+            if frame is not None and isinstance(frame.header, SessionHeader):
+                session = self._session_by_id(frame.header.session_id)
+                self._not_sent(frame, None if session is None else session.key)
+                self._drain()
         self._pump()
+
+    def _not_sent(self, frame: Frame, key: int | None) -> None:
+        """A frame did not go on the air: its record machine queues it again (K02)."""
+        session = self.sessions.get(key) if key is not None else None
+        if session is not None and session.records is not None:
+            self._post(("records", session.key), FrameNotSent(frame))
+
+    def send_record(self, key: int, channel: int, data: bytes) -> int | None:
+        """Sends ``data`` as a record on an open channel of the session ``key``;
+        returns its record ID, or None if it could not start (size, too many
+        outstanding, channel not open). The outcome follows in
+        ``record_results`` (decision 0033)."""
+        session = self.sessions.get(key)
+        if session is None or session.records is None or session.channels is None:
+            return None
+        if channel not in session.channels.open_numbers():
+            return None
+        record_id = session.records.next_id.get(channel, 0)
+        before = len(self.record_results)
+        self._post(("records", key), SendRecord(channel, data))
+        self._drain()
+        refused = any(isinstance(r[2], RecordRefused) for r in self.record_results[before:])
+        return None if refused else record_id
