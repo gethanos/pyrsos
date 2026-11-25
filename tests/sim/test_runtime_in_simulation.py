@@ -1,0 +1,216 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The station runtime driven by the simulator in virtual time (T3.6)."""
+
+from pyrsos.codec import DecodeContext, DiscoveryHeader, ProfileRef, SessionHeader, decode_envelope
+from pyrsos.codec.registry import Capability, FrameType
+from pyrsos.codec.tlv import LinkProfiles
+from pyrsos.sim import Simulation
+from pyrsos.state import AppSupport, BeaconConfig, Phase, StationConfig
+from pyrsos.transport.runtime import CLOSED_LINGER_MS, RuntimeConfig
+from tests.sim_runtime import RuntimeStation, runtime_station
+
+SIM = ProfileRef(0x8001, 1)
+IM = AppSupport(ProfileRef(0x0001, 1))
+A, B = "SV1TEU", "DL1ABC"
+CTX = DecodeContext(256, 128)
+
+
+def cfg(call: str, auto: bool = True, **kw: object) -> RuntimeConfig:
+    station = StationConfig(call, (SIM,), Capability.DATAGRAM, 4096, 64)
+    return RuntimeConfig(station, (IM,), auto_accept=auto, **kw)  # type: ignore[arg-type]
+
+
+def pair(
+    seed: int = 1, b_auto: bool = True, **kw: object
+) -> tuple[Simulation, RuntimeStation, RuntimeStation]:
+    sim = Simulation(seed)
+    a, b = runtime_station(sim, cfg(A, **kw)), runtime_station(sim, cfg(B, b_auto, **kw))
+    a.runtime.start()
+    b.runtime.start()
+    return sim, a, b
+
+
+def kinds(station: RuntimeStation) -> list[str]:
+    return [n.kind for _, _, n in station.runtime.notes]
+
+
+def sent_types(sim: Simulation, station: str, after: int = 0) -> list[FrameType]:
+    return [
+        decode_envelope(bytes.fromhex(r["frame"]), CTX).header.type
+        for r in sim.capture.records
+        if r["station"] == station and r["dir"] == "tx" and r["t"] >= after
+    ]
+
+
+def connected(sim: Simulation, a: RuntimeStation, b: RuntimeStation) -> int:
+    key = a.runtime.connect(B, (IM.app,))
+    sim.run(until_ms=sim.now_ms + 60_000)
+    assert a.runtime.sessions[key].state.phase is Phase.CONNECTED
+    return key
+
+
+def test_two_stations_connect_open_a_channel_and_disconnect() -> None:
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    session = a.runtime.sessions[key]
+    assert session.channels is not None and session.channels.open_numbers() == [1]
+    other = b.runtime.session_for(session.session_id or 0)
+    assert other is not None and other.state.phase is Phase.CONNECTED
+    assert a.runtime.presence.reachable(B, a.runtime.now())
+    a.runtime.disconnect(key)
+    sim.run(until_ms=sim.now_ms + 30_000)
+    assert session.state.phase is Phase.CLOSED and other.state.phase is Phase.CLOSED
+    assert a.port.violations == [] and b.port.violations == []
+
+
+def test_same_seed_same_capture() -> None:
+    def run(seed: int) -> str:
+        sim, a, b = pair(seed)
+        sim.run(until_ms=130_000)
+        key = connected(sim, a, b)
+        sim.run(until_ms=sim.now_ms + 400_000)
+        a.runtime.disconnect(key)
+        sim.run(until_ms=sim.now_ms + 30_000)
+        return sim.capture.dumps()
+
+    assert run(7) == run(7)
+    assert run(7) != run(8)
+
+
+def test_startup_silence_holds_discovery_frames() -> None:
+    sim, a, b = pair()
+    a.runtime.connect(B, (IM.app,))  # at t=0, inside the silence
+    sim.run(until_ms=119_000)
+    assert sent_types(sim, A) == []
+    sim.run(until_ms=180_000)
+    first = min(r["t"] for r in sim.capture.records if r["station"] == A and r["dir"] == "tx")
+    assert first >= 120_000 and sent_types(sim, A)[0] is FrameType.SESSION_REQUEST
+
+
+def test_sequence_numbers_per_space_from_random_starts() -> None:
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    sim.run(until_ms=sim.now_ms + 1_300_000)  # keepalive probes
+    frames = [
+        decode_envelope(bytes.fromhex(r["frame"]), CTX).header
+        for r in sim.capture.records
+        if r["station"] == A and r["dir"] == "tx"
+    ]
+    discovery = [h.sequence for h in frames if isinstance(h, DiscoveryHeader)]
+    session = [h.sequence for h in frames if isinstance(h, SessionHeader)]
+    assert {h.type for h in frames} >= {FrameType.LINK_PROBE, FrameType.CALLSIGN_ID}
+    # Every space counts up by one from its own start (spec 4.4).
+    for space in (discovery, session):
+        assert all((y - x) % 0x10000 == 1 for x, y in zip(space, space[1:], strict=False))
+    assert session[0] != (discovery[-1] + 1) % 0x10000
+    del key
+
+
+def test_operator_decides_when_auto_accept_is_off() -> None:
+    sim, a, b = pair(b_auto=False)
+    sim.run(until_ms=130_000)
+    key = a.runtime.connect(B, (IM.app,))
+    sim.run(until_ms=sim.now_ms + 10_000)
+    pending = [k for k, s in b.runtime.sessions.items() if s.state.phase is Phase.REQUEST_RECEIVED]
+    assert len(pending) == 1 and "request" in kinds(b)
+    b.runtime.decide(pending[0], accept=True)
+    sim.run(until_ms=sim.now_ms + 20_000)
+    assert a.runtime.sessions[key].state.phase is Phase.CONNECTED
+    key2 = a.runtime.connect(B, (IM.app,))
+    sim.run(until_ms=sim.now_ms + 10_000)
+    pending = [k for k, s in b.runtime.sessions.items() if s.state.phase is Phase.REQUEST_RECEIVED]
+    b.runtime.decide(pending[0], accept=False, reason=8)
+    b.runtime.decide(9_999, accept=True)  # unknown: nothing
+    sim.run(until_ms=sim.now_ms + 20_000)
+    assert a.runtime.sessions[key2].state.phase is Phase.CLOSED and "rejected" in kinds(a)
+
+
+def test_final_callsign_id_after_a_normal_close() -> None:
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    a.runtime.disconnect(key)
+    closing = sim.now_ms
+    sim.run(until_ms=sim.now_ms + 30_000)
+    assert FrameType.CALLSIGN_ID in sent_types(sim, A, closing)
+    assert FrameType.CALLSIGN_ID in sent_types(sim, B, closing)
+
+
+def test_final_callsign_id_after_link_loss_goes_through_the_controller() -> None:
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    connected(sim, a, b)
+    b.adapter.closed = True  # B goes deaf: A's link is lost
+    lost_at = sim.now_ms
+    sim.run(until_ms=sim.now_ms + 600_000)
+    assert "unconfirmed_records" in kinds(a)
+    closed_at = next(t for t, _, n in a.runtime.notes if n.kind == "unconfirmed_records")
+    assert FrameType.CALLSIGN_ID in sent_types(sim, A, closed_at - 1)
+    keyed = [t for t, what in a.controller.log if what == "keyed"]
+    assert keyed and max(keyed) >= closed_at - 1 and lost_at < closed_at
+    assert a.controller.radio.keyed_count == len(sent_types(sim, A))  # every burst keyed once
+
+
+def test_one_burst_at_a_time_and_duty_cycle_delays() -> None:
+    sim = Simulation(3)
+    a = runtime_station(sim, cfg(A), duty_fraction=0.003)  # 1.8 s per 10 minutes
+    b = runtime_station(sim, cfg(B))
+    a.runtime.start()
+    b.runtime.start()
+    sim.run(until_ms=130_000)
+    a.runtime.connect(B, (IM.app,))
+    sim.run(until_ms=sim.now_ms + 1_800_000)
+    assert any("radio refused: duty_cycle" in what for _, what in a.runtime.log)
+    spans = sorted(
+        (r["t"], r["t"]) for r in sim.capture.records if r["station"] == A and r["dir"] == "tx"
+    )
+    assert len({t for t, _ in spans}) == len(spans)  # never two bursts at once
+    assert a.controller.policy.duty.used_ms(a.adapter.clock.monotonic_ms()) <= 1_800
+
+
+def test_timers_of_one_session_never_touch_another() -> None:
+    sim = Simulation(4)
+    a = runtime_station(sim, cfg(A))
+    b = runtime_station(sim, cfg(B))
+    c = runtime_station(sim, cfg("K1A"))
+    for s in (a, b, c):
+        s.runtime.start()
+    sim.run(until_ms=130_000)
+    first = a.runtime.connect(B, (IM.app,))
+    sim.run(until_ms=sim.now_ms + 40_000)
+    second = a.runtime.connect("K1A", (IM.app,))
+    sim.run(until_ms=sim.now_ms + 40_000)
+    a.runtime.disconnect(first)  # cancels all of its own timers
+    start = sim.now_ms
+    sim.run(until_ms=sim.now_ms + 1_300_000)
+    assert a.runtime.sessions[second].state.phase is Phase.CONNECTED
+    probes = [t for t in sent_types(sim, A, start) if t is FrameType.LINK_PROBE]
+    assert probes  # the other session's keepalive still runs
+    k1a = next(iter(c.runtime.sessions.values()))
+    assert k1a.state.phase is Phase.CONNECTED and "link_lost" not in kinds(c)
+
+
+def test_closed_sessions_are_dropped_after_the_linger_time() -> None:
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    a.runtime.disconnect(key)
+    sim.run(until_ms=sim.now_ms + 20_000)
+    assert key in a.runtime.sessions
+    sim.run(until_ms=sim.now_ms + CLOSED_LINGER_MS)
+    assert key not in a.runtime.sessions
+
+
+def test_beacons_from_the_runtime_reach_the_other_station() -> None:
+    tlvs = (LinkProfiles((SIM,)),)
+    beacon = BeaconConfig(A, Capability.DATAGRAM, 1, tlvs)
+    sim = Simulation(5)
+    a = runtime_station(sim, cfg(A, beacon=beacon, beacons_on=True))
+    b = runtime_station(sim, cfg(B))
+    a.runtime.start()
+    b.runtime.start()
+    sim.run(until_ms=400_000)
+    assert FrameType.BEACON in sent_types(sim, A)
+    assert A in b.runtime.presence.recent(b.runtime.now())

@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Station runtime: receive routing and edge cases (spec 5.4, 6.7, 9.3; T3.6)."""
+
+from pyrsos.codec import (
+    DecodeContext,
+    DiscoveryHeader,
+    Frame,
+    LinkProbe,
+    ProfileRef,
+    Resume,
+    ResumeAck,
+    SessionHeader,
+    SessionRequest,
+    decode_envelope,
+    encode_envelope,
+    encode_frame,
+)
+from pyrsos.codec.frames import ChannelRequest
+from pyrsos.codec.registry import Capability, FrameType, ResumeCause, ResumeStatus
+from pyrsos.state import Phase
+from tests.sim.test_runtime_in_simulation import IM, SIM, A, B, connected, kinds, pair
+
+CTX = DecodeContext(256, 128)
+
+
+def disc(
+    ftype: FrameType, body: object, src: str = A, dst: str | None = B, seq: int = 500
+) -> bytes:
+    return encode_frame(Frame(DiscoveryHeader(ftype, seq, src, dst), body))  # type: ignore[arg-type]
+
+
+def sess(ftype: FrameType, body: object, sid: int, responder: bool, seq: int) -> bytes:
+    return encode_frame(Frame(SessionHeader(ftype, sid, seq, responder, False), body))  # type: ignore[arg-type]
+
+
+def tx_types(sim: object, station: str, after: int) -> list[FrameType]:
+    return [
+        decode_envelope(bytes.fromhex(r["frame"]), CTX).header.type
+        for r in sim.capture.records  # type: ignore[attr-defined]
+        if r["station"] == station and r["dir"] == "tx" and r["t"] >= after
+    ]
+
+
+def test_frames_that_never_reach_a_machine() -> None:
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    notes = len(b.runtime.notes)
+    request = SessionRequest(7, 0x1111, Capability(0), 4096, 64, (SIM,), (), ())
+    b.runtime.receive(b"\x00\x01junk")  # envelope fails
+    b.runtime.receive(disc(FrameType.SESSION_REQUEST, request, dst="K1A"))  # for another station
+    b.runtime.receive(disc(FrameType.SESSION_REQUEST, request, src=B))  # its own callsign
+    header = DiscoveryHeader(FrameType.SESSION_REQUEST, 600, A, B)
+    b.runtime.receive(encode_envelope(header, b"\x00"))  # body fails
+    assert len(b.runtime.notes) == notes and b.runtime.sessions == {}
+
+
+def test_duplicate_discovery_frames_are_not_processed_twice() -> None:
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    request = disc(
+        FrameType.SESSION_REQUEST,
+        SessionRequest(7, 0x1111, Capability(0), 4096, 64, (SIM,), (), ()),
+    )
+    b.runtime.receive(request)
+    b.runtime.receive(request)  # the same frame again (a link repeat)
+    assert len(b.runtime.sessions) == 1
+
+
+def test_session_frame_checks_dir_duplicates_staleness_and_errors() -> None:
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    sid = a.runtime.sessions[key].session_id
+    assert sid is not None
+    resp = b.runtime.session_for(sid)
+    assert resp is not None
+    seq = (resp.window.highest or 0) + 1
+    start = sim.now_ms
+    b.runtime.receive(sess(FrameType.LINK_PROBE, LinkProbe(77, 0, 0), sid, True, seq))  # own DIR
+    assert resp.window.highest == seq - 1
+    probe = sess(FrameType.LINK_PROBE, LinkProbe(77, 0, 0), sid, False, seq)
+    b.runtime.receive(probe)
+    b.runtime.receive(probe)  # duplicate: the cached reply only (spec 9.3)
+    old = sess(FrameType.LINK_PROBE, LinkProbe(78, 0, 0), sid, False, (seq - 200) % 0x10000)
+    b.runtime.receive(old)  # stale
+    header = SessionHeader(FrameType.RECORD_SINGLE, sid, seq + 1, False, False)
+    b.runtime.receive(encode_envelope(header, b"\x00\x00\x01x"))  # channel 0: ERROR 0x0003
+    sim.run(until_ms=sim.now_ms + 20_000)
+    sent = tx_types(sim, B, start)
+    assert sent.count(FrameType.LINK_PROBE_REPLY) == 2 and sent.count(FrameType.ERROR) == 1
+
+
+def test_glare_through_the_runtime() -> None:
+    sim, a, b = pair(b_auto=False)
+    sim.run(until_ms=130_000)
+    a.runtime.connect(B, (IM.app,))
+    b.runtime.connect(A, (IM.app,))  # both call at once
+    sim.run(until_ms=sim.now_ms + 90_000)
+    up_a = [s for s in a.runtime.sessions.values() if s.state.phase is Phase.CONNECTED]
+    up_b = [s for s in b.runtime.sessions.values() if s.state.phase is Phase.CONNECTED]
+    assert len(up_a) == len(up_b) == 1 and up_a[0].session_id == up_b[0].session_id
+    # DL1ABC is lower than SV1TEU: B keeps its own request and A answers it (6.7).
+    assert up_a[0].responder and not up_b[0].responder
+
+
+def test_resume_routing_and_unknown_sessions() -> None:
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    sid = a.runtime.sessions[key].session_id or 0
+    start = sim.now_ms
+    seq = a.runtime._discovery_sequence  # A's next discovery number, so B accepts it
+    known = Resume(sid, ResumeCause.LINK_LOSS, 0)
+    unknown = Resume(0x99999999, ResumeCause.LINK_LOSS, 0)
+    b.runtime.receive(disc(FrameType.RESUME, known, seq=seq))
+    b.runtime.receive(disc(FrameType.RESUME, unknown, seq=(seq + 1) % 0x10000))
+    sim.run(until_ms=sim.now_ms + 10_000)
+    acks = [t for t in tx_types(sim, B, start) if t is FrameType.RESUME_ACK]
+    assert len(acks) == 2  # status 0 for its session, status 1 for the unknown one
+    other = ResumeAck(0x12345678, ResumeStatus.RESUMED, 0)  # for no session of A
+    ack = disc(FrameType.RESUME_ACK, other, src=B, dst=A, seq=b.runtime._discovery_sequence)
+    a.runtime.receive(ack)
+    assert a.runtime.sessions[key].state.phase is Phase.CONNECTED
+
+
+def test_failed_burst_and_ignored_actions_are_logged() -> None:
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    a.runtime.transmitted(False)
+    assert any("burst failed" in what for _, what in a.runtime.log)
+    assert "request" not in kinds(a)
+
+
+def test_channels_requested_for_an_application_the_responder_lacks() -> None:
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = a.runtime.connect(B, (IM.app, ProfileRef(0x0100, 1)))
+    sim.run(until_ms=sim.now_ms + 60_000)
+    session = a.runtime.sessions[key]
+    assert session.state.phase is Phase.CONNECTED and session.channels is not None
+    assert session.channels.open_numbers() == [1]  # channel 2 refused with status 1
+    request = session.state.request
+    assert request is not None and request.channels[1] == ChannelRequest(ProfileRef(0x0100, 1), ())
