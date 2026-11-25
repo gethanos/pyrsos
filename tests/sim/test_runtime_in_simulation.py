@@ -332,9 +332,9 @@ def test_a_long_stream_with_alternating_answers_keeps_its_budget() -> None:
         return [r for _, _, r in a.runtime.record_results if isinstance(r, RecordDone)]
 
     for _ in range(30_000):
-        # One record at a time: keeping several in flight within the receiver's
-        # incomplete-record slots is the credit rule of T4.5 (decision 0039).
-        if sent < total and len(finished()) == sent:
+        # Up to 16 records in flight: credit keeps new records within the
+        # receiver's incomplete-record slots and bytes (decision 0040).
+        while sent < total and sent - len(finished()) < 16:
             assert a.runtime.send_record(key, 1, bytes([sent % 256]) * size) == sent
             sent += 1
         sim.run(until_ms=sim.now_ms + 2_000)
