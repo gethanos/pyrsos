@@ -177,3 +177,76 @@ def test_R11_bitmap_bits_beyond_the_count_are_ignored() -> None:
     bad = RecordAck(64, (AckPartial(1, 0, 0, bytes([0b0000_0101])),))  # bit 2: no fragment 2
     after = tx.step(state, FrameReceived(Frame(header, bad)), 1).state
     assert after.records[(1, 0)].held == frozenset()  # the whole entry is ignored
+
+
+# ---------------------------------------------------- acknowledgement (T4.3)
+
+
+@pytest.mark.conformance("R03")
+def test_R03_partial_acks_across_several_frames_accumulate() -> None:
+    sid = 0x3A7C51E2
+    tx = RecordSender(SenderConfig(sid, False, 256, 100_000, 400))
+    rx = RecordReceiver(ReceiverConfig(sid, True, 100_000))
+    rstate = rx.step(ReceiverState(), ChannelUp(1), 0).state
+    step = tx.step(tx.initial(), SendRecord(1, bytes(300 * 236)), 0)
+    sent = [a.frame for a in step.actions if isinstance(a, SendFrame)]
+    tstate = step.state
+    for frame in sent:
+        tstate = tx.step(tstate, FrameSent(frame), 0).state
+    assert len(sent) == 300
+    lost = {5, 150, 270}
+    for frame in sent:
+        if frame.body.index not in lost:  # type: ignore[union-attr]
+            rstate = rx.step(rstate, FrameReceived(frame), 0).state
+    first = rx.entry(rstate, 1, 0)  # base 0: fragments 0 to 255
+    rstate = rx.step(rstate, FrameReceived(sent[5]), 0).state
+    second = rx.entry(rstate, 1, 0)  # base 144: fragments 144 to 299
+    assert isinstance(first, AckPartial) and isinstance(second, AckPartial)
+    assert (first.base, second.base) == (0, 144)
+
+    def deliver(state: object, entry: object) -> object:
+        header = SessionHeader(FrameType.RECORD_ACK, sid, 9, True, False)
+        return tx.step(state, FrameReceived(Frame(header, RecordAck(400, (entry,)))), 1).state  # type: ignore[arg-type]
+
+    tstate = deliver(tstate, first)
+    tstate = deliver(tstate, second)
+    held = tstate.records[(1, 0)].held  # type: ignore[attr-defined]
+    # The union of both: 5 arrived later but neither ACK reports it.
+    assert held == frozenset(range(300)) - {5, 150, 270}
+    tstate = deliver(tstate, first)  # an older ACK arrives late
+    assert tstate.records[(1, 0)].held == held  # type: ignore[attr-defined]  # never cleared
+
+
+@pytest.mark.conformance("R09")
+def test_R09_lost_final_ack_gets_the_same_status_without_redelivery() -> None:
+    sim, a, b = pair(seed=23)
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    peer = b.runtime.session_for(a.runtime.sessions[key].session_id or 0)
+    assert peer is not None
+    lost = {"n": 0}
+
+    def drop_first_accepted(frame: bytes) -> bool:
+        raw = decode_envelope(frame, CTX)
+        if raw.header.type is not FrameType.RECORD_ACK or lost["n"]:
+            return False
+        body = decode_body(raw.header.type, raw.payload)
+        if any(isinstance(e, AckAccepted) for e in body.entries):  # type: ignore[union-attr]
+            lost["n"] = 1
+            return True
+        return False
+
+    a.port.drop_rx = drop_first_accepted
+    assert a.runtime.send_record(key, 1, b"once only") == 0
+    answered = False
+    for _ in range(600):
+        sim.run(until_ms=sim.now_ms + 1_000)
+        if b.runtime.received_records and not answered:
+            _, _, got = b.runtime.received_records[0]
+            b.runtime.answer_record(peer.key, got.channel, got.record_id, accepted=True)
+            answered = True
+        if results(a):
+            break
+    assert lost["n"] == 1  # the final ACK was lost once
+    assert results(a) == [RecordDone(1, 0, Outcome.ACCEPTED)]  # the same final status
+    assert len(b.runtime.received_records) == 1  # delivered once, never again
