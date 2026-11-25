@@ -612,6 +612,12 @@ class StationRuntime:
     # =========================================================== sending
 
     def _enqueue(self, owner: Any, frame: Frame) -> None:
+        session_key = owner[1] if len(owner) > 1 else None
+        if self._still_queued(frame, session_key):
+            # A repeat of a frame still waiting for the channel adds nothing:
+            # one copy waits, however long the channel or duty cycle holds it.
+            self.log.append((self.now(), f"repeat of queued {FrameType(frame.header.type).name}"))
+            return
         header = frame.header
         if isinstance(header, DiscoveryHeader):
             header = replace(header, sequence=self._discovery_sequence)
@@ -623,8 +629,18 @@ class StationRuntime:
             header = replace(header, sequence=session.next_sequence)
             session.next_sequence = (session.next_sequence + 1) % SEQUENCE_SPACE
         stamped = Frame(header, frame.body)
-        session_key = owner[1] if len(owner) > 1 else None
         self._tx.append((stamped, encode_frame(stamped), session_key))
+
+    def _still_queued(self, frame: Frame, session_key: int | None) -> bool:
+        """An identical frame (same kind, envelope and body; only the sequence
+        number would differ) is still waiting in the queue (decision 0032)."""
+        unstamped = replace(frame.header, sequence=0)
+        return any(
+            key == session_key
+            and queued.body == frame.body
+            and replace(queued.header, sequence=0) == unstamped
+            for queued, _, key in self._tx
+        )
 
     def _session_by_id(self, session_id: int) -> Session | None:
         return next((s for s in self.sessions.values() if s.session_id == session_id), None)
