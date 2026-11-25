@@ -7,8 +7,9 @@ everything the machines leave to the runtime:
 - received frames: envelope checks, discovery anti-replay per source,
   session lookup (an unknown Session ID is discarded, A05), DIR, per-session
   anti-replay, body checks, then the event for every machine concerned;
-- sent frames: sequence numbers stamped from each sequence space, which
-  starts at a random value (spec 4.4), the start-up silence for discovery
+- sent frames: sequence numbers stamped from each sequence space (the
+  discovery space from a random value, a session's from 0, spec 4.4), the
+  start-up silence for discovery
   frames, and one transmit queue for the whole station;
 - timers: each machine owns its timers by name, and cancelling one never
   touches another machine's; backoff jitter comes from the seeded random;
@@ -545,7 +546,7 @@ class StationRuntime:
             SessionState(),
             responder,
             ReplayWindow(self.cfg.anti_replay_window),
-            self.rng.randrange(SEQUENCE_SPACE),  # spec 4.4: random start per direction
+            0,  # spec 4.4: a session's sequence space starts at 0 (decision 0036)
         )
         self.sessions[key] = session
         return session
