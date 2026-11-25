@@ -83,7 +83,8 @@ Pyrsos is young. What exists today:
 | Codec (milestone M1) | Done: every frame type, validation and anti-replay, with no failure in 100,000 fuzzed inputs per decoder |
 | Second independent codec in Rust | Next |
 | Adapter contract and simulator (M2) | Done: fake, loopback and simulated adapters, channel models, discrete-event simulator with captures, simulated transmit controller |
-| Sessions, records and flow control (M3, M4) | Planned |
+| Sessions (M3) | In progress: session setup and recovery, beacons, presence, channel access, channels, liveness, DISCONNECT, ERROR and identification; next the runtime that runs them together |
+| Records and flow control (M4) | Planned |
 | Pyrsos-IM and gateway (M5) | Planned |
 | Multi-station simulation and QSY (M6) | Planned |
 | First real link profiles and RF trials (M7, M8) | Planned |
