@@ -214,3 +214,39 @@ def test_beacons_from_the_runtime_reach_the_other_station() -> None:
     sim.run(until_ms=400_000)
     assert FrameType.BEACON in sent_types(sim, A)
     assert A in b.runtime.presence.recent(b.runtime.now())
+
+
+def test_session_sequence_spaces_start_at_zero_in_both_directions() -> None:
+    # Spec 4.4 and decision 0036: a session's space starts at 0 in each
+    # direction, again for a later session with the same peer.
+    sim, a, b = pair(seed=31)
+    sim.run(until_ms=130_000)
+    for round_ in range(2):
+        start = sim.now_ms
+        key = connected(sim, a, b)
+        sid = a.runtime.sessions[key].session_id
+        for station in (A, B):
+            first = next(
+                h
+                for r in sim.capture.records
+                if r["station"] == station and r["dir"] == "tx" and r["t"] >= start
+                for h in [decode_envelope(bytes.fromhex(r["frame"]), CTX).header]
+                if isinstance(h, SessionHeader) and h.session_id == sid
+            )
+            assert first.sequence == 0, (round_, station)
+        a.runtime.disconnect(key)
+        sim.run(until_ms=sim.now_ms + 200_000)
+
+
+def test_a_record_crosses_from_one_runtime_to_the_other_exactly_once() -> None:
+    # T4.2: the receiving runtime reassembles the record and hands it to the
+    # application once, although the sender, still without RECORD_ACKs until
+    # T4.3, retransmits its fragments.
+    sim, a, b = pair(seed=32)
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    data = bytes(range(256)) * 4
+    assert a.runtime.send_record(key, 1, data) == 0
+    sim.run(until_ms=sim.now_ms + 120_000)
+    got = [r for _, _, r in b.runtime.received_records]
+    assert [(r.channel, r.record_id, r.data) for r in got] == [(1, 0, data)]

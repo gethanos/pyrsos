@@ -31,7 +31,10 @@
    Request ID; RESUME to the responder holding the session, or to
    `UnknownResume`; RESUME_ACK to the initiator; beacons to presence.
 5. **Sequence numbers** are stamped as a frame is queued, from the discovery
-   space or the session's own space, each starting at a random value (spec 4.4).
+   space, starting at a random value, or the session's own space, starting at 0
+   in each direction (spec 4.4). *Corrected in 0036; this point first said
+   every space started at a random value, which spec 4.4 does not allow for
+   sessions.*
 6. **Start-up silence.** Discovery frames wait in the queue until the silence
    ends; session frames pass.
 7. **One transmit queue.** The station sends one burst at a time, one frame per

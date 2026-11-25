@@ -120,9 +120,9 @@ def test_K02_accepted_job_that_fails_reports_no_transmission_and_is_sent_again()
     (frame,) = [a.frame for a in first_try.actions if isinstance(a, SendFrame)]
     retried = tx.step(first_try.state, FrameNotSent(frame), 10)
     assert [a.frame for a in retried.actions if isinstance(a, SendFrame)] == [frame]
-    assert (
-        retried.state.records[(1, 0)].attempts == (2,) and not retried.state.records[(1, 0)].on_air
-    )
+    record = retried.state.records[(1, 0)]
+    # A local failure, not a delivery attempt: the delivery budget is untouched.
+    assert record.failures == (1,) and record.tries == (0,) and not record.on_air
 
 
 @pytest.mark.conformance("K03")

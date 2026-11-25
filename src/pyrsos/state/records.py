@@ -50,7 +50,8 @@ from pyrsos.state.session import FrameNotSent, FrameReceived, FrameSent
 SINGLE_OVERHEAD = SESSION_OVERHEAD + 3  # channel, record ID
 FRAGMENT_OVERHEAD = SESSION_OVERHEAD + 7  # channel, record ID, index, count
 MAX_OUTSTANDING = 256  # per channel (spec 7.2)
-FRAGMENT_RETRIES = 6  # spec 7.6 simulation default
+FRAGMENT_RETRIES = 6  # spec 7.6 simulation default: sends on the air without an ACK
+LOCAL_FAILURES = 6  # bursts that never went on the air, counted apart (decision 0035)
 ACK_INITIAL_MS, ACK_MIN_MS, ACK_MAX_MS, ACK_MAX_BACKOFF = 6_000, 3_000, 60_000, 6  # A.4
 
 
@@ -69,6 +70,7 @@ class SenderConfig:
     peer_max_record: int  # the peer's declared maximum record size (spec 6.3, 6.4)
     initial_credit: int  # the peer's credit from session setup
     retries: int = FRAGMENT_RETRIES
+    local_failures: int = LOCAL_FAILURES
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,7 +103,9 @@ class OutRecord:
     held: frozenset[int] = frozenset()
     queued: frozenset[int] = frozenset()  # handed to the runtime, not yet on the air
     on_air: frozenset[int] = frozenset()  # went on the air at least once
-    attempts: tuple[int, ...] = ()  # per part
+    started: frozenset[int] = frozenset()  # handed to the runtime at least once
+    tries: tuple[int, ...] = ()  # per part: times on the air (delivery attempts)
+    failures: tuple[int, ...] = ()  # per part: bursts that never went on the air
     received: bool = False
     retransmitted: bool = False  # Karn: no RTT sample once anything was resent
     polled_ms: int | None = None  # when the polled frame of the round went out
@@ -248,7 +252,8 @@ class RecordSender:
             return Step(state, (RecordRefused(event.channel, "outstanding"),))
         record_id = state.next_id.get(event.channel, 0)
         parts = self.split(event.data)
-        record = OutRecord(event.channel, record_id, parts, attempts=(0,) * len(parts))
+        zeros = (0,) * len(parts)
+        record = OutRecord(event.channel, record_id, parts, tries=zeros, failures=zeros)
         next_ids = MappingProxyType({**state.next_id, event.channel: (record_id + 1) & 0xFFFF})
         return self._send_new(replace(self._with(state, record), next_id=next_ids))
 
@@ -259,11 +264,7 @@ class RecordSender:
         credit = state.credit
         for key in sorted(state.records, key=lambda k: (k[0], k[1])):
             record = state.records[key]
-            fresh = [
-                i
-                for i in range(len(record.parts))
-                if record.attempts[i] == 0 and i not in record.queued
-            ]
+            fresh = [i for i in range(len(record.parts)) if i not in record.started]
             take = fresh[: max(0, credit)]
             credit -= len(take)
             frames += [(record, i) for i in take]
@@ -273,10 +274,10 @@ class RecordSender:
         actions: list[Action] = []
         for n, (record, index) in enumerate(frames):
             current = new.records[(record.channel, record.record_id)]
-            attempts = tuple(a + 1 if i == index else a for i, a in enumerate(current.attempts))
-            new = self._with(
-                new, replace(current, queued=current.queued | {index}, attempts=attempts)
+            current = replace(
+                current, queued=current.queued | {index}, started=current.started | {index}
             )
+            new = self._with(new, current)
             actions.append(self._frame(current, index, poll=n == len(frames) - 1))
         return Step(new, tuple(actions))
 
@@ -288,7 +289,10 @@ class RecordSender:
         record = state.records.get((channel, record_id))
         if record is None:
             return Step(state)
-        record = replace(record, queued=record.queued - {index}, on_air=record.on_air | {index})
+        tries = tuple(t + 1 if i == index else t for i, t in enumerate(record.tries))
+        record = replace(
+            record, queued=record.queued - {index}, on_air=record.on_air | {index}, tries=tries
+        )
         if not frame.header.poll or record.received:  # type: ignore[union-attr]
             return Step(self._with(state, record))
         # The polled frame is on the air: the round is out, the ACK wait begins.
@@ -304,18 +308,30 @@ class RecordSender:
         record = state.records.get((channel, record_id))
         if record is None or index in record.held or record.received:
             return Step(state)
-        record = replace(record, queued=record.queued - {index})
-        return self._resend(self._with(state, record), record, [index])
+        failures = tuple(f + 1 if i == index else f for i, f in enumerate(record.failures))
+        record = replace(record, queued=record.queued - {index}, failures=failures)
+        if failures[index] > self.config.local_failures:
+            return self._finish(state, record, self._exhausted(record), None)
+        return self._queue_again(self._with(state, record), record, [index], delivery=False)
 
     def _resend(
         self, state: SenderState, record: OutRecord, indexes: list[int]
     ) -> Step[SenderState]:
-        """New frames for parts already sent once; no credit used (spec 7.7)."""
-        if any(record.attempts[i] > self.config.retries for i in indexes):
+        """After an ACK timeout: parts sent 1 + retries times without being held
+        end the record (spec 7.6); the others go again."""
+        if any(record.tries[i] > self.config.retries for i in indexes):
             return self._finish(state, record, self._exhausted(record), None)
-        attempts = tuple(a + 1 if i in indexes else a for i, a in enumerate(record.attempts))
+        return self._queue_again(state, record, indexes, delivery=True)
+
+    def _queue_again(
+        self, state: SenderState, record: OutRecord, indexes: list[int], delivery: bool
+    ) -> Step[SenderState]:
+        """New frames for parts started before; no credit used (spec 7.7). Only a
+        delivery retry makes the next round trip ambiguous (Karn)."""
         record = replace(
-            record, attempts=attempts, queued=record.queued | set(indexes), retransmitted=True
+            record,
+            queued=record.queued | set(indexes),
+            retransmitted=record.retransmitted or delivery,
         )
         frames = [self._frame(record, i, poll=n == len(indexes) - 1) for n, i in enumerate(indexes)]
         return Step(self._with(state, record), tuple(frames))
