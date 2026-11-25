@@ -338,3 +338,20 @@ def test_the_application_answer_releases_bytes_and_is_reported() -> None:
 
 def test_unknown_records_have_no_entry() -> None:
     assert RX.entry(opened(), 1, 42) is None
+
+
+# ------------------------------------------- application timeout (T4.4)
+
+
+def test_the_application_has_a_deadline() -> None:
+    step = feed(opened(), single(0, b"wait"), now=1_000)
+    assert StartTimer("application:1:0", 31_000) in step.actions
+    late = RX.step(step.state, TimerFired("application:1:0", 31_000), 31_000)
+    assert late.state.status(1, 0) == rejected(0x84) and late.state.held_bytes == 0
+    assert AckRejected(1, 0, 0x84) in acks(late)[0].entries  # reported at once (spec 7.5)
+    answered = RX.step(step.state, AppAnswer(1, 0, accepted=True), 5_000)
+    assert CancelTimer("application:1:0") in answered.actions
+    after = RX.step(answered.state, TimerFired("application:1:0", 31_000), 31_000)
+    assert after.state.status(1, 0) == Final(Status.ACCEPTED)  # the late timer changes nothing
+    fragmented = feed(opened(), frag(0, 0, 2, b"a"), frag(0, 1, 2, b"b"), now=2_000)
+    assert StartTimer("application:1:0", 32_000) in fragmented.actions

@@ -329,3 +329,23 @@ def test_after_received_the_sender_polls_for_the_final_status() -> None:
     assert CancelTimer("final:1:0") in answered.actions
     assert TX.step(answered.state, TimerFired("final:1:0", 3_000), 3_000) == Step(answered.state)
     assert TX.step(state, TimerFired("final:9:9", 1), 1) == Step(state)
+
+
+def test_poll_every_eighth_frame_and_on_the_last() -> None:
+    fs = frames(send(b"z" * (10 * PART)))
+    assert [i for i, f in enumerate(fs) if f.header.poll] == [7, 9]  # type: ignore[union-attr]
+
+
+def test_every_record_of_a_round_waits_for_its_ack() -> None:
+    # Decision 0039: only the round's last frame polls, but each record's ACK
+    # wait starts when its own last part of the round is on the air.
+    tight = RecordSender(replace(CFG, initial_credit=0))
+    state = tight.step(tight.initial(), SendRecord(1, b"first"), 0).state
+    state = tight.step(state, SendRecord(1, b"second"), 0).state
+    opened = tight.step(state, ack(credit=10), 0)  # credit opens: both go in one round
+    fs = frames(opened)
+    assert [f.header.poll for f in fs] == [False, True]  # type: ignore[union-attr]
+    first = tight.step(opened.state, FrameSent(fs[0]), 100)
+    assert first.actions == (StartTimer("ack:1:0", 6_100),)
+    second = tight.step(first.state, FrameSent(fs[1]), 200)
+    assert second.actions == (StartTimer("ack:1:1", 6_200),)

@@ -53,6 +53,12 @@ MAX_OUTSTANDING = 256  # per channel (spec 7.2)
 FRAGMENT_RETRIES = 6  # spec 7.6 simulation default: sends on the air without an ACK
 LOCAL_FAILURES = 6  # bursts that never went on the air, counted apart (decision 0035)
 ACK_INITIAL_MS, ACK_MIN_MS, ACK_MAX_MS, ACK_MAX_BACKOFF = 6_000, 3_000, 60_000, 6  # A.4
+FRAMES_PER_POLL = 8  # POLL at least every 8 frames: the most a Pyrsos-SIM burst carries (A.1)
+
+
+def _polled(n: int, count: int) -> bool:
+    """POLL on every 8th frame of a round and on its last (decision 0039)."""
+    return n == count - 1 or n % FRAMES_PER_POLL == FRAMES_PER_POLL - 1
 
 
 class Outcome(enum.Enum):
@@ -110,6 +116,7 @@ class OutRecord:
     retransmitted: bool = False  # Karn: no RTT sample once anything was resent
     polled_ms: int | None = None  # when the polled frame of the round went out
     polls: int = 0  # LINK_PROBE polls for the final status after RECEIVED
+    round_end: int | None = None  # the record's last part in its latest round
 
     @property
     def single(self) -> bool:
@@ -288,10 +295,13 @@ class RecordSender:
         for n, (record, index) in enumerate(frames):
             current = new.records[(record.channel, record.record_id)]
             current = replace(
-                current, queued=current.queued | {index}, started=current.started | {index}
+                current,
+                queued=current.queued | {index},
+                started=current.started | {index},
+                round_end=index,
             )
             new = self._with(new, current)
-            actions.append(self._frame(current, index, poll=n == len(frames) - 1))
+            actions.append(self._frame(current, index, poll=_polled(n, len(frames))))
         return Step(new, tuple(actions))
 
     def _on_air(self, state: SenderState, frame: Frame, now_ms: int) -> Step[SenderState]:
@@ -306,9 +316,11 @@ class RecordSender:
         record = replace(
             record, queued=record.queued - {index}, on_air=record.on_air | {index}, tries=tries
         )
-        if not frame.header.poll or record.received:  # type: ignore[union-attr]
+        if index != record.round_end or record.received:
             return Step(self._with(state, record))
-        # The polled frame is on the air: the round is out, the ACK wait begins.
+        # The record's last part of this round is on the air: the ACK wait begins.
+        # Only the round's very last frame carries POLL, so one ACK answers every
+        # record of the round (decision 0039).
         record = replace(record, polled_ms=now_ms)
         timer = StartTimer(_timer(channel, record_id), now_ms + state.rtt.timeout_ms())
         return Step(self._with(state, record), (timer,))
@@ -345,8 +357,11 @@ class RecordSender:
             record,
             queued=record.queued | set(indexes),
             retransmitted=record.retransmitted or delivery,
+            round_end=indexes[-1],
         )
-        frames = [self._frame(record, i, poll=n == len(indexes) - 1) for n, i in enumerate(indexes)]
+        frames = [
+            self._frame(record, i, poll=_polled(n, len(indexes))) for n, i in enumerate(indexes)
+        ]
         return Step(self._with(state, record), tuple(frames))
 
     @staticmethod

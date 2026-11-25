@@ -47,6 +47,7 @@ COMPLETED_CACHE = 256  # finished record IDs remembered per channel (spec 7.3)
 MAX_INCOMPLETE = 8  # spec 7.3 simulation default, per session
 REASSEMBLY_BYTES = 256 * 1024  # spec 7.3 simulation default, per session
 INCOMPLETE_EXPIRY_MS = 300_000  # spec 7.3: without progress
+APPLICATION_TIMEOUT_MS = 30_000  # spec 7.5 simulation default
 
 REJECT_TOO_LARGE = 0x01
 REJECT_INCONSISTENT = 0x02
@@ -97,6 +98,7 @@ class ReceiverConfig:
     max_incomplete: int = MAX_INCOMPLETE
     reassembly_bytes: int = REASSEMBLY_BYTES
     expiry_ms: int = INCOMPLETE_EXPIRY_MS
+    application_timeout_ms: int = APPLICATION_TIMEOUT_MS
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +180,10 @@ def _timer(channel: int, record_id: int) -> str:
     return f"reassembly:{channel}:{record_id}"
 
 
+def _app_timer(channel: int, record_id: int) -> str:
+    return f"application:{channel}:{record_id}"
+
+
 @dataclass(frozen=True, slots=True)
 class RecordReceiver:
     config: ReceiverConfig
@@ -195,6 +201,11 @@ class RecordReceiver:
             return self._channel_gone(state, event.number)
         if isinstance(event, TimerFired) and event.name.startswith("reassembly:"):
             return self._expired(state, event.name, now_ms)
+        if isinstance(event, TimerFired) and event.name.startswith("application:"):
+            # Spec 7.5: no answer in time; the transport rejects with 0x84.
+            _, channel_text, record_text = event.name.split(":")
+            timeout = AppAnswer(int(channel_text), int(record_text), False, REJECT_RESOURCES)
+            return self._answer(state, timeout, now_ms)
         if isinstance(event, SessionEnding):
             # Spec 7.3: custody is session-scoped; incomplete records are discarded.
             timers = tuple(
@@ -278,7 +289,7 @@ class RecordReceiver:
         if verdict == "new":
             state = self._admit(state, channel, record_id)
         if isinstance(body, RecordSingle):
-            return self._single(state, body)
+            return self._single(state, body, now_ms)
         return self._fragment(state, body, now_ms)
 
     @staticmethod
@@ -311,7 +322,7 @@ class RecordReceiver:
             state, channel, replace(records, newest=newest, seen=frozenset(seen))
         )
 
-    def _single(self, state: ReceiverState, body: RecordSingle) -> Step[ReceiverState]:
+    def _single(self, state: ReceiverState, body: RecordSingle, now_ms: int) -> Step[ReceiverState]:
         channel, record_id, data = body.channel, body.record_id, body.record
         if len(data) > self.config.max_record:
             return Step(
@@ -323,7 +334,10 @@ class RecordReceiver:
             )
         state = replace(state, held_bytes=state.held_bytes + len(data))
         state = self._finish(state, channel, record_id, Final(Status.RECEIVED, size=len(data)), 0)
-        return Step(state, (RecordComplete(channel, record_id, data),))
+        wait = StartTimer(
+            _app_timer(channel, record_id), now_ms + self.config.application_timeout_ms
+        )
+        return Step(state, (RecordComplete(channel, record_id, data), wait))
 
     def _fragment(
         self, state: ReceiverState, body: RecordFragment, now_ms: int
@@ -371,7 +385,8 @@ class RecordReceiver:
             return Step(state, (StartTimer(timer, now_ms + cfg.expiry_ms),))
         data = b"".join(parts[i] for i in range(partial.count))
         state = self._finish(state, channel, record_id, Final(Status.RECEIVED, size=size), 0)
-        return Step(state, (CancelTimer(timer), RecordComplete(channel, record_id, data)))
+        wait = StartTimer(_app_timer(channel, record_id), now_ms + cfg.application_timeout_ms)
+        return Step(state, (CancelTimer(timer), RecordComplete(channel, record_id, data), wait))
 
     # ------------------------------------------------------ acknowledgement
 
@@ -483,7 +498,8 @@ class RecordReceiver:
         finals = MappingProxyType({**state.finals, (channel, record_id): now_ms})
         state = replace(state, held_bytes=state.held_bytes - current.size, finals=finals)
         state = self._changed(state, channel, record_id)
-        return self._acknowledge(state, state.changed, now_ms)
+        ack = self._acknowledge(state, state.changed, now_ms)
+        return Step(ack.state, (CancelTimer(_app_timer(channel, record_id)), *ack.actions))
 
     # ------------------------------------------------------------- endings
 
