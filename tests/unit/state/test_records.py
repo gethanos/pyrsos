@@ -331,12 +331,33 @@ def test_after_received_the_sender_polls_for_the_final_status() -> None:
     assert TX.step(state, TimerFired("final:9:9", 1), 1) == Step(state)
 
 
+def drain_all(step: Step[SenderState]) -> list[Frame]:
+    """Every frame the sender hands out while each goes on the air in turn."""
+    out, state, pending = [], step.state, frames(step)
+    while pending:
+        frame = pending.pop(0)
+        out.append(frame)
+        after = TX.step(state, FrameSent(frame), 0)
+        state = after.state
+        pending += frames(after)
+    return out
+
+
+def test_new_parts_go_out_one_burst_at_a_time() -> None:
+    step = send(b"z" * (10 * PART))
+    assert len(frames(step)) == 8  # one burst queued, the rest follows (decision 0040)
+    fs = drain_all(step)
+    assert [f.body.index for f in fs] == list(range(10))  # type: ignore[union-attr]
+
+
 def test_poll_every_eighth_frame_and_on_the_last() -> None:
-    fs = frames(send(b"z" * (10 * PART)))
+    fs = drain_all(send(b"z" * (10 * PART)))
     assert [i for i, f in enumerate(fs) if f.header.poll] == [7, 9]  # type: ignore[union-attr]
 
 
-def test_every_record_of_a_round_waits_for_its_ack() -> None:
+def test_invariant_every_record_starts_its_own_ack_wait() -> None:
+    """Invariant (decision 0039): each outstanding record starts its ACK wait when
+    its own last part of a round is on the air, whichever frame carries POLL."""
     # Decision 0039: only the round's last frame polls, but each record's ACK
     # wait starts when its own last part of the round is on the air.
     tight = RecordSender(replace(CFG, initial_credit=0))
@@ -349,3 +370,57 @@ def test_every_record_of_a_round_waits_for_its_ack() -> None:
     assert first.actions == (StartTimer("ack:1:0", 6_100),)
     second = tight.step(first.state, FrameSent(fs[1]), 200)
     assert second.actions == (StartTimer("ack:1:1", 6_200),)
+
+
+# ------------------------------------------------------------ credit (T4.5)
+
+
+def reply(credit: int, seq: int) -> FrameReceived:
+    from pyrsos.codec.frames import LinkProbeReply
+
+    header = SessionHeader(FrameType.LINK_PROBE_REPLY, SID, seq, True, False)
+    return FrameReceived(Frame(header, LinkProbeReply(1, 0, 0, None, credit)))
+
+
+def ack_seq(seq: int, credit: int, *entries: object) -> FrameReceived:
+    header = SessionHeader(FrameType.RECORD_ACK, SID, seq, True, False)
+    return FrameReceived(Frame(header, RecordAck(credit, entries)))  # type: ignore[arg-type]
+
+
+def test_credit_comes_from_the_newest_frame_and_ack_entries_always_merge() -> None:
+    # Decision 0040: an older advertisement arriving late never overwrites a newer
+    # one, while its ACK entries are still taken.
+    step = send(b"z" * (4 * PART))
+    state = on_air(step.state, frames(step)).state
+    newer = TX.step(state, ack_seq(20, 7, AckPartial(1, 0, 0, bitmap(0))), 1).state
+    older = TX.step(newer, ack_seq(19, 99, AckPartial(1, 0, 0, bitmap(2))), 2).state
+    assert older.credit == 7 and older.credit_seq == 20
+    assert older.records[(1, 0)].held == frozenset({0, 2})
+    probed = TX.step(older, reply(30, 21), 3).state  # a LINK_PROBE_REPLY counts too
+    assert probed.credit == 30 and probed.credit_seq == 21
+    across_wrap = TX.step(replace(probed, credit_seq=65535), reply(5, 0), 4).state
+    assert across_wrap.credit == 5
+
+
+def test_credit_zero_stops_new_data_and_probes_until_it_reopens() -> None:
+    from pyrsos.state import PollPeer
+
+    closed = RecordSender(replace(CFG, initial_credit=0))
+    step = closed.step(closed.initial(), SendRecord(1, b"waiting"), 0)
+    assert frames(step) == [] and step.actions == (StartTimer("credit", 6_000),)
+    poll = closed.step(step.state, TimerFired("credit", 6_000), 6_000)
+    assert any(isinstance(a, PollPeer) for a in poll.actions)
+    assert StartTimer("credit", 6_000 + 24_000) in poll.actions  # doubling waits
+    opened = closed.step(poll.state, reply(3, 1), 7_000)
+    assert [f.body for f in frames(opened)] == [RecordSingle(1, 0, b"waiting")]
+    assert opened.state.credit_polls == 0
+    idle = closed.step(opened.state, TimerFired("credit", 9_000), 9_000)
+    assert idle.actions == ()  # nothing waits for credit any more
+    other = Frame(
+        SessionHeader(FrameType.LINK_PROBE_REPLY, 1, 1, True, False), reply(9, 2).frame.body
+    )
+    assert closed.step(step.state, FrameReceived(other), 1).state == step.state
+    own = Frame(
+        SessionHeader(FrameType.LINK_PROBE_REPLY, SID, 1, False, False), reply(9, 2).frame.body
+    )
+    assert closed.step(step.state, FrameReceived(own), 1).state == step.state

@@ -31,6 +31,7 @@ from pyrsos.codec.frames import (
     AckReceived,
     AckRejected,
     LinkProbe,
+    LinkProbeReply,
     RecordAck,
     RecordAckEntry,
     RecordFragment,
@@ -99,6 +100,7 @@ class ReceiverConfig:
     reassembly_bytes: int = REASSEMBLY_BYTES
     expiry_ms: int = INCOMPLETE_EXPIRY_MS
     application_timeout_ms: int = APPLICATION_TIMEOUT_MS
+    initial_credit: int = 64  # this station's credit as advertised in session setup
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +112,8 @@ class ReceiverState:
     changed: tuple[tuple[int, int], ...] = ()
     # When each recent ACCEPTED or REJECTED was decided, to repeat it to a probe.
     finals: Mapping[tuple[int, int], int] = field(default_factory=lambda: MappingProxyType({}))
+    advertised: int | None = None  # the credit last on the air; None: the one from setup
+    used: int = 0  # new fragments taken since that advertisement
 
     def records(self, channel: int) -> ChannelRecords:
         return self.channels.get(channel, ChannelRecords())
@@ -287,6 +291,18 @@ class RecordReceiver:
                 self._changed(state, channel, record_id)
             )  # report it again, never redeliver
         if verdict == "new":
+            if self._beyond_credit(state):
+                # Spec 7.7: a new record beyond the advertised credit is dropped and
+                # not acknowledged; fragments of admitted records always pass (F02).
+                return Step(state)
+            if (
+                isinstance(body, RecordFragment)
+                and state.incomplete() >= self.config.max_incomplete
+            ):
+                # No incomplete-record slot: the new record is dropped unseen, not
+                # rejected, and its sender's retransmission is taken once a slot
+                # frees (decision 0040).
+                return Step(state)
             state = self._admit(state, channel, record_id)
         if isinstance(body, RecordSingle):
             return self._single(state, body, now_ms)
@@ -332,7 +348,7 @@ class RecordReceiver:
             return Step(
                 self._finish(state, channel, record_id, Final(Status.REJECTED, REJECT_RESOURCES), 0)
             )
-        state = replace(state, held_bytes=state.held_bytes + len(data))
+        state = replace(state, held_bytes=state.held_bytes + len(data), used=state.used + 1)
         state = self._finish(state, channel, record_id, Final(Status.RECEIVED, size=len(data)), 0)
         wait = StartTimer(
             _app_timer(channel, record_id), now_ms + self.config.application_timeout_ms
@@ -357,8 +373,6 @@ class RecordReceiver:
         if partial is None:
             if body.count > cfg.max_record:  # spec 7.2: before any allocation
                 return reject(REJECT_TOO_LARGE, 0)
-            if state.incomplete() >= cfg.max_incomplete:
-                return reject(REJECT_RESOURCES, 0)
             partial = Partial(body.count, MappingProxyType({}), 0, now_ms)
         held = partial.size
         if body.count != partial.count:
@@ -375,7 +389,9 @@ class RecordReceiver:
             return reject(REJECT_RESOURCES, held)
         parts = MappingProxyType({**partial.parts, body.index: body.fragment})
         partial = Partial(partial.count, parts, size, now_ms)
-        state = replace(state, held_bytes=state.held_bytes + len(body.fragment))
+        state = replace(
+            state, held_bytes=state.held_bytes + len(body.fragment), used=state.used + 1
+        )
         if len(parts) < partial.count:
             records = state.records(channel)
             records = replace(
@@ -391,10 +407,25 @@ class RecordReceiver:
     # ------------------------------------------------------ acknowledgement
 
     def credit(self, state: ReceiverState) -> int:
-        """New fragments this station takes now: free reassembly bytes counted
-        in full-size fragments (decision 0038; T4.5 completes the rules)."""
+        """New fragments this station takes now (spec 7.7, decision 0040).
+
+        The free reassembly bytes counted in full-size fragments. When every
+        incomplete-record slot is taken, no more than the fragments still missing
+        from the incomplete records: enough for admitted records to finish, none
+        for a new one. The sender spends credit oldest record first, so those
+        fragments come before any new record."""
         free = max(0, self.config.reassembly_bytes - state.held_bytes)
-        return min(0xFFFF, free // (self.config.mtu - FRAGMENT_OVERHEAD))
+        by_bytes = free // (self.config.mtu - FRAGMENT_OVERHEAD)
+        if state.incomplete() >= self.config.max_incomplete:
+            missing = sum(
+                p.count - len(p.parts) for c in state.channels.values() for p in c.partial.values()
+            )
+            by_bytes = min(by_bytes, missing)
+        return min(0xFFFF, by_bytes)
+
+    def _beyond_credit(self, state: ReceiverState) -> bool:
+        advertised = self.config.initial_credit if state.advertised is None else state.advertised
+        return state.used >= advertised
 
     def entry(self, state: ReceiverState, channel: int, record_id: int) -> RecordAckEntry | None:
         """The record's current RECORD_ACK entry (spec 7.4), or None if unknown."""
@@ -451,11 +482,15 @@ class RecordReceiver:
         return Frame(header, RecordAck(self.credit(state), tuple(entries)))
 
     def _ack_sent(self, state: ReceiverState, frame: Frame) -> Step[ReceiverState]:
-        """An own RECORD_ACK is on the air: entries it reported as they still are
+        """An own RECORD_ACK or LINK_PROBE_REPLY is on the air: its credit is now the
+        advertised one (decision 0040), and the ACK's entries, as they still are,
         leave the change list (decision 0038)."""
         body = frame.body
+        if isinstance(body, LinkProbeReply):
+            return Step(replace(state, advertised=body.credit, used=0))
         if not isinstance(body, RecordAck):
             return Step(state)
+        state = replace(state, advertised=body.credit, used=0)
         reported = {
             (e.channel, e.record_id)
             for e in body.entries

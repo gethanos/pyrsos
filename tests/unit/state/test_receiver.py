@@ -137,7 +137,8 @@ def test_incomplete_record_and_byte_budgets() -> None:
         opened(machine=tight), frag(0, 0, 2, b"a"), frag(1, 0, 2, b"b"), machine=tight
     ).state
     third = feed(state, frag(2, 0, 2, b"c"), machine=tight)
-    assert third.state.status(1, 2) == rejected(0x84)  # retryable
+    # No free slot: the new record is dropped unseen, to be retried (decision 0040).
+    assert third.state.status(1, 2) is None and third.state.records(1).seen == frozenset({0, 1})
     full = feed(state, frag(0, 1, 2, b"1234567"), machine=tight)
     assert full.state.status(1, 0) == rejected(0x84)
     assert full.state.held_bytes == 1  # record 1's fragment only
@@ -179,12 +180,13 @@ def test_records_whose_frames_arrive_out_of_order_are_not_stale() -> None:
 
 
 def test_the_finished_cache_keeps_the_newest_256() -> None:
-    state = opened()
+    roomy = RecordReceiver(ReceiverConfig(SID, True, 4096, initial_credit=1_000))
+    state = opened(machine=roomy)
     for rid in range(300):
-        state = RX.step(state, single(rid, b"r"), 0).state
+        state = roomy.step(state, single(rid, b"r"), 0).state
     records = state.records(1)
     assert len(records.finished) == 256 and 0 not in records.finished and 299 in records.finished
-    again = RX.step(state, single(299, b"r"), 0)
+    again = roomy.step(state, single(299, b"r"), 0)
     assert complete(again) == []
 
 
@@ -355,3 +357,38 @@ def test_the_application_has_a_deadline() -> None:
     assert after.state.status(1, 0) == Final(Status.ACCEPTED)  # the late timer changes nothing
     fragmented = feed(opened(), frag(0, 0, 2, b"a"), frag(0, 1, 2, b"b"), now=2_000)
     assert StartTimer("application:1:0", 32_000) in fragmented.actions
+
+
+# ------------------------------------------------------------ credit (T4.5)
+
+
+def test_credit_counts_bytes_and_keeps_new_records_within_the_slots() -> None:
+    two = RecordReceiver(ReceiverConfig(SID, True, 4096, max_incomplete=2, initial_credit=100))
+    empty = opened(machine=two)
+    assert two.credit(empty) == 256 * 1024 // 236
+    full = feed(empty, frag(0, 0, 5, b"a"), frag(1, 0, 3, b"b"), machine=two).state
+    assert two.credit(full) == 4 + 2  # only the fragments the two records still miss
+    tiny = RecordReceiver(ReceiverConfig(SID, True, 4096, reassembly_bytes=500))
+    assert tiny.credit(opened(machine=tiny)) == 2  # 500 bytes: two full fragments
+
+
+def test_new_records_beyond_the_advertised_credit_are_not_acknowledged() -> None:
+    small = RecordReceiver(ReceiverConfig(SID, True, 4096, initial_credit=2))
+    state = feed(opened(machine=small), single(0, b"a"), frag(1, 0, 3, b"b"), machine=small).state
+    beyond = small.step(state, single(2, b"c"), 0)
+    assert beyond.state == state  # dropped, not admitted, not reported (F02)
+    going_on = small.step(state, frag(1, 1, 3, b"d"), 0)  # an admitted record continues
+    assert going_on.state.status(1, 1) == frozenset({0, 1})
+    ack = Frame(
+        SessionHeader(FrameType.RECORD_ACK, SID, 0, True, False), RecordAck(5, (AckReceived(1, 0),))
+    )
+    renewed = small.step(state, FrameSent(ack), 0).state
+    assert (renewed.advertised, renewed.used) == (5, 0)
+    assert complete(small.step(renewed, single(2, b"c"), 0)) == [RecordComplete(1, 2, b"c")]
+    from pyrsos.codec.frames import LinkProbeReply
+
+    probe_reply = Frame(
+        SessionHeader(FrameType.LINK_PROBE_REPLY, SID, 0, True, False),
+        LinkProbeReply(1, 0, 0, None, 9),
+    )
+    assert small.step(state, FrameSent(probe_reply), 0).state.advertised == 9
