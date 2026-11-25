@@ -203,6 +203,7 @@ class StationRuntime:
         self._timers: dict[tuple[Any, str], int] = {}
         self._tx: deque[tuple[Frame, bytes]] = deque()
         self._transmitting = False
+        self._in_flight: Frame | None = None  # handed to the radio, not yet completed
         self._retry_scheduled = False
         self._next_key = 1
 
@@ -602,7 +603,7 @@ class StationRuntime:
             return
         del self._tx[index]
         self._transmitting = True
-        self._sent(frame)
+        self._in_flight = frame
 
     def _retry_at(self, at_ms: int) -> None:
         self._retry_scheduled = True
@@ -614,7 +615,7 @@ class StationRuntime:
         self.scheduler.schedule(max(at_ms, self.scheduler.now_ms), retry)
 
     def _sent(self, frame: Frame) -> None:
-        """A frame went to the radio: the machines that track it learn so."""
+        """A frame is on the air: the machines that track it learn so."""
         header = frame.header
         carries_callsign = isinstance(header, DiscoveryHeader) or header.type in (
             FrameType.DISCONNECT,
@@ -628,8 +629,15 @@ class StationRuntime:
         self._drain()
 
     def transmitted(self, ok: bool) -> None:
-        """The port: the burst ended (sent, or failed and not on the air)."""
+        """The port: the burst ended. ``ok`` means the adapter reported the job
+        completed, the frame was transmitted locally; it says nothing about
+        reception, which only the peer's answers confirm. A burst that failed,
+        was cancelled or was cut short counts as not sent: no machine learns of
+        it, so keepalive and identification are never fooled (decision 0030)."""
+        frame, self._in_flight = self._in_flight, None
         self._transmitting = False
-        if not ok:
+        if ok and frame is not None:
+            self._sent(frame)
+        elif not ok:
             self.log.append((self.now(), "burst failed"))
         self._pump()
