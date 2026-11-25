@@ -36,6 +36,15 @@ from pyrsos.state.channels import (
     SessionEnding,
     SetupChannels,
 )
+from pyrsos.state.errors import ErrorReporter, ErrorState, Offence
+from pyrsos.state.identification import (
+    CallsignSent,
+    Identification,
+    IdentificationConfig,
+    IdentificationState,
+    SessionDown,
+    SessionUp,
+)
 from pyrsos.state.interface import (
     Action,
     CancelTimer,
@@ -76,6 +85,15 @@ from pyrsos.state.session import (
 )
 
 __all__ = [
+    "SessionUp",
+    "SessionDown",
+    "IdentificationState",
+    "IdentificationConfig",
+    "Identification",
+    "CallsignSent",
+    "Offence",
+    "ErrorState",
+    "ErrorReporter",
     "UnknownResumeState",
     "UnknownResume",
     "RecordsOutstanding",
