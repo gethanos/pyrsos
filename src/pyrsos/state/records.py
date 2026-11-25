@@ -109,6 +109,7 @@ class OutRecord:
     received: bool = False
     retransmitted: bool = False  # Karn: no RTT sample once anything was resent
     polled_ms: int | None = None  # when the polled frame of the round went out
+    polls: int = 0  # LINK_PROBE polls for the final status after RECEIVED
 
     @property
     def single(self) -> bool:
@@ -158,6 +159,12 @@ class RecordDone(Action):
 
 
 @dataclass(frozen=True, slots=True)
+class PollPeer(Action):
+    """Ask the session to send a polled LINK_PROBE: a record is RECEIVED and its
+    final status is due (spec 7.6)."""
+
+
+@dataclass(frozen=True, slots=True)
 class RecordRefused(Action):
     """``SendRecord`` could not start: too large for the peer, or 256 records
     already outstanding on the channel. Nothing was numbered or sent."""
@@ -171,6 +178,10 @@ class RecordRefused(Action):
 
 def _timer(channel: int, record_id: int) -> str:
     return f"ack:{channel}:{record_id}"
+
+
+def _final_timer(channel: int, record_id: int) -> str:
+    return f"final:{channel}:{record_id}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,6 +202,8 @@ class RecordSender:
             return self._ack(state, event.frame, now_ms)
         if isinstance(event, TimerFired) and event.name.startswith("ack:"):
             return self._timeout(state, event.name)
+        if isinstance(event, TimerFired) and event.name.startswith("final:"):
+            return self._final_due(state, event.name, now_ms)
         if isinstance(event, ChannelGone):
             return self._end(state, lambda r: r.channel == event.number, Outcome.REJECTED, 0x03)
         if isinstance(event, SessionEnding):
@@ -359,21 +372,29 @@ class RecordSender:
                 state = replace(state, rtt=state.rtt.sample(now_ms - record.polled_ms))
                 record = replace(record, polled_ms=None)
                 state = self._with(state, record)
-            step = self._entry(state, record, entry)
+            step = self._entry(state, record, entry, now_ms)
             state, actions = step.state, [*actions, *step.actions]
         more = self._send_new(state)  # credit may have opened
         return Step(more.state, (*actions, *more.actions))
 
-    def _entry(self, state: SenderState, record: OutRecord, entry: object) -> Step[SenderState]:
+    def _entry(
+        self, state: SenderState, record: OutRecord, entry: object, now_ms: int
+    ) -> Step[SenderState]:
         if isinstance(entry, AckAccepted):
             return self._finish(state, record, Outcome.ACCEPTED, None)
         if isinstance(entry, AckRejected):
             return self._finish(state, record, Outcome.REJECTED, entry.reason)
         if isinstance(entry, AckReceived):
+            if record.received:
+                return Step(state)  # already waiting for the final status
             received = replace(record, received=True, held=frozenset(range(len(record.parts))))
+            # Spec 7.6: no more fragments; wait for ACCEPTED or REJECTED, polling if due.
+            wait = StartTimer(
+                _final_timer(record.channel, record.record_id), now_ms + state.rtt.timeout_ms()
+            )
             return Step(
                 self._with(state, received),
-                (CancelTimer(_timer(record.channel, record.record_id)),),
+                (CancelTimer(_timer(record.channel, record.record_id)), wait),
             )
         if isinstance(entry, AckPartial):
             held = entry.held()
@@ -403,7 +424,22 @@ class RecordSender:
     ) -> Step[SenderState]:
         done = RecordDone(record.channel, record.record_id, outcome, reason)
         cancel = CancelTimer(_timer(record.channel, record.record_id))
-        return Step(self._without(state, record), (cancel, done))
+        cancel_final = CancelTimer(_final_timer(record.channel, record.record_id))
+        return Step(self._without(state, record), (cancel, cancel_final, done))
+
+    def _final_due(self, state: SenderState, name: str, now_ms: int) -> Step[SenderState]:
+        """RECEIVED, and no final status yet: poll with a LINK_PROBE, each wait
+        twice the last, at most ``retries`` times (spec 7.6, decision 0038)."""
+        _, channel_text, record_text = name.split(":")
+        record = state.records.get((int(channel_text), int(record_text)))
+        if record is None or not record.received:
+            return Step(state)
+        if record.polls >= self.config.retries:
+            return self._finish(state, record, Outcome.DELIVERY_UNKNOWN, None)
+        record = replace(record, polls=record.polls + 1)
+        wait = min(ACK_MAX_MS, state.rtt.timeout_ms() * 2**record.polls)
+        timer = StartTimer(name, now_ms + wait)
+        return Step(self._with(state, record), (PollPeer(), timer))
 
     def _end(
         self,

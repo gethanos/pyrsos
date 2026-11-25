@@ -2,16 +2,29 @@
 """Record receiver: spec 7.2, 7.3 and decisions 0033, 0037 (T4.2)."""
 
 import random
+from dataclasses import replace
 
 from pyrsos.codec import Frame, SessionHeader
-from pyrsos.codec.frames import LinkProbe, RecordFragment, RecordSingle
+from pyrsos.codec.frames import (
+    AckAccepted,
+    AckPartial,
+    AckReceived,
+    AckRejected,
+    LinkProbe,
+    RecordAck,
+    RecordFragment,
+    RecordSingle,
+)
 from pyrsos.codec.registry import FrameType
 from pyrsos.state import (
+    Acknowledge,
+    AppAnswer,
     CancelTimer,
     ChannelGone,
     ChannelUp,
     Final,
     FrameReceived,
+    FrameSent,
     LinkLost,
     RaiseError,
     ReceiverConfig,
@@ -210,3 +223,118 @@ def test_frames_for_others_change_nothing() -> None:
         LinkLost(),  # an event for another machine
     ):
         assert RX.step(state, event, 0) == Step(state), event  # type: ignore[arg-type]
+
+
+# ------------------------------------------- window edges and wraparound
+
+
+def test_window_edges() -> None:
+    # Spec 7.2 with decision 0037: serial arithmetic modulo 65536.
+    state = feed(opened(), single(1000, b"n")).state
+    assert complete(RX.step(state, single(1000 + 256, b"a"), 0)) != []  # 256 ahead: new
+    far = RX.step(state, single(1000 + 257, b"b"), 0)  # 257 ahead: violation
+    assert isinstance(far.actions[0], RaiseError)
+    assert complete(RX.step(state, single(1000 - 255, b"c"), 0)) != []  # 255 behind, unseen: new
+    assert RX.step(state, single(1000 - 256, b"d"), 0) == Step(state)  # 256 behind: stale
+
+
+def test_records_across_the_wrap_in_mixed_order() -> None:
+    order = [65535, 1, 65534, 0, 1, 65535]  # with repeats
+    step = feed(opened(), *(single(rid, rid.to_bytes(2, "big")) for rid in order))
+    delivered = [(c.record_id, c.data) for c in complete(step)]
+    assert delivered == [(rid, rid.to_bytes(2, "big")) for rid in (65535, 1, 65534, 0)]
+    assert step.state.records(1).newest == 1
+
+
+def test_stale_after_the_wrap() -> None:
+    state = feed(opened(), single(65500, b"x"), single(200, b"y")).state  # 236 ahead across 0
+    assert state.records(1).newest == 200
+    assert RX.step(state, single(65400, b"z"), 0) == Step(state)  # 336 behind: stale
+    assert complete(RX.step(state, single(65501, b"w"), 0)) != []  # 235 behind, unseen: new
+
+
+# -------------------------------------------------- acknowledgement (T4.3)
+
+
+def polled(rid: int, data: bytes) -> FrameReceived:
+    header = SessionHeader(FrameType.RECORD_SINGLE, SID, 1, False, True)
+    return FrameReceived(Frame(header, RecordSingle(1, rid, data)))
+
+
+def acks(step: Step[ReceiverState]) -> list[RecordAck]:
+    return [f.body for a in step.actions if isinstance(a, Acknowledge) for f in a.frames]  # type: ignore[misc]
+
+
+def probe() -> FrameReceived:
+    return FrameReceived(
+        Frame(SessionHeader(FrameType.LINK_PROBE, SID, 2, False, True), LinkProbe(1, 0, 0))
+    )
+
+
+def test_a_polled_record_frame_is_answered() -> None:
+    step = feed(opened(), single(0, b"quiet"), polled(1, b"polled"))
+    (ack,) = acks(step)
+    assert ack.entries == (AckReceived(1, 1), AckReceived(1, 0))  # newest change first
+    assert ack.credit == RX.credit(step.state) == (256 * 1024 - 11) // 236
+    assert acks(feed(opened(), single(0, b"quiet"))) == []  # no POLL: no ACK yet
+
+
+def test_partial_entries_start_at_the_first_missing_fragment() -> None:
+    state = feed(opened(), *(frag(0, i, 300, b"x") for i in (*range(10), 20, 299))).state
+    entry = RX.entry(state, 1, 0)
+    assert isinstance(entry, AckPartial) and entry.base == 8 and len(entry.bitmap) == 32
+    assert entry.held() == (8, 9, 20)  # 299 lies beyond this entry's 256 fragments
+    short = feed(opened(), *(frag(1, i, 10, b"y") for i in (0, 1, 2, 4, 9))).state
+    tail = RX.entry(short, 1, 1)
+    assert isinstance(tail, AckPartial) and tail.base == 0 and tail.bitmap == bytes([0b10111, 0b10])
+
+
+def test_acks_split_at_16_entries_and_at_the_mtu() -> None:
+    many = feed(opened(), *(single(rid, b"r") for rid in range(19)), polled(19, b"r"))
+    assert [len(a.entries) for a in acks(many)] == [16, 4]
+    partials = feed(opened(), *(frag(rid, 0, 300, b"p") for rid in range(7)))
+    big = RX.step(partials.state, probe(), 0)
+    assert [len(a.entries) for a in acks(big)] == [6, 1]  # 39-byte entries, 256-byte MTU
+
+
+def test_only_reported_states_leave_the_change_list() -> None:
+    step = feed(opened(), frag(0, 0, 2, b"a"), polled(1, b"b"))
+    (frame,) = [f for a in step.actions if isinstance(a, Acknowledge) for f in a.frames]
+    moved = RX.step(step.state, frag(0, 1, 2, b"c"), 0).state  # record 0 completes meanwhile
+    after = RX.step(moved, FrameSent(frame), 0).state
+    assert after.changed == ((1, 0),)  # its PARTIAL entry is out of date; it stays
+    assert RX.step(moved, FrameSent(Frame(frame.header, LinkProbe(1, 0, 0))), 0).state == moved
+
+
+def test_a_probe_is_answered_with_everything_still_open() -> None:
+    state = feed(opened(), frag(0, 0, 2, b"a"), single(1, b"b"), single(2, b"c")).state
+    state = RX.step(state, AppAnswer(1, 2, accepted=True), 1_000).state
+    state = replace_changed(state)
+    (ack,) = acks(RX.step(state, probe(), 2_000))
+    assert set(ack.entries) == {AckPartial(1, 0, 0, b"\x01"), AckReceived(1, 1), AckAccepted(1, 2)}
+    late = RX.step(state, probe(), 1_000 + 300_000)
+    assert AckAccepted(1, 2) not in acks(late)[0].entries  # older finals are not repeated
+    assert acks(RX.step(opened(), probe(), 0)) == []  # nothing open: no ACK
+
+
+def replace_changed(state: ReceiverState) -> ReceiverState:
+    return replace(state, changed=())
+
+
+def test_the_application_answer_releases_bytes_and_is_reported() -> None:
+    state = feed(opened(), single(0, b"12345"), single(1, b"678")).state
+    assert state.held_bytes == 8
+    ok = RX.step(state, AppAnswer(1, 0, accepted=True), 10)
+    assert ok.state.status(1, 0) == Final(Status.ACCEPTED) and ok.state.held_bytes == 3
+    assert AckAccepted(1, 0) in acks(ok)[0].entries
+    no = RX.step(ok.state, AppAnswer(1, 1, accepted=False, reason=0x91), 11)
+    assert no.state.status(1, 1) == Final(Status.REJECTED, 0x91) and no.state.held_bytes == 0
+    assert AckRejected(1, 1, 0x91) in acks(no)[0].entries
+    default = RX.step(state, AppAnswer(1, 1, accepted=False), 12).state
+    assert default.status(1, 1) == Final(Status.REJECTED, 0x10)
+    assert RX.step(ok.state, AppAnswer(1, 0, accepted=False), 13).state == ok.state  # already final
+    assert RX.step(state, AppAnswer(1, 9, accepted=True), 13).state == state  # unknown
+
+
+def test_unknown_records_have_no_entry() -> None:
+    assert RX.entry(opened(), 1, 42) is None

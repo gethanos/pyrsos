@@ -648,3 +648,19 @@ def test_unknown_resume_is_answered_at_most_every_10_s_per_source() -> None:
     assert station.handle(UnknownResumeState(), to_other, 0, ()).actions == ()
     probe = sess(FrameType.LINK_PROBE, LinkProbe(1, 0, 0), False).frame
     assert station.handle(UnknownResumeState(), probe, 0, ()).actions == ()
+
+
+def test_either_side_can_poll_with_a_probe_and_the_initiator_answers() -> None:
+    from pyrsos.state import ProbeNow
+
+    init = INIT.step(init_connected(), ProbeNow(), 500)
+    (probe,) = sent(init)
+    assert probe.header.poll and isinstance(probe.body, LinkProbe)  # type: ignore[union-attr]
+    assert init.state.probes_unanswered == 0  # a status poll is not a keepalive probe
+    resp = RESP.step(resp_connected(), ProbeNow(), 500)
+    (rprobe,) = sent(resp)
+    assert rprobe.header.dir_responder and rprobe.header.poll  # type: ignore[union-attr]
+    answered = INIT.step(
+        init_connected(), sess(FrameType.LINK_PROBE, LinkProbe(7, 0, 0), True), 600
+    )
+    assert [f.body for f in sent(answered)] == [LinkProbeReply(7, 0, 0, None, 64)]

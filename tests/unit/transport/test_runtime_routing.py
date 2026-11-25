@@ -209,3 +209,63 @@ def test_records_through_the_runtime() -> None:
     sim.run(until_ms=sim.now_ms + 60_000)
     outcomes = [r for _, _, r in rt.record_results if isinstance(r, RecordDone)]
     assert outcomes and outcomes[-1].outcome in (Outcome.DELIVERY_UNKNOWN, Outcome.NOT_SENT)
+
+
+def test_newest_record_acks_replace_queued_ones() -> None:
+    from pyrsos.codec.frames import AckReceived, RecordAck
+    from pyrsos.state import Acknowledge
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    sid = a.runtime.sessions[key].session_id or 0
+    rt = a.runtime
+    rt._tx.clear()
+    first = Frame(
+        SessionHeader(FrameType.RECORD_ACK, sid, 0, False, False),
+        RecordAck(9, (AckReceived(1, 0),)),
+    )
+    newer = Frame(
+        SessionHeader(FrameType.RECORD_ACK, sid, 0, False, False),
+        RecordAck(8, (AckReceived(1, 1),)),
+    )
+    rt._execute(("receiver", key), (Acknowledge((first,)),))
+    rt._execute(("receiver", key), (Acknowledge((newer,)),))
+    queued = [f.body for f, _, _ in rt._tx if f.header.type == FrameType.RECORD_ACK]
+    assert queued == [newer.body]  # one ACK waits: the newest (decision 0038)
+
+
+def test_after_a_poll_the_peer_has_the_floor() -> None:
+    from pyrsos.transport.runtime import POLL_FLOOR_MS
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    sid = a.runtime.sessions[key].session_id or 0
+    rt = a.runtime
+    polled = Frame(SessionHeader(FrameType.LINK_PROBE, sid, 50, False, True), LinkProbe(9, 0, 0))
+    b.adapter.closed = True  # nobody answers
+    rt._in_flight, rt._transmitting = polled, True
+    rt.transmitted(True)
+    held_from = rt.now()
+    assert rt._floor_until == held_from + POLL_FLOOR_MS
+    rt.disconnect(key)  # a frame to send at once
+    assert not rt._transmitting  # it waits for the floor
+    sim.run(until_ms=sim.now_ms + POLL_FLOOR_MS + 30_000)
+    assert sent_disconnect(sim)
+
+
+def sent_disconnect(sim: object) -> bool:
+    return FrameType.DISCONNECT in tx_types(sim, A, 0)
+
+
+def test_the_application_answer_reaches_the_receiver() -> None:
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    a.runtime.send_record(key, 1, b"answer me")
+    sim.run(until_ms=sim.now_ms + 30_000)
+    peer = b.runtime.session_for(a.runtime.sessions[key].session_id or 0)
+    assert peer is not None and b.runtime.received_records
+    b.runtime.answer_record(peer.key, 1, 0, accepted=False, reason=0x91)
+    assert peer.receiver is not None and peer.receiver.held_bytes == 0

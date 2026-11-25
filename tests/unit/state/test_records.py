@@ -305,3 +305,27 @@ def test_a_local_failure_does_not_make_the_round_trip_ambiguous() -> None:
     (frame,) = frames(step)
     again = TX.step(step.state, FrameNotSent(frame), 1)
     assert not again.state.records[(1, 0)].retransmitted  # Karn: nothing went out twice
+
+
+def test_after_received_the_sender_polls_for_the_final_status() -> None:
+    # Spec 7.6: RECEIVED stops fragment retransmission; the sender waits for
+    # ACCEPTED or REJECTED and polls with LINK_PROBE, at most `retries` times.
+    from pyrsos.state import PollPeer
+
+    step = send(b"hi")
+    state = on_air(step.state, frames(step)).state
+    got = TX.step(state, ack(AckReceived(1, 0)), 1_000)
+    assert StartTimer("final:1:0", 1_000 + got.state.rtt.timeout_ms()) in got.actions
+    assert TX.step(got.state, ack(AckReceived(1, 0)), 1_500).actions == ()  # already waiting
+    state = got.state
+    for n in range(6):
+        poll = TX.step(state, TimerFired("final:1:0", 10_000 * (n + 1)), 10_000 * (n + 1))
+        assert any(isinstance(a, PollPeer) for a in poll.actions) and frames(poll) == []
+        state = poll.state
+    assert state.records[(1, 0)].polls == 6
+    final = TX.step(state, TimerFired("final:1:0", 99_000), 99_000)
+    assert done(final) == [RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN)]
+    answered = TX.step(got.state, ack(AckAccepted(1, 0)), 2_000)
+    assert CancelTimer("final:1:0") in answered.actions
+    assert TX.step(answered.state, TimerFired("final:1:0", 3_000), 3_000) == Step(answered.state)
+    assert TX.step(state, TimerFired("final:9:9", 1), 1) == Step(state)

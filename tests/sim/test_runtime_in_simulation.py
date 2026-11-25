@@ -250,3 +250,54 @@ def test_a_record_crosses_from_one_runtime_to_the_other_exactly_once() -> None:
     sim.run(until_ms=sim.now_ms + 120_000)
     got = [r for _, _, r in b.runtime.received_records]
     assert [(r.channel, r.record_id, r.data) for r in got] == [(1, 0, data)]
+
+
+def test_records_are_delivered_exactly_once_over_a_lossy_channel() -> None:
+    # T4.3: real RECORD_ACKs both ways. Frames are lost, duplicated, reordered
+    # and delayed; every record still reaches B's application exactly once and
+    # A learns ACCEPTED for each.
+    from pyrsos.sim import PathModel
+    from pyrsos.state import Outcome, RecordDone
+
+    for seed in range(1, 6):
+        model = PathModel(
+            loss=0.15,
+            delay_ms=200,
+            jitter_ms=300,
+            duplicate=0.1,
+            duplicate_ms=400,
+            reorder=0.1,
+            reorder_ms=2_000,
+        )
+        sim = Simulation(seed, model)
+        a, b = runtime_station(sim, cfg(A)), runtime_station(sim, cfg(B))
+        a.runtime.start()
+        b.runtime.start()
+        sim.run(until_ms=130_000)
+        key = a.runtime.connect(B, (IM.app,))
+        sim.run(until_ms=sim.now_ms + 120_000)
+        if a.runtime.sessions[key].state.phase is not Phase.CONNECTED:
+            continue  # setup itself failed on this seed; M3 covers that
+        peer = b.runtime.session_for(a.runtime.sessions[key].session_id or 0)
+        assert peer is not None
+        records = [bytes([n]) * (100 + 150 * n) for n in range(5)]  # singles and fragments
+        for data in records:
+            a.runtime.send_record(key, 1, data)
+        answered: set[int] = set()
+        for _ in range(1_500):
+            sim.run(until_ms=sim.now_ms + 1_000)
+            for _, _, got in b.runtime.received_records:
+                if got.record_id not in answered:
+                    answered.add(got.record_id)
+                    b.runtime.answer_record(peer.key, got.channel, got.record_id, accepted=True)
+            done = [r for _, _, r in a.runtime.record_results if isinstance(r, RecordDone)]
+            if len(done) == len(records):
+                break
+        delivered = [(r.record_id, r.data) for _, _, r in b.runtime.received_records]
+        assert sorted(delivered) == list(enumerate(records)), seed  # exactly once each
+        outcomes = {
+            r.record_id: r.outcome
+            for _, _, r in a.runtime.record_results
+            if isinstance(r, RecordDone)
+        }
+        assert outcomes == dict.fromkeys(range(5), Outcome.ACCEPTED), (seed, outcomes)

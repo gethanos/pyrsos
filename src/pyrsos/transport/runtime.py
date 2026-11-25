@@ -61,6 +61,8 @@ from pyrsos.state import (
     AcceptRequest,
     Access,
     AccessState,
+    Acknowledge,
+    AppAnswer,
     AppSupport,
     BeaconConfig,
     BeaconScheduler,
@@ -95,7 +97,9 @@ from pyrsos.state import (
     Notify,
     Offence,
     Phase,
+    PollPeer,
     PresenceTable,
+    ProbeNow,
     RaiseError,
     ReceiverConfig,
     ReceiverState,
@@ -131,6 +135,11 @@ from pyrsos.transport.antireplay import DiscoveryReplay, ReplayWindow, Verdict
 SEQUENCE_SPACE = 0x10000
 CLOSED_LINGER_MS = 120_000  # a closed session answers duplicates this long (spec 9.3)
 RETRY_BUSY_MS = 1_000  # wait before trying the radio again after a refusal
+# After a POLL the station gives the peer the floor (spec A.4: the answer comes
+# within 1 s after the 300 ms guard, one robust burst long), so it does not
+# transmit over the answer it asked for (decision 0038).
+POLL_FLOOR_MS = 4_000
+TURNAROUND_GUARD_MS = 300
 HALF_REUSE_HORIZON_MS = 24 * 3600 * 1000  # spec 4.2: the stale-frame horizon
 
 
@@ -237,6 +246,7 @@ class StationRuntime:
         self._transmitting = False
         self._in_flight: Frame | None = None  # handed to the radio, not yet completed
         self._retry_scheduled = False
+        self._floor_until = 0  # station clock: the peer has the floor until then
         self._access = ChannelAccess()
         self._access_state = AccessState()
         self._next_key = 1
@@ -292,6 +302,8 @@ class StationRuntime:
     def receive(self, data: bytes) -> None:
         """A frame from the modem (spec 5.4)."""
         now = self.now()
+        if self._floor_until > now:  # the answer came: the floor returns after the guard
+            self._floor_until = min(self._floor_until, now + TURNAROUND_GUARD_MS)
         try:
             raw = decode_envelope(data, self.cfg.context)
         except DecodeError:
@@ -506,6 +518,17 @@ class StationRuntime:
                 # Records in flight on the channel end REJECTED 0x03 (H02).
                 self._post(("records", owner[1]), ChannelGone(action.number))
                 self._post(("receiver", owner[1]), ChannelGone(action.number))
+            elif isinstance(action, Acknowledge):
+                # Piggybacking (spec 7.9, decision 0038): the newest RECORD_ACKs
+                # replace the session's ones still waiting for the channel.
+                key = owner[1]
+                self._tx = deque(
+                    e for e in self._tx if e[2] != key or e[0].header.type != FrameType.RECORD_ACK
+                )
+                for ack in action.frames:
+                    self._enqueue(owner, ack)
+            elif isinstance(action, PollPeer):
+                self._post(("session", owner[1]), ProbeNow())
             elif isinstance(action, RecordComplete):
                 self.received_records.append((self.now(), owner[1], action))
             elif isinstance(action, RaiseError):
@@ -723,10 +746,20 @@ class StationRuntime:
             None,
         )
 
+    def _floor_held(self) -> bool:
+        """True while the peer has the floor; a retry is scheduled for its end."""
+        wait = self._floor_until - self.now()
+        if wait <= 0:
+            return False
+        self._retry_at(self.scheduler.now_ms + wait)
+        return True
+
     def _pump(self) -> None:
         """Starts channel access for the next allowed frame, one burst at a time;
         the frame goes to the radio once access reports the channel clear."""
         if self._transmitting or self._retry_scheduled or not self._tx:
+            return
+        if self._floor_held():
             return
         if self._next_allowed() is None:  # only discovery frames, held by the silence
             assert self._silence is not None
@@ -787,6 +820,8 @@ class StationRuntime:
     def _sent(self, frame: Frame) -> None:
         """A frame is on the air: the machines that track it learn so."""
         header = frame.header
+        if isinstance(header, SessionHeader) and header.poll:
+            self._floor_until = self.now() + POLL_FLOOR_MS
         carries_callsign = isinstance(header, DiscoveryHeader) or header.type in (
             FrameType.DISCONNECT,
             FrameType.CALLSIGN_ID,
@@ -796,6 +831,8 @@ class StationRuntime:
                 self._post(("session", session.key), FrameSent(frame))
                 if session.records is not None:
                     self._post(("records", session.key), FrameSent(frame))
+                if session.receiver is not None:
+                    self._post(("receiver", session.key), FrameSent(frame))
             if carries_callsign and session.identity.session_id is not None:
                 self._post(("ident", session.key), CallsignSent())
         self._drain()
@@ -823,6 +860,13 @@ class StationRuntime:
         session = self.sessions.get(key) if key is not None else None
         if session is not None and session.records is not None:
             self._post(("records", session.key), FrameNotSent(frame))
+
+    def answer_record(
+        self, key: int, channel: int, record_id: int, accepted: bool, reason: int | None = None
+    ) -> None:
+        """The application's answer to a record it received (spec 7.5)."""
+        self._post(("receiver", key), AppAnswer(channel, record_id, accepted, reason))
+        self._drain()
 
     def send_record(self, key: int, channel: int, data: bytes) -> int | None:
         """Sends ``data`` as a record on an open channel of the session ``key``;
