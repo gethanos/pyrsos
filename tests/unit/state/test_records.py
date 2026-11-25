@@ -217,7 +217,8 @@ def test_a_frame_that_did_not_go_out_is_queued_again() -> None:
     step = send(b"hi")
     (frame,) = frames(step)
     again = TX.step(step.state, FrameNotSent(frame), 10)
-    assert frames(again) == [frame] and again.state.records[(1, 0)].attempts == (2,)
+    record = again.state.records[(1, 0)]
+    assert frames(again) == [frame] and record.failures == (1,) and record.tries == (0,)
 
 
 def test_retries_are_bounded_per_fragment() -> None:
@@ -278,3 +279,29 @@ def test_remaining_paths() -> None:
     half = TX.step(half, ack(AckPartial(1, 0, 0, bitmap(1))), 4).state  # and 1 is held
     waiting = TX.step(half, TimerFired("ack:1:0", 9), 9)
     assert frames(waiting) == []
+
+
+def test_local_failures_leave_the_delivery_budget_untouched() -> None:
+    # Decision 0035: bursts that never went on the air have their own limit;
+    # after five of them the record still gets its full six delivery retries.
+    step = send(b"hi")
+    (frame,) = frames(step)
+    state = step.state
+    for _ in range(5):
+        state = TX.step(state, FrameNotSent(frame), 1).state
+    state = on_air(state, [frame]).state
+    assert state.records[(1, 0)].tries == (1,) and state.records[(1, 0)].failures == (5,)
+    for n in range(6):
+        resend = TX.step(state, TimerFired("ack:1:0", n), n)
+        assert len(frames(resend)) == 1, n
+        state = on_air(resend.state, frames(resend), n).state
+    assert done(TX.step(state, TimerFired("ack:1:0", 99), 99)) == [
+        RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN)
+    ]
+
+
+def test_a_local_failure_does_not_make_the_round_trip_ambiguous() -> None:
+    step = send(b"hi")
+    (frame,) = frames(step)
+    again = TX.step(step.state, FrameNotSent(frame), 1)
+    assert not again.state.records[(1, 0)].retransmitted  # Karn: nothing went out twice

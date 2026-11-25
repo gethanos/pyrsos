@@ -49,8 +49,10 @@ before the code so each task checks against the same list.
    "not sent"; incomplete received records are discarded, and only application
    acceptance survives.
 9. **A failed burst is not a send.** A fragment whose burst failed, was cancelled
-   or was dropped for a busy channel is queued again at once, as a new attempt
-   that counts against its retry limit (K02).
+   or was dropped for a busy channel is queued again at once (K02). Such local
+   failures have their own limit and never use the delivery retries.
+   *Corrected in 0035; this point first said they counted against the retry
+   limit.*
 10. **Credit.** New fragments never exceed the peer's last advertised credit;
     retransmissions consume none (invariant 9, T4.5).
 11. **Bounded.** Outstanding records, incomplete records, reassembly bytes,
