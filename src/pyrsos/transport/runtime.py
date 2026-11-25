@@ -1,0 +1,635 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The station runtime: runs the pure machines together (Guide 6.3; T3.6).
+
+``StationRuntime`` is the action executor and router of one station. It owns
+everything the machines leave to the runtime:
+
+- received frames: envelope checks, discovery anti-replay per source,
+  session lookup (an unknown Session ID is discarded, A05), DIR, per-session
+  anti-replay, body checks, then the event for every machine concerned;
+- sent frames: sequence numbers stamped from each sequence space, which
+  starts at a random value (spec 4.4), the start-up silence for discovery
+  frames, and one transmit queue for the whole station;
+- timers: each machine owns its timers by name, and cancelling one never
+  touches another machine's; backoff jitter comes from the seeded random;
+- session lifecycles: channels, ERROR and identification machines follow a
+  session from CONNECTED to CLOSED, and a closing session's last frames, the
+  final CALLSIGN_ID included, are queued before its state is dropped.
+
+It is synchronous. Events are queued and handled one at a time in arrival
+order, so no machine is ever re-entered. Time comes from the station's clock
+and timers from an injected scheduler, so the simulator runs it in virtual
+time; the radio is reached through a ``RadioPort``, which keys the
+transmitter only through the transmit controller.
+"""
+
+from __future__ import annotations
+
+import random
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from typing import Any, Protocol
+
+from pyrsos.codec import (
+    DecodeAction,
+    DecodeContext,
+    DecodeError,
+    DiscoveryHeader,
+    Frame,
+    ProfileRef,
+    SessionHeader,
+    decode_body,
+    decode_envelope,
+    encode_frame,
+)
+from pyrsos.codec.clock import Clock
+from pyrsos.codec.frames import (
+    Beacon,
+    ChannelRequest,
+    ChannelResult,
+    Resume,
+    ResumeAck,
+    SessionAccept,
+    SessionReject,
+    SessionRequest,
+)
+from pyrsos.codec.registry import ChannelStatus, FrameType
+from pyrsos.codec.tlv import Tlv
+from pyrsos.state import (
+    AcceptRequest,
+    AppSupport,
+    BeaconConfig,
+    BeaconScheduler,
+    BeaconsOn,
+    BeaconState,
+    BecomeResponder,
+    CallsignSent,
+    CancelTimer,
+    ChannelConfig,
+    Channels,
+    ChannelsState,
+    Connect,
+    DeclineRequest,
+    DuplicateReceived,
+    ErrorReporter,
+    ErrorState,
+    Event,
+    FrameReceived,
+    FrameSent,
+    Identification,
+    IdentificationConfig,
+    IdentificationState,
+    Initiator,
+    LocalDisconnect,
+    Notify,
+    Offence,
+    Phase,
+    PresenceTable,
+    Responder,
+    SendFrame,
+    SessionDown,
+    SessionEnding,
+    SessionState,
+    SessionUp,
+    SetupChannels,
+    StartBackoff,
+    StartTimer,
+    StartupSilence,
+    StationConfig,
+    StationsHeard,
+    StationStarted,
+    TimerFired,
+    UnknownResume,
+    UnknownResumeState,
+)
+from pyrsos.transport.antireplay import DiscoveryReplay, ReplayWindow, Verdict
+
+SEQUENCE_SPACE = 0x10000
+CLOSED_LINGER_MS = 120_000  # a closed session answers duplicates this long (spec 9.3)
+RETRY_BUSY_MS = 1_000  # wait before trying the radio again after a refusal
+
+
+class Scheduler(Protocol):
+    """Runs ``action`` at true time ``at_ms`` (the simulator, or the event loop)."""
+
+    @property
+    def now_ms(self) -> int: ...
+
+    def schedule(self, at_ms: int, action: Callable[[], None]) -> None: ...
+
+
+class RadioPort(Protocol):
+    """One burst at a time to the modem, keyed through the transmit controller.
+
+    ``transmit`` returns None once the burst is keyed and handed to the adapter,
+    or the controller's refusal and the time to try again (None: after a short
+    wait). The port calls ``StationRuntime.transmitted`` when the burst ends and
+    ``StationRuntime.receive`` for every frame heard."""
+
+    def transmit(self, frame: bytes, robust: bool) -> tuple[str, int | None] | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeConfig:
+    station: StationConfig
+    apps: tuple[AppSupport, ...] = ()
+    beacon: BeaconConfig | None = None  # None: never beacon
+    beacons_on: bool = False  # Guide 4: off until the operator turns them on
+    auto_accept: bool = False  # Guide 4: off by default; the operator decides
+    context: DecodeContext = field(default_factory=lambda: DecodeContext(256, 128))
+    anti_replay_window: int = 64
+    identification: bool = True  # CALLSIGN_ID in sessions (spec 8.4)
+    identification_interval_ms: int = 600_000
+
+
+@dataclass
+class Session:
+    """Everything the runtime holds for one session attempt."""
+
+    key: int  # runtime-local identity
+    machine: Initiator | Responder
+    state: SessionState
+    responder: bool
+    window: ReplayWindow
+    next_sequence: int
+    channels: ChannelsState | None = None
+    channels_machine: Channels | None = None
+    errors: ErrorState | None = None
+    errors_machine: ErrorReporter | None = None
+    identity: IdentificationState = field(default_factory=IdentificationState)
+    up: bool = False
+    auto_accept: bool = False  # a responder: accept without asking the operator
+
+    @property
+    def peer(self) -> str:
+        return self.state.peer
+
+    @property
+    def session_id(self) -> int | None:
+        return self.state.session_id
+
+
+class StationRuntime:
+    def __init__(
+        self,
+        config: RuntimeConfig,
+        clock: Clock,
+        scheduler: Scheduler,
+        port: RadioPort,
+        rng: random.Random,
+    ) -> None:
+        self.cfg = config
+        self.clock = clock
+        self.scheduler = scheduler
+        self.port = port
+        self.rng = rng
+        self.callsign = config.station.callsign
+        self.notes: list[tuple[int, int | None, Notify]] = []  # (time, session key, note)
+        self.log: list[tuple[int, str]] = []  # runtime decisions, for operators and tests
+        self.sessions: dict[int, Session] = {}
+        self.presence = PresenceTable()
+        self._discovery_replay = DiscoveryReplay(config.anti_replay_window)
+        self._discovery_sequence = rng.randrange(SEQUENCE_SPACE)  # spec 4.4: random start
+        self._unknown = UnknownResumeState()
+        self._beacon_machine = BeaconScheduler(config.beacon) if config.beacon else None
+        self._beacon = BeaconState()
+        self._ident = Identification(
+            IdentificationConfig(self.callsign, config.identification_interval_ms)
+        )
+        self._silence: StartupSilence | None = None
+        self._events: deque[tuple[Any, Event]] = deque()
+        self._draining = False
+        self._timers: dict[tuple[Any, str], int] = {}
+        self._tx: deque[tuple[Frame, bytes]] = deque()
+        self._transmitting = False
+        self._retry_scheduled = False
+        self._next_key = 1
+
+    # ============================================================ public
+
+    def now(self) -> int:
+        return self.clock.monotonic_ms()
+
+    def start(self) -> None:
+        """The station comes up: the start-up silence begins (spec 4.4)."""
+        self._silence = StartupSilence(self.now())
+        if self._beacon_machine is not None:
+            self._post(("beacon",), StationStarted())
+            if self.cfg.beacons_on:
+                self._post(("beacon",), BeaconsOn())
+        self._drain()
+
+    def connect(self, peer: str, apps: tuple[ProfileRef, ...] = ()) -> int:
+        """Starts a session attempt with ``peer``; returns its runtime key."""
+        session = self._new_session(Initiator(self.cfg.station), responder=False)
+        channels = tuple(ChannelRequest(app, self._own_params(app)) for app in apps)
+        connect = Connect(
+            peer,
+            self.rng.randint(1, 0xFFFF),
+            self._fresh_half(initiator=True),
+            self.cfg.station.link_profiles,
+            channels,
+        )
+        self._post(("session", session.key), connect)
+        self._drain()
+        return session.key
+
+    def disconnect(self, key: int, reason: int = 1) -> None:
+        self._post(("session", key), LocalDisconnect(reason))
+        self._drain()
+
+    def decide(self, key: int, accept: bool, reason: int = 4) -> None:
+        """The operator's answer to a pending request (Guide 4: no auto-accept)."""
+        session = self.sessions.get(key)
+        if session is None or session.state.phase is not Phase.REQUEST_RECEIVED:
+            return
+        event: Event = self._acceptance(session) if accept else DeclineRequest(reason)
+        self._post(("session", key), event)
+        self._drain()
+
+    def session_for(self, session_id: int) -> Session | None:
+        return next((s for s in self.sessions.values() if s.session_id == session_id), None)
+
+    # ======================================================== receiving
+
+    def receive(self, data: bytes) -> None:
+        """A frame from the modem (spec 5.4)."""
+        now = self.now()
+        try:
+            raw = decode_envelope(data, self.cfg.context)
+        except DecodeError:
+            return
+        header = raw.header
+        if isinstance(header, DiscoveryHeader):
+            self._receive_discovery(header, raw.payload, now)
+        else:
+            self._receive_session(header, raw.payload, now)
+        self._drain()
+
+    def _receive_discovery(self, h: DiscoveryHeader, payload: memoryview, now: int) -> None:
+        if h.destination not in (None, self.callsign) or h.source == self.callsign:
+            return  # step 6: not for this station
+        if self._discovery_replay.check(h.source, h.sequence, now) is not Verdict.ACCEPT:
+            return  # step 7
+        try:
+            body = decode_body(h.type, payload)
+        except DecodeError:
+            return
+        frame = Frame(h, body)
+        self.presence.heard(h.source, now, body.presence_ttl if isinstance(body, Beacon) else None)
+        if isinstance(body, Beacon):
+            if self._beacon_machine is not None:
+                self._post(("beacon",), StationsHeard(len(self.presence.recent(now))))
+            return
+        if isinstance(body, SessionRequest):
+            self._route_request(frame, body)
+        elif isinstance(body, SessionAccept | SessionReject):
+            target = self._initiator_for(h.source, body.request_id)
+            if target is not None:
+                self._post(("session", target.key), FrameReceived(frame))
+        elif isinstance(body, Resume):
+            self._route_resume(frame, body, now)
+        elif isinstance(body, ResumeAck):
+            target = self.session_for(body.session_id)
+            if target is not None and not target.responder:
+                self._post(("session", target.key), FrameReceived(frame))
+
+    def _route_request(self, frame: Frame, body: SessionRequest) -> None:
+        source = frame.header.source  # type: ignore[union-attr]
+        existing = next(
+            (
+                s
+                for s in self.sessions.values()
+                if s.peer == source
+                and s.state.request is not None
+                and s.state.request.request_id == body.request_id
+                and s.responder
+            ),
+            None,
+        )
+        if existing is not None:  # a duplicate request (spec 9.3)
+            self._post(("session", existing.key), FrameReceived(frame))
+            return
+        calling = next(
+            (
+                s
+                for s in self.sessions.values()
+                if not s.responder and s.peer == source and s.state.phase is Phase.REQUEST_SENT
+            ),
+            None,
+        )
+        if calling is not None:  # glare (spec 6.7): the initiator machine decides
+            self._post(("session", calling.key), FrameReceived(frame))
+            return
+        self._new_responder(frame, auto_accept=self.cfg.auto_accept)
+
+    def _new_responder(self, frame: Frame, auto_accept: bool) -> None:
+        session = self._new_session(Responder(self.cfg.station), responder=True)
+        session.auto_accept = auto_accept
+        self._post(("session", session.key), FrameReceived(frame))
+
+    def _route_resume(self, frame: Frame, body: Resume, now: int) -> None:
+        target = self.session_for(body.session_id)
+        if target is not None and target.responder and target.state.phase is not Phase.CLOSED:
+            self._post(("session", target.key), FrameReceived(frame))
+            return
+        held = [s.session_id for s in self.sessions.values() if s.session_id is not None]
+        step = UnknownResume(self.callsign).handle(self._unknown, frame, now, held)
+        self._unknown = step.state
+        self._execute(("station",), step.actions)
+
+    def _receive_session(self, h: SessionHeader, payload: memoryview, now: int) -> None:
+        session = self.session_for(h.session_id)
+        if session is None:
+            self.log.append((now, f"discarded unknown session {h.session_id:08X}"))
+            return  # step 6: unknown Session ID (A05)
+        if h.dir_responder is session.responder:
+            return  # step 6: our own direction
+        verdict = session.window.check(h.sequence)
+        if verdict is Verdict.STALE:
+            return
+        try:
+            body = decode_body(h.type, payload)
+        except DecodeError as error:
+            if error.action is DecodeAction.ERROR and error.error_code is not None:
+                self._post(("errors", session.key), Offence(h, error.error_code))
+            return
+        frame = Frame(h, body)
+        if verdict is Verdict.DUPLICATE:  # step 4: only the duplicate response (9.3)
+            self._post(("session", session.key), DuplicateReceived(frame))
+            return
+        self.presence.heard(session.peer, now)
+        self._post(("session", session.key), FrameReceived(frame))
+        if session.channels is not None:
+            self._post(("channels", session.key), FrameReceived(frame))
+        if session.errors is not None:
+            self._post(("errors", session.key), FrameReceived(frame))
+
+    def _initiator_for(self, peer: str, request_id: int) -> Session | None:
+        return next(
+            (
+                s
+                for s in self.sessions.values()
+                if not s.responder
+                and s.peer == peer
+                and s.state.request is not None
+                and s.state.request.request_id == request_id
+            ),
+            None,
+        )
+
+    # ========================================================= the queue
+
+    def _post(self, target: Any, event: Event) -> None:
+        self._events.append((target, event))
+
+    def _drain(self) -> None:
+        """Handles queued events one at a time, in arrival order."""
+        if self._draining:
+            return
+        self._draining = True
+        try:
+            while self._events:
+                target, event = self._events.popleft()
+                self._handle(target, event)
+        finally:
+            self._draining = False
+        self._pump()
+
+    def _handle(self, target: Any, event: Event) -> None:
+        now = self.now()
+        kind = target[0]
+        if kind == "beacon":
+            assert self._beacon_machine is not None
+            beacon_step = self._beacon_machine.step(self._beacon, event, now)
+            self._beacon = beacon_step.state
+            self._execute(target, beacon_step.actions)
+            return
+        session = self.sessions.get(target[1])
+        if session is None:
+            return  # dropped since the event was queued
+        if kind == "session":
+            before = session.state.phase
+            step = session.machine.step(session.state, event, now)
+            session.state = step.state
+            self._execute(target, step.actions)
+            self._phase_changed(session, before)
+        elif kind == "channels" and session.channels_machine is not None:
+            assert session.channels is not None
+            channel_step = session.channels_machine.step(session.channels, event, now)
+            session.channels = channel_step.state
+            self._execute(target, channel_step.actions)
+        elif kind == "errors" and session.errors_machine is not None:
+            assert session.errors is not None
+            error_step = session.errors_machine.step(session.errors, event, now)
+            session.errors = error_step.state
+            self._execute(target, error_step.actions)
+        elif kind == "ident":
+            ident_step = self._ident.step(session.identity, event, now)
+            session.identity = ident_step.state
+            self._execute(target, ident_step.actions)
+
+    # ==================================================== action executor
+
+    def _execute(self, owner: Any, actions: tuple[Any, ...]) -> None:
+        for action in actions:
+            if isinstance(action, StartTimer):
+                self._arm(owner, action.name, action.at_ms - self.now())
+            elif isinstance(action, StartBackoff):
+                self._arm(
+                    owner, action.name, action.base_ms + self.rng.randint(0, action.jitter_ms)
+                )
+            elif isinstance(action, CancelTimer):
+                key = (owner, action.name)
+                self._timers[key] = self._timers.get(key, 0) + 1
+            elif isinstance(action, SendFrame):
+                self._enqueue(owner, action.frame)
+            elif isinstance(action, Notify):
+                self._notify(owner, action)
+            elif isinstance(action, BecomeResponder):
+                self._new_responder(action.request, auto_accept=True)  # spec 6.7
+            else:
+                self.log.append((self.now(), f"{type(action).__name__}"))
+
+    def _arm(self, owner: Any, name: str, delay_ms: int) -> None:
+        """A timer owned by ``owner``: a later start or a cancel by the same owner
+        replaces it; no other owner can touch it."""
+        key = (owner, name)
+        generation = self._timers.get(key, 0) + 1
+        self._timers[key] = generation
+
+        def fire() -> None:
+            if self._timers.get(key) == generation:
+                self._post(owner, TimerFired(name, self.now()))
+                self._drain()
+
+        self.scheduler.schedule(self.scheduler.now_ms + max(0, delay_ms), fire)
+
+    def _notify(self, owner: Any, note: Notify) -> None:
+        key = owner[1] if len(owner) > 1 else None
+        self.notes.append((self.now(), key, note))
+        session = self.sessions.get(key) if key is not None else None
+        if session is None:
+            return
+        if note.kind == "request" and session.responder:
+            if session.auto_accept:
+                self._post(("session", session.key), self._acceptance(session))
+        elif note.kind == "connected":
+            self._session_up(session)
+
+    # ========================================================= lifecycles
+
+    def _new_session(self, machine: Initiator | Responder, responder: bool) -> Session:
+        key, self._next_key = self._next_key, self._next_key + 1
+        session = Session(
+            key,
+            machine,
+            SessionState(),
+            responder,
+            ReplayWindow(self.cfg.anti_replay_window),
+            self.rng.randrange(SEQUENCE_SPACE),  # spec 4.4: random start per direction
+        )
+        self.sessions[key] = session
+        return session
+
+    def _fresh_half(self, initiator: bool) -> int:
+        """A random nonzero half, distinct from this station's open sessions (4.2)."""
+        used = set()
+        for s in self.sessions.values():
+            if s.session_id is not None:
+                used.add(s.session_id >> 16 if initiator else s.session_id & 0xFFFF)
+        while True:
+            half = self.rng.randint(1, 0xFFFF)
+            if half not in used:
+                return half
+
+    def _own_params(self, app: ProfileRef) -> tuple[Tlv, ...]:
+        support = next((a for a in self.cfg.apps if a.app == app), None)
+        return () if support is None else support.params
+
+    def _acceptance(self, session: Session) -> AcceptRequest:
+        request = session.state.request
+        assert request is not None
+        results = []
+        for channel in request.channels:
+            support = next((a for a in self.cfg.apps if a.app == channel.app), None)
+            if support is None:
+                results.append(ChannelResult(ChannelStatus.UNSUPPORTED_APPLICATION_PROFILE, ()))
+            else:
+                results.append(ChannelResult(ChannelStatus.ACCEPTED, support.params))
+        return AcceptRequest(self._fresh_half(initiator=False), tuple(results))
+
+    def _session_up(self, session: Session) -> None:
+        state = session.state
+        assert (
+            state.session_id is not None and state.request is not None and state.accept is not None
+        )
+        session.up = True
+        session.channels_machine = Channels(
+            ChannelConfig(session.responder, state.session_id, self.cfg.apps)
+        )
+        session.channels = ChannelsState()
+        session.errors_machine = ErrorReporter(state.session_id, session.responder)
+        session.errors = ErrorState()
+        self.presence.exchanged(state.peer, self.now())
+        setup = SetupChannels(state.request.channels, state.accept.channels)
+        self._post(("channels", session.key), setup)
+        if self.cfg.identification:
+            self._post(("ident", session.key), SessionUp(state.session_id, session.responder))
+
+    def _phase_changed(self, session: Session, before: Phase) -> None:
+        if session.state.phase is not Phase.CLOSED or before is Phase.CLOSED:
+            return
+        # Shutdown: every machine of the session ends before its state goes, and
+        # their last frames (CLOSE, the final CALLSIGN_ID) are queued now.
+        if session.channels is not None:
+            self._post(("channels", session.key), SessionEnding())
+        if session.up and self.cfg.identification:
+            self._post(("ident", session.key), SessionDown())
+        self.scheduler.schedule(
+            self.scheduler.now_ms + CLOSED_LINGER_MS, lambda: self._drop(session.key)
+        )
+
+    def _drop(self, key: int) -> None:
+        session = self.sessions.pop(key, None)
+        if session is not None:
+            for timer in [k for k in self._timers if len(k[0]) > 1 and k[0][1] == key]:
+                self._timers[timer] += 1
+
+    # =========================================================== sending
+
+    def _enqueue(self, owner: Any, frame: Frame) -> None:
+        header = frame.header
+        if isinstance(header, DiscoveryHeader):
+            header = replace(header, sequence=self._discovery_sequence)
+            self._discovery_sequence = (self._discovery_sequence + 1) % SEQUENCE_SPACE
+        else:
+            session = self._session_by_id(header.session_id)
+            if session is None:
+                return
+            header = replace(header, sequence=session.next_sequence)
+            session.next_sequence = (session.next_sequence + 1) % SEQUENCE_SPACE
+        stamped = Frame(header, frame.body)
+        self._tx.append((stamped, encode_frame(stamped)))
+
+    def _session_by_id(self, session_id: int) -> Session | None:
+        return next((s for s in self.sessions.values() if s.session_id == session_id), None)
+
+    def _pump(self) -> None:
+        """Hands the next allowed frame to the radio, one burst at a time."""
+        if self._transmitting or self._retry_scheduled or not self._tx:
+            return
+        now = self.now()
+        index = next(
+            (
+                i
+                for i, (frame, _) in enumerate(self._tx)
+                if self._silence is None or self._silence.allows(frame, now)
+            ),
+            None,
+        )
+        if index is None:  # only discovery frames, held by the start-up silence
+            assert self._silence is not None
+            self._retry_at(self.scheduler.now_ms + (self._silence.until_ms - now))
+            return
+        frame, data = self._tx[index]
+        refused = self.port.transmit(data, robust=True)
+        if refused is not None:
+            reason, at = refused
+            self.log.append((now, f"radio refused: {reason}"))
+            self._retry_at(at if at is not None else self.scheduler.now_ms + RETRY_BUSY_MS)
+            return
+        del self._tx[index]
+        self._transmitting = True
+        self._sent(frame)
+
+    def _retry_at(self, at_ms: int) -> None:
+        self._retry_scheduled = True
+
+        def retry() -> None:
+            self._retry_scheduled = False
+            self._pump()
+
+        self.scheduler.schedule(max(at_ms, self.scheduler.now_ms), retry)
+
+    def _sent(self, frame: Frame) -> None:
+        """A frame went to the radio: the machines that track it learn so."""
+        header = frame.header
+        carries_callsign = isinstance(header, DiscoveryHeader) or header.type in (
+            FrameType.DISCONNECT,
+            FrameType.CALLSIGN_ID,
+        )
+        for session in list(self.sessions.values()):
+            if isinstance(header, SessionHeader) and header.session_id == session.session_id:
+                self._post(("session", session.key), FrameSent())
+            if carries_callsign and session.identity.session_id is not None:
+                self._post(("ident", session.key), CallsignSent())
+        self._drain()
+
+    def transmitted(self, ok: bool) -> None:
+        """The port: the burst ended (sent, or failed and not on the air)."""
+        self._transmitting = False
+        if not ok:
+            self.log.append((self.now(), "burst failed"))
+        self._pump()

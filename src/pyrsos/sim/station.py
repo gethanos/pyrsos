@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -67,6 +67,9 @@ class SimAdapter:
         self._busy = False
         self._pending: deque[AdapterEvent] = deque()
         self._wakeup: asyncio.Event | None = None
+        # Set by a synchronous consumer such as the station runtime in simulation:
+        # every event goes to it at once instead of the queue.
+        self.listener: Callable[[AdapterEvent], None] | None = None
 
     # ------------------------------------------------------------ the contract
 
@@ -202,6 +205,9 @@ class SimAdapter:
         self.sim.capture.add(**record)
 
     def _emit(self, event: AdapterEvent) -> None:
+        if self.listener is not None:
+            self.listener(event)
+            return
         self._pending.append(event)
         self._notify()
 
