@@ -13,6 +13,7 @@ import pytest
 from pyrsos.codec import (
     DecodeContext,
     Frame,
+    ProfileRef,
     SessionHeader,
     decode_body,
     decode_envelope,
@@ -37,10 +38,12 @@ from pyrsos.state import (
     SendRecord,
     Status,
 )
+from pyrsos.transport.runtime import ReceivedRecord
 from tests.sim.test_runtime_in_simulation import A, connected, pair
 from tests.sim_runtime import RuntimeStation
 
 CTX = DecodeContext(256, 128)
+IM_APP = ProfileRef(0x0001, 1)
 
 
 def peer_ack(a: RuntimeStation, b: RuntimeStation, sid: int, *entries: object) -> None:
@@ -250,3 +253,45 @@ def test_R09_lost_final_ack_gets_the_same_status_without_redelivery() -> None:
     assert lost["n"] == 1  # the final ACK was lost once
     assert results(a) == [RecordDone(1, 0, Outcome.ACCEPTED)]  # the same final status
     assert len(b.runtime.received_records) == 1  # delivered once, never again
+
+
+# --------------------------------------------- the application path (T4.4)
+
+
+def run_for(sim: object, ms: int) -> None:
+    sim.run(until_ms=sim.now_ms + ms)  # type: ignore[attr-defined]
+
+
+@pytest.mark.conformance("R07")
+def test_R07_received_then_a_slow_application() -> None:
+    sim, a, b = pair(seed=24)
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    waiting: list[ReceivedRecord] = []
+    b.runtime.register_application(IM_APP, lambda record: waiting.append(record))  # answers later
+    a.runtime.send_record(key, 1, bytes(600))  # three fragments
+    run_until(sim, lambda: bool(waiting))
+    run_for(sim, 5_000)
+    sender = a.runtime.sessions[key].records
+    assert sender is not None and sender.records[(1, 0)].received  # RECEIVED reached A
+    sent_before = len(record_frames(sim, A))
+    run_for(sim, 15_000)  # the application takes its time
+    assert len(record_frames(sim, A)) == sent_before  # no retransmission meanwhile
+    record = waiting[0]
+    b.runtime.answer_record(record.session, record.channel, record.record_id, accepted=True)
+    run_until(sim, lambda: bool(results(a)))
+    assert results(a) == [RecordDone(1, 0, Outcome.ACCEPTED)]  # ACCEPTED later
+
+
+@pytest.mark.conformance("R08")
+def test_R08_application_timeout() -> None:
+    sim, a, b = pair(seed=25)
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    a.runtime.send_record(key, 1, b"nobody answers")  # B has no application for it
+    run_until(sim, lambda: bool(results(a)), limit_ms=120_000)
+    assert results(a) == [RecordDone(1, 0, Outcome.REJECTED, 0x84)]
+    peer = b.runtime.session_for(a.runtime.sessions[key].session_id or 0)
+    assert peer is not None and peer.receiver is not None
+    assert peer.receiver.status(1, 0) == Final(Status.REJECTED, 0x84)
+    assert peer.receiver.held_bytes == 0
