@@ -192,10 +192,14 @@ def test_R03_partial_acks_across_several_frames_accumulate() -> None:
     rx = RecordReceiver(ReceiverConfig(sid, True, 100_000))
     rstate = rx.step(ReceiverState(), ChannelUp(1), 0).state
     step = tx.step(tx.initial(), SendRecord(1, bytes(300 * 236)), 0)
-    sent = [a.frame for a in step.actions if isinstance(a, SendFrame)]
-    tstate = step.state
-    for frame in sent:
-        tstate = tx.step(tstate, FrameSent(frame), 0).state
+    pending = [a.frame for a in step.actions if isinstance(a, SendFrame)]
+    tstate, sent = step.state, []
+    while pending:  # each frame goes on the air; the sender hands out the next ones
+        frame = pending.pop(0)
+        sent.append(frame)
+        after = tx.step(tstate, FrameSent(frame), 0)
+        tstate = after.state
+        pending += [a.frame for a in after.actions if isinstance(a, SendFrame)]
     assert len(sent) == 300
     lost = {5, 150, 270}
     for frame in sent:

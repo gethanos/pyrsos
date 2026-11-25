@@ -49,6 +49,7 @@ from pyrsos.codec.frames import (
     Beacon,
     ChannelRequest,
     ChannelResult,
+    LinkProbeReply,
     Resume,
     ResumeAck,
     SessionAccept,
@@ -732,6 +733,7 @@ class StationRuntime:
 
     def _enqueue(self, owner: Any, frame: Frame) -> None:
         session_key = owner[1] if len(owner) > 1 else None
+        frame = self._with_credit(frame)
         if self._still_queued(frame, session_key):
             # A repeat of a frame still waiting for the channel adds nothing:
             # one copy waits, however long the channel or duty cycle holds it.
@@ -749,6 +751,19 @@ class StationRuntime:
             session.next_sequence = (session.next_sequence + 1) % SEQUENCE_SPACE
         stamped = Frame(header, frame.body)
         self._tx.append((stamped, encode_frame(stamped), session_key))
+
+    def _with_credit(self, frame: Frame) -> Frame:
+        """A LINK_PROBE_REPLY carries the receiver's current credit: the session
+        machine that builds it knows none (spec 7.7, decision 0040)."""
+        body, header = frame.body, frame.header
+        if not isinstance(body, LinkProbeReply) or not isinstance(header, SessionHeader):
+            return frame
+        session = self._session_by_id(header.session_id)
+        if session is None or session.receiver is None or session.receiver_machine is None:
+            return frame
+        return Frame(
+            header, replace(body, credit=session.receiver_machine.credit(session.receiver))
+        )
 
     def _still_queued(self, frame: Frame, session_key: int | None) -> bool:
         """An identical frame (same kind, envelope and body; only the sequence

@@ -30,6 +30,7 @@ from pyrsos.codec.frames import (
     AckReceived,
     AckRejected,
     Body,
+    LinkProbeReply,
     RecordAck,
     RecordFragment,
     RecordSingle,
@@ -57,7 +58,7 @@ FRAMES_PER_POLL = 8  # POLL at least every 8 frames: the most a Pyrsos-SIM burst
 
 
 def _polled(n: int, count: int) -> bool:
-    """POLL on every 8th frame of a round and on its last (decision 0039)."""
+    """POLL on every 8th frame of a retransmission and on its last (decision 0039)."""
     return n == count - 1 or n % FRAMES_PER_POLL == FRAMES_PER_POLL - 1
 
 
@@ -131,6 +132,9 @@ class SenderState:
     next_id: Mapping[int, int] = field(default_factory=lambda: MappingProxyType({}))
     credit: int = 0
     rtt: Rtt = Rtt()
+    credit_seq: int | None = None  # sequence of the frame the credit came from
+    credit_polls: int = 0  # LINK_PROBE polls while the credit is 0 (spec 7.7)
+    since_poll: int = 0  # new parts handed out since the last polled one
 
     def outstanding(self, channel: int) -> int:
         return sum(1 for (ch, _) in self.records if ch == channel)
@@ -200,13 +204,17 @@ class RecordSender:
 
     def step(self, state: SenderState, event: Event, now_ms: int) -> Step[SenderState]:
         if isinstance(event, SendRecord):
-            return self._new(state, event)
+            return self._new(state, event, now_ms)
         if isinstance(event, FrameSent) and event.frame is not None:
             return self._on_air(state, event.frame, now_ms)
         if isinstance(event, FrameNotSent):
             return self._not_sent(state, event.frame)
         if isinstance(event, FrameReceived) and isinstance(event.frame.body, RecordAck):
             return self._ack(state, event.frame, now_ms)
+        if isinstance(event, FrameReceived) and isinstance(event.frame.body, LinkProbeReply):
+            return self._probe_reply(state, event.frame, now_ms)
+        if isinstance(event, TimerFired) and event.name == "credit":
+            return self._credit_due(state, now_ms)
         if isinstance(event, TimerFired) and event.name.startswith("ack:"):
             return self._timeout(state, event.name)
         if isinstance(event, TimerFired) and event.name.startswith("final:"):
@@ -265,7 +273,7 @@ class RecordSender:
 
     # ------------------------------------------------------------- sending
 
-    def _new(self, state: SenderState, event: SendRecord) -> Step[SenderState]:
+    def _new(self, state: SenderState, event: SendRecord, now_ms: int) -> Step[SenderState]:
         if not 1 <= len(event.data) <= self.config.peer_max_record:
             return Step(state, (RecordRefused(event.channel, "size"),))
         if state.outstanding(event.channel) >= MAX_OUTSTANDING:
@@ -275,22 +283,42 @@ class RecordSender:
         zeros = (0,) * len(parts)
         record = OutRecord(event.channel, record_id, parts, tries=zeros, failures=zeros)
         next_ids = MappingProxyType({**state.next_id, event.channel: (record_id + 1) & 0xFFFF})
-        return self._send_new(replace(self._with(state, record), next_id=next_ids))
+        return self._send_new(replace(self._with(state, record), next_id=next_ids), now_ms)
 
-    def _send_new(self, state: SenderState) -> Step[SenderState]:
+    def _send_new(self, state: SenderState, now_ms: int) -> Step[SenderState]:
         """New fragments, oldest record first, within the credit (spec 7.7);
         POLL on the last frame sent."""
         frames: list[tuple[OutRecord, int]] = []
         credit = state.credit
+        # Hand the runtime at most one burst of new parts at a time: a short
+        # queue lets retransmissions and ACKs go out without waiting behind new
+        # data (decision 0040). More follow as these go on the air.
+        room = FRAMES_PER_POLL - sum(len(r.queued) for r in state.records.values())
         for key in sorted(state.records, key=lambda k: (k[0], k[1])):
             record = state.records[key]
             fresh = [i for i in range(len(record.parts)) if i not in record.started]
-            take = fresh[: max(0, credit)]
+            take = fresh[: max(0, min(credit, room))]
             credit -= len(take)
+            room -= len(take)
             frames += [(record, i) for i in take]
         if not frames:
+            if self._waiting_for_credit(state) and state.credit_polls == 0:
+                # Spec 7.7: credit 0 means the receiver is busy; probe for it.
+                first = StartTimer("credit", now_ms + state.rtt.timeout_ms())
+                return Step(replace(state, credit_polls=1), (first,))
             return Step(state)
-        new = replace(state, credit=credit)
+        new = replace(state, credit=credit, credit_polls=0)
+        # POLL on every 8th new part, and on the last one while nothing more is
+        # ready to follow it (decision 0040).
+        more_waiting = any(
+            len(r.started)
+            + sum(
+                1 for rec, _ in frames if rec.record_id == r.record_id and rec.channel == r.channel
+            )
+            < len(r.parts)
+            for r in state.records.values()
+        )
+        since = state.since_poll
         actions: list[Action] = []
         for n, (record, index) in enumerate(frames):
             current = new.records[(record.channel, record.record_id)]
@@ -301,8 +329,13 @@ class RecordSender:
                 round_end=index,
             )
             new = self._with(new, current)
-            actions.append(self._frame(current, index, poll=_polled(n, len(frames))))
-        return Step(new, tuple(actions))
+            since += 1
+            last = n == len(frames) - 1
+            poll = since >= FRAMES_PER_POLL or (last and not more_waiting)
+            if poll:
+                since = 0
+            actions.append(self._frame(current, index, poll=poll))
+        return Step(replace(new, since_poll=since), tuple(actions))
 
     def _on_air(self, state: SenderState, frame: Frame, now_ms: int) -> Step[SenderState]:
         where = self._locate(frame)
@@ -317,13 +350,14 @@ class RecordSender:
             record, queued=record.queued - {index}, on_air=record.on_air | {index}, tries=tries
         )
         if index != record.round_end or record.received:
-            return Step(self._with(state, record))
+            return self._send_new(self._with(state, record), now_ms)
         # The record's last part of this round is on the air: the ACK wait begins.
         # Only the round's very last frame carries POLL, so one ACK answers every
         # record of the round (decision 0039).
         record = replace(record, polled_ms=now_ms)
         timer = StartTimer(_timer(channel, record_id), now_ms + state.rtt.timeout_ms())
-        return Step(self._with(state, record), (timer,))
+        more = self._send_new(self._with(state, record), now_ms)
+        return Step(more.state, (timer, *more.actions))
 
     def _not_sent(self, state: SenderState, frame: Frame) -> Step[SenderState]:
         where = self._locate(frame)
@@ -377,7 +411,7 @@ class RecordSender:
             return Step(state)
         if h.dir_responder is self.config.responder:
             return Step(state)  # our own direction
-        state = replace(state, credit=body.credit)
+        state = self._credit(state, h.sequence, body.credit)
         actions: list[Action] = []
         for entry in body.entries:
             record = state.records.get((entry.channel, entry.record_id))
@@ -389,8 +423,45 @@ class RecordSender:
                 state = self._with(state, record)
             step = self._entry(state, record, entry, now_ms)
             state, actions = step.state, [*actions, *step.actions]
-        more = self._send_new(state)  # credit may have opened
+        more = self._send_new(state, now_ms)  # credit may have opened
         return Step(more.state, (*actions, *more.actions))
+
+    # ------------------------------------------------------------- credit
+
+    @staticmethod
+    def _credit(state: SenderState, sequence: int, credit: int) -> SenderState:
+        """Spec 7.7: the credit of the frame with the newest sequence number wins,
+        whatever order frames arrive in (decision 0040)."""
+        if (
+            state.credit_seq is not None
+            and not 0 < (sequence - state.credit_seq) % 0x10000 < 0x8000
+        ):
+            return state  # an older advertisement, arriving late
+        return replace(state, credit=credit, credit_seq=sequence)
+
+    def _probe_reply(self, state: SenderState, frame: Frame, now_ms: int) -> Step[SenderState]:
+        h, body = frame.header, frame.body
+        assert isinstance(body, LinkProbeReply)
+        if not isinstance(h, SessionHeader) or h.session_id != self.config.session_id:
+            return Step(state)
+        if h.dir_responder is self.config.responder:
+            return Step(state)
+        return self._send_new(self._credit(state, h.sequence, body.credit), now_ms)
+
+    def _waiting_for_credit(self, state: SenderState) -> bool:
+        return state.credit <= 0 and any(
+            len(r.started) < len(r.parts) for r in state.records.values()
+        )
+
+    def _credit_due(self, state: SenderState, now_ms: int) -> Step[SenderState]:
+        """Credit 0 with data waiting: probe at backoff until credit reopens (7.7)."""
+        if not self._waiting_for_credit(state):
+            return Step(replace(state, credit_polls=0))
+        polls = state.credit_polls + 1
+        wait = min(ACK_MAX_MS, state.rtt.timeout_ms() * 2 ** min(polls, ACK_MAX_BACKOFF))
+        return Step(
+            replace(state, credit_polls=polls), (PollPeer(), StartTimer("credit", now_ms + wait))
+        )
 
     def _entry(
         self, state: SenderState, record: OutRecord, entry: object, now_ms: int
