@@ -392,3 +392,18 @@ def test_new_records_beyond_the_advertised_credit_are_not_acknowledged() -> None
         LinkProbeReply(1, 0, 0, None, 9),
     )
     assert small.step(state, FrameSent(probe_reply), 0).state.advertised == 9
+
+
+def test_a_record_dropped_for_want_of_a_slot_returns_cleanly() -> None:
+    # Decision 0040: the dropped record leaves no state; once a slot frees, its
+    # retransmitted fragments open it normally and it is delivered once.
+    one = RecordReceiver(ReceiverConfig(SID, True, 4096, max_incomplete=1, initial_credit=100))
+    state = feed(opened(machine=one), frag(0, 0, 2, b"a"), machine=one).state
+    dropped = one.step(state, frag(1, 0, 2, b"x"), 0)
+    assert dropped.state == state and 1 not in dropped.state.records(1).seen
+    freed = one.step(state, frag(0, 1, 2, b"b"), 0)  # record 0 completes: its slot frees
+    assert complete(freed) == [RecordComplete(1, 0, b"ab")]
+    back = feed(
+        freed.state, frag(1, 0, 2, b"x"), frag(1, 1, 2, b"y"), frag(1, 1, 2, b"y"), machine=one
+    )
+    assert complete(back) == [RecordComplete(1, 1, b"xy")]  # once
