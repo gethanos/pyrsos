@@ -143,6 +143,33 @@ TURNAROUND_GUARD_MS = 300
 HALF_REUSE_HORIZON_MS = 24 * 3600 * 1000  # spec 4.2: the stale-frame horizon
 
 
+@dataclass(frozen=True, slots=True)
+class ReceivedRecord:
+    """A complete record handed to the channel's application (spec 7.5)."""
+
+    session: int  # runtime session key, for answer_record
+    peer: str
+    channel: int
+    app: ProfileRef
+    record_id: int
+    data: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class Answer:
+    """The application's decision. ACCEPTED means the application took
+    responsibility, durably where its profile requires (Pyrsos-IM does); it
+    never means that a person read anything."""
+
+    accepted: bool
+    reason: int | None = None  # for a rejection: an application reason, 0x10-0x3F
+
+
+# A handler answers at once, or returns None and calls answer_record later; with
+# no answer within the application timeout the record ends REJECTED 0x84.
+RecordHandler = Callable[[ReceivedRecord], Answer | None]
+
+
 class Scheduler(Protocol):
     """Runs ``action`` at true time ``at_ms`` (the simulator, or the event loop)."""
 
@@ -229,6 +256,7 @@ class StationRuntime:
         self.closed: list[tuple[int, int, int | None]] = []  # (time, key, Session ID)
         self.record_results: list[tuple[int, int, Any]] = []  # (time, key, RecordDone/Refused)
         self.received_records: list[tuple[int, int, Any]] = []  # (time, key, RecordComplete)
+        self._applications: dict[ProfileRef, RecordHandler] = {}
         self.presence = PresenceTable()
         self._discovery_replay = DiscoveryReplay(config.anti_replay_window)
         self._discovery_sequence = rng.randrange(SEQUENCE_SPACE)  # spec 4.4: random start
@@ -531,6 +559,7 @@ class StationRuntime:
                 self._post(("session", owner[1]), ProbeNow())
             elif isinstance(action, RecordComplete):
                 self.received_records.append((self.now(), owner[1], action))
+                self._deliver(owner[1], action)
             elif isinstance(action, RaiseError):
                 self._post(("errors", owner[1]), Offence(action.header, action.code))
             elif isinstance(action, RecordDone | RecordRefused):
@@ -860,6 +889,28 @@ class StationRuntime:
         session = self.sessions.get(key) if key is not None else None
         if session is not None and session.records is not None:
             self._post(("records", session.key), FrameNotSent(frame))
+
+    def register_application(self, app: ProfileRef, handler: RecordHandler) -> None:
+        """Every complete record on a channel of ``app`` goes to ``handler`` (spec 7.5)."""
+        self._applications[app] = handler
+
+    def _deliver(self, key: int, record: RecordComplete) -> None:
+        session = self.sessions.get(key)
+        if session is None or session.channels is None:
+            return
+        channel = session.channels.get(record.channel)
+        handler = None if channel is None else self._applications.get(channel.app)
+        if channel is None or handler is None:
+            return  # no application yet: it may answer later, or the timeout rejects it
+        received = ReceivedRecord(
+            key, session.peer, record.channel, channel.app, record.record_id, record.data
+        )
+        answer = handler(received)
+        if answer is not None:
+            self._post(
+                ("receiver", key),
+                AppAnswer(record.channel, record.record_id, answer.accepted, answer.reason),
+            )
 
     def answer_record(
         self, key: int, channel: int, record_id: int, accepted: bool, reason: int | None = None

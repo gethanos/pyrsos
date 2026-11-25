@@ -301,3 +301,51 @@ def test_records_are_delivered_exactly_once_over_a_lossy_channel() -> None:
             if isinstance(r, RecordDone)
         }
         assert outcomes == dict.fromkeys(range(5), Outcome.ACCEPTED), (seed, outcomes)
+
+
+def test_a_long_stream_with_alternating_answers_keeps_its_budget() -> None:
+    # T4.4: the application accepts every other record and rejects the rest.
+    # Both answers release the record's bytes, the receiver's credit returns to
+    # its full value, and a stream beyond the 256 KiB reassembly budget never
+    # runs out of it.
+    from pyrsos.state import Outcome, RecordDone
+    from pyrsos.transport.runtime import Answer
+
+    sim = Simulation(33)
+    # A full duty cycle: 270 KB at 300 bit/s is hours of airtime in simulation.
+    a = runtime_station(sim, cfg(A), duty_fraction=1.0)
+    b = runtime_station(sim, cfg(B), duty_fraction=1.0)
+    a.runtime.start()
+    b.runtime.start()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    peer = b.runtime.session_for(a.runtime.sessions[key].session_id or 0)
+    assert peer is not None and peer.receiver is not None and peer.receiver_machine is not None
+    full_credit = peer.receiver_machine.credit(peer.receiver)
+    b.runtime.register_application(
+        IM.app,
+        lambda r: Answer(True) if r.record_id % 2 == 0 else Answer(False, 0x91),
+    )
+    total, size, sent = 270, 1_000, 0  # 270 KB in all
+
+    def finished() -> list[RecordDone]:
+        return [r for _, _, r in a.runtime.record_results if isinstance(r, RecordDone)]
+
+    for _ in range(30_000):
+        # One record at a time: keeping several in flight within the receiver's
+        # incomplete-record slots is the credit rule of T4.5 (decision 0039).
+        if sent < total and len(finished()) == sent:
+            assert a.runtime.send_record(key, 1, bytes([sent % 256]) * size) == sent
+            sent += 1
+        sim.run(until_ms=sim.now_ms + 2_000)
+        if len(finished()) == total:
+            break
+    done = finished()
+    assert len(done) == total and total * size > 256 * 1024
+    for r in done:
+        expected = (Outcome.ACCEPTED, None) if r.record_id % 2 == 0 else (Outcome.REJECTED, 0x91)
+        assert (r.outcome, r.reason) == expected
+    ids = [r.record_id for _, _, r in b.runtime.received_records]
+    assert sorted(ids) == list(range(total))  # each delivered once
+    assert peer.receiver.held_bytes == 0  # every answer released its bytes
+    assert peer.receiver_machine.credit(peer.receiver) == full_credit
