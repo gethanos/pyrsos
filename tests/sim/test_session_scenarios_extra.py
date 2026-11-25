@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Recovery under repeated fades, and channel access between stations (T3.7)."""
+
+from pyrsos.sim import PathModel, Simulation
+from pyrsos.state import Phase
+from tests.scenarios import (
+    IM,
+    SEEDS,
+    START,
+    A,
+    B,
+    C,
+    World,
+    check_invariants,
+    config,
+    overlapping_transmissions,
+    recovery_budget,
+)
+
+
+def test_recovery_stays_within_its_budget_under_repeated_fades() -> None:
+    problems = [p for seed in range(1, min(SEEDS, 20) + 1) for p in recovery_budget(seed)]
+    assert problems == [], "\n".join(problems[:20])
+
+
+def _two_callers(seed: int, hear_each_other: bool) -> World:
+    w = World(seed, Simulation(seed, PathModel(delay_ms=100)))
+    for call in (A, B, C):
+        w.add(config(call))
+    if not hear_each_other:  # A and C are hidden from each other; both reach B
+        w.sim.channel.set_link(A, C, PathModel(loss=1.0))
+    w.run(START)
+    for _ in range(5):
+        ka = w.stations[A].runtime.connect(B, (IM.app,))
+        kc = w.stations[C].runtime.connect(B, (IM.app,))
+        w.run(120_000)
+        w.stations[A].runtime.disconnect(ka)
+        w.stations[C].runtime.disconnect(kc)
+        w.run(120_000)
+    return w
+
+
+def test_stations_that_hear_each_other_defer_and_hidden_ones_do_not() -> None:
+    # Channel access uses the adapter's busy detector (spec 3.5 item 6, 6.2): it
+    # avoids collisions between stations that hear each other and cannot help
+    # stations hidden from each other. It reduces collisions; it prevents none.
+    heard = sum(overlapping_transmissions(_two_callers(s, True), A, C) for s in range(1, 6))
+    hidden = sum(overlapping_transmissions(_two_callers(s, False), A, C) for s in range(1, 6))
+    assert heard < hidden
+
+
+def test_simultaneous_close_keeps_every_safety_rule() -> None:
+    for seed in range(1, 11):
+        w = World(seed, Simulation(seed, PathModel(delay_ms=seed * 70)))
+        w.add(config(A))
+        w.add(config(B))
+        w.run(START)
+        key = w.stations[A].runtime.connect(B, (IM.app,))
+        w.run(60_000)
+        peer = next(iter(w.stations[B].runtime.sessions))
+        w.stations[A].runtime.disconnect(key)
+        w.stations[B].runtime.disconnect(peer)  # both close at the same moment
+        check_invariants(w)
+        assert w.problems == [], w.problems
+        for call in (A, B):
+            assert all(
+                s.state.phase is Phase.CLOSED for s in w.stations[call].runtime.sessions.values()
+            )

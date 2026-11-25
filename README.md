@@ -2,6 +2,8 @@
 
 **An open HF data protocol and framework for connecting independent modems and applications. In development. By SV1TEU.**
 
+Project homepage: [pyrsos.sv1teu.me](https://pyrsos.sv1teu.me)
+
 Pyrsos is the shared layer between HF modems and the applications that use them.
 
 ## The name
@@ -83,7 +85,7 @@ Pyrsos is young. What exists today:
 | Codec (milestone M1) | Done: every frame type, validation and anti-replay, with no failure in 100,000 fuzzed inputs per decoder |
 | Second independent codec in Rust | Next |
 | Adapter contract and simulator (M2) | Done: fake, loopback and simulated adapters, channel models, discrete-event simulator with captures, simulated transmit controller |
-| Sessions (M3) | In progress: session setup and recovery, beacons, presence, channel access, channels, liveness, DISCONNECT, ERROR and identification, and the station runtime that runs them together in virtual time; next the session scenarios that close M3 |
+| Sessions (M3) | Done: session setup and recovery, beacons, presence, channel access, channels, liveness, DISCONNECT, ERROR and identification, run together by the station runtime; every session scenario passes over 2,000 seeds |
 | Records and flow control (M4) | Planned |
 | Pyrsos-IM and gateway (M5) | Planned |
 | Multi-station simulation and QSY (M6) | Planned |

@@ -6,6 +6,7 @@ import pytest
 from pyrsos.codec import LinkProbe, Resume, ResumeAck
 from pyrsos.codec.registry import ResumeStatus
 from pyrsos.state import Connect, LinkLost, Notify, Phase, RecordsOutstanding
+from pyrsos.state.session import RESPONSE_WAIT_MS
 from tests.session_pair import IM, SIM, A, B, Pair
 
 KEEPALIVE = 300_000
@@ -39,8 +40,8 @@ def test_L01_idle_keepalive_and_bounded_loss_detection() -> None:
     pair.cut(B, dead, 10**9)
     pair.run_for(SILENCE + KEEPALIVE)
     lost_a, lost_b = first(pair, A, "link_lost", dead), first(pair, B, "link_lost", dead)
-    # A: keepalive, then 3 unanswered probes 6 s apart (spec 8.2).
-    assert lost_a - dead <= KEEPALIVE + 3 * 6_000 + 1_000
+    # A: keepalive, then 3 unanswered probes one response wait apart (spec 8.2).
+    assert lost_a - dead <= KEEPALIVE + 3 * RESPONSE_WAIT_MS + 1_000
     # B: no initiator frame for the silence timeout of 3 keepalive intervals.
     assert lost_b - dead <= SILENCE
 

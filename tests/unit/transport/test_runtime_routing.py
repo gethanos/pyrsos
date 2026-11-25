@@ -2,6 +2,7 @@
 """Station runtime: receive routing and edge cases (spec 5.4, 6.7, 9.3; T3.6)."""
 
 from pyrsos.codec import (
+    CallsignId,
     DecodeContext,
     DiscoveryHeader,
     Frame,
@@ -17,7 +18,7 @@ from pyrsos.codec import (
 )
 from pyrsos.codec.frames import ChannelRequest
 from pyrsos.codec.registry import Capability, FrameType, ResumeCause, ResumeStatus
-from pyrsos.state import Phase
+from pyrsos.state import CallsignSent, FrameSent, Phase
 from tests.sim.test_runtime_in_simulation import IM, SIM, A, B, connected, kinds, pair
 
 CTX = DecodeContext(256, 128)
@@ -141,3 +142,23 @@ def test_channels_requested_for_an_application_the_responder_lacks() -> None:
     assert session.channels.open_numbers() == [1]  # channel 2 refused with status 1
     request = session.state.request
     assert request is not None and request.channels[1] == ChannelRequest(ProfileRef(0x0100, 1), ())
+
+
+def test_only_a_completed_burst_counts_as_sent() -> None:
+    # A frame handed to the radio is not on the air until the adapter reports
+    # the job completed: a failed, cancelled or cut burst tells no machine.
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    sid = a.runtime.sessions[key].session_id or 0
+    posted: list[object] = []
+    original = a.runtime._post
+    a.runtime._post = lambda target, event: (posted.append(event), original(target, event))  # type: ignore[method-assign]
+    frame = Frame(SessionHeader(FrameType.CALLSIGN_ID, sid, 9, False, False), CallsignId(A))
+    for ok in (False, True):
+        posted.clear()
+        a.runtime._in_flight, a.runtime._transmitting = frame, True
+        a.runtime.transmitted(ok)
+        kinds_posted = {type(e) for e in posted}
+        assert (FrameSent in kinds_posted, CallsignSent in kinds_posted) == (ok, ok)
+    assert a.port.violations == []

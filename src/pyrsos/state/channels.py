@@ -45,11 +45,11 @@ from pyrsos.state.interface import (
     Step,
     TimerFired,
 )
-from pyrsos.state.session import FrameReceived
+from pyrsos.state.session import RESPONSE_WAIT_MS, FrameReceived
 
 OPEN_RETRIES = 3  # bounded like CHANNEL_CLOSE (spec 7.1)
 CLOSE_RETRIES = 3  # spec 7.1 simulation default
-RETRY_WAIT_MS = 6_000  # the Pyrsos-SIM initial ACK timeout (A.4)
+RETRY_WAIT_MS = RESPONSE_WAIT_MS  # as for every control frame (decision 0031)
 MAX_OPEN = 8  # channels open at once before "resource limit"
 REUSE_QUARANTINE_MS = 600_000  # a closed number is not opened again within this time
 

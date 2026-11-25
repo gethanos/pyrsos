@@ -54,6 +54,13 @@ from pyrsos.state.interface import (
 # ------------------------------------------------------------------- config
 
 
+# How long a station waits for the answer to a control frame before repeating it:
+# a short burst each way in the robust mode (about 2.5 s each on Pyrsos-SIM),
+# channel access at each end (listen 0.3 s, backoff up to 2 s), turnaround and
+# delay, with margin (decision 0031). A simulation value, recalibrated after RF trials.
+RESPONSE_WAIT_MS = 15_000
+
+
 @dataclass(frozen=True, slots=True)
 class SessionTimers:
     """Spec 9.4 simulation defaults, plus the waits the spec leaves to the profile."""
@@ -61,11 +68,11 @@ class SessionTimers:
     request_retries: int = 4
     request_backoff_base_ms: int = 3_000
     request_backoff_cap_ms: int = 60_000
-    response_wait_ms: int = 6_000  # before a retry: the Pyrsos-SIM initial ACK timeout (A.4)
+    response_wait_ms: int = RESPONSE_WAIT_MS  # before a retry of SESSION_REQUEST
     operator_ms: int = 60_000
     accepted_idle_ms: int = 120_000
     keepalive_ms: int = 300_000
-    probe_wait_ms: int = 6_000  # for a LINK_PROBE_REPLY before the next probe (A.4 ACK timeout)
+    probe_wait_ms: int = RESPONSE_WAIT_MS  # for a LINK_PROBE_REPLY before the next probe
     probe_limit: int = 3  # spec 8.2: unanswered probes before the link is lost
     traffic_silence_ms: int = 120_000  # spec 8.2: the shorter silence timeout under traffic
     recovery_attempts: int = 8
@@ -74,7 +81,7 @@ class SessionTimers:
     recovery_cap_ms: int = 60_000
     relative_timing_bound_ms: int = 2_000
     disconnect_retries: int = 3
-    disconnect_wait_ms: int = 6_000
+    disconnect_wait_ms: int = RESPONSE_WAIT_MS
 
     @property
     def silence_ms(self) -> int:
@@ -400,14 +407,18 @@ class Initiator:
         )
         if not valid:  # spec 6.4: fail locally and send nothing
             return _close(state, kind="unsupported_feature")
-        new = replace(state, phase=Phase.CONNECTED, accept=accept, attempts=0, probe_id=1)
+        # The first session frame polls for a reply; until one arrives it is an
+        # unanswered probe, repeated after the probe wait (spec 6.6, 8.2).
+        new = replace(
+            state, phase=Phase.CONNECTED, accept=accept, attempts=0, probe_id=1, probes_unanswered=1
+        )
         probe = _session(new, False, FrameType.LINK_PROBE, LinkProbe(1, 0, 0), poll=True)
         return Step(
             new,
             (
                 CancelTimer("request"),
                 probe,  # spec 6.6: the first session frame confirms the session
-                StartTimer("keepalive", now_ms + self.cfg.timers.keepalive_ms),
+                StartTimer("keepalive", now_ms + self.cfg.timers.probe_wait_ms),
                 Notify("connected"),
             ),
         )

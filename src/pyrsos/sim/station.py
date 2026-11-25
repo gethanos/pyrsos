@@ -70,6 +70,7 @@ class SimAdapter:
         # Set by a synchronous consumer such as the station runtime in simulation:
         # every event goes to it at once instead of the queue.
         self.listener: Callable[[AdapterEvent], None] | None = None
+        self._arriving = 0  # bursts arriving now, for the busy detector
 
     # ------------------------------------------------------------ the contract
 
@@ -149,6 +150,8 @@ class SimAdapter:
             self._record("tx", frame, mode)
         for delivery in self.sim.channel.transmit(self.name, burst, start, end):
             receiver = self.sim.stations[delivery.dst]
+            self.sim.schedule(delivery.start_ms, partial(receiver._carrier, True))
+            self.sim.schedule(delivery.end_ms, partial(receiver._carrier, False))
             self.sim.schedule(delivery.end_ms, partial(receiver._arrive, delivery))
         self.sim.schedule(end, partial(self._tx_done, job_id))
 
@@ -162,6 +165,19 @@ class SimAdapter:
         self._next()
 
     # --------------------------------------------------------------- receiving
+
+    def _carrier(self, starts: bool) -> None:
+        """The busy detector (spec 3.5 item 6): ``busy`` while at least one burst
+        arrives, ``ready`` when the last one ends. A burst the channel lost, for
+        example on a path this station cannot hear, is never sensed (decision 0031)."""
+        if self.closed:
+            return
+        before = self._arriving
+        self._arriving += 1 if starts else -1
+        if before == 0 and self._arriving == 1:
+            self._emit(HealthEvent(Health.BUSY))
+        elif before == 1 and self._arriving == 0:
+            self._emit(HealthEvent(Health.READY))
 
     def _arrive(self, delivery: Delivery) -> None:
         if self.closed:

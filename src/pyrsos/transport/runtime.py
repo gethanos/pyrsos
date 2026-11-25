@@ -58,6 +58,8 @@ from pyrsos.codec.registry import ChannelStatus, FrameType
 from pyrsos.codec.tlv import Tlv
 from pyrsos.state import (
     AcceptRequest,
+    Access,
+    AccessState,
     AppSupport,
     BeaconConfig,
     BeaconScheduler,
@@ -66,7 +68,10 @@ from pyrsos.state import (
     BecomeResponder,
     CallsignSent,
     CancelTimer,
+    ChannelAccess,
+    ChannelBusy,
     ChannelConfig,
+    ChannelQuiet,
     Channels,
     ChannelsState,
     Connect,
@@ -88,6 +93,7 @@ from pyrsos.state import (
     PresenceTable,
     Responder,
     SendFrame,
+    Sent,
     SessionDown,
     SessionEnding,
     SessionState,
@@ -102,12 +108,14 @@ from pyrsos.state import (
     TimerFired,
     UnknownResume,
     UnknownResumeState,
+    WantToSend,
 )
 from pyrsos.transport.antireplay import DiscoveryReplay, ReplayWindow, Verdict
 
 SEQUENCE_SPACE = 0x10000
 CLOSED_LINGER_MS = 120_000  # a closed session answers duplicates this long (spec 9.3)
 RETRY_BUSY_MS = 1_000  # wait before trying the radio again after a refusal
+HALF_REUSE_HORIZON_MS = 24 * 3600 * 1000  # spec 4.2: the stale-frame horizon
 
 
 class Scheduler(Protocol):
@@ -141,6 +149,7 @@ class RuntimeConfig:
     anti_replay_window: int = 64
     identification: bool = True  # CALLSIGN_ID in sessions (spec 8.4)
     identification_interval_ms: int = 600_000
+    max_sessions: int = 4  # more open sessions than this: SESSION_REJECT reason 1 (spec 6.5)
 
 
 @dataclass
@@ -188,6 +197,7 @@ class StationRuntime:
         self.notes: list[tuple[int, int | None, Notify]] = []  # (time, session key, note)
         self.log: list[tuple[int, str]] = []  # runtime decisions, for operators and tests
         self.sessions: dict[int, Session] = {}
+        self.closed: list[tuple[int, int, int | None]] = []  # (time, key, Session ID)
         self.presence = PresenceTable()
         self._discovery_replay = DiscoveryReplay(config.anti_replay_window)
         self._discovery_sequence = rng.randrange(SEQUENCE_SPACE)  # spec 4.4: random start
@@ -201,10 +211,14 @@ class StationRuntime:
         self._events: deque[tuple[Any, Event]] = deque()
         self._draining = False
         self._timers: dict[tuple[Any, str], int] = {}
-        self._tx: deque[tuple[Frame, bytes]] = deque()
+        self._tx: deque[tuple[Frame, bytes, int | None]] = deque()  # frame, bytes, session key
         self._transmitting = False
+        self._in_flight: Frame | None = None  # handed to the radio, not yet completed
         self._retry_scheduled = False
+        self._access = ChannelAccess()
+        self._access_state = AccessState()
         self._next_key = 1
+        self._halves_used: dict[tuple[str, bool], list[tuple[int, int]]] = {}  # (half, time)
 
     # ============================================================ public
 
@@ -227,7 +241,7 @@ class StationRuntime:
         connect = Connect(
             peer,
             self.rng.randint(1, 0xFFFF),
-            self._fresh_half(initiator=True),
+            self._fresh_half(peer, initiator=True),
             self.cfg.station.link_profiles,
             channels,
         )
@@ -406,6 +420,11 @@ class StationRuntime:
             self._beacon = beacon_step.state
             self._execute(target, beacon_step.actions)
             return
+        if kind == "access":
+            access_step = self._access.step(self._access_state, event, now)
+            self._access_state = access_step.state
+            self._execute(target, access_step.actions)
+            return
         session = self.sessions.get(target[1])
         if session is None:
             return  # dropped since the event was queued
@@ -467,13 +486,27 @@ class StationRuntime:
         self.scheduler.schedule(self.scheduler.now_ms + max(0, delay_ms), fire)
 
     def _notify(self, owner: Any, note: Notify) -> None:
+        if owner == ("access",):
+            if note.kind == "clear_to_send":
+                self._transmit()
+            elif note.kind == "channel_busy":
+                self.notes.append((self.now(), None, note))
+                self._channel_busy_failed()
+            return
         key = owner[1] if len(owner) > 1 else None
         self.notes.append((self.now(), key, note))
         session = self.sessions.get(key) if key is not None else None
         if session is None:
             return
         if note.kind == "request" and session.responder:
-            if session.auto_accept:
+            open_sessions = sum(
+                1
+                for s in self.sessions.values()
+                if s is not session and s.state.phase not in (Phase.CLOSED, Phase.IDLE)
+            )
+            if open_sessions >= self.cfg.max_sessions:  # S08: busy, never silence
+                self._post(("session", session.key), DeclineRequest(1))
+            elif session.auto_accept:
                 self._post(("session", session.key), self._acceptance(session))
         elif note.kind == "connected":
             self._session_up(session)
@@ -493,15 +526,26 @@ class StationRuntime:
         self.sessions[key] = session
         return session
 
-    def _fresh_half(self, initiator: bool) -> int:
-        """A random nonzero half, distinct from this station's open sessions (4.2)."""
-        used = set()
-        for s in self.sessions.values():
-            if s.session_id is not None:
-                used.add(s.session_id >> 16 if initiator else s.session_id & 0xFFFF)
+    def _fresh_half(self, peer: str, initiator: bool) -> int:
+        """A random nonzero half, distinct from this station's open sessions in
+        the same role, and not used with ``peer`` within the stale-frame horizon
+        (spec 4.2)."""
+        now = self.now()
+        used = {
+            (s.session_id >> 16 if initiator else s.session_id & 0xFFFF)
+            for s in self.sessions.values()
+            if s.session_id is not None and s.state.phase is not Phase.CLOSED
+        }
+        history = [
+            (half, t)
+            for half, t in self._halves_used.get((peer, initiator), [])
+            if now - t < HALF_REUSE_HORIZON_MS
+        ]
+        used |= {half for half, _ in history}
         while True:
             half = self.rng.randint(1, 0xFFFF)
             if half not in used:
+                self._halves_used[(peer, initiator)] = [*history, (half, now)]
                 return half
 
     def _own_params(self, app: ProfileRef) -> tuple[Tlv, ...]:
@@ -518,7 +562,7 @@ class StationRuntime:
                 results.append(ChannelResult(ChannelStatus.UNSUPPORTED_APPLICATION_PROFILE, ()))
             else:
                 results.append(ChannelResult(ChannelStatus.ACCEPTED, support.params))
-        return AcceptRequest(self._fresh_half(initiator=False), tuple(results))
+        return AcceptRequest(self._fresh_half(session.peer, initiator=False), tuple(results))
 
     def _session_up(self, session: Session) -> None:
         state = session.state
@@ -541,6 +585,14 @@ class StationRuntime:
     def _phase_changed(self, session: Session, before: Phase) -> None:
         if session.state.phase is not Phase.CLOSED or before is Phase.CLOSED:
             return
+        self.closed.append((self.now(), session.key, session.session_id))
+        # Invariant 7: nothing of a closed session goes out except the answer to
+        # its DISCONNECT and, below, the final CALLSIGN_ID (decision 0031).
+        self._tx = deque(
+            entry
+            for entry in self._tx
+            if entry[2] != session.key or entry[0].header.type == FrameType.DISCONNECT_ACK
+        )
         # Shutdown: every machine of the session ends before its state goes, and
         # their last frames (CLOSE, the final CALLSIGN_ID) are queued now.
         if session.channels is not None:
@@ -571,38 +623,73 @@ class StationRuntime:
             header = replace(header, sequence=session.next_sequence)
             session.next_sequence = (session.next_sequence + 1) % SEQUENCE_SPACE
         stamped = Frame(header, frame.body)
-        self._tx.append((stamped, encode_frame(stamped)))
+        session_key = owner[1] if len(owner) > 1 else None
+        self._tx.append((stamped, encode_frame(stamped), session_key))
 
     def _session_by_id(self, session_id: int) -> Session | None:
         return next((s for s in self.sessions.values() if s.session_id == session_id), None)
 
-    def _pump(self) -> None:
-        """Hands the next allowed frame to the radio, one burst at a time."""
-        if self._transmitting or self._retry_scheduled or not self._tx:
-            return
+    def _next_allowed(self) -> int | None:
         now = self.now()
-        index = next(
+        return next(
             (
                 i
-                for i, (frame, _) in enumerate(self._tx)
+                for i, (frame, _, _) in enumerate(self._tx)
                 if self._silence is None or self._silence.allows(frame, now)
             ),
             None,
         )
-        if index is None:  # only discovery frames, held by the start-up silence
-            assert self._silence is not None
-            self._retry_at(self.scheduler.now_ms + (self._silence.until_ms - now))
+
+    def _pump(self) -> None:
+        """Starts channel access for the next allowed frame, one burst at a time;
+        the frame goes to the radio once access reports the channel clear."""
+        if self._transmitting or self._retry_scheduled or not self._tx:
             return
-        frame, data = self._tx[index]
+        if self._next_allowed() is None:  # only discovery frames, held by the silence
+            assert self._silence is not None
+            self._retry_at(self.scheduler.now_ms + (self._silence.until_ms - self.now()))
+            return
+        phase = self._access_state.phase
+        if phase is Access.CLEAR:
+            self._transmit()
+        elif phase in (Access.IDLE, Access.FAILED):
+            self._post(("access",), WantToSend())
+            self._drain()
+
+    def _transmit(self) -> None:
+        index = self._next_allowed()
+        if index is None or self._transmitting:
+            return
+        frame, data, _ = self._tx[index]
+        self._post(("access",), Sent())  # this attempt ends channel access
         refused = self.port.transmit(data, robust=True)
         if refused is not None:
             reason, at = refused
-            self.log.append((now, f"radio refused: {reason}"))
+            self.log.append((self.now(), f"radio refused: {reason}"))
             self._retry_at(at if at is not None else self.scheduler.now_ms + RETRY_BUSY_MS)
+            self._drain()
             return
         del self._tx[index]
         self._transmitting = True
-        self._sent(frame)
+        self._in_flight = frame
+        self._drain()
+
+    def _channel_busy_failed(self) -> None:
+        """Spec 6.2: the channel stayed busy for the maximum deferral. The try
+        fails visibly; the frame is dropped, and its machine's own retry, if
+        any, sends it again later."""
+        index = self._next_allowed()
+        if index is not None:
+            frame, _, _ = self._tx[index]
+            del self._tx[index]
+            self.log.append(
+                (self.now(), f"channel busy: {FrameType(frame.header.type).name} not sent")
+            )
+
+    def channel_busy(self, busy: bool) -> None:
+        """The port: the adapter's busy detector changed (spec 3.5 item 6)."""
+        self._post(("access",), ChannelBusy() if busy else ChannelQuiet())
+        self._drain()
 
     def _retry_at(self, at_ms: int) -> None:
         self._retry_scheduled = True
@@ -614,7 +701,7 @@ class StationRuntime:
         self.scheduler.schedule(max(at_ms, self.scheduler.now_ms), retry)
 
     def _sent(self, frame: Frame) -> None:
-        """A frame went to the radio: the machines that track it learn so."""
+        """A frame is on the air: the machines that track it learn so."""
         header = frame.header
         carries_callsign = isinstance(header, DiscoveryHeader) or header.type in (
             FrameType.DISCONNECT,
@@ -628,8 +715,15 @@ class StationRuntime:
         self._drain()
 
     def transmitted(self, ok: bool) -> None:
-        """The port: the burst ended (sent, or failed and not on the air)."""
+        """The port: the burst ended. ``ok`` means the adapter reported the job
+        completed, the frame was transmitted locally; it says nothing about
+        reception, which only the peer's answers confirm. A burst that failed,
+        was cancelled or was cut short counts as not sent: no machine learns of
+        it, so keepalive and identification are never fooled (decision 0030)."""
+        frame, self._in_flight = self._in_flight, None
         self._transmitting = False
-        if not ok:
+        if ok and frame is not None:
+            self._sent(frame)
+        elif not ok:
             self.log.append((self.now(), "burst failed"))
         self._pump()
