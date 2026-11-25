@@ -346,7 +346,7 @@ Random values the spec requires are drawn by the runtime from the run's seed, so
 
 `state/channels.py` manages the channels of one session (decision 0025): the setup channels numbered from 1 in request order, CHANNEL\_OPEN in the station's own number range, CHANNEL\_OPEN\_REPLY with the spec 7.1 status codes, and CHANNEL\_CLOSE answered by the peer. A critical application parameter the profile does not read refuses the channel (status 2) or makes the opener close it (reason 1), as spec 5.7 says. Every way a channel closes produces `ChannelClosed`, on which the record machines end the channel's records REJECTED 0x03.
 
-`state/records.py` holds the record sender of a session (decisions 0033, 0034): RECORD\_SINGLE or MTU-filling fragments, record IDs per channel from 0, new fragments within the peer's credit, the ACK timer of spec A.4 started when the polled frame is on the air, resending only fragments not yet held, and the endings of spec 7.6. The receiving side follows in T4.2 to T4.4.
+`state/records.py` holds the record sender of a session (decisions 0033, 0034): RECORD\_SINGLE or MTU-filling fragments, record IDs per channel from 0, new fragments within the peer's credit, the ACK timer of spec A.4 started when the polled frame is on the air, resending only fragments not yet held, and the endings of spec 7.6. `state/receiver.py` is its counterpart (decision 0037): reassembly in any order, the limits of spec 7.3, the record-ID window with never-seen IDs behind the newest treated as new, the finished cache, and delivery to the application exactly once. RECORD\_ACK aggregation follows in T4.3 and the application's answer in T4.4.
 
 ### 6.4 Modem adapter (`pyrsos/link_api/`)
 
