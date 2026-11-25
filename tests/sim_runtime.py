@@ -13,7 +13,7 @@ transmit controller, two packages that do not import each other (Guide 5).
 from __future__ import annotations
 
 import random
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,7 +27,16 @@ from pyrsos.gateway.txcontrol import (
     TxPolicy,
     TxRequest,
 )
-from pyrsos.link_api import AdapterEvent, JobEvent, JobState, JobTracker, RxFrame, TxJob
+from pyrsos.link_api import (
+    AdapterEvent,
+    Health,
+    HealthEvent,
+    JobEvent,
+    JobState,
+    JobTracker,
+    RxFrame,
+    TxJob,
+)
 from pyrsos.sim.runner import Simulation
 from pyrsos.sim.station import PTT_ON_MS, SimAdapter
 from pyrsos.transport.runtime import RuntimeConfig, StationRuntime
@@ -61,6 +70,7 @@ class SimPort:
     _grant: SimGrant | None = None
     _job: int | None = None
     violations: list[object] = field(default_factory=list)
+    drop_rx: Callable[[bytes], bool] | None = None  # a test loses chosen frames on arrival
 
     def __post_init__(self) -> None:
         self.tracker = JobTracker(self.adapter.capabilities)
@@ -90,8 +100,11 @@ class SimPort:
 
     def on_event(self, event: AdapterEvent) -> None:
         assert self.runtime is not None
-        if isinstance(event, RxFrame):
-            self.runtime.receive(event.data)
+        if isinstance(event, HealthEvent) and event.health in (Health.BUSY, Health.READY):
+            self.runtime.channel_busy(event.health is Health.BUSY)  # the busy detector
+        elif isinstance(event, RxFrame):
+            if self.drop_rx is None or not self.drop_rx(event.data):
+                self.runtime.receive(event.data)
         elif isinstance(event, JobEvent) and event.job_id == self._job:
             violation = self.tracker.observe(event)
             if violation is not None:

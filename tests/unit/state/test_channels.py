@@ -103,7 +103,7 @@ def test_each_station_opens_in_its_own_range() -> None:
     resp = RESP.step(ChannelsState(), OpenChannel(IM), 0)
     assert (
         sent(init) == [ChannelOpen(1, IM, (MAX_TEXT,))]
-        and StartBackoff("open:1", 6_000, 0) in init.actions
+        and StartBackoff("open:1", 15_000, 0) in init.actions
     )
     assert sent(resp) == [ChannelOpen(128, IM, (MAX_TEXT,))]
     taken = run(

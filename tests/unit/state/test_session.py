@@ -107,9 +107,10 @@ def request_sent() -> SessionState:
 
 
 def init_connected() -> SessionState:
-    return INIT.step(
-        request_sent(), disc(PEER, ME, FrameType.SESSION_ACCEPT, accept_body()), 100
-    ).state
+    """Connected, with the first probe answered (the steady state)."""
+    accept = disc(PEER, ME, FrameType.SESSION_ACCEPT, accept_body())
+    state = INIT.step(request_sent(), accept, 100).state
+    return INIT.step(state, sess(FrameType.LINK_PROBE_REPLY, object(), True), 100).state
 
 
 def init_recovering() -> SessionState:
@@ -141,7 +142,7 @@ def test_9_1_row01_idle_local_request_sends_session_request() -> None:
     (frame,) = sent(step)
     assert frame.header == DiscoveryHeader(FrameType.SESSION_REQUEST, 0, ME, PEER)
     assert frame.body == SessionRequest(7, 0x3A7C, CAPS, 4096, 64, (SIM,), (IM,), ())
-    assert StartBackoff("request", 6_000, 3_000) in step.actions
+    assert StartBackoff("request", 15_000, 3_000) in step.actions
 
 
 def test_9_1_row02_valid_accept_connects_and_sends_first_session_frame() -> None:
@@ -152,7 +153,7 @@ def test_9_1_row02_valid_accept_connects_and_sends_first_session_frame() -> None
         FrameType.LINK_PROBE, SID, 0, False, True
     )  # spec 6.6, POLL
     assert (
-        CancelTimer("request") in step.actions and StartTimer("keepalive", 300_100) in step.actions
+        CancelTimer("request") in step.actions and StartTimer("keepalive", 15_100) in step.actions
     )
     assert notes(step) == [Notify("connected")]
 
@@ -188,7 +189,7 @@ def test_9_1_row05_timeout_with_retries_left_resends_the_same_request() -> None:
     assert step.state.phase is Phase.REQUEST_SENT and step.state.attempts == 1
     (frame,) = sent(step)
     assert frame.body == state.request  # same Request ID (spec 6.3); new frame, new sequence
-    assert StartBackoff("request", 6_000, 6_000) in step.actions  # backoff doubles
+    assert StartBackoff("request", 15_000, 6_000) in step.actions  # backoff doubles
 
 
 def test_9_1_row06_retry_limit_reports_failure() -> None:
@@ -238,7 +239,7 @@ def test_9_1_row09_keepalive_sends_link_probe_with_poll() -> None:
     (probe,) = sent(step)
     assert probe.header.poll and probe.body == LinkProbe(2, 0, 0)  # type: ignore[union-attr]
     # The reply is awaited for the probe wait (spec 8.2: unanswered probes count).
-    assert step.state.phase is Phase.CONNECTED and StartTimer("keepalive", 306_100) in step.actions
+    assert step.state.phase is Phase.CONNECTED and StartTimer("keepalive", 315_100) in step.actions
     assert step.state.probes_unanswered == 1
 
 
@@ -275,7 +276,7 @@ def test_9_1_row12_local_disconnect_sends_disconnect() -> None:
     assert step.state.phase is Phase.DISCONNECTING
     (frame,) = sent(step)
     assert frame.body == Disconnect(1, ME) and frame.header.dir_responder is False  # type: ignore[union-attr]
-    assert StartBackoff("disconnect", 6_000, 0) in step.actions
+    assert StartBackoff("disconnect", 15_000, 0) in step.actions
 
 
 def test_9_1_row13_disconnect_received_is_acknowledged_and_closes() -> None:
