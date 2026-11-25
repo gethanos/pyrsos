@@ -59,6 +59,8 @@ from pyrsos.state.interface import (
 )
 from pyrsos.state.presence import Presence, PresenceTable
 from pyrsos.state.receiver import (
+    Acknowledge,
+    AppAnswer,
     ChannelUp,
     Final,
     RaiseError,
@@ -72,6 +74,7 @@ from pyrsos.state.records import (
     ChannelGone,
     Outcome,
     OutRecord,
+    PollPeer,
     RecordDone,
     RecordRefused,
     RecordSender,
@@ -94,6 +97,7 @@ from pyrsos.state.session import (
     LinkLost,
     LocalDisconnect,
     Phase,
+    ProbeNow,
     QsyEnded,
     QsyWanted,
     RecordsOutstanding,
@@ -108,6 +112,10 @@ from pyrsos.state.session import (
 )
 
 __all__ = [
+    "PollPeer",
+    "AppAnswer",
+    "Acknowledge",
+    "ProbeNow",
     "Status",
     "RecordReceiver",
     "RecordComplete",

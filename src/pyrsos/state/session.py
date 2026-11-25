@@ -193,6 +193,11 @@ class DuplicateReceived(Event):
 
 
 @dataclass(frozen=True, slots=True)
+class ProbeNow(Event):
+    """Send a polled LINK_PROBE now, e.g. to poll record status (spec 8.1, 7.6)."""
+
+
+@dataclass(frozen=True, slots=True)
 class LocalDisconnect(Event):
     reason: int = 1  # spec 8.5: operator request
 
@@ -469,6 +474,10 @@ class Initiator:
             if event.outstanding:
                 return Step(new, (StartTimer("silence", now_ms + t.traffic_silence_ms),))
             return Step(new, (CancelTimer("silence"),))
+        if isinstance(event, ProbeNow):
+            new = replace(state, probe_id=(state.probe_id + 1) & 0xFFFF)
+            poll = LinkProbe(new.probe_id, 0, 0)
+            return Step(new, (_session(new, False, FrameType.LINK_PROBE, poll, poll=True),))
         if isinstance(event, LinkLost):
             return self._start_recovery(state, now_ms)
         if isinstance(event, QsyWanted):
@@ -483,6 +492,13 @@ class Initiator:
             if _disconnect_received(state, event.frame):
                 return _ack_disconnect(state, event.frame, responder=False)
             alive = self._alive(state, now_ms)
+            received = event.frame.body
+            if isinstance(received, LinkProbe):  # the responder polls too (spec 8.1, 7.6)
+                reply = LinkProbeReply(
+                    received.probe_id, received.transition_id, 0, None, self.cfg.credit
+                )
+                answer = _session(state, False, FrameType.LINK_PROBE_REPLY, reply)
+                return Step(alive.state, (*alive.actions, answer, Delivered(event.frame)))
             return Step(alive.state, (*alive.actions, Delivered(event.frame)))
         return Step(state)
 
@@ -739,6 +755,10 @@ class Responder:
             )
         if isinstance(event, LocalDisconnect):
             return _start_disconnect(self.cfg, state, event.reason, responder=True)
+        if isinstance(event, ProbeNow):
+            new = replace(state, probe_id=(state.probe_id + 1) & 0xFFFF)
+            poll = LinkProbe(new.probe_id, 0, 0)
+            return Step(new, (_session(new, True, FrameType.LINK_PROBE, poll, poll=True),))
         if isinstance(event, DuplicateReceived):
             return self._duplicate(state, event.frame)
         if not isinstance(event, FrameReceived):

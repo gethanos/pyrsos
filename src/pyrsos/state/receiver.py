@@ -24,12 +24,23 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
 from pyrsos.codec import Frame, SessionHeader
-from pyrsos.codec.frames import RecordFragment, RecordSingle
-from pyrsos.codec.registry import ErrorCode
+from pyrsos.codec.constants import SESSION_OVERHEAD
+from pyrsos.codec.frames import (
+    AckAccepted,
+    AckPartial,
+    AckReceived,
+    AckRejected,
+    LinkProbe,
+    RecordAck,
+    RecordAckEntry,
+    RecordFragment,
+    RecordSingle,
+)
+from pyrsos.codec.registry import ErrorCode, FrameType
 from pyrsos.state.channels import SessionEnding
 from pyrsos.state.interface import Action, CancelTimer, Event, StartTimer, Step, TimerFired
 from pyrsos.state.records import ChannelGone
-from pyrsos.state.session import FrameReceived
+from pyrsos.state.session import FrameReceived, FrameSent
 
 WINDOW = 256  # record IDs (spec 7.2)
 COMPLETED_CACHE = 256  # finished record IDs remembered per channel (spec 7.3)
@@ -41,6 +52,10 @@ REJECT_TOO_LARGE = 0x01
 REJECT_INCONSISTENT = 0x02
 REJECT_CHANNEL_CLOSED = 0x03
 REJECT_RESOURCES = 0x84  # retryable
+ACK_ENTRIES = 16  # per RECORD_ACK (spec 7.4)
+BITMAP_BYTES = 32  # largest PARTIAL bitmap: 256 fragments from its base
+RECENT_FINAL_MS = 300_000  # final statuses repeated in answer to a probe (decision 0038)
+FRAGMENT_OVERHEAD = SESSION_OVERHEAD + 7
 
 
 class Status(enum.Enum):
@@ -53,6 +68,7 @@ class Status(enum.Enum):
 class Final:
     status: Status
     reason: int | None = None
+    size: int = field(default=0, compare=False)  # bytes held while RECEIVED
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +93,7 @@ class ReceiverConfig:
     session_id: int
     responder: bool  # this station's role; frames come with the other DIR
     max_record: int  # this station's declared maximum record size (spec 6.3, 6.4)
+    mtu: int = 256
     max_incomplete: int = MAX_INCOMPLETE
     reassembly_bytes: int = REASSEMBLY_BYTES
     expiry_ms: int = INCOMPLETE_EXPIRY_MS
@@ -87,9 +104,10 @@ class ReceiverState:
     channels: Mapping[int, ChannelRecords] = field(default_factory=lambda: MappingProxyType({}))
     open: frozenset[int] = frozenset()
     held_bytes: int = 0  # incomplete fragments plus complete records the application holds
-    changed: tuple[
-        tuple[int, int], ...
-    ] = ()  # record status changes since the last ACK, newest first
+    # Record status changes not yet reported on the air, newest first (spec 7.4).
+    changed: tuple[tuple[int, int], ...] = ()
+    # When each recent ACCEPTED or REJECTED was decided, to repeat it to a probe.
+    finals: Mapping[tuple[int, int], int] = field(default_factory=lambda: MappingProxyType({}))
 
     def records(self, channel: int) -> ChannelRecords:
         return self.channels.get(channel, ChannelRecords())
@@ -114,6 +132,16 @@ class ChannelUp(Event):
     number: int
 
 
+@dataclass(frozen=True, slots=True)
+class AppAnswer(Event):
+    """The channel's application accepted or rejected a complete record (spec 7.5)."""
+
+    channel: int
+    record_id: int
+    accepted: bool
+    reason: int | None = None  # for a rejection
+
+
 # ------------------------------------------------------------------ actions
 
 
@@ -124,6 +152,15 @@ class RecordComplete(Action):
     channel: int
     record_id: int
     data: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class Acknowledge(Action):
+    """The session's RECORD_ACK frames as of now. They replace any of the
+    session's RECORD_ACKs still waiting in the queue, so the newest state rides
+    the next burst (spec 7.9 piggybacking, decision 0038)."""
+
+    frames: tuple[Frame, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +185,10 @@ class RecordReceiver:
     def step(self, state: ReceiverState, event: Event, now_ms: int) -> Step[ReceiverState]:
         if isinstance(event, FrameReceived):
             return self._frame(state, event.frame, now_ms)
+        if isinstance(event, FrameSent) and event.frame is not None:
+            return self._ack_sent(state, event.frame)
+        if isinstance(event, AppAnswer):
+            return self._answer(state, event, now_ms)
         if isinstance(event, ChannelUp):
             return Step(replace(state, open=state.open | {event.number}))
         if isinstance(event, ChannelGone):
@@ -201,6 +242,19 @@ class RecordReceiver:
         h, body = frame.header, frame.body
         if not isinstance(h, SessionHeader) or h.session_id != self.config.session_id:
             return Step(state)
+        if h.dir_responder is not self.config.responder and isinstance(body, LinkProbe):
+            return self._probed(state, now_ms)
+        step = self._record_frame(state, frame, now_ms)
+        from_peer = h.dir_responder is not self.config.responder
+        if from_peer and h.poll and isinstance(body, RecordSingle | RecordFragment):
+            # Spec 7.4: a polled record frame MUST be answered with a RECORD_ACK.
+            ack = self._acknowledge(step.state, step.state.changed, now_ms)
+            return Step(ack.state, (*step.actions, *ack.actions))
+        return step
+
+    def _record_frame(self, state: ReceiverState, frame: Frame, now_ms: int) -> Step[ReceiverState]:
+        h, body = frame.header, frame.body
+        assert isinstance(h, SessionHeader)
         if h.dir_responder is self.config.responder or not isinstance(
             body, RecordSingle | RecordFragment
         ):
@@ -268,7 +322,7 @@ class RecordReceiver:
                 self._finish(state, channel, record_id, Final(Status.REJECTED, REJECT_RESOURCES), 0)
             )
         state = replace(state, held_bytes=state.held_bytes + len(data))
-        state = self._finish(state, channel, record_id, Final(Status.RECEIVED), 0)
+        state = self._finish(state, channel, record_id, Final(Status.RECEIVED, size=len(data)), 0)
         return Step(state, (RecordComplete(channel, record_id, data),))
 
     def _fragment(
@@ -316,8 +370,120 @@ class RecordReceiver:
             state = self._changed(self._put(state, channel, records), channel, record_id)
             return Step(state, (StartTimer(timer, now_ms + cfg.expiry_ms),))
         data = b"".join(parts[i] for i in range(partial.count))
-        state = self._finish(state, channel, record_id, Final(Status.RECEIVED), 0)
+        state = self._finish(state, channel, record_id, Final(Status.RECEIVED, size=size), 0)
         return Step(state, (CancelTimer(timer), RecordComplete(channel, record_id, data)))
+
+    # ------------------------------------------------------ acknowledgement
+
+    def credit(self, state: ReceiverState) -> int:
+        """New fragments this station takes now: free reassembly bytes counted
+        in full-size fragments (decision 0038; T4.5 completes the rules)."""
+        free = max(0, self.config.reassembly_bytes - state.held_bytes)
+        return min(0xFFFF, free // (self.config.mtu - FRAGMENT_OVERHEAD))
+
+    def entry(self, state: ReceiverState, channel: int, record_id: int) -> RecordAckEntry | None:
+        """The record's current RECORD_ACK entry (spec 7.4), or None if unknown."""
+        records = state.records(channel)
+        final = records.finished.get(record_id)
+        if final is not None:
+            if final.status is Status.RECEIVED:
+                return AckReceived(channel, record_id)
+            if final.status is Status.ACCEPTED:
+                return AckAccepted(channel, record_id)
+            return AckRejected(channel, record_id, final.reason or 0)
+        partial = records.partial.get(record_id)
+        if partial is None:
+            return None
+        missing = next(i for i in range(partial.count) if i not in partial.parts)
+        base = missing - missing % 8
+        span = min(partial.count - base, 8 * BITMAP_BYTES)
+        bitmap = bytearray((span + 7) // 8)
+        for index in partial.parts:
+            if base <= index < base + span:
+                bitmap[(index - base) // 8] |= 1 << ((index - base) % 8)
+        return AckPartial(channel, record_id, base, bytes(bitmap))
+
+    @staticmethod
+    def _entry_size(entry: RecordAckEntry) -> int:
+        if isinstance(entry, AckPartial):
+            return 7 + len(entry.bitmap)
+        return 5 if isinstance(entry, AckRejected) else 4
+
+    def _acknowledge(
+        self, state: ReceiverState, keys: tuple[tuple[int, int], ...], now_ms: int
+    ) -> Step[ReceiverState]:
+        """RECORD_ACK frames for ``keys``, newest change first, at most 16 entries
+        and the MTU per frame (spec 7.4). Nothing to report sends nothing."""
+        entries = [e for k in keys if (e := self.entry(state, *k)) is not None]
+        if not entries:
+            return Step(state)
+        frames: list[Frame] = []
+        batch: list[RecordAckEntry] = []
+        size = SESSION_OVERHEAD + 3
+        for entry in entries:
+            cost = self._entry_size(entry)
+            if batch and (len(batch) == ACK_ENTRIES or size + cost > self.config.mtu):
+                frames.append(self._ack_frame(state, batch))
+                batch, size = [], SESSION_OVERHEAD + 3
+            batch.append(entry)
+            size += cost
+        frames.append(self._ack_frame(state, batch))
+        return Step(state, (Acknowledge(tuple(frames)),))
+
+    def _ack_frame(self, state: ReceiverState, entries: list[RecordAckEntry]) -> Frame:
+        cfg = self.config
+        header = SessionHeader(FrameType.RECORD_ACK, cfg.session_id, 0, cfg.responder, False)
+        return Frame(header, RecordAck(self.credit(state), tuple(entries)))
+
+    def _ack_sent(self, state: ReceiverState, frame: Frame) -> Step[ReceiverState]:
+        """An own RECORD_ACK is on the air: entries it reported as they still are
+        leave the change list (decision 0038)."""
+        body = frame.body
+        if not isinstance(body, RecordAck):
+            return Step(state)
+        reported = {
+            (e.channel, e.record_id)
+            for e in body.entries
+            if self.entry(state, e.channel, e.record_id) == e
+        }
+        return Step(replace(state, changed=tuple(k for k in state.changed if k not in reported)))
+
+    def _probed(self, state: ReceiverState, now_ms: int) -> Step[ReceiverState]:
+        """A LINK_PROBE while records are outstanding is answered with a RECORD_ACK
+        (spec 7.4): every unreported change, every incomplete record, every record
+        still with the application, and recent final statuses, which a sender
+        waiting after RECEIVED polls for (spec 7.6, decision 0038)."""
+        recent = {k: t for k, t in state.finals.items() if now_ms - t < RECENT_FINAL_MS}
+        state = replace(state, finals=MappingProxyType(recent))
+        keys = list(state.changed)
+        for channel, records in sorted(state.channels.items()):
+            keys += [(channel, r) for r in sorted(records.partial)]
+            keys += [
+                (channel, r) for r, f in records.finished.items() if f.status is Status.RECEIVED
+            ]
+        keys += sorted(recent, key=lambda k: -recent[k])
+        unique = tuple(dict.fromkeys(keys))
+        return self._acknowledge(state, unique, now_ms)
+
+    def _answer(self, state: ReceiverState, event: AppAnswer, now_ms: int) -> Step[ReceiverState]:
+        """Spec 7.5: the application's answer ends RECEIVED, releases the bytes and
+        is reported at once."""
+        channel, record_id = event.channel, event.record_id
+        current = state.records(channel).finished.get(record_id)
+        if current is None or current.status is not Status.RECEIVED:
+            return Step(state)
+        final = (
+            Final(Status.ACCEPTED)
+            if event.accepted
+            else Final(Status.REJECTED, event.reason if event.reason is not None else 0x10)
+        )
+        records = state.records(channel)
+        finished = MappingProxyType({**records.finished, record_id: final})
+        state = self._put(state, channel, replace(records, finished=finished))
+        finals = MappingProxyType({**state.finals, (channel, record_id): now_ms})
+        state = replace(state, held_bytes=state.held_bytes - current.size, finals=finals)
+        state = self._changed(state, channel, record_id)
+        return self._acknowledge(state, state.changed, now_ms)
 
     # ------------------------------------------------------------- endings
 

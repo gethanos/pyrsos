@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Record conformance R01 and R04 through the station runtime (spec 7.2 to 7.6; T4.1).
 
-The receiving station's record machines arrive with T4.2 to T4.4; here the
-peer's RECORD_ACK frames are written by the test, in the peer's session
-direction and sequence space, and sent into the sender's runtime.
+In R01 and R04 the peer's RECORD_ACK frames are written by the test, in the
+peer's session direction and sequence space, and sent into the sender's
+runtime, so the sender's reaction to an exact acknowledgement can be checked.
 """
 
 import random
@@ -96,6 +96,8 @@ def test_R04_only_missing_fragments_are_resent() -> None:
     key = connected(sim, a, b)
     sid = a.runtime.sessions[key].session_id or 0
     data = bytes(range(256)) * 3  # four fragments at a 256-byte MTU
+    # Only the ACKs this test writes reach A, so the partial state is exact.
+    a.port.drop_rx = lambda frame: decode_envelope(frame, CTX).header.type is FrameType.RECORD_ACK
     assert a.runtime.send_record(key, 1, data) == 0
     run_until(sim, lambda: len(record_frames(sim, A)) == 4)
     first = record_frames(sim, A)
