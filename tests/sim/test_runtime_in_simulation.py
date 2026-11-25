@@ -236,3 +236,17 @@ def test_session_sequence_spaces_start_at_zero_in_both_directions() -> None:
             assert first.sequence == 0, (round_, station)
         a.runtime.disconnect(key)
         sim.run(until_ms=sim.now_ms + 200_000)
+
+
+def test_a_record_crosses_from_one_runtime_to_the_other_exactly_once() -> None:
+    # T4.2: the receiving runtime reassembles the record and hands it to the
+    # application once, although the sender, still without RECORD_ACKs until
+    # T4.3, retransmits its fragments.
+    sim, a, b = pair(seed=32)
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    data = bytes(range(256)) * 4
+    assert a.runtime.send_record(key, 1, data) == 0
+    sim.run(until_ms=sim.now_ms + 120_000)
+    got = [r for _, _, r in b.runtime.received_records]
+    assert [(r.channel, r.record_id, r.data) for r in got] == [(1, 0, data)]

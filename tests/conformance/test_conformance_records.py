@@ -6,6 +6,8 @@ peer's RECORD_ACK frames are written by the test, in the peer's session
 direction and sequence space, and sent into the sender's runtime.
 """
 
+import random
+
 import pytest
 
 from pyrsos.codec import (
@@ -18,7 +20,23 @@ from pyrsos.codec import (
 )
 from pyrsos.codec.frames import AckAccepted, AckPartial, RecordAck, RecordFragment, RecordSingle
 from pyrsos.codec.registry import FrameType
-from pyrsos.state import Outcome, RecordDone
+from pyrsos.state import (
+    ChannelUp,
+    Final,
+    FrameReceived,
+    FrameSent,
+    Outcome,
+    ReceiverConfig,
+    ReceiverState,
+    RecordComplete,
+    RecordDone,
+    RecordReceiver,
+    RecordSender,
+    SenderConfig,
+    SendFrame,
+    SendRecord,
+    Status,
+)
 from tests.sim.test_runtime_in_simulation import A, connected, pair
 from tests.sim_runtime import RuntimeStation
 
@@ -93,3 +111,67 @@ def test_R04_only_missing_fragments_are_resent() -> None:
     peer_ack(a, b, sid, AckAccepted(1, 0))
     assert results(a) == [RecordDone(1, 0, Outcome.ACCEPTED)]
     assert b"".join(b.fragment for _, _, b in sorted(first, key=lambda x: x[2].index)) == data  # type: ignore[attr-defined]
+
+
+# ------------------------------------------------------------- the receiver (T4.2)
+
+
+def _receiver(max_record: int = 100_000) -> tuple[RecordReceiver, ReceiverState]:
+    rx = RecordReceiver(ReceiverConfig(0x3A7C51E2, True, max_record))
+    return rx, rx.step(ReceiverState(), ChannelUp(1), 0).state
+
+
+def _fragment(rid: int, index: int, count: int, data: bytes) -> FrameReceived:
+    header = SessionHeader(FrameType.RECORD_FRAGMENT, 0x3A7C51E2, 1, False, False)
+    return FrameReceived(Frame(header, RecordFragment(1, rid, index, count, data)))
+
+
+@pytest.mark.conformance("R02")
+def test_R02_300_fragment_record_out_of_order() -> None:
+    rx, state = _receiver()
+    data = bytes(random.Random(3).randrange(256) for _ in range(300 * 200))
+    pieces = [data[i * 200 : (i + 1) * 200] for i in range(300)]
+    order = list(range(300))
+    random.Random(4).shuffle(order)
+    delivered = []
+    for i in order:
+        step = rx.step(state, _fragment(0, i, 300, pieces[i]), 0)
+        state = step.state
+        delivered += [a for a in step.actions if isinstance(a, RecordComplete)]
+    assert delivered == [RecordComplete(1, 0, data)]  # correct reassembly, once
+
+
+@pytest.mark.conformance("R05")
+def test_R05_conflicting_fragment_bytes_or_count() -> None:
+    for second in (_fragment(0, 0, 3, b"other"), _fragment(0, 1, 4, b"b")):
+        rx, state = _receiver()
+        state = rx.step(state, _fragment(0, 0, 3, b"a"), 0).state
+        state = rx.step(state, second, 0).state
+        assert state.status(1, 0) == Final(Status.REJECTED, 0x02)
+
+
+@pytest.mark.conformance("R06")
+def test_R06_count_or_running_total_above_the_maximum_record_size() -> None:
+    rx, state = _receiver(max_record=1_000)
+    early = rx.step(state, _fragment(0, 0, 1_001, b"a"), 0)
+    assert early.state.status(1, 0) == Final(Status.REJECTED, 0x01)  # before any allocation
+    assert early.state.held_bytes == 0
+    state = rx.step(state, _fragment(1, 0, 3, b"a" * 600), 0).state
+    over = rx.step(state, _fragment(1, 1, 3, b"b" * 401), 0)
+    assert over.state.status(1, 1) == Final(Status.REJECTED, 0x01)  # at the overflow
+    assert over.state.held_bytes == 0
+
+
+@pytest.mark.conformance("R11")
+def test_R11_bitmap_bits_beyond_the_count_are_ignored() -> None:
+
+    tx = RecordSender(SenderConfig(0x3A7C51E2, False, 256, 4096, 64))
+    step = tx.step(tx.initial(), SendRecord(1, b"z" * 400), 0)  # two fragments
+    state = step.state
+    for a in step.actions:
+        if isinstance(a, SendFrame):
+            state = tx.step(state, FrameSent(a.frame), 0).state
+    header = SessionHeader(FrameType.RECORD_ACK, 0x3A7C51E2, 9, True, False)
+    bad = RecordAck(64, (AckPartial(1, 0, 0, bytes([0b0000_0101])),))  # bit 2: no fragment 2
+    after = tx.step(state, FrameReceived(Frame(header, bad)), 1).state
+    assert after.records[(1, 0)].held == frozenset()  # the whole entry is ignored
