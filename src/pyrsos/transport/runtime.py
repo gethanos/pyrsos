@@ -77,6 +77,7 @@ from pyrsos.state import (
     ChannelQuiet,
     Channels,
     ChannelsState,
+    ChannelUp,
     Connect,
     DeclineRequest,
     DuplicateReceived,
@@ -95,7 +96,12 @@ from pyrsos.state import (
     Offence,
     Phase,
     PresenceTable,
+    RaiseError,
+    ReceiverConfig,
+    ReceiverState,
+    RecordComplete,
     RecordDone,
+    RecordReceiver,
     RecordRefused,
     RecordSender,
     Responder,
@@ -177,6 +183,8 @@ class Session:
     errors: ErrorState | None = None
     records: SenderState | None = None
     records_machine: RecordSender | None = None
+    receiver: ReceiverState | None = None
+    receiver_machine: RecordReceiver | None = None
     errors_machine: ErrorReporter | None = None
     identity: IdentificationState = field(default_factory=IdentificationState)
     up: bool = False
@@ -211,6 +219,7 @@ class StationRuntime:
         self.sessions: dict[int, Session] = {}
         self.closed: list[tuple[int, int, int | None]] = []  # (time, key, Session ID)
         self.record_results: list[tuple[int, int, Any]] = []  # (time, key, RecordDone/Refused)
+        self.received_records: list[tuple[int, int, Any]] = []  # (time, key, RecordComplete)
         self.presence = PresenceTable()
         self._discovery_replay = DiscoveryReplay(config.anti_replay_window)
         self._discovery_sequence = rng.randrange(SEQUENCE_SPACE)  # spec 4.4: random start
@@ -394,6 +403,8 @@ class StationRuntime:
             self._post(("errors", session.key), FrameReceived(frame))
         if session.records is not None:
             self._post(("records", session.key), FrameReceived(frame))
+        if session.receiver is not None:
+            self._post(("receiver", session.key), FrameReceived(frame))
 
     def _initiator_for(self, peer: str, request_id: int) -> Session | None:
         return next(
@@ -464,6 +475,11 @@ class StationRuntime:
             record_step = session.records_machine.step(session.records, event, now)
             session.records = record_step.state
             self._execute(target, record_step.actions)
+        elif kind == "receiver" and session.receiver_machine is not None:
+            assert session.receiver is not None
+            receive_step = session.receiver_machine.step(session.receiver, event, now)
+            session.receiver = receive_step.state
+            self._execute(target, receive_step.actions)
         elif kind == "ident":
             ident_step = self._ident.step(session.identity, event, now)
             session.identity = ident_step.state
@@ -489,6 +505,11 @@ class StationRuntime:
             elif isinstance(action, ChannelClosed):
                 # Records in flight on the channel end REJECTED 0x03 (H02).
                 self._post(("records", owner[1]), ChannelGone(action.number))
+                self._post(("receiver", owner[1]), ChannelGone(action.number))
+            elif isinstance(action, RecordComplete):
+                self.received_records.append((self.now(), owner[1], action))
+            elif isinstance(action, RaiseError):
+                self._post(("errors", owner[1]), Offence(action.header, action.code))
             elif isinstance(action, RecordDone | RecordRefused):
                 self.record_results.append((self.now(), owner[1], action))
             elif isinstance(action, BecomeResponder):
@@ -535,6 +556,8 @@ class StationRuntime:
                 self._post(("session", session.key), self._acceptance(session))
         elif note.kind == "connected":
             self._session_up(session)
+        elif note.kind == "channel_open" and note.reason is not None:
+            self._post(("receiver", session.key), ChannelUp(note.reason))
 
     # ========================================================= lifecycles
 
@@ -612,6 +635,10 @@ class StationRuntime:
             )
         )
         session.records_machine, session.records = sender, sender.initial()
+        session.receiver_machine = RecordReceiver(
+            ReceiverConfig(state.session_id, session.responder, self.cfg.station.max_record)
+        )
+        session.receiver = ReceiverState()
         self.presence.exchanged(state.peer, self.now())
         setup = SetupChannels(state.request.channels, state.accept.channels)
         self._post(("channels", session.key), setup)
@@ -635,6 +662,8 @@ class StationRuntime:
             self._post(("channels", session.key), SessionEnding())
         if session.records is not None:
             self._post(("records", session.key), SessionEnding())
+        if session.receiver is not None:
+            self._post(("receiver", session.key), SessionEnding())
         if session.up and self.cfg.identification:
             self._post(("ident", session.key), SessionDown())
         self.scheduler.schedule(
