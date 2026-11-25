@@ -210,3 +210,31 @@ def test_frames_for_others_change_nothing() -> None:
         LinkLost(),  # an event for another machine
     ):
         assert RX.step(state, event, 0) == Step(state), event  # type: ignore[arg-type]
+
+
+# ------------------------------------------- window edges and wraparound
+
+
+def test_window_edges() -> None:
+    # Spec 7.2 with decision 0037: serial arithmetic modulo 65536.
+    state = feed(opened(), single(1000, b"n")).state
+    assert complete(RX.step(state, single(1000 + 256, b"a"), 0)) != []  # 256 ahead: new
+    far = RX.step(state, single(1000 + 257, b"b"), 0)  # 257 ahead: violation
+    assert isinstance(far.actions[0], RaiseError)
+    assert complete(RX.step(state, single(1000 - 255, b"c"), 0)) != []  # 255 behind, unseen: new
+    assert RX.step(state, single(1000 - 256, b"d"), 0) == Step(state)  # 256 behind: stale
+
+
+def test_records_across_the_wrap_in_mixed_order() -> None:
+    order = [65535, 1, 65534, 0, 1, 65535]  # with repeats
+    step = feed(opened(), *(single(rid, rid.to_bytes(2, "big")) for rid in order))
+    delivered = [(c.record_id, c.data) for c in complete(step)]
+    assert delivered == [(rid, rid.to_bytes(2, "big")) for rid in (65535, 1, 65534, 0)]
+    assert step.state.records(1).newest == 1
+
+
+def test_stale_after_the_wrap() -> None:
+    state = feed(opened(), single(65500, b"x"), single(200, b"y")).state  # 236 ahead across 0
+    assert state.records(1).newest == 200
+    assert RX.step(state, single(65400, b"z"), 0) == Step(state)  # 336 behind: stale
+    assert complete(RX.step(state, single(65501, b"w"), 0)) != []  # 235 behind, unseen: new
