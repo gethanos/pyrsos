@@ -8,13 +8,19 @@ from pyrsos.state import (
     AppSupport,
     ChannelClosed,
     ChannelConfig,
+    ChannelGone,
     ChannelPhase,
     Channels,
     ChannelsState,
     CloseChannel,
     FrameReceived,
     OpenChannel,
+    Outcome,
+    RecordDone,
+    RecordSender,
+    SenderConfig,
     SendFrame,
+    SendRecord,
     SessionEnding,
     Step,
 )
@@ -71,5 +77,12 @@ def test_H02_closing_a_channel_with_records_in_flight_ends_them() -> None:
     assert by_peer.state.get(1).phase is ChannelPhase.CLOSED  # type: ignore[union-attr]
     ending = INIT.step(a.state, SessionEnding(), 0)
     assert ending.actions[-1] == ChannelClosed(1)  # the session ending
+    # The sender's records on the channel end REJECTED 0x03 (decision 0033).
+    tx = RecordSender(SenderConfig(SID, False, 256, 4096, 64))
+    in_flight = tx.step(tx.initial(), SendRecord(1, b"in flight"), 0).state
+    gone = tx.step(in_flight, ChannelGone(1), 1)
+    assert [a for a in gone.actions if isinstance(a, RecordDone)] == [
+        RecordDone(1, 0, Outcome.REJECTED, 0x03)
+    ]
     answered = deliver(INIT, local.state, frames(by_peer))
     assert answered.state.get(1).phase is ChannelPhase.CLOSED  # type: ignore[union-attr]

@@ -18,8 +18,11 @@ from pyrsos.codec import (
 )
 from pyrsos.codec.frames import ChannelRequest
 from pyrsos.codec.registry import Capability, FrameType, ResumeCause, ResumeStatus
+from pyrsos.sim import Simulation
 from pyrsos.state import CallsignSent, FrameSent, Phase
 from tests.sim.test_runtime_in_simulation import IM, SIM, A, B, connected, kinds, pair
+from tests.sim.test_runtime_in_simulation import cfg as cfg_station
+from tests.sim_runtime import runtime_station
 
 CTX = DecodeContext(256, 128)
 
@@ -88,7 +91,10 @@ def test_session_frame_checks_dir_duplicates_staleness_and_errors() -> None:
     b.runtime.receive(encode_envelope(header, b"\x00\x00\x01x"))  # channel 0: ERROR 0x0003
     sim.run(until_ms=sim.now_ms + 20_000)
     sent = tx_types(sim, B, start)
-    assert sent.count(FrameType.LINK_PROBE_REPLY) == 2 and sent.count(FrameType.ERROR) == 1
+    # The cached reply to the duplicate equals the reply still waiting for the
+    # channel, so one copy goes out (decision 0032).
+    assert sent.count(FrameType.LINK_PROBE_REPLY) == 1 and sent.count(FrameType.ERROR) == 1
+    assert any("repeat of queued LINK_PROBE_REPLY" in what for _, what in b.runtime.log)
 
 
 def test_glare_through_the_runtime() -> None:
@@ -162,3 +168,44 @@ def test_only_a_completed_burst_counts_as_sent() -> None:
         kinds_posted = {type(e) for e in posted}
         assert (FrameSent in kinds_posted, CallsignSent in kinds_posted) == (ok, ok)
     assert a.port.violations == []
+
+
+def test_a_repeat_of_a_queued_frame_waits_as_one_copy() -> None:
+    # Under a long duty-cycle hold, a SESSION_REQUEST retry finds its first copy
+    # still queued: only one copy waits, and it goes out once the hold ends.
+    sim = Simulation(11)
+    a = runtime_station(sim, cfg_station(A), duty_fraction=0.001)  # 0.6 s per 10 minutes
+    b = runtime_station(sim, cfg_station(B))
+    a.runtime.start()
+    b.runtime.start()
+    sim.run(until_ms=130_000)
+    a.runtime._tx.clear()
+    a.runtime.connect(B, (IM.app,))
+    sim.run(until_ms=sim.now_ms + 3 * 60_000)
+    queued = [f for f, _, _ in a.runtime._tx if f.header.type == FrameType.SESSION_REQUEST]
+    assert len(queued) <= 1
+    assert any("repeat of queued SESSION_REQUEST" in what for _, what in a.runtime.log)
+
+
+def test_records_through_the_runtime() -> None:
+    from pyrsos.state import Outcome, RecordDone
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    rt = a.runtime
+    assert rt.send_record(999, 1, b"x") is None  # no such session
+    assert rt.send_record(key, 7, b"x") is None  # channel 7 is not open
+    assert rt.send_record(key, 1, b"") is None  # refused: size
+    assert rt.send_record(key, 1, b"first") == 0
+    # The burst carrying it fails: the same frame is queued again (K02).
+    frame = next(f for f, _, _ in rt._tx if f.header.type == FrameType.RECORD_SINGLE)
+    rt._tx.clear()
+    rt._in_flight, rt._transmitting = frame, True
+    rt.transmitted(False)
+    assert any(f.body == frame.body for f, _, _ in rt._tx) or rt._in_flight is not None
+    # The session ends: its outstanding record ends without a delivery report.
+    rt.disconnect(key)
+    sim.run(until_ms=sim.now_ms + 60_000)
+    outcomes = [r for _, _, r in rt.record_results if isinstance(r, RecordDone)]
+    assert outcomes and outcomes[-1].outcome in (Outcome.DELIVERY_UNKNOWN, Outcome.NOT_SENT)

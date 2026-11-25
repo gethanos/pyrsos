@@ -58,6 +58,18 @@ from pyrsos.state.interface import (
     TimerFired,
 )
 from pyrsos.state.presence import Presence, PresenceTable
+from pyrsos.state.records import (
+    ChannelGone,
+    Outcome,
+    OutRecord,
+    RecordDone,
+    RecordRefused,
+    RecordSender,
+    Rtt,
+    SenderConfig,
+    SenderState,
+    SendRecord,
+)
 from pyrsos.state.session import (
     AcceptRequest,
     BecomeResponder,
@@ -65,6 +77,7 @@ from pyrsos.state.session import (
     DeclineRequest,
     Delivered,
     DuplicateReceived,
+    FrameNotSent,
     FrameReceived,
     FrameSent,
     Initiator,
@@ -85,6 +98,17 @@ from pyrsos.state.session import (
 )
 
 __all__ = [
+    "FrameNotSent",
+    "SendRecord",
+    "SenderState",
+    "SenderConfig",
+    "Rtt",
+    "RecordSender",
+    "RecordRefused",
+    "RecordDone",
+    "Outcome",
+    "OutRecord",
+    "ChannelGone",
     "SessionUp",
     "SessionDown",
     "IdentificationState",

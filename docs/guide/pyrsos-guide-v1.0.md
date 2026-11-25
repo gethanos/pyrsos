@@ -346,6 +346,8 @@ Random values the spec requires are drawn by the runtime from the run's seed, so
 
 `state/channels.py` manages the channels of one session (decision 0025): the setup channels numbered from 1 in request order, CHANNEL\_OPEN in the station's own number range, CHANNEL\_OPEN\_REPLY with the spec 7.1 status codes, and CHANNEL\_CLOSE answered by the peer. A critical application parameter the profile does not read refuses the channel (status 2) or makes the opener close it (reason 1), as spec 5.7 says. Every way a channel closes produces `ChannelClosed`, on which the record machines end the channel's records REJECTED 0x03.
 
+`state/records.py` holds the record sender of a session (decisions 0033, 0034): RECORD\_SINGLE or MTU-filling fragments, record IDs per channel from 0, new fragments within the peer's credit, the ACK timer of spec A.4 started when the polled frame is on the air, resending only fragments not yet held, and the endings of spec 7.6. The receiving side follows in T4.2 to T4.4.
+
 ### 6.4 Modem adapter (`pyrsos/link_api/`)
 
 All times in adapter events are in the gateway's clock domain: an adapter receives the injected `Clock` (6.1) when it is constructed, and every `at_ms` it reports is a `Clock.monotonic_ms()` value. An adapter whose modem supplies its own timestamps converts them before reporting, and states the conversion error in its timing declaration (spec 3.6). The simulator gives each station its own clock, so the same rule makes timing faults reproducible.

@@ -162,7 +162,18 @@ class LinkLost(Event):
 
 @dataclass(frozen=True, slots=True)
 class FrameSent(Event):
-    """This station sent a frame on the session (any kind): idle time restarts."""
+    """This station's frame is on the air (decision 0030): idle time restarts.
+    ``frame`` is the frame as sent, sequence number included."""
+
+    frame: Frame | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FrameNotSent(Event):
+    """A frame handed to the radio did not go on the air: its burst failed,
+    was cancelled, or was dropped for a busy channel (decision 0033)."""
+
+    frame: Frame
 
 
 @dataclass(frozen=True, slots=True)
