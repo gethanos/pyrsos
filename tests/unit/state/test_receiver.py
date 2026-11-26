@@ -407,3 +407,47 @@ def test_a_record_dropped_for_want_of_a_slot_returns_cleanly() -> None:
         freed.state, frag(1, 0, 2, b"x"), frag(1, 1, 2, b"y"), frag(1, 1, 2, b"y"), machine=one
     )
     assert complete(back) == [RecordComplete(1, 1, b"xy")]  # once
+
+
+# ------------------------------------------------------------- RECORD_CANCEL
+
+
+def cancel(rid: int, channel: int = 1) -> FrameReceived:
+    from pyrsos.codec.frames import RecordCancel
+
+    header = SessionHeader(FrameType.RECORD_CANCEL, SID, 9, False, True)
+    return FrameReceived(Frame(header, RecordCancel(channel, rid)))
+
+
+def test_cancel_discards_partial_state() -> None:
+    state = feed(opened(), frag(0, 0, 3, b"abc")).state
+    step = RX.step(state, cancel(0), 10)
+    assert step.state.status(1, 0) == rejected(0x05) and step.state.held_bytes == 0
+    assert CancelTimer("reassembly:1:0") in step.actions
+    assert AckRejected(1, 0, 0x05) in acks(step)[0].entries
+
+
+def test_cancel_of_a_record_the_application_holds_or_accepted() -> None:
+    from pyrsos.state import RecordWithdrawn
+
+    held = feed(opened(), single(0, b"held")).state
+    step = RX.step(held, cancel(0), 10)
+    assert step.state.status(1, 0) == rejected(0x05) and step.state.held_bytes == 0
+    assert RecordWithdrawn(1, 0) in step.actions
+    assert RX.step(step.state, AppAnswer(1, 0, accepted=True), 20).state == step.state  # too late
+    accepted = RX.step(held, AppAnswer(1, 0, accepted=True), 5).state
+    kept = RX.step(accepted, cancel(0), 10)
+    assert kept.state.status(1, 0) == Final(Status.ACCEPTED)
+    assert AckAccepted(1, 0) in acks(kept)[0].entries
+
+
+def test_cancel_of_a_record_never_seen_and_edge_cases() -> None:
+    state = feed(opened(), single(10, b"x")).state
+    unseen = RX.step(state, cancel(11), 10)
+    assert unseen.state.status(1, 11) == rejected(0x05)
+    late = RX.step(unseen.state, single(11, b"late"), 20)
+    assert complete(late) == []  # its late fragment is not delivered
+    far = RX.step(state, cancel(10 + 300), 10)
+    assert isinstance(far.actions[0], RaiseError)
+    assert RX.step(state, cancel(10 - 300), 10) == Step(state)  # stale
+    assert RX.step(state, cancel(0, channel=9), 10) == Step(state)  # channel not open

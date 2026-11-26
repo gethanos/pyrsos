@@ -424,3 +424,75 @@ def test_credit_zero_stops_new_data_and_probes_until_it_reopens() -> None:
         SessionHeader(FrameType.LINK_PROBE_REPLY, SID, 1, False, False), reply(9, 2).frame.body
     )
     assert closed.step(step.state, FrameReceived(own), 1).state == step.state
+
+
+# ------------------------------------------------- cancel and expiry (T4.6)
+
+
+def cancel_frames(step: Step[SenderState]) -> list[object]:
+    return [f.body for f in frames(step) if f.header.type == FrameType.RECORD_CANCEL]
+
+
+def test_cancel_before_anything_was_sent_ends_the_record_here() -> None:
+    from pyrsos.state import CancelRecord
+
+    closed = RecordSender(replace(CFG, initial_credit=0))
+    waiting = closed.step(closed.initial(), SendRecord(1, b"never"), 0).state
+    step = closed.step(waiting, CancelRecord(1, 0), 10)
+    assert done(step) == [RecordDone(1, 0, Outcome.NOT_SENT)] and frames(step) == []
+
+
+def test_cancel_after_sending_waits_for_the_answer_and_retries() -> None:
+    from pyrsos.codec.frames import RecordCancel
+    from pyrsos.state import CancelRecord
+
+    step = send(b"z" * (3 * PART))
+    state = on_air(step.state, frames(step)).state
+    cancel = TX.step(state, CancelRecord(1, 0), 1_000)
+    assert cancel_frames(cancel) == [RecordCancel(1, 0)]
+    (frame,) = frames(cancel)
+    assert frame.header.poll and CancelTimer("ack:1:0") in cancel.actions  # type: ignore[union-attr]
+    cancelling = cancel.state
+    assert TX.step(cancelling, CancelRecord(1, 0), 1_001).actions == ()  # already cancelling
+    # Only ACCEPTED or REJECTED answers it; PARTIAL and RECEIVED change nothing.
+    after = TX.step(cancelling, ack(AckReceived(1, 0)), 1_100).state.records[(1, 0)]
+    assert after.cancelling and not after.received
+    assert frames(TX.step(cancelling, TimerFired("ack:1:0", 9_000), 9_000)) == []
+    assert frames(TX.step(cancelling, TimerFired("final:1:0", 9_000), 9_000)) == []
+    no = TX.step(cancelling, ack(AckRejected(1, 0, 0x05)), 1_200)
+    assert done(no) == [RecordDone(1, 0, Outcome.REJECTED, 0x05)]
+    yes = TX.step(cancelling, ack(AckAccepted(1, 0)), 1_200)  # the application had it already
+    assert done(yes) == [RecordDone(1, 0, Outcome.ACCEPTED)]
+    for n in range(6):  # unanswered: RECORD_CANCEL again, at doubling waits
+        again = TX.step(cancelling, TimerFired("cancel:1:0", 2_000 + n), 2_000 + n)
+        assert cancel_frames(again) == [RecordCancel(1, 0)]
+        cancelling = again.state
+    final = TX.step(cancelling, TimerFired("cancel:1:0", 99_000), 99_000)
+    assert done(final) == [RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN)]
+    assert TX.step(final.state, TimerFired("cancel:1:0", 99_001), 99_001).actions == ()
+    assert TX.step(state, TimerFired("cancel:1:0", 1), 1).actions == ()  # not cancelling
+
+
+def test_expiry_cancels_the_record() -> None:
+    from pyrsos.codec.frames import RecordCancel
+
+    step = TX.step(TX.initial(), SendRecord(1, b"soon stale", expires_at_ms=60_000), 0)
+    assert StartTimer("expire:1:0", 60_000) in step.actions
+    state = on_air(step.state, frames(step)).state
+    expired = TX.step(state, TimerFired("expire:1:0", 60_000), 60_000)
+    assert cancel_frames(expired) == [RecordCancel(1, 0)]
+    gone = TX.step(TX.initial(), TimerFired("expire:1:0", 1), 1)
+    assert gone.actions == ()
+
+
+def test_a_close_racing_an_ack_ends_the_record_exactly_once() -> None:
+    # The channel closes while the ACCEPTED is on its way: the record ends once,
+    # REJECTED 0x03, and the late ACK finds nothing (decision 0041).
+    step = send(b"hi")
+    state = on_air(step.state, frames(step)).state
+    closed = TX.step(state, ChannelGone(1), 500)
+    late = TX.step(closed.state, ack(AckAccepted(1, 0)), 600)
+    assert done(closed) == [RecordDone(1, 0, Outcome.REJECTED, 0x03)] and done(late) == []
+    acked = TX.step(state, ack(AckAccepted(1, 0)), 500)
+    then_closed = TX.step(acked.state, ChannelGone(1), 600)
+    assert done(acked) == [RecordDone(1, 0, Outcome.ACCEPTED)] and done(then_closed) == []
