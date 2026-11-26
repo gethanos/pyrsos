@@ -17,7 +17,7 @@ same seed always gives the same deliveries.
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 
 def _probability(name: str, value: float) -> None:
@@ -69,6 +69,8 @@ class PathModel:
     reorder_ms: int = 0  # extra delay of a held-back burst
     duplicate: float = 0.0  # chance a burst arrives twice
     duplicate_ms: int = 0  # extra delay of the copy, uniform 0 to duplicate_ms
+    snr_db: float = 15.0  # signal-to-noise ratio of what arrives (decision 0045)
+    snr_spread_db: float = 0.0  # per burst, uniform within +/- this
 
     def __post_init__(self) -> None:
         for name in ("loss", "reorder", "duplicate"):
@@ -92,6 +94,7 @@ class Delivery:
     end_ms: int
     sent_ms: int  # start of the transmission it came from
     copy: bool = False  # the duplicate, not the original
+    snr_db: float = 15.0  # as the receiver measures it
 
 
 @dataclass(slots=True)
@@ -206,9 +209,14 @@ class Channel:
         delay = m.delay_ms + rng.randint(0, m.jitter_ms)
         if rng.random() < m.reorder:
             delay += m.reorder_ms
-        first = Delivery(src, dst, burst, start + delay, end + delay, start)
+        snr = m.snr_db
+        if m.snr_spread_db:  # drawn only when spread, so other paths' streams stay as they were
+            snr += rng.uniform(-m.snr_spread_db, m.snr_spread_db)
+        first = Delivery(src, dst, burst, start + delay, end + delay, start, snr_db=snr)
         if rng.random() >= m.duplicate:
             return [first]
         extra = rng.randint(0, m.duplicate_ms)
-        copy = Delivery(src, dst, burst, first.start_ms + extra, first.end_ms + extra, start, True)
+        copy = replace(
+            first, start_ms=first.start_ms + extra, end_ms=first.end_ms + extra, copy=True
+        )
         return [first, copy]

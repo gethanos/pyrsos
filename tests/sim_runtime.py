@@ -80,7 +80,10 @@ class SimPort:
     def transmit(self, frame: bytes, robust: bool) -> tuple[str, int | None] | None:
         burst = 3 + 2 + len(frame)  # A.3: header, length, frame
         airtime = PTT_ON_MS + sim_profile.airtime_ms(burst, sim_profile.ROBUST_MODE)
-        request = TxRequest(CHANNEL_PROFILE, DIAL_HZ, PASSBAND_HZ, airtime + 100)
+        # A rate burst of the simulated modem may still be on the air ahead of the
+        # job (decision 0045): the grant covers it too.
+        rate_burst = PTT_ON_MS + sim_profile.airtime_ms(4, sim_profile.ROBUST_MODE) + 20
+        request = TxRequest(CHANNEL_PROFILE, DIAL_HZ, PASSBAND_HZ, airtime + rate_burst + 100)
         try:
             grant = run_now(self.controller.request(request))
             run_now(grant.__aenter__())
@@ -132,10 +135,13 @@ def runtime_station(
     offset_ms: int = 0,
     drift_ppm: int = 0,
     duty_fraction: float = 0.5,
+    rate_control: bool = False,
 ) -> RuntimeStation:
     """A simulated station running ``StationRuntime``; call ``runtime.start()``."""
     name = config.station.callsign
-    adapter = sim.add_station(name, offset_ms=offset_ms, drift_ppm=drift_ppm)
+    adapter = sim.add_station(
+        name, offset_ms=offset_ms, drift_ppm=drift_ppm, rate_control=rate_control
+    )
     # The burst size is the link profile's, as the adapter declares it (0044).
     config = dataclasses.replace(config, frames_per_burst=adapter.capabilities.frames_per_burst)
     policy = TxPolicy(

@@ -54,6 +54,7 @@ class Queued(NamedTuple):
     key: int | None  # the owning session's runtime key
     lane: Lane = Lane.CONTROL
     flow: Flow = (None, -1)
+    robust: bool = True  # False: data, sent in the link's current data mode
 
 
 class TxQueue:

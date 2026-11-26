@@ -596,7 +596,7 @@ class StationRuntime:
                 key = (owner, action.name)
                 self._timers[key] = self._timers.get(key, 0) + 1
             elif isinstance(action, SendFrame):
-                self._enqueue(owner, action.frame, isinstance(action, Resend))
+                self._enqueue(owner, action.frame, isinstance(action, Resend), action.robust)
             elif isinstance(action, Notify):
                 self._notify(owner, action)
             elif isinstance(action, ChannelClosed):
@@ -818,7 +818,7 @@ class StationRuntime:
 
     # =========================================================== sending
 
-    def _enqueue(self, owner: Any, frame: Frame, resend: bool = False) -> None:
+    def _enqueue(self, owner: Any, frame: Frame, resend: bool = False, robust: bool = True) -> None:
         session_key = owner[1] if len(owner) > 1 else None
         frame = self._with_credit(frame)
         if self._still_queued(frame, session_key):
@@ -838,7 +838,7 @@ class StationRuntime:
             session.next_sequence = (session.next_sequence + 1) % SEQUENCE_SPACE
         stamped = Frame(header, frame.body)
         lane, flow = self._lane(stamped, session_key, resend)
-        self._tx.push(Queued(stamped, encode_frame(stamped), session_key, lane, flow))
+        self._tx.push(Queued(stamped, encode_frame(stamped), session_key, lane, flow, robust))
 
     def _lane(self, frame: Frame, key: int | None, resend: bool) -> tuple[Lane, Flow]:
         """Spec 7.9: control first, then retransmissions, then new data in the
@@ -927,9 +927,10 @@ class StationRuntime:
         index = self._next_allowed()
         if index is None or self._transmitting:
             return
-        frame, data, *_ = self._tx[index]
+        entry = self._tx[index]
+        frame, data = entry.frame, entry.data
         self._post(("access",), Sent())  # this attempt ends channel access
-        refused = self.port.transmit(data, robust=True)
+        refused = self.port.transmit(data, robust=entry.robust)
         if refused is not None:
             reason, at = refused
             self.log.append((self.now(), f"radio refused: {reason}"))
