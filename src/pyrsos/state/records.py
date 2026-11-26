@@ -121,7 +121,6 @@ class OutRecord:
     retransmitted: bool = False  # Karn: no RTT sample once anything was resent
     polled_ms: int | None = None  # when the polled frame of the round went out
     polls: int = 0  # LINK_PROBE polls for the final status after RECEIVED
-    round_end: int | None = None  # the record's last part in its latest round
     cancelling: bool = False  # RECORD_CANCEL sent; waiting for the final answer
     cancels: int = 0  # RECORD_CANCEL frames sent
 
@@ -236,7 +235,7 @@ class RecordSender:
         if isinstance(event, FrameSent) and event.frame is not None:
             return self._on_air(state, event.frame, now_ms)
         if isinstance(event, FrameNotSent):
-            return self._not_sent(state, event.frame)
+            return self._not_sent(state, event.frame, now_ms)
         if isinstance(event, FrameReceived) and isinstance(event.frame.body, RecordAck):
             return self._ack(state, event.frame, now_ms)
         if isinstance(event, FrameReceived) and isinstance(event.frame.body, LinkProbeReply):
@@ -283,7 +282,7 @@ class RecordSender:
                 record.channel, record.record_id, index, count, record.parts[index]
             )
         header = SessionHeader(ftype, cfg.session_id, 0, cfg.responder, poll)
-        return SendFrame(Frame(header, body))
+        return SendFrame(Frame(header, body), robust=False)  # data: the link's data mode
 
     @staticmethod
     def _with(state: SenderState, record: OutRecord) -> SenderState:
@@ -366,7 +365,6 @@ class RecordSender:
                 current,
                 queued=current.queued | {index},
                 started=current.started | {index},
-                round_end=index,
             )
             new = self._with(new, current)
             since += 1
@@ -393,24 +391,33 @@ class RecordSender:
         record = replace(
             record, queued=record.queued - {index}, on_air=record.on_air | {index}, tries=tries
         )
-        if index != record.round_end or record.received:
+        if record.queued or record.received:
             return self._send_new(self._with(state, record), now_ms)
-        # The record's last part of this round is on the air: the ACK wait begins.
-        # Only the round's very last frame carries POLL, so one ACK answers every
-        # record of the round (decision 0039).
+        # Nothing of the record waits in the queue any more: its round is on the
+        # air and the ACK wait begins, in whatever order its parts went out
+        # (decisions 0039, 0045). One ACK answers every record of a round.
         record = replace(record, polled_ms=now_ms)
         timer = StartTimer(_timer(channel, record_id), now_ms + state.rtt.timeout_ms())
         more = self._send_new(self._with(state, record), now_ms)
         return Step(more.state, (timer, *more.actions))
 
-    def _not_sent(self, state: SenderState, frame: Frame) -> Step[SenderState]:
+    def _not_sent(self, state: SenderState, frame: Frame, now_ms: int) -> Step[SenderState]:
         where = self._locate(frame)
         if where is None:
             return Step(state)
         channel, record_id, index = where
         record = state.records.get((channel, record_id))
-        if record is None or index in record.held or record.received:
+        if record is None:
             return Step(state)
+        if index in record.held or record.received:
+            # Nothing to send again, but it no longer waits in the queue: if it was
+            # the last one there, the record's round is complete (decision 0045).
+            record = replace(record, queued=record.queued - {index})
+            state = self._with(state, record)
+            if record.queued or record.received:
+                return Step(state)
+            timer = StartTimer(_timer(channel, record_id), now_ms + state.rtt.timeout_ms())
+            return Step(state, (timer,))
         failures = tuple(f + 1 if i == index else f for i, f in enumerate(record.failures))
         record = replace(record, queued=record.queued - {index}, failures=failures)
         if failures[index] > self.config.local_failures:
@@ -435,13 +442,13 @@ class RecordSender:
             record,
             queued=record.queued | set(indexes),
             retransmitted=record.retransmitted or delivery,
-            round_end=indexes[-1],
         )
         frames = [
             Resend(
                 self._frame(
                     record, i, poll=_polled(n, len(indexes), self.config.frames_per_burst)
-                ).frame
+                ).frame,
+                robust=False,
             )
             for n, i in enumerate(indexes)
         ]
