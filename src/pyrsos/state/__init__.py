@@ -36,6 +36,14 @@ from pyrsos.state.channels import (
     SessionEnding,
     SetupChannels,
 )
+from pyrsos.state.datagrams import (
+    DatagramConfig,
+    DatagramReceived,
+    DatagramRefused,
+    Datagrams,
+    DatagramState,
+    SendDatagram,
+)
 from pyrsos.state.errors import ErrorReporter, ErrorState, Offence
 from pyrsos.state.identification import (
     CallsignSent,
@@ -115,6 +123,12 @@ from pyrsos.state.session import (
 )
 
 __all__ = [
+    "SendDatagram",
+    "DatagramState",
+    "Datagrams",
+    "DatagramRefused",
+    "DatagramReceived",
+    "DatagramConfig",
     "WithdrawQueued",
     "RecordWithdrawn",
     "CancelRecord",
