@@ -12,7 +12,7 @@
 # (T1.8 sets "M1", T2.6 "M2", ...). CI gate 7 (Guide 7.4) then requires exactly
 # one passing test per ID whose milestone is at or below it.
 
-enforced_milestone = "M3"
+enforced_milestone = "M4"
 claimed_extensions = []
 
 [ids]
