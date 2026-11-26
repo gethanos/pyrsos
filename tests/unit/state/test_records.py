@@ -496,3 +496,16 @@ def test_a_close_racing_an_ack_ends_the_record_exactly_once() -> None:
     acked = TX.step(state, ack(AckAccepted(1, 0)), 500)
     then_closed = TX.step(acked.state, ChannelGone(1), 600)
     assert done(acked) == [RecordDone(1, 0, Outcome.ACCEPTED)] and done(then_closed) == []
+
+
+def test_cancel_withdraws_the_records_queued_frames_first() -> None:
+    from pyrsos.state import CancelRecord, WithdrawQueued
+
+    step = send(b"z" * (3 * PART))
+    fs = frames(step)
+    state = TX.step(step.state, FrameSent(fs[0]), 0).state  # 1 and 2 still queued
+    cancel = TX.step(state, CancelRecord(1, 0), 100)
+    kinds = [type(a).__name__ for a in cancel.actions if not isinstance(a, CancelTimer)]
+    assert kinds[:2] == ["WithdrawQueued", "SendFrame"]  # before the RECORD_CANCEL
+    assert WithdrawQueued(1, 0) in cancel.actions
+    assert cancel.state.records[(1, 0)].queued == frozenset()

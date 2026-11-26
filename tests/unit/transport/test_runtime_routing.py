@@ -269,3 +269,16 @@ def test_the_application_answer_reaches_the_receiver() -> None:
     assert peer is not None and b.runtime.received_records
     b.runtime.answer_record(peer.key, 1, 0, accepted=False, reason=0x91)
     assert peer.receiver is not None and peer.receiver.held_bytes == 0
+
+
+def test_a_cancelled_records_queued_frames_never_go_out() -> None:
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    rt = a.runtime
+    rt.send_record(key, 1, bytes(2_000))  # nine fragments: one burst queued
+    queued = [f for f, _, _ in rt._tx if f.header.type == FrameType.RECORD_FRAGMENT]
+    assert queued
+    rt.cancel_record(key, 1, 0)
+    left = [f.header.type for f, _, _ in rt._tx]
+    assert FrameType.RECORD_FRAGMENT not in left and FrameType.RECORD_CANCEL in left

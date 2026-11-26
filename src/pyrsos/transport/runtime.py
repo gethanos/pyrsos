@@ -50,13 +50,15 @@ from pyrsos.codec.frames import (
     ChannelRequest,
     ChannelResult,
     LinkProbeReply,
+    RecordFragment,
+    RecordSingle,
     Resume,
     ResumeAck,
     SessionAccept,
     SessionReject,
     SessionRequest,
 )
-from pyrsos.codec.registry import ChannelStatus, FrameType
+from pyrsos.codec.registry import Capability, ChannelStatus, FrameType
 from pyrsos.codec.tlv import Tlv
 from pyrsos.state import (
     AcceptRequest,
@@ -83,6 +85,11 @@ from pyrsos.state import (
     ChannelsState,
     ChannelUp,
     Connect,
+    DatagramConfig,
+    DatagramReceived,
+    DatagramRefused,
+    Datagrams,
+    DatagramState,
     DeclineRequest,
     DuplicateReceived,
     ErrorReporter,
@@ -112,6 +119,7 @@ from pyrsos.state import (
     RecordSender,
     RecordWithdrawn,
     Responder,
+    SendDatagram,
     SenderConfig,
     SenderState,
     SendFrame,
@@ -132,6 +140,7 @@ from pyrsos.state import (
     UnknownResume,
     UnknownResumeState,
     WantToSend,
+    WithdrawQueued,
 )
 from pyrsos.transport.antireplay import DiscoveryReplay, ReplayWindow, Verdict
 
@@ -156,6 +165,17 @@ class ReceivedRecord:
     app: ProfileRef
     record_id: int
     data: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class ReceivedDatagram:
+    """A datagram for the channel's application (spec 7.8); nothing answers it."""
+
+    session: int
+    peer: str
+    channel: int
+    app: ProfileRef
+    payload: bytes
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +244,8 @@ class Session:
     records_machine: RecordSender | None = None
     receiver: ReceiverState | None = None
     receiver_machine: RecordReceiver | None = None
+    datagrams: DatagramState | None = None
+    datagrams_machine: Datagrams | None = None
     errors_machine: ErrorReporter | None = None
     identity: IdentificationState = field(default_factory=IdentificationState)
     up: bool = False
@@ -261,6 +283,8 @@ class StationRuntime:
         self.received_records: list[tuple[int, int, Any]] = []  # (time, key, RecordComplete)
         self.withdrawn_records: list[tuple[int, int, Any]] = []  # (time, key, RecordWithdrawn)
         self._applications: dict[ProfileRef, RecordHandler] = {}
+        self._datagram_handlers: dict[ProfileRef, Callable[[ReceivedDatagram], None]] = {}
+        self.received_datagrams: list[tuple[int, int, Any]] = []  # (time, key, DatagramReceived)
         self.presence = PresenceTable()
         self._discovery_replay = DiscoveryReplay(config.anti_replay_window)
         self._discovery_sequence = rng.randrange(SEQUENCE_SPACE)  # spec 4.4: random start
@@ -449,6 +473,8 @@ class StationRuntime:
             self._post(("records", session.key), FrameReceived(frame))
         if session.receiver is not None:
             self._post(("receiver", session.key), FrameReceived(frame))
+        if session.datagrams is not None:
+            self._post(("datagrams", session.key), FrameReceived(frame))
 
     def _initiator_for(self, peer: str, request_id: int) -> Session | None:
         return next(
@@ -524,6 +550,11 @@ class StationRuntime:
             receive_step = session.receiver_machine.step(session.receiver, event, now)
             session.receiver = receive_step.state
             self._execute(target, receive_step.actions)
+        elif kind == "datagrams" and session.datagrams_machine is not None:
+            assert session.datagrams is not None
+            datagram_step = session.datagrams_machine.step(session.datagrams, event, now)
+            session.datagrams = datagram_step.state
+            self._execute(target, datagram_step.actions)
         elif kind == "ident":
             ident_step = self._ident.step(session.identity, event, now)
             session.identity = ident_step.state
@@ -550,6 +581,11 @@ class StationRuntime:
                 # Records in flight on the channel end REJECTED 0x03 (H02).
                 self._post(("records", owner[1]), ChannelGone(action.number))
                 self._post(("receiver", owner[1]), ChannelGone(action.number))
+                self._post(("datagrams", owner[1]), ChannelGone(action.number))
+            elif isinstance(action, DatagramReceived):
+                self._deliver_datagram(owner[1], action)
+            elif isinstance(action, DatagramRefused):
+                self.record_results.append((self.now(), owner[1], action))
             elif isinstance(action, Acknowledge):
                 # Piggybacking (spec 7.9, decision 0038): the newest RECORD_ACKs
                 # replace the session's ones still waiting for the channel.
@@ -559,6 +595,8 @@ class StationRuntime:
                 )
                 for ack in action.frames:
                     self._enqueue(owner, ack)
+            elif isinstance(action, WithdrawQueued):
+                self._withdraw(owner[1], action.channel, action.record_id)
             elif isinstance(action, PollPeer):
                 self._post(("session", owner[1]), ProbeNow())
             elif isinstance(action, RecordWithdrawn):
@@ -574,6 +612,19 @@ class StationRuntime:
                 self._new_responder(action.request, auto_accept=True)  # spec 6.7
             else:
                 self.log.append((self.now(), f"{type(action).__name__}"))
+
+    def _withdraw(self, key: int, channel: int, record_id: int) -> None:
+        """Drops a cancelled record's frames still waiting in the queue (0042)."""
+
+        def ours(frame: Frame) -> bool:
+            body = frame.body
+            return (
+                isinstance(body, RecordSingle | RecordFragment)
+                and body.channel == channel
+                and body.record_id == record_id
+            )
+
+        self._tx = deque(e for e in self._tx if e[2] != key or not ours(e[0]))
 
     def _arm(self, owner: Any, name: str, delay_ms: int) -> None:
         """A timer owned by ``owner``: a later start or a cancel by the same owner
@@ -616,6 +667,7 @@ class StationRuntime:
             self._session_up(session)
         elif note.kind == "channel_open" and note.reason is not None:
             self._post(("receiver", session.key), ChannelUp(note.reason))
+            self._post(("datagrams", session.key), ChannelUp(note.reason))
 
     # ========================================================= lifecycles
 
@@ -697,6 +749,11 @@ class StationRuntime:
             ReceiverConfig(state.session_id, session.responder, self.cfg.station.max_record)
         )
         session.receiver = ReceiverState()
+        negotiated = bool(state.accept.capabilities & Capability.DATAGRAM)
+        session.datagrams_machine = Datagrams(
+            DatagramConfig(state.session_id, session.responder, negotiated, self.cfg.context.mtu)
+        )
+        session.datagrams = DatagramState()
         self.presence.exchanged(state.peer, self.now())
         setup = SetupChannels(state.request.channels, state.accept.channels)
         self._post(("channels", session.key), setup)
@@ -722,6 +779,8 @@ class StationRuntime:
             self._post(("records", session.key), SessionEnding())
         if session.receiver is not None:
             self._post(("receiver", session.key), SessionEnding())
+        if session.datagrams is not None:
+            self._post(("datagrams", session.key), SessionEnding())
         if session.up and self.cfg.identification:
             self._post(("ident", session.key), SessionDown())
         self.scheduler.schedule(
@@ -938,6 +997,37 @@ class StationRuntime:
         """The application's answer to a record it received (spec 7.5)."""
         self._post(("receiver", key), AppAnswer(channel, record_id, accepted, reason))
         self._drain()
+
+    def register_datagram_handler(
+        self, app: ProfileRef, handler: Callable[[ReceivedDatagram], None]
+    ) -> None:
+        """Every datagram on a channel of ``app`` goes to ``handler`` (spec 7.8)."""
+        self._datagram_handlers[app] = handler
+
+    def send_datagram(self, key: int, channel: int, payload: bytes) -> bool:
+        """Sends ``payload`` once, unacknowledged (spec 7.8); False if nothing was
+        sent: no DATAGRAM capability, channel not open, or too large (D01)."""
+        session = self.sessions.get(key)
+        if session is None or session.datagrams is None:
+            return False
+        before = len(self.record_results)
+        self._post(("datagrams", key), SendDatagram(channel, payload))
+        self._drain()
+        return not any(isinstance(r[2], DatagramRefused) for r in self.record_results[before:])
+
+    def _deliver_datagram(self, key: int, datagram: DatagramReceived) -> None:
+        self.received_datagrams.append((self.now(), key, datagram))
+        session = self.sessions.get(key)
+        channel = (
+            None
+            if session is None or session.channels is None
+            else session.channels.get(datagram.channel)
+        )
+        handler = None if channel is None else self._datagram_handlers.get(channel.app)
+        if session is not None and channel is not None and handler is not None:
+            handler(
+                ReceivedDatagram(key, session.peer, datagram.channel, channel.app, datagram.payload)
+            )
 
     def cancel_record(self, key: int, channel: int, record_id: int) -> None:
         """The application withdraws a record it sent (spec 7.6); the outcome
