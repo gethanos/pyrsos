@@ -309,6 +309,15 @@ def _glare(seed: int, collide: bool) -> list[str]:
         w.stations[A].runtime.connect(B, (IM.app,))  # both key at the same moment
     w.run(240_000)
     up_a, up_b = w.connected(A), w.connected(B)
+    if not up_a and not up_b and not _request_heard(w):
+        # Every request of both stations collided, up to the retry limit: a clean,
+        # bounded failure, which random backoff makes rare but cannot exclude
+        # (decision 0046). Both report it, and the invariants still hold.
+        for call in (A, B):
+            kinds = [n.kind for _, _, n in w.stations[call].runtime.notes]
+            w.expect("failed" in kinds, f"{call} did not report the failed setup")
+        check_invariants(w)
+        return w.problems
     w.expect(len(up_a) == len(up_b) == 1, f"{len(up_a)} and {len(up_b)} sessions")
     if up_a and up_b:
         w.expect(up_a[0].session_id == up_b[0].session_id, "different sessions")
@@ -317,6 +326,15 @@ def _glare(seed: int, collide: bool) -> list[str]:
             w.expect(not up_b[0].responder, "the higher station's request won")
     check_invariants(w)
     return w.problems
+
+
+def _request_heard(w: World) -> bool:
+    """True if either station decoded a SESSION_REQUEST of the other."""
+    return any(
+        r["dir"] == "rx"
+        and decode_envelope(bytes.fromhex(r["frame"]), CTX).header.type is FrameType.SESSION_REQUEST
+        for r in w.sim.capture.records
+    )
 
 
 def s06(seed: int) -> list[str]:
@@ -353,7 +371,18 @@ def s09(seed: int) -> list[str]:
         kc = w.stations[C].runtime.connect(B, (IM.app,))
         w.run(60_000)
         open_b = [s.session_id for s in w.connected(B)]
-        w.expect(len(open_b) == 2, f"B has {len(open_b)} open sessions")
+        # Each session open at B is one its initiator holds open too, at most one
+        # per initiator; a setup still retrying after collisions is open on neither
+        # side yet (decision 0046).
+        initiators = {
+            s.session_id
+            for call in (A, C)
+            for s in w.stations[call].runtime.sessions.values()
+            if s.state.phase is Phase.CONNECTED
+        }
+        w.expect(len(open_b) <= 2, f"B has {len(open_b)} open sessions")
+        w.expect(set(open_b) <= initiators, "B holds a session its initiator does not")
+
         w.expect(
             len({sid & 0xFFFF for sid in open_b if sid}) == len(open_b), "responder halves clash"
         )

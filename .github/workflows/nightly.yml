@@ -40,10 +40,18 @@ jobs:
           -p no:cacheprovider
           --hypothesis-profile=nightly
           --hypothesis-show-statistics
-      - name: "Session scenarios S01 to S10 and the record scenario, 2,000 seeds each"
+      # Two gates, two steps: each reports on its own (decision 0046).
+      - name: "M3: session scenarios S01 to S10, 2,000 seeds each"
+        if: always()
         env:
           PYRSOS_SCENARIO_SEEDS: "2000"
         run: >-
           uv run pytest tests/conformance/test_conformance_sessions.py
-          tests/sim/test_session_scenarios_extra.py tests/sim/test_records_scenario.py
-          -p no:cacheprovider
+          tests/sim/test_session_scenarios_extra.py -p no:cacheprovider
+
+      - name: "M4: record scenario, 2,000 seeds"
+        if: always()
+        env:
+          PYRSOS_SCENARIO_SEEDS: "2000"
+        run: >-
+          uv run pytest tests/sim/test_records_scenario.py -p no:cacheprovider

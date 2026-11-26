@@ -53,4 +53,5 @@
     seed 322 (the two requests collide five times running) and S09 on seed 1338 (a
     stale session at the responder while its peer reconnects). Bisection places
     them at the session-sequence fix of T4.2 (0036), which changed the random
-    streams; neither involves the record layer. They are open for analysis.
+    streams; neither involves the record layer. *Resolved in 0046: repeated
+    collisions on 322, a real defect on 1338.*

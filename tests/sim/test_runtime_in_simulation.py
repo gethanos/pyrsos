@@ -457,3 +457,30 @@ def test_a_probe_is_answered_with_the_record_ack_first() -> None:
         RecordDone(1, 0, Outcome.ACCEPTED)
     ]
     assert all(r["t"] >= first_tx_after[0] for r in tx_after)
+
+
+def test_a_request_withdrawn_in_flight_leaves_no_session_on_either_side() -> None:
+    # Decision 0046: A gives up right after asking. B still accepts; A ignores the
+    # answer, and B's accepted-idle deadline (spec 9.2) closes its side.
+    sim, a, b = pair(seed=36)
+    sim.run(until_ms=130_000)
+    key = a.runtime.connect(B, (IM.app,))
+
+    def request_out() -> bool:
+        return any(
+            r["station"] == A
+            and r["dir"] == "tx"
+            and decode_envelope(bytes.fromhex(r["frame"]), CTX).header.type
+            is FrameType.SESSION_REQUEST
+            for r in sim.capture.records
+        )
+
+    while not request_out():  # the request is on the air
+        sim.run(until_ms=sim.now_ms + 100)
+    a.runtime.disconnect(key)
+    assert a.runtime.sessions[key].state.phase is Phase.CLOSED
+    sim.run(until_ms=sim.now_ms + 30_000)
+    assert any(s.state.phase is not Phase.CLOSED for s in b.runtime.sessions.values())  # B accepted
+    sim.run(until_ms=sim.now_ms + 200_000)
+    assert all(s.state.phase is Phase.CLOSED for s in b.runtime.sessions.values())
+    assert all(s.state.phase is Phase.CLOSED for s in a.runtime.sessions.values())

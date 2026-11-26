@@ -390,6 +390,12 @@ class Initiator:
 
     def _request_sent(self, state: SessionState, event: Event, now_ms: int) -> Step[SessionState]:
         assert state.request is not None
+        if isinstance(event, LocalDisconnect):
+            # The application gives up before any answer (decision 0046): the request
+            # is withdrawn and nothing more is sent. A SESSION_ACCEPT arriving later
+            # matches no request; the responder's accepted-idle deadline (9.2)
+            # closes its side.
+            return _close(state, kind="cancelled")
         if isinstance(event, TimerFired) and event.name == "request":
             if state.attempts >= self.cfg.timers.request_retries:
                 return _close(state, kind="failed")

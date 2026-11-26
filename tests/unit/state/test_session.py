@@ -664,3 +664,13 @@ def test_either_side_can_poll_with_a_probe_and_the_initiator_answers() -> None:
         init_connected(), sess(FrameType.LINK_PROBE, LinkProbe(7, 0, 0), True), 600
     )
     assert [f.body for f in sent(answered)] == [LinkProbeReply(7, 0, 0, None, 64)]
+
+
+def test_a_request_withdrawn_before_any_answer_closes_and_sends_nothing() -> None:
+    # Decision 0046: the application gives up while the request is unanswered.
+    step = INIT.step(request_sent(), LocalDisconnect(1), 1_000)
+    assert step.state.phase is Phase.CLOSED and sent(step) == []
+    assert [n.kind for n in notes(step)] == ["cancelled"]
+    assert CancelTimer("request") in step.actions
+    late = INIT.step(step.state, disc(PEER, ME, FrameType.SESSION_ACCEPT, accept_body()), 2_000)
+    assert late.state == step.state and late.actions == ()  # an answer now changes nothing
