@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Nightly runs of Implementation Guide 7.3: every decoder fuzzed with 100,000
 # cases (the M1 gate budget), the other property tests with 10,000, and the
-# session scenarios with 2,000 seeds each (the M3 gate). A failure becomes a
+# session and record scenarios with 2,000 seeds each (the M3 and M4 gates). A failure becomes a
 # regression test with its minimal input or seed (decisions 0014, 0031).
 name: Nightly
 
@@ -40,10 +40,10 @@ jobs:
           -p no:cacheprovider
           --hypothesis-profile=nightly
           --hypothesis-show-statistics
-      - name: "Session scenarios S01 to S10, 2,000 seeds each"
+      - name: "Session scenarios S01 to S10 and the record scenario, 2,000 seeds each"
         env:
           PYRSOS_SCENARIO_SEEDS: "2000"
         run: >-
           uv run pytest tests/conformance/test_conformance_sessions.py
-          tests/sim/test_session_scenarios_extra.py
+          tests/sim/test_session_scenarios_extra.py tests/sim/test_records_scenario.py
           -p no:cacheprovider

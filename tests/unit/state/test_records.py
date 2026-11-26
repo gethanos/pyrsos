@@ -507,3 +507,23 @@ def test_cancel_withdraws_the_records_queued_frames_first() -> None:
     assert kinds[:2] == ["WithdrawQueued", "Resend"]  # before the RECORD_CANCEL
     assert WithdrawQueued(1, 0) in cancel.actions
     assert cancel.state.records[(1, 0)].queued == frozenset()
+
+
+def test_the_ack_wait_starts_when_nothing_of_the_record_is_queued() -> None:
+    # Decision 0045: in whatever order the parts go out, and also when the last
+    # one still queued turns out not to be needed.
+    step = send(b"z" * (3 * PART))
+    f0, f1, f2 = frames(step)
+    state = TX.step(step.state, FrameSent(f2), 10).state  # out of order
+    state = TX.step(state, FrameSent(f0), 20).state
+    last = TX.step(state, FrameSent(f1), 30)
+    assert StartTimer("ack:1:0", 30 + 6_000) in last.actions
+    # A part held by the peer and dropped from the queue completes the round too.
+    state = TX.step(step.state, FrameSent(f0), 10).state
+    state = TX.step(state, FrameSent(f1), 20).state
+    state = TX.step(state, ack(AckPartial(1, 0, 0, bitmap(2))), 25).state  # 2 held already
+    dropped = TX.step(state, FrameNotSent(f2), 30)
+    assert dropped.actions == (StartTimer("ack:1:0", 30 + dropped.state.rtt.timeout_ms()),)
+    assert dropped.state.records[(1, 0)].queued == frozenset()
+    got = TX.step(state, ack(AckReceived(1, 0)), 26).state
+    assert TX.step(got, FrameNotSent(f2), 30).actions == ()  # RECEIVED: nothing to wait for

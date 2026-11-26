@@ -18,7 +18,15 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from pyrsos.adapters.sim import profile as sim_profile
-from pyrsos.adapters.sim.burst import BurstError, DataBurst, decode_burst, encode_burst
+from pyrsos.adapters.sim.burst import (
+    BurstError,
+    BurstType,
+    DataBurst,
+    RateBurst,
+    decode_burst,
+    encode_burst,
+)
+from pyrsos.adapters.sim.rate import RateControl, decodable
 from pyrsos.link_api import (
     AdapterCapabilities,
     AdapterEvent,
@@ -43,6 +51,7 @@ if TYPE_CHECKING:
 S = JobState
 PTT_ON_MS = 50  # A.4
 PTT_OFF_MS = 20  # A.4
+RATE_WAIT_MS = 6_000  # for RATE_ACCEPT and the first burst before asking again
 
 
 class SimAdapter:
@@ -71,6 +80,11 @@ class SimAdapter:
         # every event goes to it at once instead of the queue.
         self.listener: Callable[[AdapterEvent], None] | None = None
         self._arriving = 0  # bursts arriving now, for the busy detector
+        self.rate = RateControl()  # Pyrsos-SIM receiver-driven rate control (A.5)
+        # Off unless a run turns it on: rate bursts carry no addresses, so A.5
+        # serves a two-station link; several links per station are M6's (0045).
+        self.rate_control = False
+        self._link_out: deque[RateBurst] = deque()
 
     # ------------------------------------------------------------ the contract
 
@@ -124,10 +138,19 @@ class SimAdapter:
     # ------------------------------------------------------------ transmitting
 
     def _next(self) -> None:
-        if self._busy or not self._queue:
+        if self._busy:
+            return
+        if self._link_out:  # the link profile's own bursts go first, in mode 0 (A.5)
+            self._send_link(self._link_out.popleft())
+            return
+        if not self._queue:
             return
         job_id, job = self._queue.popleft()
-        mode = self.capabilities.robust_mode if job.robust else self.data_mode
+        if job.robust:
+            mode = self.capabilities.robust_mode
+        else:
+            mode = self.rate.data_mode() if self.rate_control else self.data_mode
+            self.rate.data_sent(mode)
         self._job(job_id, S.ACCEPTED)
         try:
             burst = encode_burst(DataBurst(mode, job.frames))
@@ -164,6 +187,47 @@ class SimAdapter:
         self._busy = False
         self._next()
 
+    # ------------------------------------------------------- rate control (A.5)
+
+    def _send_link(self, rate: RateBurst) -> None:
+        """A rate burst of the link profile, in mode 0. It is keyed by the simulated
+        modem itself; a real adapter's own bursts go through the transmit
+        controller (decision 0045)."""
+        burst = encode_burst(rate)
+        self._busy = True
+        start = self.sim.now_ms + PTT_ON_MS
+        end = start + sim_profile.airtime_ms(len(burst), sim_profile.ROBUST_MODE)
+        self.rate.log.append(f"sent {rate.type.name} {rate.transaction} mode {rate.requested_mode}")
+
+        def on_air() -> None:
+            for delivery in self.sim.channel.transmit(self.name, burst, start, end):
+                receiver = self.sim.stations[delivery.dst]
+                self.sim.schedule(delivery.start_ms, partial(receiver._carrier, True))
+                self.sim.schedule(delivery.end_ms, partial(receiver._carrier, False))
+                self.sim.schedule(delivery.end_ms, partial(receiver._arrive, delivery))
+            self.sim.schedule(end + PTT_OFF_MS, self._unkeyed)
+
+        self.sim.schedule(start, on_air)
+
+    def _queue_link(self, rate: RateBurst | None) -> None:
+        if rate is None:
+            return
+        self._link_out.append(rate)
+        if rate.type is BurstType.RATE_REQUEST:
+            self.sim.schedule(self.sim.now_ms + RATE_WAIT_MS, self._rate_due)
+        self.sim.schedule(self.sim.now_ms, self._next)
+
+    def _rate_due(self) -> None:
+        self._queue_link(self.rate.request_due())
+
+    def _rate_burst(self, burst: RateBurst) -> None:
+        if burst.type is BurstType.RATE_REQUEST:
+            self._queue_link(self.rate.on_request(burst))
+        elif burst.type is BurstType.RATE_ACCEPT:
+            self.rate.on_accept(burst)
+        else:
+            self.rate.on_confirm(burst)
+
     # --------------------------------------------------------------- receiving
 
     def _carrier(self, starts: bool) -> None:
@@ -187,9 +251,19 @@ class SimAdapter:
         except BurstError:
             self._emit(RxFailure(None, self.clock.monotonic_ms()))
             return
-        if not isinstance(burst, DataBurst):
-            return  # rate bursts: rate control arrives with T4.9
         heard = self.sim.channel.heard(delivery)
+        if isinstance(burst, RateBurst):
+            if heard and self.rate_control:
+                self._rate_burst(burst)
+            return
+        if heard and not decodable(burst.mode, delivery.snr_db):
+            # Too fast for this SNR: sensed, not decoded (A.2, A.5).
+            self._emit(RxFailure(burst.mode, self.clock.monotonic_ms()))
+            if self.rate_control:
+                self._queue_link(self.rate.undecodable())
+            return
+        if heard and self.rate_control:
+            self._queue_link(self.rate.data_received(burst.mode, delivery.snr_db, self.sim.now_ms))
         for frame in burst.frames:
             self._record("rx" if heard else "deaf", frame, burst.mode, delivery.src)
             if heard:

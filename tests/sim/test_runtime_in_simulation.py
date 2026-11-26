@@ -407,3 +407,53 @@ def test_bulk_never_starves_interactive() -> None:
         1 for _, _, r in a.runtime.record_results if isinstance(r, RecordDone) and r.channel == 2
     )
     assert bulk_done >= 10  # bulk progressed too (each record is minutes of airtime)
+
+
+def test_a_probe_is_answered_with_the_record_ack_first() -> None:
+    # Spec 5.3, decision 0044: with a final record status pending, a LINK_PROBE
+    # gets the RECORD_ACK queued before the LINK_PROBE_REPLY, and the asking
+    # station learns the status before it transmits again.
+    from pyrsos.codec import Frame, LinkProbe, encode_frame
+    from pyrsos.state import Outcome, RecordDone
+    from pyrsos.transport.runtime import Answer
+
+    sim, a, b = pair(seed=35)
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    sid = a.runtime.sessions[key].session_id or 0
+    peer = b.runtime.session_for(sid)
+    assert peer is not None
+    # 1. A final status is pending: B's application accepted, A has not heard it.
+    deaf = {"on": True}
+    a.port.drop_rx = lambda f: deaf["on"]
+    b.runtime.register_application(IM.app, lambda r: Answer(True))
+    a.runtime.send_record(key, 1, b"status pending")
+    sim.run(until_ms=sim.now_ms + 20_000)
+    assert b.runtime.received_records and not a.runtime.record_results
+    b.runtime._tx.clear()  # whatever B still had queued is gone
+    # 2. A LINK_PROBE arrives at B.
+    seq = (peer.window.highest or 0) + 1
+    b.runtime.receive(
+        encode_frame(
+            Frame(SessionHeader(FrameType.LINK_PROBE, sid, seq, False, True), LinkProbe(77, 0, 0))
+        )
+    )
+    # 3 and 4. The RECORD_ACK is queued first, the LINK_PROBE_REPLY after it.
+    queued = [e.frame.header.type for e in b.runtime._tx]
+    assert queued.index(FrameType.RECORD_ACK) < queued.index(FrameType.LINK_PROBE_REPLY)
+    # 5. A hears them and learns the status before it transmits again.
+    deaf["on"] = False
+    a_sent_before = sum(1 for r in sim.capture.records if r["station"] == A and r["dir"] == "tx")
+    first_tx_after: list[int] = []
+    for _ in range(200):
+        sim.run(until_ms=sim.now_ms + 100)
+        if a.runtime.record_results and not first_tx_after:
+            first_tx_after.append(sim.now_ms)
+            break
+    tx_after = [r for r in sim.capture.records if r["station"] == A and r["dir"] == "tx"][
+        a_sent_before:
+    ]
+    assert [r for _, _, r in a.runtime.record_results if isinstance(r, RecordDone)] == [
+        RecordDone(1, 0, Outcome.ACCEPTED)
+    ]
+    assert all(r["t"] >= first_tx_after[0] for r in tx_after)

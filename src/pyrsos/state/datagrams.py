@@ -87,7 +87,8 @@ class Datagrams:
         if not 1 <= len(event.payload) <= cfg.mtu - DATAGRAM_OVERHEAD:
             return Step(state, (DatagramRefused(event.channel, "size"),))
         header = SessionHeader(FrameType.DATAGRAM, cfg.session_id, 0, cfg.responder, False)
-        return Step(state, (SendFrame(Frame(header, Datagram(event.channel, event.payload))),))
+        datagram = Frame(header, Datagram(event.channel, event.payload))
+        return Step(state, (SendFrame(datagram, robust=False),))
 
     def _received(self, state: DatagramState, frame: Frame) -> Step[DatagramState]:
         h, body = frame.header, frame.body
