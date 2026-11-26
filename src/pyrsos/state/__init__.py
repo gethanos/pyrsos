@@ -84,6 +84,7 @@ from pyrsos.state.records import (
     SenderConfig,
     SenderState,
     SendRecord,
+    WithdrawQueued,
 )
 from pyrsos.state.session import (
     AcceptRequest,
@@ -114,6 +115,7 @@ from pyrsos.state.session import (
 )
 
 __all__ = [
+    "WithdrawQueued",
     "RecordWithdrawn",
     "CancelRecord",
     "PollPeer",

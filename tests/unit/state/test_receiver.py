@@ -451,3 +451,28 @@ def test_cancel_of_a_record_never_seen_and_edge_cases() -> None:
     assert isinstance(far.actions[0], RaiseError)
     assert RX.step(state, cancel(10 - 300), 10) == Step(state)  # stale
     assert RX.step(state, cancel(0, channel=9), 10) == Step(state)  # channel not open
+
+
+# ------------------- invariant: every record has exactly one ending (0041, 0042)
+
+
+def test_invariant_one_ending_repeated_cancel() -> None:
+    from pyrsos.state import RecordWithdrawn
+
+    held = feed(opened(), single(0, b"held")).state
+    first = RX.step(held, cancel(0), 10)
+    again = RX.step(first.state, cancel(0), 20)
+    assert [a for a in first.actions if isinstance(a, RecordWithdrawn)] == [RecordWithdrawn(1, 0)]
+    assert not any(isinstance(a, RecordWithdrawn) for a in again.actions)  # told once
+    assert again.state.status(1, 0) == rejected(0x05)
+    assert AckRejected(1, 0, 0x05) in acks(again)[0].entries  # the same answer again
+
+
+def test_invariant_one_ending_answer_against_timeout() -> None:
+    held = feed(opened(), single(0, b"held"), now=0).state
+    timed_out = RX.step(held, TimerFired("application:1:0", 30_000), 30_000).state
+    late_answer = RX.step(timed_out, AppAnswer(1, 0, accepted=True), 30_001).state
+    assert late_answer.status(1, 0) == rejected(0x84)  # the timeout came first
+    answered = RX.step(held, AppAnswer(1, 0, accepted=True), 29_999).state
+    late_timer = RX.step(answered, TimerFired("application:1:0", 30_000), 30_000).state
+    assert late_timer.status(1, 0) == Final(Status.ACCEPTED)  # the answer came first

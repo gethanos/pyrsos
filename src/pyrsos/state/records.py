@@ -182,6 +182,15 @@ class RecordDone(Action):
 
 
 @dataclass(frozen=True, slots=True)
+class WithdrawQueued(Action):
+    """Remove the record's frames still waiting in the transmit queue: it is
+    cancelled, and they would only waste airtime (decision 0042)."""
+
+    channel: int
+    record_id: int
+
+
+@dataclass(frozen=True, slots=True)
 class PollPeer(Action):
     """Ask the session to send a polled LINK_PROBE: a record is RECEIVED and its
     final status is due (spec 7.6)."""
@@ -541,11 +550,17 @@ class RecordSender:
             return Step(state)
         if not record.started:
             return self._finish(state, record, Outcome.NOT_SENT, None)
-        record = replace(record, cancelling=True, started=frozenset(range(len(record.parts))))
+        record = replace(
+            record,
+            cancelling=True,
+            started=frozenset(range(len(record.parts))),
+            queued=frozenset(),
+        )
         state = self._with(state, record)
         timers = (CancelTimer(_named("ack", record)), CancelTimer(_named("final", record)))
+        withdraw = WithdrawQueued(record.channel, record.record_id)
         step = self._send_cancel(state, record, now_ms)
-        return Step(step.state, (*timers, *step.actions))
+        return Step(step.state, (*timers, withdraw, *step.actions))
 
     def _send_cancel(self, state: SenderState, record: OutRecord, now_ms: int) -> Step[SenderState]:
         cfg = self.config

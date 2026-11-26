@@ -50,6 +50,8 @@ from pyrsos.codec.frames import (
     ChannelRequest,
     ChannelResult,
     LinkProbeReply,
+    RecordFragment,
+    RecordSingle,
     Resume,
     ResumeAck,
     SessionAccept,
@@ -132,6 +134,7 @@ from pyrsos.state import (
     UnknownResume,
     UnknownResumeState,
     WantToSend,
+    WithdrawQueued,
 )
 from pyrsos.transport.antireplay import DiscoveryReplay, ReplayWindow, Verdict
 
@@ -559,6 +562,8 @@ class StationRuntime:
                 )
                 for ack in action.frames:
                     self._enqueue(owner, ack)
+            elif isinstance(action, WithdrawQueued):
+                self._withdraw(owner[1], action.channel, action.record_id)
             elif isinstance(action, PollPeer):
                 self._post(("session", owner[1]), ProbeNow())
             elif isinstance(action, RecordWithdrawn):
@@ -574,6 +579,19 @@ class StationRuntime:
                 self._new_responder(action.request, auto_accept=True)  # spec 6.7
             else:
                 self.log.append((self.now(), f"{type(action).__name__}"))
+
+    def _withdraw(self, key: int, channel: int, record_id: int) -> None:
+        """Drops a cancelled record's frames still waiting in the queue (0042)."""
+
+        def ours(frame: Frame) -> bool:
+            body = frame.body
+            return (
+                isinstance(body, RecordSingle | RecordFragment)
+                and body.channel == channel
+                and body.record_id == record_id
+            )
+
+        self._tx = deque(e for e in self._tx if e[2] != key or not ours(e[0]))
 
     def _arm(self, owner: Any, name: str, delay_ms: int) -> None:
         """A timer owned by ``owner``: a later start or a cancel by the same owner
