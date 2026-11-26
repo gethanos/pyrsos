@@ -71,6 +71,7 @@ from pyrsos.state import (
     BeaconState,
     BecomeResponder,
     CallsignSent,
+    CancelRecord,
     CancelTimer,
     ChannelAccess,
     ChannelBusy,
@@ -109,6 +110,7 @@ from pyrsos.state import (
     RecordReceiver,
     RecordRefused,
     RecordSender,
+    RecordWithdrawn,
     Responder,
     SenderConfig,
     SenderState,
@@ -257,6 +259,7 @@ class StationRuntime:
         self.closed: list[tuple[int, int, int | None]] = []  # (time, key, Session ID)
         self.record_results: list[tuple[int, int, Any]] = []  # (time, key, RecordDone/Refused)
         self.received_records: list[tuple[int, int, Any]] = []  # (time, key, RecordComplete)
+        self.withdrawn_records: list[tuple[int, int, Any]] = []  # (time, key, RecordWithdrawn)
         self._applications: dict[ProfileRef, RecordHandler] = {}
         self.presence = PresenceTable()
         self._discovery_replay = DiscoveryReplay(config.anti_replay_window)
@@ -558,6 +561,8 @@ class StationRuntime:
                     self._enqueue(owner, ack)
             elif isinstance(action, PollPeer):
                 self._post(("session", owner[1]), ProbeNow())
+            elif isinstance(action, RecordWithdrawn):
+                self.withdrawn_records.append((self.now(), owner[1], action))
             elif isinstance(action, RecordComplete):
                 self.received_records.append((self.now(), owner[1], action))
                 self._deliver(owner[1], action)
@@ -934,7 +939,15 @@ class StationRuntime:
         self._post(("receiver", key), AppAnswer(channel, record_id, accepted, reason))
         self._drain()
 
-    def send_record(self, key: int, channel: int, data: bytes) -> int | None:
+    def cancel_record(self, key: int, channel: int, record_id: int) -> None:
+        """The application withdraws a record it sent (spec 7.6); the outcome
+        follows in ``record_results``."""
+        self._post(("records", key), CancelRecord(channel, record_id))
+        self._drain()
+
+    def send_record(
+        self, key: int, channel: int, data: bytes, expires_in_ms: int | None = None
+    ) -> int | None:
         """Sends ``data`` as a record on an open channel of the session ``key``;
         returns its record ID, or None if it could not start (size, too many
         outstanding, channel not open). The outcome follows in
@@ -946,7 +959,8 @@ class StationRuntime:
             return None
         record_id = session.records.next_id.get(channel, 0)
         before = len(self.record_results)
-        self._post(("records", key), SendRecord(channel, data))
+        expiry = None if expires_in_ms is None else self.now() + expires_in_ms
+        self._post(("records", key), SendRecord(channel, data, expiry))
         self._drain()
         refused = any(isinstance(r[2], RecordRefused) for r in self.record_results[before:])
         return None if refused else record_id

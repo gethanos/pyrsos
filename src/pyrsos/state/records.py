@@ -32,6 +32,7 @@ from pyrsos.codec.frames import (
     Body,
     LinkProbeReply,
     RecordAck,
+    RecordCancel,
     RecordFragment,
     RecordSingle,
 )
@@ -118,6 +119,8 @@ class OutRecord:
     polled_ms: int | None = None  # when the polled frame of the round went out
     polls: int = 0  # LINK_PROBE polls for the final status after RECEIVED
     round_end: int | None = None  # the record's last part in its latest round
+    cancelling: bool = False  # RECORD_CANCEL sent; waiting for the final answer
+    cancels: int = 0  # RECORD_CANCEL frames sent
 
     @property
     def single(self) -> bool:
@@ -147,6 +150,15 @@ class SenderState:
 class SendRecord(Event):
     channel: int
     data: bytes
+    expires_at_ms: int | None = None  # the application's expiry (spec 7.6, 7.9)
+
+
+@dataclass(frozen=True, slots=True)
+class CancelRecord(Event):
+    """The application withdraws a record it sent (spec 7.6)."""
+
+    channel: int
+    record_id: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,6 +207,10 @@ def _final_timer(channel: int, record_id: int) -> str:
     return f"final:{channel}:{record_id}"
 
 
+def _named(kind: str, record: OutRecord) -> str:
+    return f"{kind}:{record.channel}:{record.record_id}"
+
+
 @dataclass(frozen=True, slots=True)
 class RecordSender:
     config: SenderConfig
@@ -219,6 +235,13 @@ class RecordSender:
             return self._timeout(state, event.name)
         if isinstance(event, TimerFired) and event.name.startswith("final:"):
             return self._final_due(state, event.name, now_ms)
+        if isinstance(event, CancelRecord):
+            record = state.records.get((event.channel, event.record_id))
+            return Step(state) if record is None else self._cancel(state, record, now_ms)
+        if isinstance(event, TimerFired) and event.name.startswith("expire:"):
+            return self._expired(state, event.name, now_ms)
+        if isinstance(event, TimerFired) and event.name.startswith("cancel:"):
+            return self._cancel_due(state, event.name, now_ms)
         if isinstance(event, ChannelGone):
             return self._end(state, lambda r: r.channel == event.number, Outcome.REJECTED, 0x03)
         if isinstance(event, SessionEnding):
@@ -283,7 +306,11 @@ class RecordSender:
         zeros = (0,) * len(parts)
         record = OutRecord(event.channel, record_id, parts, tries=zeros, failures=zeros)
         next_ids = MappingProxyType({**state.next_id, event.channel: (record_id + 1) & 0xFFFF})
-        return self._send_new(replace(self._with(state, record), next_id=next_ids), now_ms)
+        step = self._send_new(replace(self._with(state, record), next_id=next_ids), now_ms)
+        if event.expires_at_ms is None:
+            return step
+        expiry = StartTimer(_named("expire", record), event.expires_at_ms)
+        return Step(step.state, (expiry, *step.actions))
 
     def _send_new(self, state: SenderState, now_ms: int) -> Step[SenderState]:
         """New fragments, oldest record first, within the credit (spec 7.7);
@@ -470,6 +497,8 @@ class RecordSender:
             return self._finish(state, record, Outcome.ACCEPTED, None)
         if isinstance(entry, AckRejected):
             return self._finish(state, record, Outcome.REJECTED, entry.reason)
+        if record.cancelling:
+            return Step(state)  # only ACCEPTED or REJECTED answers a RECORD_CANCEL
         if isinstance(entry, AckReceived):
             if record.received:
                 return Step(state)  # already waiting for the final status
@@ -493,7 +522,7 @@ class RecordSender:
     def _timeout(self, state: SenderState, name: str) -> Step[SenderState]:
         _, channel_text, record_text = name.split(":")
         record = state.records.get((int(channel_text), int(record_text)))
-        if record is None or record.received:
+        if record is None or record.received or record.cancelling:
             return Step(state)
         state = replace(state, rtt=state.rtt.timed_out())
         missing = [
@@ -503,22 +532,62 @@ class RecordSender:
             return Step(state)
         return self._resend(state, record, missing)
 
+    # ------------------------------------------------- cancel and expiry
+
+    def _cancel(self, state: SenderState, record: OutRecord, now_ms: int) -> Step[SenderState]:
+        """Spec 7.6: stop sending the record. Never started: it ends here, not sent.
+        Otherwise RECORD_CANCEL, polled, until ACCEPTED or REJECTED answers it."""
+        if record.cancelling:
+            return Step(state)
+        if not record.started:
+            return self._finish(state, record, Outcome.NOT_SENT, None)
+        record = replace(record, cancelling=True, started=frozenset(range(len(record.parts))))
+        state = self._with(state, record)
+        timers = (CancelTimer(_named("ack", record)), CancelTimer(_named("final", record)))
+        step = self._send_cancel(state, record, now_ms)
+        return Step(step.state, (*timers, *step.actions))
+
+    def _send_cancel(self, state: SenderState, record: OutRecord, now_ms: int) -> Step[SenderState]:
+        cfg = self.config
+        header = SessionHeader(FrameType.RECORD_CANCEL, cfg.session_id, 0, cfg.responder, True)
+        frame = SendFrame(Frame(header, RecordCancel(record.channel, record.record_id)))
+        record = replace(record, cancels=record.cancels + 1)
+        wait = min(ACK_MAX_MS, state.rtt.timeout_ms() * 2 ** (record.cancels - 1))
+        timer = StartTimer(_named("cancel", record), now_ms + wait)
+        return Step(self._with(state, record), (frame, timer))
+
+    def _cancel_due(self, state: SenderState, name: str, now_ms: int) -> Step[SenderState]:
+        _, channel_text, record_text = name.split(":")
+        record = state.records.get((int(channel_text), int(record_text)))
+        if record is None or not record.cancelling:
+            return Step(state)
+        if record.cancels > self.config.retries:
+            return self._finish(state, record, Outcome.DELIVERY_UNKNOWN, None)
+        return self._send_cancel(state, record, now_ms)
+
+    def _expired(self, state: SenderState, name: str, now_ms: int) -> Step[SenderState]:
+        """Spec 7.9: the application's expiry passed; the record is cancelled."""
+        _, channel_text, record_text = name.split(":")
+        record = state.records.get((int(channel_text), int(record_text)))
+        return Step(state) if record is None else self._cancel(state, record, now_ms)
+
     # -------------------------------------------------------------- endings
 
     def _finish(
         self, state: SenderState, record: OutRecord, outcome: Outcome, reason: int | None
     ) -> Step[SenderState]:
         done = RecordDone(record.channel, record.record_id, outcome, reason)
-        cancel = CancelTimer(_timer(record.channel, record.record_id))
-        cancel_final = CancelTimer(_final_timer(record.channel, record.record_id))
-        return Step(self._without(state, record), (cancel, cancel_final, done))
+        timers = tuple(
+            CancelTimer(_named(kind, record)) for kind in ("ack", "final", "cancel", "expire")
+        )
+        return Step(self._without(state, record), (*timers, done))
 
     def _final_due(self, state: SenderState, name: str, now_ms: int) -> Step[SenderState]:
         """RECEIVED, and no final status yet: poll with a LINK_PROBE, each wait
         twice the last, at most ``retries`` times (spec 7.6, decision 0038)."""
         _, channel_text, record_text = name.split(":")
         record = state.records.get((int(channel_text), int(record_text)))
-        if record is None or not record.received:
+        if record is None or not record.received or record.cancelling:
             return Step(state)
         if record.polls >= self.config.retries:
             return self._finish(state, record, Outcome.DELIVERY_UNKNOWN, None)

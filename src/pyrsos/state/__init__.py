@@ -68,9 +68,11 @@ from pyrsos.state.receiver import (
     ReceiverState,
     RecordComplete,
     RecordReceiver,
+    RecordWithdrawn,
     Status,
 )
 from pyrsos.state.records import (
+    CancelRecord,
     ChannelGone,
     Outcome,
     OutRecord,
@@ -112,6 +114,8 @@ from pyrsos.state.session import (
 )
 
 __all__ = [
+    "RecordWithdrawn",
+    "CancelRecord",
     "PollPeer",
     "AppAnswer",
     "Acknowledge",

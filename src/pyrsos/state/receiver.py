@@ -34,6 +34,7 @@ from pyrsos.codec.frames import (
     LinkProbeReply,
     RecordAck,
     RecordAckEntry,
+    RecordCancel,
     RecordFragment,
     RecordSingle,
 )
@@ -54,6 +55,7 @@ REJECT_TOO_LARGE = 0x01
 REJECT_INCONSISTENT = 0x02
 REJECT_CHANNEL_CLOSED = 0x03
 REJECT_RESOURCES = 0x84  # retryable
+REJECT_CANCELLED = 0x05
 ACK_ENTRIES = 16  # per RECORD_ACK (spec 7.4)
 BITMAP_BYTES = 32  # largest PARTIAL bitmap: 256 fragments from its base
 RECENT_FINAL_MS = 300_000  # final statuses repeated in answer to a probe (decision 0038)
@@ -170,6 +172,15 @@ class Acknowledge(Action):
 
 
 @dataclass(frozen=True, slots=True)
+class RecordWithdrawn(Action):
+    """The sender cancelled a record the application held but had not yet
+    answered (spec 7.6): the application lets it go; a later answer is ignored."""
+
+    channel: int
+    record_id: int
+
+
+@dataclass(frozen=True, slots=True)
 class RaiseError(Action):
     """A frame of this session needs an ERROR (spec 8.6), e.g. 0x0005."""
 
@@ -259,6 +270,8 @@ class RecordReceiver:
             return Step(state)
         if h.dir_responder is not self.config.responder and isinstance(body, LinkProbe):
             return self._probed(state, now_ms)
+        if h.dir_responder is not self.config.responder and isinstance(body, RecordCancel):
+            return self._cancelled(state, h, body, now_ms)
         step = self._record_frame(state, frame, now_ms)
         from_peer = h.dir_responder is not self.config.responder
         if from_peer and h.poll and isinstance(body, RecordSingle | RecordFragment):
@@ -535,6 +548,45 @@ class RecordReceiver:
         state = self._changed(state, channel, record_id)
         ack = self._acknowledge(state, state.changed, now_ms)
         return Step(ack.state, (CancelTimer(_app_timer(channel, record_id)), *ack.actions))
+
+    def _cancelled(
+        self, state: ReceiverState, h: SessionHeader, body: RecordCancel, now_ms: int
+    ) -> Step[ReceiverState]:
+        """Spec 7.6: RECORD_CANCEL discards partial state and is answered REJECTED
+        0x05, or ACCEPTED if the application already accepted the record."""
+        channel, record_id = body.channel, body.record_id
+        if channel not in state.open:
+            return Step(state)
+        records = state.records(channel)
+        verdict = self._window(records, record_id)
+        if verdict == "violation":
+            return Step(state, (RaiseError(h, ErrorCode.INVALID_RECORD),))
+        if verdict == "stale":
+            return Step(state)
+        actions: list[Action] = []
+        cancelled = Final(Status.REJECTED, REJECT_CANCELLED)
+        if verdict == "new":  # never seen: remembered as cancelled, so late fragments are too
+            state = self._finish(
+                self._admit(state, channel, record_id), channel, record_id, cancelled, 0
+            )
+        elif verdict == "continue":
+            partial = records.partial[record_id]
+            state = self._finish(state, channel, record_id, cancelled, partial.size)
+            actions.append(CancelTimer(_timer(channel, record_id)))
+        else:
+            final = records.finished[record_id]
+            if final.status is Status.RECEIVED:  # with the application, not yet answered
+                records = state.records(channel)
+                finished = MappingProxyType({**records.finished, record_id: cancelled})
+                state = self._put(state, channel, replace(records, finished=finished))
+                state = replace(state, held_bytes=state.held_bytes - final.size)
+                actions += [
+                    CancelTimer(_app_timer(channel, record_id)),
+                    RecordWithdrawn(channel, record_id),
+                ]
+            state = self._changed(state, channel, record_id)
+        ack = self._acknowledge(state, state.changed, now_ms)
+        return Step(ack.state, (*actions, *ack.actions))
 
     # ------------------------------------------------------------- endings
 
