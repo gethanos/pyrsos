@@ -12,6 +12,7 @@ transmit controller, two packages that do not import each other (Guide 5).
 
 from __future__ import annotations
 
+import dataclasses
 import random
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
@@ -135,6 +136,8 @@ def runtime_station(
     """A simulated station running ``StationRuntime``; call ``runtime.start()``."""
     name = config.station.callsign
     adapter = sim.add_station(name, offset_ms=offset_ms, drift_ppm=drift_ppm)
+    # The burst size is the link profile's, as the adapter declares it (0044).
+    config = dataclasses.replace(config, frames_per_burst=adapter.capabilities.frames_per_burst)
     policy = TxPolicy(
         frozenset({CHANNEL_PROFILE}),
         {CHANNEL_PROFILE: BAND_HZ},

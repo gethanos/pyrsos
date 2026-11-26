@@ -358,14 +358,12 @@ def test_poll_every_eighth_frame_and_on_the_last() -> None:
 def test_invariant_every_record_starts_its_own_ack_wait() -> None:
     """Invariant (decision 0039): each outstanding record starts its ACK wait when
     its own last part of a round is on the air, whichever frame carries POLL."""
-    # Decision 0039: only the round's last frame polls, but each record's ACK
-    # wait starts when its own last part of the round is on the air.
     tight = RecordSender(replace(CFG, initial_credit=0))
     state = tight.step(tight.initial(), SendRecord(1, b"first"), 0).state
     state = tight.step(state, SendRecord(1, b"second"), 0).state
     opened = tight.step(state, ack(credit=10), 0)  # credit opens: both go in one round
     fs = frames(opened)
-    assert [f.header.poll for f in fs] == [False, True]  # type: ignore[union-attr]
+    assert len(fs) == 2  # both in one round
     first = tight.step(opened.state, FrameSent(fs[0]), 100)
     assert first.actions == (StartTimer("ack:1:0", 6_100),)
     second = tight.step(first.state, FrameSent(fs[1]), 200)
@@ -506,6 +504,6 @@ def test_cancel_withdraws_the_records_queued_frames_first() -> None:
     state = TX.step(step.state, FrameSent(fs[0]), 0).state  # 1 and 2 still queued
     cancel = TX.step(state, CancelRecord(1, 0), 100)
     kinds = [type(a).__name__ for a in cancel.actions if not isinstance(a, CancelTimer)]
-    assert kinds[:2] == ["WithdrawQueued", "SendFrame"]  # before the RECORD_CANCEL
+    assert kinds[:2] == ["WithdrawQueued", "Resend"]  # before the RECORD_CANCEL
     assert WithdrawQueued(1, 0) in cancel.actions
     assert cancel.state.records[(1, 0)].queued == frozenset()

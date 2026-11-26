@@ -23,6 +23,13 @@ class SendFrame(Action):
 
 
 @dataclass(frozen=True, slots=True)
+class Resend(SendFrame):
+    """A frame that repeats what an admitted record already sent (a fragment
+    retransmission, a RECORD_CANCEL): the scheduler sends it before new data
+    of any class (decision 0044)."""
+
+
+@dataclass(frozen=True, slots=True)
 class StartTimer(Action):
     name: str
     at_ms: int  # absolute monotonic deadline

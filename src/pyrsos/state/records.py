@@ -42,6 +42,7 @@ from pyrsos.state.interface import (
     Action,
     CancelTimer,
     Event,
+    Resend,
     SendFrame,
     StartTimer,
     Step,
@@ -58,9 +59,10 @@ ACK_INITIAL_MS, ACK_MIN_MS, ACK_MAX_MS, ACK_MAX_BACKOFF = 6_000, 3_000, 60_000, 
 FRAMES_PER_POLL = 8  # POLL at least every 8 frames: the most a Pyrsos-SIM burst carries (A.1)
 
 
-def _polled(n: int, count: int) -> bool:
-    """POLL on every 8th frame of a retransmission and on its last (decision 0039)."""
-    return n == count - 1 or n % FRAMES_PER_POLL == FRAMES_PER_POLL - 1
+def _polled(n: int, count: int, burst: int) -> bool:
+    """POLL on the last frame of every burst of a retransmission and on its last
+    frame (decisions 0039, 0044)."""
+    return n == count - 1 or n % burst == burst - 1
 
 
 class Outcome(enum.Enum):
@@ -78,6 +80,7 @@ class SenderConfig:
     peer_max_record: int  # the peer's declared maximum record size (spec 6.3, 6.4)
     initial_credit: int  # the peer's credit from session setup
     retries: int = FRAGMENT_RETRIES
+    frames_per_burst: int = FRAMES_PER_POLL  # the link profile's, as the adapter declares it
     local_failures: int = LOCAL_FAILURES
 
 
@@ -329,7 +332,8 @@ class RecordSender:
         # Hand the runtime at most one burst of new parts at a time: a short
         # queue lets retransmissions and ACKs go out without waiting behind new
         # data (decision 0040). More follow as these go on the air.
-        room = FRAMES_PER_POLL - sum(len(r.queued) for r in state.records.values())
+        burst = self.config.frames_per_burst
+        room = burst - sum(len(r.queued) for r in state.records.values())
         for key in sorted(state.records, key=lambda k: (k[0], k[1])):
             record = state.records[key]
             fresh = [i for i in range(len(record.parts)) if i not in record.started]
@@ -367,7 +371,11 @@ class RecordSender:
             new = self._with(new, current)
             since += 1
             last = n == len(frames) - 1
-            poll = since >= FRAMES_PER_POLL or (last and not more_waiting)
+            # POLL every burst, at the end of each record, and on the last part
+            # when nothing more follows: a short record is answered at once,
+            # not after a long train of bulk data (decision 0044).
+            record_end = index == len(current.parts) - 1
+            poll = since >= burst or record_end or (last and not more_waiting)
             if poll:
                 since = 0
             actions.append(self._frame(current, index, poll=poll))
@@ -430,7 +438,12 @@ class RecordSender:
             round_end=indexes[-1],
         )
         frames = [
-            self._frame(record, i, poll=_polled(n, len(indexes))) for n, i in enumerate(indexes)
+            Resend(
+                self._frame(
+                    record, i, poll=_polled(n, len(indexes), self.config.frames_per_burst)
+                ).frame
+            )
+            for n, i in enumerate(indexes)
         ]
         return Step(self._with(state, record), tuple(frames))
 
@@ -565,7 +578,7 @@ class RecordSender:
     def _send_cancel(self, state: SenderState, record: OutRecord, now_ms: int) -> Step[SenderState]:
         cfg = self.config
         header = SessionHeader(FrameType.RECORD_CANCEL, cfg.session_id, 0, cfg.responder, True)
-        frame = SendFrame(Frame(header, RecordCancel(record.channel, record.record_id)))
+        frame = Resend(Frame(header, RecordCancel(record.channel, record.record_id)))
         record = replace(record, cancels=record.cancels + 1)
         wait = min(ACK_MAX_MS, state.rtt.timeout_ms() * 2 ** (record.cancels - 1))
         timer = StartTimer(_named("cancel", record), now_ms + wait)

@@ -182,7 +182,7 @@ def test_a_repeat_of_a_queued_frame_waits_as_one_copy() -> None:
     a.runtime._tx.clear()
     a.runtime.connect(B, (IM.app,))
     sim.run(until_ms=sim.now_ms + 3 * 60_000)
-    queued = [f for f, _, _ in a.runtime._tx if f.header.type == FrameType.SESSION_REQUEST]
+    queued = [f for f, *_ in a.runtime._tx if f.header.type == FrameType.SESSION_REQUEST]
     assert len(queued) <= 1
     assert any("repeat of queued SESSION_REQUEST" in what for _, what in a.runtime.log)
 
@@ -199,11 +199,11 @@ def test_records_through_the_runtime() -> None:
     assert rt.send_record(key, 1, b"") is None  # refused: size
     assert rt.send_record(key, 1, b"first") == 0
     # The burst carrying it fails: the same frame is queued again (K02).
-    frame = next(f for f, _, _ in rt._tx if f.header.type == FrameType.RECORD_SINGLE)
+    frame = next(f for f, *_ in rt._tx if f.header.type == FrameType.RECORD_SINGLE)
     rt._tx.clear()
     rt._in_flight, rt._transmitting = frame, True
     rt.transmitted(False)
-    assert any(f.body == frame.body for f, _, _ in rt._tx) or rt._in_flight is not None
+    assert any(f.body == frame.body for f, *_ in rt._tx) or rt._in_flight is not None
     # The session ends: its outstanding record ends without a delivery report.
     rt.disconnect(key)
     sim.run(until_ms=sim.now_ms + 60_000)
@@ -231,7 +231,7 @@ def test_newest_record_acks_replace_queued_ones() -> None:
     )
     rt._execute(("receiver", key), (Acknowledge((first,)),))
     rt._execute(("receiver", key), (Acknowledge((newer,)),))
-    queued = [f.body for f, _, _ in rt._tx if f.header.type == FrameType.RECORD_ACK]
+    queued = [f.body for f, *_ in rt._tx if f.header.type == FrameType.RECORD_ACK]
     assert queued == [newer.body]  # one ACK waits: the newest (decision 0038)
 
 
@@ -277,8 +277,53 @@ def test_a_cancelled_records_queued_frames_never_go_out() -> None:
     key = connected(sim, a, b)
     rt = a.runtime
     rt.send_record(key, 1, bytes(2_000))  # nine fragments: one burst queued
-    queued = [f for f, _, _ in rt._tx if f.header.type == FrameType.RECORD_FRAGMENT]
+    queued = [f for f, *_ in rt._tx if f.header.type == FrameType.RECORD_FRAGMENT]
     assert queued
     rt.cancel_record(key, 1, 0)
-    left = [f.header.type for f, _, _ in rt._tx]
+    left = [f.header.type for f, *_ in rt._tx]
     assert FrameType.RECORD_FRAGMENT not in left and FrameType.RECORD_CANCEL in left
+
+
+def test_lanes_from_frame_kind_and_application_class() -> None:
+    import dataclasses
+
+    import pytest
+
+    from pyrsos.codec.frames import RecordSingle
+    from pyrsos.transport.runtime import Priority
+    from pyrsos.transport.scheduler import Lane, Quality
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    rt = a.runtime
+    rt.cfg = dataclasses.replace(rt.cfg, priorities={IM.app: Priority.BULK})
+    sid = rt.sessions[key].session_id or 0
+    data = Frame(
+        SessionHeader(FrameType.RECORD_SINGLE, sid, 0, False, False), RecordSingle(1, 0, b"x")
+    )
+    probe = Frame(SessionHeader(FrameType.LINK_PROBE, sid, 0, False, True), LinkProbe(1, 0, 0))
+    assert rt._lane(data, key, resend=False) == (Lane.BULK, (key, 1))
+    assert rt._lane(data, key, resend=True) == (Lane.RETRANSMIT, (key, -1))
+    assert rt._lane(probe, key, resend=False) == (Lane.CONTROL, (key, -1))
+    unknown = Frame(data.header, RecordSingle(9, 0, b"x"))
+    assert rt._lane(unknown, key, resend=False)[0] is Lane.NORMAL  # no such channel: normal
+    rt.set_link_quality(Quality.POOR)
+    assert rt._tx.quality is Quality.POOR
+    with pytest.raises(ValueError):
+        dataclasses.replace(rt.cfg, frames_per_burst=0)
+
+
+def test_adapters_declare_a_valid_burst_size() -> None:
+    import dataclasses
+
+    import pytest
+
+    from pyrsos.adapters.sim import profile
+
+    caps = profile.capabilities()
+    assert caps.frames_per_burst == 8  # Pyrsos-SIM (A.1)
+    with pytest.raises(ValueError):
+        dataclasses.replace(caps, frames_per_burst=0)
+    with pytest.raises(ValueError):
+        dataclasses.replace(caps, frames_per_burst=256)
