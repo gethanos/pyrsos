@@ -38,7 +38,7 @@ from pyrsos.state import (
     SendRecord,
     Status,
 )
-from pyrsos.transport.runtime import ReceivedRecord
+from pyrsos.transport.runtime import Answer, ReceivedRecord
 from tests.sim.test_runtime_in_simulation import A, connected, pair
 from tests.sim_runtime import RuntimeStation
 
@@ -299,3 +299,52 @@ def test_R08_application_timeout() -> None:
     assert peer is not None and peer.receiver is not None
     assert peer.receiver.status(1, 0) == Final(Status.REJECTED, 0x84)
     assert peer.receiver.held_bytes == 0
+
+
+# ------------------------------------------------- cancel and expiry (T4.6)
+
+
+@pytest.mark.conformance("R10")
+def test_R10_cancel_before_and_after_acceptance() -> None:
+    # Before: the application holds the record unanswered; the cancel wins.
+    sim, a, b = pair(seed=26)
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    held: list[ReceivedRecord] = []
+    b.runtime.register_application(IM_APP, lambda record: held.append(record))
+    a.runtime.send_record(key, 1, bytes(600))
+    run_until(sim, lambda: bool(held))
+    a.runtime.cancel_record(key, 1, 0)
+    run_until(sim, lambda: bool(results(a)))
+    assert results(a) == [RecordDone(1, 0, Outcome.REJECTED, 0x05)]
+    assert [r.record_id for _, _, r in b.runtime.withdrawn_records] == [0]
+    # After: the application accepted, but its answer has not reached the
+    # sender yet; the cancel is answered ACCEPTED.
+    sim, a, b = pair(seed=27)
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    b.runtime.register_application(IM_APP, lambda record: Answer(True))
+    deaf = {"on": True}
+    a.port.drop_rx = lambda frame: (
+        deaf["on"] and decode_envelope(frame, CTX).header.type is FrameType.RECORD_ACK
+    )
+    a.runtime.send_record(key, 1, b"already taken")
+    run_until(sim, lambda: bool(b.runtime.received_records))
+    run_for(sim, 5_000)
+    a.runtime.cancel_record(key, 1, 0)
+    deaf["on"] = False
+    run_until(sim, lambda: bool(results(a)))
+    assert results(a) == [RecordDone(1, 0, Outcome.ACCEPTED)]
+
+
+@pytest.mark.conformance("R12")
+def test_R12_retry_exhaustion_is_reported_as_delivery_unknown() -> None:
+    sim, a, b = pair(seed=28)
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    b.adapter.closed = True  # B hears nothing more
+    a.runtime.send_record(key, 1, b"into the void")
+    run_until(sim, lambda: bool(results(a)), limit_ms=900_000)
+    assert results(a) == [RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN)]
+    tries = [body for _, _, body in record_frames(sim, A)]
+    assert len(tries) == 1 + 6  # the first send and six retries, never more
