@@ -26,9 +26,10 @@ transmitter only through the transmit controller.
 
 from __future__ import annotations
 
+import enum
 import random
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
@@ -49,6 +50,7 @@ from pyrsos.codec.frames import (
     Beacon,
     ChannelRequest,
     ChannelResult,
+    Datagram,
     LinkProbeReply,
     RecordFragment,
     RecordSingle,
@@ -118,6 +120,7 @@ from pyrsos.state import (
     RecordRefused,
     RecordSender,
     RecordWithdrawn,
+    Resend,
     Responder,
     SendDatagram,
     SenderConfig,
@@ -143,6 +146,7 @@ from pyrsos.state import (
     WithdrawQueued,
 )
 from pyrsos.transport.antireplay import DiscoveryReplay, ReplayWindow, Verdict
+from pyrsos.transport.scheduler import Flow, Lane, Quality, Queued, TxQueue
 
 SEQUENCE_SPACE = 0x10000
 CLOSED_LINGER_MS = 120_000  # a closed session answers duplicates this long (spec 9.3)
@@ -213,6 +217,14 @@ class RadioPort(Protocol):
     def transmit(self, frame: bytes, robust: bool) -> tuple[str, int | None] | None: ...
 
 
+class Priority(enum.IntEnum):
+    """Spec 7.9 priority classes for application channels."""
+
+    INTERACTIVE = 1
+    NORMAL = 2
+    BULK = 3
+
+
 @dataclass(frozen=True, slots=True)
 class RuntimeConfig:
     station: StationConfig
@@ -225,6 +237,13 @@ class RuntimeConfig:
     identification: bool = True  # CALLSIGN_ID in sessions (spec 8.4)
     identification_interval_ms: int = 600_000
     max_sessions: int = 4  # more open sessions than this: SESSION_REJECT reason 1 (spec 6.5)
+    # Spec 7.9: each channel's class comes from its application profile; normal if unset.
+    priorities: Mapping[ProfileRef, Priority] = field(default_factory=dict)
+    frames_per_burst: int = 8  # the link profile's, as the adapter declares it
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.frames_per_burst <= 255:
+            raise ValueError(f"frames per burst {self.frames_per_burst} is not 1 to 255")
 
 
 @dataclass
@@ -298,7 +317,7 @@ class StationRuntime:
         self._events: deque[tuple[Any, Event]] = deque()
         self._draining = False
         self._timers: dict[tuple[Any, str], int] = {}
-        self._tx: deque[tuple[Frame, bytes, int | None]] = deque()  # frame, bytes, session key
+        self._tx = TxQueue(quantum=config.context.mtu)  # the scheduler (decision 0044)
         self._transmitting = False
         self._in_flight: Frame | None = None  # handed to the radio, not yet completed
         self._retry_scheduled = False
@@ -464,6 +483,11 @@ class StationRuntime:
             self._post(("session", session.key), DuplicateReceived(frame))
             return
         self.presence.heard(session.peer, now)
+        # The record receiver goes first: spec 5.3 asks an answer to a POLL to
+        # start with any due RECORD_ACK, so its ACK is queued before the session
+        # machine's LINK_PROBE_REPLY (decision 0044).
+        if session.receiver is not None:
+            self._post(("receiver", session.key), FrameReceived(frame))
         self._post(("session", session.key), FrameReceived(frame))
         if session.channels is not None:
             self._post(("channels", session.key), FrameReceived(frame))
@@ -471,8 +495,6 @@ class StationRuntime:
             self._post(("errors", session.key), FrameReceived(frame))
         if session.records is not None:
             self._post(("records", session.key), FrameReceived(frame))
-        if session.receiver is not None:
-            self._post(("receiver", session.key), FrameReceived(frame))
         if session.datagrams is not None:
             self._post(("datagrams", session.key), FrameReceived(frame))
 
@@ -574,7 +596,7 @@ class StationRuntime:
                 key = (owner, action.name)
                 self._timers[key] = self._timers.get(key, 0) + 1
             elif isinstance(action, SendFrame):
-                self._enqueue(owner, action.frame)
+                self._enqueue(owner, action.frame, isinstance(action, Resend))
             elif isinstance(action, Notify):
                 self._notify(owner, action)
             elif isinstance(action, ChannelClosed):
@@ -589,10 +611,7 @@ class StationRuntime:
             elif isinstance(action, Acknowledge):
                 # Piggybacking (spec 7.9, decision 0038): the newest RECORD_ACKs
                 # replace the session's ones still waiting for the channel.
-                key = owner[1]
-                self._tx = deque(
-                    e for e in self._tx if e[2] != key or e[0].header.type != FrameType.RECORD_ACK
-                )
+                self._drop_queued_acks(owner[1])
                 for ack in action.frames:
                     self._enqueue(owner, ack)
             elif isinstance(action, WithdrawQueued):
@@ -613,6 +632,11 @@ class StationRuntime:
             else:
                 self.log.append((self.now(), f"{type(action).__name__}"))
 
+    def _drop_queued_acks(self, key: int) -> None:
+        self._tx.remove_where(
+            lambda e: e.key == key and e.frame.header.type == FrameType.RECORD_ACK
+        )
+
     def _withdraw(self, key: int, channel: int, record_id: int) -> None:
         """Drops a cancelled record's frames still waiting in the queue (0042)."""
 
@@ -624,7 +648,7 @@ class StationRuntime:
                 and body.record_id == record_id
             )
 
-        self._tx = deque(e for e in self._tx if e[2] != key or not ours(e[0]))
+        self._tx.remove_where(lambda e: e.key == key and ours(e.frame))
 
     def _arm(self, owner: Any, name: str, delay_ms: int) -> None:
         """A timer owned by ``owner``: a later start or a cancel by the same owner
@@ -742,6 +766,7 @@ class StationRuntime:
                 self.cfg.context.mtu,
                 peer_cfg.max_record,
                 peer_cfg.credit,
+                frames_per_burst=self.cfg.frames_per_burst,
             )
         )
         session.records_machine, session.records = sender, sender.initial()
@@ -766,10 +791,8 @@ class StationRuntime:
         self.closed.append((self.now(), session.key, session.session_id))
         # Invariant 7: nothing of a closed session goes out except the answer to
         # its DISCONNECT and, below, the final CALLSIGN_ID (decision 0031).
-        self._tx = deque(
-            entry
-            for entry in self._tx
-            if entry[2] != session.key or entry[0].header.type == FrameType.DISCONNECT_ACK
+        self._tx.remove_where(
+            lambda e: e.key == session.key and e.frame.header.type != FrameType.DISCONNECT_ACK
         )
         # Shutdown: every machine of the session ends before its state goes, and
         # their last frames (CLOSE, the final CALLSIGN_ID) are queued now.
@@ -795,7 +818,7 @@ class StationRuntime:
 
     # =========================================================== sending
 
-    def _enqueue(self, owner: Any, frame: Frame) -> None:
+    def _enqueue(self, owner: Any, frame: Frame, resend: bool = False) -> None:
         session_key = owner[1] if len(owner) > 1 else None
         frame = self._with_credit(frame)
         if self._still_queued(frame, session_key):
@@ -814,7 +837,34 @@ class StationRuntime:
             header = replace(header, sequence=session.next_sequence)
             session.next_sequence = (session.next_sequence + 1) % SEQUENCE_SPACE
         stamped = Frame(header, frame.body)
-        self._tx.append((stamped, encode_frame(stamped), session_key))
+        lane, flow = self._lane(stamped, session_key, resend)
+        self._tx.push(Queued(stamped, encode_frame(stamped), session_key, lane, flow))
+
+    def _lane(self, frame: Frame, key: int | None, resend: bool) -> tuple[Lane, Flow]:
+        """Spec 7.9: control first, then retransmissions, then new data in the
+        class of its channel's application (decision 0044)."""
+        body = frame.body
+        if resend:
+            return Lane.RETRANSMIT, (key, -1)
+        if not isinstance(body, RecordSingle | RecordFragment | Datagram):
+            return Lane.CONTROL, (key, -1)
+        session = self.sessions.get(key) if key is not None else None
+        channel = (
+            None
+            if session is None or session.channels is None
+            else session.channels.get(body.channel)
+        )
+        klass = (
+            Priority.NORMAL
+            if channel is None
+            else self.cfg.priorities.get(channel.app, Priority.NORMAL)
+        )
+        return Lane(Lane.INTERACTIVE + klass - Priority.INTERACTIVE), (key, body.channel)
+
+    def set_link_quality(self, quality: Quality) -> None:
+        """Spec 7.9, 11.6: when link quality degrades, bulk pauses first."""
+        self._tx.quality = quality
+        self._pump()
 
     def _with_credit(self, frame: Frame) -> Frame:
         """A LINK_PROBE_REPLY carries the receiver's current credit: the session
@@ -837,7 +887,7 @@ class StationRuntime:
             key == session_key
             and queued.body == frame.body
             and replace(queued.header, sequence=0) == unstamped
-            for queued, _, key in self._tx
+            for queued, _, key, *_ in self._tx
         )
 
     def _session_by_id(self, session_id: int) -> Session | None:
@@ -845,14 +895,7 @@ class StationRuntime:
 
     def _next_allowed(self) -> int | None:
         now = self.now()
-        return next(
-            (
-                i
-                for i, (frame, _, _) in enumerate(self._tx)
-                if self._silence is None or self._silence.allows(frame, now)
-            ),
-            None,
-        )
+        return self._tx.choose(lambda f: self._silence is None or self._silence.allows(f, now))
 
     def _floor_held(self) -> bool:
         """True while the peer has the floor; a retry is scheduled for its end."""
@@ -884,7 +927,7 @@ class StationRuntime:
         index = self._next_allowed()
         if index is None or self._transmitting:
             return
-        frame, data, _ = self._tx[index]
+        frame, data, *_ = self._tx[index]
         self._post(("access",), Sent())  # this attempt ends channel access
         refused = self.port.transmit(data, robust=True)
         if refused is not None:
@@ -893,7 +936,7 @@ class StationRuntime:
             self._retry_at(at if at is not None else self.scheduler.now_ms + RETRY_BUSY_MS)
             self._drain()
             return
-        del self._tx[index]
+        self._tx.take(index)
         self._transmitting = True
         self._in_flight = frame
         self._drain()
@@ -904,8 +947,7 @@ class StationRuntime:
         any, sends it again later."""
         index = self._next_allowed()
         if index is not None:
-            frame, _, key = self._tx[index]
-            del self._tx[index]
+            frame, _, key, *_ = self._tx.take(index)
             self._not_sent(frame, key)
             self.log.append(
                 (self.now(), f"channel busy: {FrameType(frame.header.type).name} not sent")

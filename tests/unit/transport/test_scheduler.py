@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The transmit queue's scheduler: spec 7.9, decision 0044 (T4.8)."""
+
+import pytest
+
+from pyrsos.codec import Frame, SessionHeader
+from pyrsos.codec.frames import LinkProbe
+from pyrsos.codec.registry import FrameType
+from pyrsos.transport.scheduler import Lane, Quality, Queued, TxQueue
+
+PROBE = Frame(SessionHeader(FrameType.LINK_PROBE, 1, 0, False, True), LinkProbe(1, 0, 0))
+
+
+def entry(name: str, lane: Lane, flow: tuple[int | None, int] = (1, -1), size: int = 100) -> Queued:
+    return Queued(PROBE, name.encode().ljust(size, b"."), 1, lane, flow)
+
+
+def drain(q: TxQueue, n: int | None = None) -> list[str]:
+    out = []
+    while len(q) and (n is None or len(out) < n):
+        index = q.choose(lambda f: True)
+        if index is None:  # what is left is paused
+            break
+        out.append(q.take(index).data.split(b".")[0].decode())
+    return out
+
+
+def test_lanes_are_served_in_order_and_fifo_within_control() -> None:
+    q = TxQueue()
+    for e in (
+        entry("bulk", Lane.BULK, (1, 3)),
+        entry("normal", Lane.NORMAL, (1, 2)),
+        entry("ctl1", Lane.CONTROL),
+        entry("interactive", Lane.INTERACTIVE, (1, 1)),
+        entry("resend", Lane.RETRANSMIT),
+        entry("ctl2", Lane.CONTROL),
+    ):
+        q.push(e)
+    assert drain(q) == ["ctl1", "ctl2", "resend", "interactive", "normal", "bulk"]
+
+
+def test_every_retransmission_overtakes_a_stream_of_new_data() -> None:
+    # The bound of decision 0044: with new data always waiting, each retransmission
+    # goes out at the next transmission opportunity, not only the first one.
+    q = TxQueue()
+    for i in range(20):
+        q.push(entry(f"new{i}", Lane.INTERACTIVE, (1, 1)))
+    sent = drain(q, 3)
+    for k in range(3):
+        q.push(entry(f"re{k}", Lane.RETRANSMIT))
+    q.push(entry("new-late", Lane.INTERACTIVE, (1, 1)))
+    assert drain(q, 3) == ["re0", "re1", "re2"] and sent == ["new0", "new1", "new2"]
+
+
+def test_flows_of_one_class_share_by_airtime_not_by_frames() -> None:
+    # Two applications in the same class: one sends 240-byte frames, the other
+    # 60-byte ones. Deficit round robin gives them about equal bytes on the air.
+    q = TxQueue(quantum=256)
+    for i in range(40):
+        q.push(entry(f"big{i}", Lane.NORMAL, (1, 1), size=240))
+    for i in range(160):
+        q.push(entry(f"small{i}", Lane.NORMAL, (1, 2), size=60))
+    sent = drain(q, 60)
+    big = 240 * sum(1 for s in sent if s.startswith("big"))
+    small = 60 * sum(1 for s in sent if s.startswith("small"))
+    assert abs(big - small) <= 256  # within one quantum
+    assert any(s.startswith("small") for s in sent[:3]) and any(
+        s.startswith("big") for s in sent[:3]
+    )
+
+
+def test_degraded_quality_pauses_bulk_then_normal() -> None:
+    q = TxQueue()
+    for e in (entry("bulk", Lane.BULK, (1, 3)), entry("normal", Lane.NORMAL, (1, 2))):
+        q.push(e)
+    q.quality = Quality.POOR
+    assert q.choose(lambda f: True) is None  # both paused
+    q.push(entry("interactive", Lane.INTERACTIVE, (1, 1)))
+    q.push(entry("ctl", Lane.CONTROL))
+    assert drain(q) == ["ctl", "interactive"]  # control and interactive stay eligible
+    q.quality = Quality.FAIR
+    assert drain(q) == ["normal"]
+    q.quality = Quality.GOOD
+    assert drain(q) == ["bulk"]
+
+
+def test_frames_not_yet_allowed_wait_and_removal_keeps_the_rotation_right() -> None:
+    q = TxQueue()
+    q.push(entry("held", Lane.CONTROL))
+    q.push(entry("data", Lane.NORMAL, (1, 2)))
+    q.push(entry("other", Lane.NORMAL, (2, 2)))
+    first = q.choose(lambda f: False)
+    assert first is None
+    q.remove_where(lambda e: e.flow == (1, 2))
+    assert drain(q) == ["held", "other"]
+    q.push(entry("again", Lane.NORMAL, (1, 2)))
+    q.clear()
+    assert len(q) == 0 and q.choose(lambda f: True) is None
+    with pytest.raises(ValueError):
+        TxQueue(quantum=0)

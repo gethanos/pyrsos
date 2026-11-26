@@ -349,3 +349,61 @@ def test_a_long_stream_with_alternating_answers_keeps_its_budget() -> None:
     assert sorted(ids) == list(range(total))  # each delivered once
     assert peer.receiver.held_bytes == 0  # every answer released its bytes
     assert peer.receiver_machine.credit(peer.receiver) == full_credit
+
+
+def test_bulk_never_starves_interactive() -> None:
+    # T4.8: a bulk application keeps 16 records of 2,000 bytes in flight while a
+    # chat application sends a short message every minute. Every chat message
+    # completes within a bounded time, and the bulk transfer still progresses.
+    from pyrsos.state import RecordDone
+    from pyrsos.transport.runtime import Answer, Priority
+
+    chat, files = IM.app, ProfileRef(0x0100, 1)
+    apps = (IM, AppSupport(files))
+    priorities = {chat: Priority.INTERACTIVE, files: Priority.BULK}
+
+    def station_cfg(call: str) -> RuntimeConfig:
+        station = StationConfig(call, (SIM,), Capability.DATAGRAM, 100_000, 64)
+        return RuntimeConfig(station, apps, auto_accept=True, priorities=priorities)
+
+    sim = Simulation(34)
+    a = runtime_station(sim, station_cfg(A), duty_fraction=1.0)
+    b = runtime_station(sim, station_cfg(B), duty_fraction=1.0)
+    a.runtime.start()
+    b.runtime.start()
+    sim.run(until_ms=130_000)
+    key = a.runtime.connect(B, (chat, files))
+    sim.run(until_ms=sim.now_ms + 60_000)
+    for app in (chat, files):
+        b.runtime.register_application(app, lambda r: Answer(True))
+    sent_at: dict[int, int] = {}
+    bulk_sent = 0
+    for minute in range(20):
+        for _ in range(60):
+            while (
+                bulk_sent
+                - sum(
+                    1
+                    for _, _, r in a.runtime.record_results
+                    if isinstance(r, RecordDone) and r.channel == 2
+                )
+                < 16
+            ):
+                a.runtime.send_record(key, 2, bytes(2_000))
+                bulk_sent += 1
+            sim.run(until_ms=sim.now_ms + 1_000)
+        rid = a.runtime.send_record(key, 1, f"chat {minute}".encode())
+        assert rid is not None
+        sent_at[rid] = sim.now_ms
+    sim.run(until_ms=sim.now_ms + 120_000)
+    chat_done = {
+        r.record_id: t
+        for t, _, r in a.runtime.record_results
+        if isinstance(r, RecordDone) and r.channel == 1
+    }
+    latencies = [chat_done[rid] - t for rid, t in sent_at.items()]
+    assert len(latencies) == 20 and max(latencies) <= 60_000, sorted(latencies)[-3:]
+    bulk_done = sum(
+        1 for _, _, r in a.runtime.record_results if isinstance(r, RecordDone) and r.channel == 2
+    )
+    assert bulk_done >= 10  # bulk progressed too (each record is minutes of airtime)

@@ -63,6 +63,11 @@ class AdapterCapabilities:
     soft_combining: bool
     max_queue: int
     timing: TimingDecl
+    frames_per_burst: int = 1  # most Pyrsos frames one burst carries (spec 11.1)
+
+    def __post_init__(self) -> None:
+        if not 1 <= self.frames_per_burst <= 255:
+            raise ValueError(f"frames per burst {self.frames_per_burst} is not 1 to 255")
 
 
 @dataclass(frozen=True, slots=True)

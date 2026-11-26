@@ -1,0 +1,151 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The station's transmit queue and its scheduler (spec 7.9; T4.8).
+
+Every frame waiting for the channel sits in one of five lanes, served in
+strict order: control (session, ACK, probe, recovery, discovery), then
+retransmissions of admitted records, then new data in the priority class
+of its channel's application: interactive, normal, bulk. Each lane is
+first in, first out per flow, so frames that depend on each other keep
+their order. Within a data class the flows (one per session and channel)
+share the channel by deficit round robin weighted by airtime, so one
+busy application cannot shut another out; a single mode for now makes
+airtime proportional to bytes. When link quality degrades, bulk pauses
+first, then normal; control, retransmissions and interactive traffic stay
+eligible (spec 7.9, 11.6).
+"""
+
+from __future__ import annotations
+
+import enum
+from collections.abc import Callable, Iterator
+from typing import NamedTuple
+
+from pyrsos.codec import Frame
+
+
+class Lane(enum.IntEnum):
+    CONTROL = 0
+    RETRANSMIT = 1
+    INTERACTIVE = 2
+    NORMAL = 3
+    BULK = 4
+
+
+class Quality(enum.Enum):
+    """Link quality as the link profile reports it (spec 11.6)."""
+
+    GOOD = "good"
+    FAIR = "fair"  # bulk pauses
+    POOR = "poor"  # normal pauses too
+
+
+PAUSED = {
+    Quality.GOOD: frozenset(),
+    Quality.FAIR: frozenset({Lane.BULK}),
+    Quality.POOR: frozenset({Lane.BULK, Lane.NORMAL}),
+}
+
+Flow = tuple[int | None, int]  # (session key, channel); control frames use channel -1
+
+
+class Queued(NamedTuple):
+    frame: Frame
+    data: bytes
+    key: int | None  # the owning session's runtime key
+    lane: Lane = Lane.CONTROL
+    flow: Flow = (None, -1)
+
+
+class TxQueue:
+    """Frames waiting for the channel, and the choice of the next one."""
+
+    def __init__(self, quantum: int = 256) -> None:
+        if quantum <= 0:
+            raise ValueError("the round-robin quantum must be positive")
+        self.quantum = quantum  # at least one full frame per visit
+        self.quality = Quality.GOOD
+        self._entries: list[Queued] = []
+        self._deficit: dict[Flow, int] = {}
+        self._rotation: dict[Lane, list[Flow]] = {}  # active flows in visiting order
+
+    # ------------------------------------------------------- list behaviour
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def __iter__(self) -> Iterator[Queued]:
+        return iter(self._entries)
+
+    def __getitem__(self, index: int) -> Queued:
+        return self._entries[index]
+
+    def clear(self) -> None:
+        self._entries.clear()
+        self._deficit.clear()
+        self._rotation.clear()
+
+    def push(self, entry: Queued) -> None:
+        self._entries.append(entry)
+        rotation = self._rotation.setdefault(entry.lane, [])
+        if entry.flow not in rotation:
+            rotation.append(entry.flow)
+
+    def remove_where(self, drop: Callable[[Queued], bool]) -> None:
+        self._entries = [e for e in self._entries if not drop(e)]
+        self._forget_idle()
+
+    # ------------------------------------------------------------ choosing
+
+    def choose(self, allowed: Callable[[Frame], bool]) -> int | None:
+        """The index of the frame to send next, without taking it."""
+        for lane in Lane:
+            if lane in PAUSED[self.quality]:
+                continue
+            heads = self._heads(lane, allowed)
+            if not heads:
+                continue
+            if lane <= Lane.RETRANSMIT:
+                return min(heads.values())  # first in, first out
+            flow = self._drr_pick(lane, heads)
+            return heads[flow]
+        return None
+
+    def take(self, index: int) -> Queued:
+        """Removes the chosen frame and charges its flow."""
+        entry = self._entries.pop(index)
+        if entry.lane > Lane.RETRANSMIT:
+            rotation = self._rotation.get(entry.lane, [])
+            if self._deficit.get(entry.flow, 0) < len(entry.data):
+                for flow in rotation:  # a new round: every waiting flow earns a quantum
+                    self._deficit[flow] = self._deficit.get(flow, 0) + self.quantum
+            self._deficit[entry.flow] -= len(entry.data)
+            i = rotation.index(entry.flow)  # the next visit starts after this flow
+            rotation[:] = rotation[i + 1 :] + rotation[: i + 1]
+        self._forget_idle()
+        return entry
+
+    def _heads(self, lane: Lane, allowed: Callable[[Frame], bool]) -> dict[Flow, int]:
+        """The first sendable frame of each flow in ``lane``, by index."""
+        heads: dict[Flow, int] = {}
+        for i, e in enumerate(self._entries):
+            if e.lane is lane and e.flow not in heads and allowed(e.frame):
+                heads[e.flow] = i
+        return heads
+
+    def _drr_pick(self, lane: Lane, heads: dict[Flow, int]) -> Flow:
+        """Deficit round robin: the first flow in visiting order whose deficit
+        covers its head frame, else the first one, which earns a new round."""
+        order = [f for f in self._rotation.get(lane, []) if f in heads]
+        order += [f for f in heads if f not in order]
+        for flow in order:
+            if self._deficit.get(flow, 0) >= len(self._entries[heads[flow]].data):
+                return flow
+        return order[0]
+
+    def _forget_idle(self) -> None:
+        """A flow with nothing queued leaves its rotation and its deficit (DRR)."""
+        waiting = {(e.lane, e.flow) for e in self._entries}
+        for lane, rotation in self._rotation.items():
+            for flow in [f for f in rotation if (lane, f) not in waiting]:
+                rotation.remove(flow)
+                self._deficit.pop(flow, None)

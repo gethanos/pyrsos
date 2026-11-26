@@ -39,6 +39,7 @@ def capabilities(link_arq: str = "none", max_queue: int = 8) -> AdapterCapabilit
         link_arq=link_arq,
         soft_combining=False,
         max_queue=max_queue,
+        frames_per_burst=FRAMES_PER_BURST_MAX,
         timing=TimingDecl(
             "burst_end", "burst_decoded", TIMING_UNCERTAINTY_MS, TIMING_UNCERTAINTY_MS, False
         ),
