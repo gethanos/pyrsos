@@ -1,0 +1,78 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Pyrsos gateway</title>
+<link rel="stylesheet" href="/ui/app.css">
+<script src="/ui/app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <span class="brand"><svg viewBox="0 0 20 24" aria-hidden="true"><path d="M10 1c2 4 6 7 6 12a6 6 0 0 1-12 0c0-3 2-5 3-7 .8 2 2 3 3 3-.7-3-.7-5 0-8z"/></svg>Pyrsos</span>
+  <span class="call" id="call"></span>
+  <span class="pill" id="transmit" hidden></span>
+  <span class="pill" id="stream" hidden></span>
+  <button class="link" id="signout" type="button" hidden>Sign out</button>
+</header>
+
+<main>
+  <section class="login" id="login" hidden>
+    <h1>Sign in to this gateway</h1>
+    <p class="muted">Paste the access token the station operator gave you. It stays in this browser tab only, and is forgotten when the tab closes.</p>
+    <form id="loginform" autocomplete="off">
+      <label for="token">Access token</label>
+      <input id="token" type="password" spellcheck="false" required>
+      <button class="btn primary" type="submit">Sign in</button>
+      <p class="error" id="loginerror" role="alert"></p>
+    </form>
+  </section>
+
+  <div class="app" id="app" hidden>
+    <aside class="side">
+      <section>
+        <h2>Stations heard</h2>
+        <ul class="list" id="stations"></ul>
+        <p class="muted small" id="nostations">No stations heard yet.</p>
+      </section>
+      <section>
+        <h2>Sessions</h2>
+        <ul class="list" id="sessions"></ul>
+        <p class="muted small" id="nosessions">No sessions.</p>
+        <form class="inline" id="connectform" hidden>
+          <label class="sr" for="connectpeer">Callsign</label>
+          <input id="connectpeer" placeholder="Callsign" maxlength="12" spellcheck="false">
+          <button class="btn ghost" type="submit">Connect</button>
+        </form>
+      </section>
+      <section>
+        <h2>Conversations</h2>
+        <ul class="list" id="peers"></ul>
+        <button class="btn ghost wide" id="newmsg" type="button">New message</button>
+      </section>
+    </aside>
+
+    <section class="thread" aria-labelledby="peer">
+      <header class="threadhead">
+        <h2 id="peer">Choose a conversation</h2>
+        <span class="muted small" id="peerstate"></span>
+      </header>
+      <ol class="msgs" id="msgs" aria-live="polite"></ol>
+      <p class="muted center" id="nomsgs">No messages yet.</p>
+      <p class="muted center" id="norights" hidden>Your access lets you see stations and sessions, not messages.</p>
+      <form class="compose" id="compose" hidden>
+        <label class="sr" for="to">To</label>
+        <input id="to" placeholder="To (callsign)" maxlength="12" spellcheck="false" hidden>
+        <label class="sr" for="text">Message</label>
+        <textarea id="text" rows="2" placeholder="Write a message" required></textarea>
+        <button class="btn primary" type="submit">Send</button>
+        <p class="error" id="senderror" role="alert"></p>
+      </form>
+    </section>
+  </div>
+</main>
+<footer class="foot">Simulation and local use. Not on the air.</footer>
+</body>
+</html>
