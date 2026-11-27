@@ -146,6 +146,7 @@ from pyrsos.state import (
     WithdrawQueued,
 )
 from pyrsos.transport.antireplay import DiscoveryReplay, ReplayWindow, Verdict
+from pyrsos.transport.halves import HalfHistory, StoreUnavailable
 from pyrsos.transport.scheduler import Flow, Lane, Quality, Queued, TxQueue
 
 SEQUENCE_SPACE = 0x10000
@@ -156,7 +157,15 @@ RETRY_BUSY_MS = 1_000  # wait before trying the radio again after a refusal
 # transmit over the answer it asked for (decision 0038).
 POLL_FLOOR_MS = 4_000
 TURNAROUND_GUARD_MS = 300
-HALF_REUSE_HORIZON_MS = 24 * 3600 * 1000  # spec 4.2: the stale-frame horizon
+
+
+class SessionsUnavailable(Exception):
+    """No session can be opened now: the Session ID half history is missing or
+    cannot be written (spec 4.2)."""
+
+    def __init__(self, retry_after_s: int) -> None:
+        super().__init__(f"sessions unavailable, retry after {retry_after_s} s")
+        self.retry_after_s = retry_after_s
 
 
 @dataclass(frozen=True, slots=True)
@@ -287,6 +296,7 @@ class StationRuntime:
         scheduler: Scheduler,
         port: RadioPort,
         rng: random.Random,
+        halves: HalfHistory | None = None,
     ) -> None:
         self.cfg = config
         self.clock = clock
@@ -325,7 +335,9 @@ class StationRuntime:
         self._access = ChannelAccess()
         self._access_state = AccessState()
         self._next_key = 1
-        self._halves_used: dict[tuple[str, bool], list[tuple[int, int]]] = {}  # (half, time)
+        # spec 4.2: halves used within the horizon, kept across restarts when a
+        # store is given (decision 0050)
+        self.halves = halves if halves is not None else HalfHistory(clock.monotonic_ms, clock.utc_s)
 
     # ============================================================ public
 
@@ -342,13 +354,18 @@ class StationRuntime:
         self._drain()
 
     def connect(self, peer: str, apps: tuple[ProfileRef, ...] = ()) -> int:
-        """Starts a session attempt with ``peer``; returns its runtime key."""
+        """Starts a session attempt with ``peer``; returns its runtime key.
+        Raises SessionsUnavailable while the half history is missing (4.2)."""
+        if self.halves.blocked():
+            raise SessionsUnavailable(self.halves.blocked_for_s())
+        request_id = self.rng.randint(1, 0xFFFF)  # drawn before the half, as always
+        half = self._fresh_half(peer, initiator=True)
         session = self._new_session(Initiator(self.cfg.station), responder=False)
         channels = tuple(ChannelRequest(app, self._own_params(app)) for app in apps)
         connect = Connect(
             peer,
-            self.rng.randint(1, 0xFFFF),
-            self._fresh_half(peer, initiator=True),
+            request_id,
+            half,
             self.cfg.station.link_profiles,
             channels,
         )
@@ -365,7 +382,12 @@ class StationRuntime:
         session = self.sessions.get(key)
         if session is None or session.state.phase is not Phase.REQUEST_RECEIVED:
             return
-        event: Event = self._acceptance(session) if accept else DeclineRequest(reason)
+        event: Event = DeclineRequest(reason)
+        if accept:
+            try:
+                event = self._acceptance(session)
+            except SessionsUnavailable as e:
+                event = DeclineRequest(1, min(0xFFFF, e.retry_after_s))
         self._post(("session", key), event)
         self._drain()
 
@@ -685,8 +707,11 @@ class StationRuntime:
             )
             if open_sessions >= self.cfg.max_sessions:  # S08: busy, never silence
                 self._post(("session", session.key), DeclineRequest(1))
+            elif self.halves.blocked():  # spec 4.2: no history, no sessions
+                retry = min(0xFFFF, self.halves.blocked_for_s())
+                self._post(("session", session.key), DeclineRequest(1, retry))
             elif session.auto_accept:
-                self._post(("session", session.key), self._acceptance(session))
+                self.decide(session.key, accept=True)
         elif note.kind == "connected":
             self._session_up(session)
         elif note.kind == "channel_open" and note.reason is not None:
@@ -711,23 +736,22 @@ class StationRuntime:
     def _fresh_half(self, peer: str, initiator: bool) -> int:
         """A random nonzero half, distinct from this station's open sessions in
         the same role, and not used with ``peer`` within the stale-frame horizon
-        (spec 4.2)."""
-        now = self.now()
+        (spec 4.2). It is recorded, durably when there is a store, before use."""
         used = {
             (s.session_id >> 16 if initiator else s.session_id & 0xFFFF)
             for s in self.sessions.values()
             if s.session_id is not None and s.state.phase is not Phase.CLOSED
         }
-        history = [
-            (half, t)
-            for half, t in self._halves_used.get((peer, initiator), [])
-            if now - t < HALF_REUSE_HORIZON_MS
-        ]
-        used |= {half for half, _ in history}
+        used |= self.halves.used(peer, initiator)
+        if len(used) >= 0xFFFF:
+            raise SessionsUnavailable(self.halves.horizon_ms // 1000)
         while True:
             half = self.rng.randint(1, 0xFFFF)
             if half not in used:
-                self._halves_used[(peer, initiator)] = [*history, (half, now)]
+                try:
+                    self.halves.record(peer, initiator, half)
+                except StoreUnavailable:
+                    raise SessionsUnavailable(0) from None
                 return half
 
     def _own_params(self, app: ProfileRef) -> tuple[Tlv, ...]:

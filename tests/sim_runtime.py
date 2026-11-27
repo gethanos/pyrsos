@@ -40,6 +40,7 @@ from pyrsos.link_api import (
 )
 from pyrsos.sim.runner import Simulation
 from pyrsos.sim.station import PTT_ON_MS, SimAdapter
+from pyrsos.transport.halves import HalfHistory, HalfStore
 from pyrsos.transport.runtime import RuntimeConfig, StationRuntime
 
 CHANNEL_PROFILE = 1
@@ -136,6 +137,7 @@ def runtime_station(
     drift_ppm: int = 0,
     duty_fraction: float = 0.5,
     rate_control: bool = False,
+    half_store: HalfStore | None = None,
 ) -> RuntimeStation:
     """A simulated station running ``StationRuntime``; call ``runtime.start()``."""
     name = config.station.callsign
@@ -151,6 +153,8 @@ def runtime_station(
     )
     controller = SimTransmitController(adapter.clock, sim, SimRadio(), policy)
     port = SimPort(adapter, controller)
-    runtime = StationRuntime(config, adapter.clock, sim, port, random.Random(f"{sim.seed}:{name}"))
+    halves = HalfHistory(adapter.clock.monotonic_ms, adapter.clock.utc_s, half_store)
+    rng = random.Random(f"{sim.seed}:{name}")
+    runtime = StationRuntime(config, adapter.clock, sim, port, rng, halves)
     port.runtime = runtime
     return RuntimeStation(runtime, adapter, controller, port)
