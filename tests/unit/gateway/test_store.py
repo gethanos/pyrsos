@@ -238,3 +238,22 @@ def test_the_inbox_as_a_runtime_record_handler(tmp_path: Path) -> None:
         )
         answer = inbox.on_record(long)
         assert (answer.accepted, answer.reason) == (False, ImReject.TEXT_TOO_LONG)
+
+
+def test_a_clock_far_ahead_of_the_stored_halves_is_not_trusted(tmp_path: Path) -> None:
+    # Decision 0052: a clock more than the horizon ahead of the newest stored half
+    # cannot be told from a station that was off that long; every half then gets
+    # a full horizon from the restart, and nothing is refused.
+    store = Store(tmp_path / "gw.sqlite3")
+    t = 1_800_000_000
+    store.save_half(UsedHalf("P", True, 7, t))
+    store.save_half(UsedHalf("P", True, 8, t - 3600))
+    ahead = Clock(t + 2 * 24 * 3600)
+    history = HalfHistory(ahead.monotonic_ms, ahead.utc_s, store)
+    assert history.clock_doubted and history.used("P", True) == {7, 8} and not history.blocked()
+    near = Clock(t + 3600)
+    trusted = HalfHistory(near.monotonic_ms, near.utc_s, store)
+    assert not trusted.clock_doubted and trusted.used("P", True) == {7, 8}
+    near.mono = 23 * 3600 * 1000 + 1
+    assert trusted.used("P", True) == set()  # 8 aged out an hour earlier, 7 now too
+    store.close()
