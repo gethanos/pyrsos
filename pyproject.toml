@@ -77,7 +77,7 @@ root_package = "pyrsos"
 [[tool.importlinter.contracts]]
 name = "Layering (Guide 5)"
 type = "layers"
-layers = ["pyrsos.gateway | pyrsos.sim", "pyrsos.apps", "pyrsos.transport", "pyrsos.adapters", "pyrsos.link_api | pyrsos.state", "pyrsos.codec"]
+layers = ["pyrsos.demo", "pyrsos.gateway | pyrsos.sim", "pyrsos.apps", "pyrsos.transport", "pyrsos.adapters", "pyrsos.link_api | pyrsos.state", "pyrsos.codec"]
 
 [[tool.importlinter.contracts]]
 name = "Adapters depend on link_api only (Guide 5)"
