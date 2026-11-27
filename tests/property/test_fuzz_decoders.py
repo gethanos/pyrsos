@@ -29,6 +29,7 @@ from hypothesis import HealthCheck, event, given, settings
 from hypothesis import strategies as st
 from hypothesis.control import currently_in_test_context
 
+from pyrsos.apps.im import ImRecordError, decode_record, encode_message
 from pyrsos.codec import (
     DecodeError,
     DiscoveryHeader,
@@ -240,3 +241,35 @@ def test_the_bound_catches_a_declared_length_allocation() -> None:
 
     with pytest.raises(AssertionError, match="allocated"):
         bounded(trusting, b"\xff\xff" + bytes(254))
+
+
+# ---------------------------------------------------------- Pyrsos-IM (T5.1)
+
+
+@st.composite
+def im_records(draw: st.DrawFn) -> bytes:
+    """MESSAGE records with valid or broken text, sometimes with one byte changed."""
+    text = draw(
+        st.one_of(
+            st.text(max_size=64).map(lambda t: t.encode("utf-8", "surrogatepass")),
+            st.binary(max_size=64),
+        )
+    )
+    data = bytearray(
+        bytes([draw(st.sampled_from([1, 1, 1, 2, 0]))])
+        + draw(st.binary(min_size=12, max_size=12))
+        + text
+    )
+    if draw(st.booleans()):
+        data[draw(st.integers(0, len(data) - 1))] = draw(st.integers(0, 255))
+    return bytes(data)
+
+
+@fuzz
+@given(st.one_of(st.binary(max_size=4200), im_records()), st.integers(1, 4096))
+def test_fuzz_im_record_decoder(data: bytes, max_text: int) -> None:
+    try:
+        message = decode_record(data, max_text)
+    except ImRecordError:
+        return
+    assert encode_message(message, max_text) == data

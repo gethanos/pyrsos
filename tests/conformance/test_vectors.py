@@ -41,8 +41,8 @@ SECTION_OWNERS = {
     "frames_invalid": "this file",
     "callsign_order": "tests/unit/codec/test_callsign.py",
     "anti_replay": "tests/unit/transport/test_antireplay.py (T1.7)",
-    "im_records_valid": "T5.1 (Pyrsos-IM codec)",
-    "im_records_invalid": "T5.1 (Pyrsos-IM codec)",
+    "im_records_valid": "tests/conformance/test_im_vectors.py (T5.1)",
+    "im_records_invalid": "tests/conformance/test_im_vectors.py (T5.1)",
 }
 
 
