@@ -11,7 +11,9 @@ another process.
 
 from __future__ import annotations
 
+import functools
 import sqlite3
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -35,14 +37,29 @@ def _unsigned(uid: int) -> int:
     return uid + (1 << 64) if uid < 0 else uid
 
 
+def _serialized[**P, R](method: Callable[P, R]) -> Callable[P, R]:
+    """Runs a store method under the store's lock, so one connection is never used
+    by two threads at once; a transaction's statements stay together (0057)."""
+
+    @functools.wraps(method)
+    def run(*args: P.args, **kwargs: P.kwargs) -> R:
+        store = args[0]
+        assert isinstance(store, Store)
+        with store._lock:
+            return method(*args, **kwargs)
+
+    return run
+
+
 class Store:
     def __init__(self, path: str | Path, fault: Callable[[str], None] | None = None) -> None:
         """Opens (and creates) the store at ``path``. ``fault`` is a test hook
         called at each step of an inbox commit."""
         self._fault = fault or (lambda step: None)
+        self._lock = threading.RLock()
         try:
-            # One gateway uses the store from one event loop at a time, but that loop
-            # need not be the thread that opened it (decision 0054).
+            # The connection may be used from any thread; the store's lock makes
+            # sure only one at a time (decisions 0054, 0057).
             self.db = sqlite3.connect(
                 str(path),
                 isolation_level=None,
@@ -61,6 +78,7 @@ class Store:
                 raise
             raise StoreError(f"cannot open the store at {path}: {e}") from e
 
+    @_serialized
     def close(self) -> None:
         self.db.close()
 
@@ -73,6 +91,7 @@ class Store:
     # ----------------------------------------------------------- schema
 
     @property
+    @_serialized
     def version(self) -> int:
         return int(self.db.execute("PRAGMA user_version").fetchone()[0])
 
@@ -96,6 +115,7 @@ class Store:
 
     # ------------------------------------------------------ Pyrsos-IM inbox
 
+    @_serialized
     def commit_if_new(self, peer: str, message: Message, arrived_utc_s: int | None) -> bool:
         """Spec 10.3 steps 2 and 3 in one transaction (InboxStore)."""
         uid = _signed(message.uid)
@@ -127,6 +147,7 @@ class Store:
         except sqlite3.Error as e:
             raise InboxUnavailable(str(e)) from e
 
+    @_serialized
     def inbox(self, peer: str | None = None) -> list[tuple[str, Message, int | None]]:
         """Stored messages, in display order: created time, then arrival (10.4)."""
         rows = self.db.execute(
@@ -139,6 +160,7 @@ class Store:
 
     # ----------------------------------------------------- Pyrsos-IM outbox
 
+    @_serialized
     def outbox_add(self, peer: str, message: Message, expires_utc_s: int | None) -> int:
         """Stores a new Queued message, UID included, before any transmission."""
         cur = self.db.execute(
@@ -159,12 +181,14 @@ class Store:
 
     _COLUMNS = "id, peer, uid, created, text, state, reason, expires"
 
+    @_serialized
     def outbox_entry(self, entry_id: int) -> OutboxEntry:
         row = self.db.execute(
             f"SELECT {self._COLUMNS} FROM im_outbox WHERE id = ?", (entry_id,)
         ).fetchone()
         return self._entry(row)
 
+    @_serialized
     def outbox_open(self) -> list[OutboxEntry]:
         rows = self.db.execute(
             f"SELECT {self._COLUMNS} FROM im_outbox"
@@ -172,10 +196,12 @@ class Store:
         ).fetchall()
         return [self._entry(r) for r in rows]
 
+    @_serialized
     def outbox_all(self) -> list[OutboxEntry]:
         rows = self.db.execute(f"SELECT {self._COLUMNS} FROM im_outbox ORDER BY id").fetchall()
         return [self._entry(r) for r in rows]
 
+    @_serialized
     def outbox_move(
         self,
         entry_id: int,
@@ -194,6 +220,7 @@ class Store:
         )
         return cur.rowcount == 1
 
+    @_serialized
     def outbox_recover(self) -> int:
         cur = self.db.execute(
             "UPDATE im_outbox SET state = 'pending_retry'"
@@ -201,6 +228,7 @@ class Store:
         )
         return cur.rowcount
 
+    @_serialized
     def outbox_add_once(
         self, client: int, key: str, peer: str, message: Message, expires_utc_s: int | None
     ) -> tuple[int, bool]:
@@ -243,6 +271,7 @@ class Store:
         except sqlite3.Error as e:
             raise InboxUnavailable(str(e)) from e
 
+    @_serialized
     def outbox_open_count(self, client: int) -> int:
         row = self.db.execute(
             "SELECT count(*) FROM im_outbox WHERE client = ?"
@@ -253,6 +282,7 @@ class Store:
 
     # ---------------------------------------------------------- API clients
 
+    @_serialized
     def client_add(self, name: str, role: str, token_hash: str, created_utc_s: int | None) -> int:
         cur = self.db.execute(
             "INSERT INTO api_client (name, role, token_hash, created) VALUES (?, ?, ?, ?)",
@@ -261,6 +291,7 @@ class Store:
         assert cur.lastrowid is not None
         return cur.lastrowid
 
+    @_serialized
     def client_by_token(self, token_hash: str) -> tuple[int, str, str] | None:
         """(id, name, role) of the client with this token hash, or None."""
         row = self.db.execute(
@@ -268,6 +299,7 @@ class Store:
         ).fetchone()
         return None if row is None else (int(row[0]), str(row[1]), str(row[2]))
 
+    @_serialized
     def client_revoke(self, name: str) -> bool:
         """The client's token stops working; its past submissions stay attributed."""
         cur = self.db.execute(
@@ -277,6 +309,7 @@ class Store:
 
     # ------------------------------------------- Session ID halves (spec 4.2)
 
+    @_serialized
     def load_halves(self, since_utc_s: int | None) -> list[UsedHalf]:
         try:
             rows = self.db.execute(
@@ -288,6 +321,7 @@ class Store:
             raise StoreUnavailable(str(e)) from e
         return [UsedHalf(p, bool(i), h, u) for p, i, h, u in rows]
 
+    @_serialized
     def save_half(self, used: UsedHalf) -> None:
         try:
             self.db.execute(
@@ -298,6 +332,7 @@ class Store:
         except sqlite3.Error as e:
             raise StoreUnavailable(str(e)) from e
 
+    @_serialized
     def delete_half(self, used: UsedHalf) -> None:
         try:
             self.db.execute(
