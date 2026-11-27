@@ -83,7 +83,7 @@ Pyrsos is young. What exists today:
 | Protocol specification v1.0 | Written; revised through enhancement proposals |
 | Golden test vectors and independent generator | Done |
 | Codec (milestone M1) | Done: every frame type, validation and anti-replay, with no failure in 100,000 fuzzed inputs per decoder |
-| Second independent codec in Rust | Next |
+| Second independent codec in Rust | Done: written from the specification, passes every golden vector, and agrees with the Python codec on every mutated frame tried; the wire format is frozen for interoperability |
 | Adapter contract and simulator (M2) | Done: fake, loopback and simulated adapters, channel models, discrete-event simulator with captures, simulated transmit controller |
 | Sessions (M3) | Done: session setup and recovery, beacons, presence, channel access, channels, liveness, DISCONNECT, ERROR and identification, run together by the station runtime; every session scenario passes over 2,000 seeds |
 | Records and flow control (M4) | Done: reliable records with acknowledgement, the application path, credit flow control, cancel and expiry, datagrams, the scheduler and Pyrsos-SIM rate control; gate passed over 2,000 seeds |
