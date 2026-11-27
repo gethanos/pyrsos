@@ -80,7 +80,7 @@ Pyrsos is young. What exists today:
 
 | Part | State |
 | --- | --- |
-| Protocol specification v1.0 | Written; revised through enhancement proposals |
+| Protocol specification v1.0 | Revision 10: the wire format is a public interoperability freeze; changes go through enhancement proposals |
 | Golden test vectors and independent generator | Done |
 | Codec (milestone M1) | Done: every frame type, validation and anti-replay, with no failure in 100,000 fuzzed inputs per decoder |
 | Second independent codec in Rust | Done: written from the specification, passes every golden vector, and agrees with the Python codec on every mutated frame tried; the wire format is frozen for interoperability |
