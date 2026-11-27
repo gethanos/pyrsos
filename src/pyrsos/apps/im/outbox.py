@@ -79,6 +79,12 @@ class OutboxStore(Protocol):
         """Moves the message to ``to`` if it is in one of ``allowed`` (or Failed
         with the reason ``also_failed_by``); returns whether it moved."""
 
+    def outbox_add_once(
+        self, client: int, key: str, peer: str, message: Message, expires_utc_s: int | None
+    ) -> tuple[int, bool]:
+        """As outbox_add, together with the client's idempotency key, atomically;
+        a key used before returns its message and stores nothing (spec 13.2)."""
+
     def outbox_recover(self) -> int:
         """After a restart: Queued, Sending and Pending retry become Pending retry."""
 
@@ -142,6 +148,21 @@ class Outbox:
         self._deadline[entry_id] = self._mono() + self.expiry_ms
         self.pump()
         return uid
+
+    def submit_once(self, client: int, key: str, peer: str, text: str) -> tuple[OutboxEntry, bool]:
+        """As submit, for an API client's idempotency key: the key is stored with
+        the message before anything is queued, and a repeated key returns the
+        existing message without queueing a second one (spec 13.2, G01)."""
+        utc = self._utc()
+        uid = new_uid(self._randbits) if self._randbits is not None else new_uid()
+        message = Message(uid, utc or 0, text)
+        encode_message(message)
+        expires = None if utc is None else utc + self.expiry_ms // 1000
+        entry_id, new = self.store.outbox_add_once(client, key, peer, message, expires)
+        if new:
+            self._deadline[entry_id] = self._mono() + self.expiry_ms
+            self.pump()
+        return self.store.outbox_entry(entry_id), new
 
     # ----------------------------------------------------------------- sending
 

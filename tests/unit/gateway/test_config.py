@@ -170,3 +170,23 @@ def test_devices_are_found_by_id_then_by_a_unique_name() -> None:
         resolve(DeviceRef("COM9", "FT-991A"), present)
     with pytest.raises(DeviceError, match="not present"):
         resolve(DeviceRef("COM9"), present)
+
+
+def test_the_api_section(tmp_path: Path) -> None:
+    base = '[station]\ncallsign = "SV1TEU"\n[radio]\nkind = "sim"\n[store]\npath = "s.db"\n'
+    c = load_config(
+        write(
+            tmp_path,
+            base
+            + '[api]\nlisten = "::1"\nport = 9000\nsubmissions_per_minute = 5\nmax_queued = 7\n',
+        )
+    )
+    assert (c.api.listen, c.api.port, c.api.submissions_per_minute, c.api.max_queued) == (
+        "::1",
+        9000,
+        5,
+        7,
+    )
+    assert load_config(write(tmp_path, base + '[api]\nlisten = "localhost"\n')).api.tls_cert is None
+    with pytest.raises(ConfigError, match="not local"):
+        load_config(write(tmp_path, base + '[api]\nlisten = "gateway.example.org"\n'))

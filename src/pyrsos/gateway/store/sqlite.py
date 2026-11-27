@@ -41,8 +41,13 @@ class Store:
         called at each step of an inbox commit."""
         self._fault = fault or (lambda step: None)
         try:
+            # One gateway uses the store from one event loop at a time, but that loop
+            # need not be the thread that opened it (decision 0054).
             self.db = sqlite3.connect(
-                str(path), isolation_level=None, timeout=BUSY_TIMEOUT_MS / 1000
+                str(path),
+                isolation_level=None,
+                timeout=BUSY_TIMEOUT_MS / 1000,
+                check_same_thread=False,
             )
             self.db.execute("PRAGMA journal_mode=WAL")
             self.db.execute("PRAGMA synchronous=FULL")
@@ -79,7 +84,8 @@ class Store:
         for number in range(current + 1, latest + 1):
             self.db.execute("BEGIN IMMEDIATE")
             try:
-                for statement in MIGRATIONS[number].split(";"):
+                # Statements end with ";" at the end of a line; comments never hold one.
+                for statement in MIGRATIONS[number].split(";\n"):
                     if statement.strip():
                         self.db.execute(statement)
                 self.db.execute(f"PRAGMA user_version={number}")
@@ -194,6 +200,80 @@ class Store:
             " WHERE state IN ('queued', 'sending', 'pending_retry')"
         )
         return cur.rowcount
+
+    def outbox_add_once(
+        self, client: int, key: str, peer: str, message: Message, expires_utc_s: int | None
+    ) -> tuple[int, bool]:
+        """Stores a new Queued message and its idempotency key in one transaction,
+        or, if the key was used before by this client, stores nothing and returns
+        the message it created. Returns (entry id, created now)."""
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self.db.execute(
+                    "SELECT outbox FROM api_idempotency WHERE client = ? AND key = ?",
+                    (client, key),
+                ).fetchone()
+                if row is not None:
+                    self.db.execute("ROLLBACK")
+                    return int(row[0]), False
+                cur = self.db.execute(
+                    "INSERT INTO im_outbox (peer, uid, created, text, state, expires, client)"
+                    " VALUES (?, ?, ?, ?, 'queued', ?, ?)",
+                    (
+                        peer,
+                        _signed(message.uid),
+                        message.created,
+                        message.text,
+                        expires_utc_s,
+                        client,
+                    ),
+                )
+                assert cur.lastrowid is not None
+                self.db.execute(
+                    "INSERT INTO api_idempotency (client, key, outbox) VALUES (?, ?, ?)",
+                    (client, key, cur.lastrowid),
+                )
+                self.db.execute("COMMIT")
+                return cur.lastrowid, True
+            except BaseException:
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
+        except sqlite3.Error as e:
+            raise InboxUnavailable(str(e)) from e
+
+    def outbox_open_count(self, client: int) -> int:
+        row = self.db.execute(
+            "SELECT count(*) FROM im_outbox WHERE client = ?"
+            " AND state IN ('queued', 'sending', 'pending_retry')",
+            (client,),
+        ).fetchone()
+        return int(row[0])
+
+    # ---------------------------------------------------------- API clients
+
+    def client_add(self, name: str, role: str, token_hash: str, created_utc_s: int | None) -> int:
+        cur = self.db.execute(
+            "INSERT INTO api_client (name, role, token_hash, created) VALUES (?, ?, ?, ?)",
+            (name, role, token_hash, created_utc_s),
+        )
+        assert cur.lastrowid is not None
+        return cur.lastrowid
+
+    def client_by_token(self, token_hash: str) -> tuple[int, str, str] | None:
+        """(id, name, role) of the client with this token hash, or None."""
+        row = self.db.execute(
+            "SELECT id, name, role FROM api_client WHERE token_hash = ?", (token_hash,)
+        ).fetchone()
+        return None if row is None else (int(row[0]), str(row[1]), str(row[2]))
+
+    def client_revoke(self, name: str) -> bool:
+        """The client's token stops working; its past submissions stay attributed."""
+        cur = self.db.execute(
+            "UPDATE api_client SET token_hash = 'revoked:' || id WHERE name = ?", (name,)
+        )
+        return cur.rowcount == 1
 
     # ------------------------------------------- Session ID halves (spec 4.2)
 

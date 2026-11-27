@@ -49,4 +49,22 @@ MIGRATIONS: dict[int, str] = {
     );
     CREATE INDEX im_outbox_open ON im_outbox (state)
     """,
+    3: """
+    -- Gateway API: clients and their roles (spec 13.2), keeping only token hashes
+    CREATE TABLE api_client (
+        id          INTEGER PRIMARY KEY,
+        name        TEXT    NOT NULL UNIQUE,
+        role        TEXT    NOT NULL CHECK (role IN ('viewer', 'user', 'operator')),
+        token_hash  TEXT    NOT NULL UNIQUE,   -- SHA-256 of the bearer token
+        created     INTEGER                    -- UTC Unix seconds, NULL if unknown
+    );
+    -- Idempotency keys, written in the same transaction as what they created
+    CREATE TABLE api_idempotency (
+        client      INTEGER NOT NULL REFERENCES api_client (id),
+        key         TEXT    NOT NULL,
+        outbox      INTEGER NOT NULL REFERENCES im_outbox (id),
+        PRIMARY KEY (client, key)
+    ) WITHOUT ROWID;
+    ALTER TABLE im_outbox ADD COLUMN client INTEGER REFERENCES api_client (id)
+    """,
 }

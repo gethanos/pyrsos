@@ -320,3 +320,16 @@ def test_a_store_that_cannot_delete_keeps_the_half_reserved(tmp_path: Path) -> N
     assert history.used("P", True) == set() and store.rows  # free here, still stored
     again = HalfHistory(clock.monotonic_ms, clock.utc_s, store)
     assert again.used("P", True) == {1}  # the next start reserves it again
+
+
+def test_an_idempotent_submission_that_fails_stores_nothing(tmp_path: Path) -> None:
+    from pyrsos.apps.im import InboxUnavailable
+    from pyrsos.transport.halves import StoreUnavailable
+
+    store = Store(tmp_path / "gw.sqlite3")
+    with pytest.raises(InboxUnavailable):  # no such client: the foreign key refuses
+        store.outbox_add_once(99, "k", "P", MESSAGE, None)
+    assert store.outbox_all() == []
+    store.close()
+    with pytest.raises(StoreUnavailable):
+        store.delete_half(UsedHalf("P", True, 1, None))
