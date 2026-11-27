@@ -27,15 +27,18 @@ link events; users and operators also get record and message events. An event
 stream is only ever a view: nothing a client sends on it can cause a
 transmission.
 
-The bus keeps the last events, so a client that reconnects with the sequence
-number of the last event it saw gets what it missed; if that is no longer
-kept, it is told to resynchronise from the REST API. A client too slow to keep
+The bus keeps the last events, so a client that reconnects with the run
+identifier and the sequence number of the last event it saw gets every later
+event it missed. If some are no longer kept, or the gateway has restarted since
+(its run identifier differs, and sequence numbers started again), the client is
+told to resynchronise from the REST API. A client too slow to keep
 up is disconnected rather than allowed to hold memory, and resumes the same way.
 """
 
 from __future__ import annotations
 
 import asyncio
+import secrets
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -97,6 +100,9 @@ class Subscription:
 class EventBus:
     def __init__(self, utc_s: Callable[[], int | None] = lambda: None, keep: int = KEEP) -> None:
         self._utc = utc_s
+        # Sequence numbers start again with every run of the gateway; the run
+        # identifier tells a client whether its "since" still means anything.
+        self.run = secrets.token_hex(8)
         self.seq = 0
         self.kept: deque[Event] = deque(maxlen=keep)
         self.subscriptions: list[Subscription] = []
@@ -124,9 +130,13 @@ class EventBus:
         if sub in self.subscriptions:
             self.subscriptions.remove(sub)
 
-    def since(self, seq: int, client: Client) -> list[Event] | None:
-        """Events after ``seq`` this client may see, or None if some are no longer kept."""
-        if seq >= self.seq:
+    def since(self, seq: int, client: Client, run: str | None = None) -> list[Event] | None:
+        """Events after ``seq`` (exclusive) this client may see, or None if the
+        client must resynchronise: some are no longer kept, or ``seq`` belongs to
+        another run of the gateway."""
+        if run != self.run or seq > self.seq:
+            return None
+        if seq == self.seq:
             return []
         if not self.kept or self.kept[0].seq > seq + 1:
             return None

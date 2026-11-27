@@ -213,8 +213,9 @@ def create_app(gw: Gateway) -> FastAPI:
 
     @app.websocket("/api/v1/events")
     async def events(ws: WebSocket) -> None:
-        """The event stream (spec 13.2, decision 0056). The first message must be
-        {"token": ..., "since": <last seq seen, optional>}; a browser cannot set an
+        """The event stream (spec 13.2, decisions 0056, 0058). The first message must
+        be {"token": ..., "run": ..., "since": ...} ("run" and "since" from the last
+        event seen, when resuming); a browser cannot set an
         Authorization header on a WebSocket, and a token in the URL would end up
         in logs. Nothing a client sends afterwards is acted on."""
         await ws.accept()
@@ -247,10 +248,10 @@ def create_app(gw: Gateway) -> FastAPI:
         listening = asyncio.create_task(reader())
         try:
             base = bus.seq  # every later event reaches this subscription's queue
-            await ws.send_json({"type": "hello", "seq": base, "role": client.role})
-            since = first.get("since")
+            await ws.send_json({"type": "hello", "run": bus.run, "seq": base, "role": client.role})
+            since, run = first.get("since"), first.get("run")
             if isinstance(since, int) and not isinstance(since, bool):
-                missed = bus.since(since, client)
+                missed = bus.since(since, client, run if isinstance(run, str) else None)
                 if missed is None:
                     await ws.send_json({"type": "resync", "seq": base})
                 else:

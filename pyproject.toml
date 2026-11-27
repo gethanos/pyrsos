@@ -23,6 +23,7 @@ dev = [
     "crc32c>=2.4",
     "fastapi>=0.115",
     "httpx2>=2.16.2",
+    "pytest-timeout>=2.3",
 ]
 
 [build-system]
@@ -55,6 +56,10 @@ pythonpath = ["."]
 addopts = ["-p", "pytester", "--strict-markers", "--strict-config"]
 markers = ["conformance(id): spec conformance catalogue ID"]
 xfail_strict = true
+# A test that waits for something that never comes fails here, by name,
+# instead of holding CI until GitHub's six-hour limit (decision 0058).
+timeout = 120
+timeout_method = "thread"
 
 [tool.coverage.run]
 branch = true

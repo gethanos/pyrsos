@@ -47,9 +47,13 @@ def test_sequence_kept_events_and_resuming() -> None:
         "data": {"n": 2},
         "time": 1_800_000_000,
     }
-    assert [e.seq for e in bus.since(3, VIEWER) or []] == [4, 5]
-    assert bus.since(2, VIEWER) is not None and bus.since(1, VIEWER) is None  # 2 is gone
-    assert bus.since(5, VIEWER) == [] and bus.since(9, VIEWER) == []
+    run = bus.run
+    assert [e.seq for e in bus.since(3, VIEWER, run) or []] == [4, 5]  # "since" is exclusive
+    assert bus.since(2, VIEWER, run) is not None and bus.since(1, VIEWER, run) is None  # 2 is gone
+    assert bus.since(5, VIEWER, run) == []
+    assert bus.since(9, VIEWER, run) is None  # ahead of this run: from an earlier one
+    assert bus.since(3, VIEWER, "another-run") is None and bus.since(3, VIEWER) is None
+    assert EventBus().run != run  # each run of the gateway has its own identifier
     assert EventBus().publish("link.metrics", {}).json() == {
         "seq": 1,
         "type": "link.metrics",
@@ -70,7 +74,7 @@ def test_what_each_role_sees() -> None:
         and not record.visible_to(VIEWER)
     )
     assert all(e.visible_to(USER) for e in (station, message, record))
-    assert [e.type for e in bus.since(0, VIEWER) or []] == ["station.heard"]
+    assert [e.type for e in bus.since(0, VIEWER, bus.run) or []] == ["station.heard"]
 
 
 def test_a_slow_client_is_cut_off_and_a_gone_one_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -203,7 +207,12 @@ def test_live_events_filtered_by_role(pair: Pair) -> None:
     ):
         vs.send_json({"token": viewer})
         us.send_json({"token": user})
-        assert vs.receive_json() == {"type": "hello", "seq": 0, "role": "viewer"}
+        assert vs.receive_json() == {
+            "type": "hello",
+            "run": pair.bus_a.run,
+            "seq": 0,
+            "role": "viewer",
+        }
         assert us.receive_json()["role"] == "user"
         vs.send_json({"transmit": True})  # what a client says is never acted on
         pair.exchange()
@@ -213,21 +222,51 @@ def test_live_events_filtered_by_role(pair: Pair) -> None:
         assert not any(t.startswith(("message.", "record.")) for t in viewer_types)
 
 
-def test_reconnecting_with_since(pair: Pair, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_reconnecting_with_run_and_since(pair: Pair) -> None:
     user = pair.token("user")
     pair.exchange()
     total = pair.bus_a.seq
     with pair.http.websocket_connect("/api/v1/events") as ws:
-        ws.send_json({"token": user, "since": total - 3})
+        ws.send_json({"token": user, "run": pair.bus_a.run, "since": total - 3})
         assert ws.receive_json()["type"] == "hello"
         missed = [ws.receive_json()["seq"] for _ in range(3)]
-        assert missed == [total - 2, total - 1, total]
+        assert missed == [total - 2, total - 1, total]  # exactly what came after "since"
     pair.bus_a.kept.clear()  # what it missed is no longer kept
     pair.bus_a.publish("station.heard", {})
     with pair.http.websocket_connect("/api/v1/events") as ws:
-        ws.send_json({"token": user, "since": 1})
+        ws.send_json({"token": user, "run": pair.bus_a.run, "since": 1})
         ws.receive_json()
         assert ws.receive_json() == {"type": "resync", "seq": total + 1}
+
+
+def test_a_resume_across_a_gateway_restart_resynchronises(pair: Pair) -> None:
+    # The browser saw event 500 of the previous run; the restarted gateway has
+    # published only a few. Without the run identifier it would wait for event
+    # 501 and silently miss everything that changed (decision 0058).
+    user = pair.token("user")
+    old_run = pair.bus_a.run
+    pair.gw.events = EventBus()  # the gateway restarted: a new run, numbering from 1
+    pair.gw.events.publish("station.heard", {"callsign": B})
+    for since, run in ((500, old_run), (0, old_run), (1, None)):
+        with pair.http.websocket_connect("/api/v1/events") as ws:
+            ws.send_json({"token": user, "since": since} | ({"run": run} if run else {}))
+            hello = ws.receive_json()
+            assert hello["run"] == pair.gw.events.run != old_run
+            assert ws.receive_json() == {"type": "resync", "seq": 1}
+
+
+def test_nothing_reaches_a_connection_before_it_authenticates(
+    pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyrsos.gateway.api import app as app_module
+
+    monkeypatch.setattr(app_module, "AUTH_TIMEOUT_S", 0.5)
+    with pair.http.websocket_connect("/api/v1/events") as ws:
+        pair.bus_a.publish("station.heard", {"callsign": B})  # while it says nothing
+        assert pair.bus_a.subscriptions == []  # no subscription without a token
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()  # the only thing it ever receives is the close
+        assert closed.value.code == 4401
 
 
 def test_a_client_that_cannot_keep_up_is_disconnected(
