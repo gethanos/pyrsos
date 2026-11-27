@@ -218,6 +218,16 @@ class Store:
         except sqlite3.Error as e:
             raise StoreUnavailable(str(e)) from e
 
+    def prune_superseded_halves(self, horizon_s: int) -> int:
+        """Drops halves older than the newest stored one by more than the horizon:
+        safe whatever the clock says now, since it compares stored times only."""
+        cur = self.db.execute(
+            "DELETE FROM session_half WHERE used IS NOT NULL"
+            " AND used < (SELECT max(used) FROM session_half) - ?",
+            (horizon_s,),
+        )
+        return cur.rowcount
+
     def prune_halves(self, before_utc_s: int) -> int:
         """Drops halves known to be older than the horizon; returns how many."""
         cur = self.db.execute(

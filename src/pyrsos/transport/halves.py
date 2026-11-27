@@ -38,6 +38,7 @@ class HalfStore(Protocol):
     def load_halves(self, since_utc_s: int | None) -> list[UsedHalf]:
         """Halves used since ``since_utc_s`` (all known ones when None),
         including those stored without a time. Raises StoreUnavailable."""
+        ...
 
     def save_half(self, used: UsedHalf) -> None:
         """Writes one used half durably. Raises StoreUnavailable."""
@@ -59,12 +60,12 @@ class HalfHistory:
         self.horizon_ms = horizon_ms
         self._used: dict[tuple[str, bool], dict[int, int]] = {}  # half -> expiry (monotonic)
         self.blocked_until_ms: int | None = None
+        self.clock_doubted = False  # stored times ignored at start-up (decision 0052)
         now, utc = monotonic_ms(), utc_s()
         if store is None:
             return
         try:
-            since = None if utc is None else utc - horizon_ms // 1000
-            loaded = store.load_halves(since)
+            loaded = store.load_halves(None)
         except StoreUnavailable:
             # Spec 4.2: no history, so no sessions until the horizon has passed.
             # The store is set aside: from then on the history lives in memory
@@ -72,9 +73,17 @@ class HalfHistory:
             self.blocked_until_ms = now + horizon_ms
             self._store = None
             return
+        # A clock ahead of the newest stored time by more than the horizon cannot
+        # be told from a station that was off that long; either way the stored
+        # times are not trusted, and every half gets a full horizon from now
+        # (decision 0052). A clock behind them is already safe: such halves
+        # count as just used.
+        times = [u.utc_s for u in loaded if u.utc_s is not None]
+        trusted = utc is not None and (not times or utc - max(times) <= horizon_ms // 1000)
+        self.clock_doubted = utc is not None and not trusted
         for used in loaded:
             left = horizon_ms
-            if used.utc_s is not None and utc is not None:
+            if trusted and used.utc_s is not None and utc is not None:
                 left = horizon_ms - max(0, utc - used.utc_s) * 1000
             if left > 0:
                 self._used.setdefault((used.peer, used.initiator), {})[used.half] = now + left
