@@ -12,9 +12,7 @@ import pytest
 from pyrsos.gateway.config import GatewayConfig, LogConfig
 from pyrsos.gateway.logs import FaultLog, build_info, setup_logging
 from pyrsos.gateway.startup import StartupError, release_ptt, start
-from pyrsos.gateway.store import Store
 from pyrsos.gateway.txcontrol.sim import SimRadio
-from pyrsos.transport.halves import UsedHalf
 
 
 class Clock:
@@ -176,19 +174,6 @@ def test_start_up_in_order_and_what_inhibits_transmission(tmp_path: Path) -> Non
     )
     assert deaf.inhibited == "radio_check"
     deaf.store.close()
-
-
-def test_start_up_drops_halves_past_the_horizon_by_stored_time_only(tmp_path: Path) -> None:
-    station_file(tmp_path)
-    with Store(tmp_path / "gw.sqlite3") as store:
-        day = 24 * 3600
-        store.save_half(UsedHalf("P", True, 1, 10 * day))  # the newest
-        store.save_half(UsedHalf("P", True, 2, 10 * day - 3600))  # within a day of it: kept
-        store.save_half(UsedHalf("P", True, 3, 8 * day))  # two days older: gone
-        store.save_half(UsedHalf("P", True, 4, None))  # no time: kept
-    started = start(tmp_path / "station.toml", lambda c: SimRadio(), Clock(), to_stderr=False)
-    assert sorted(h.half for h in started.store.load_halves(None)) == [1, 2, 4]
-    started.store.close()
 
 
 def test_build_info_without_a_package_or_git(monkeypatch: pytest.MonkeyPatch) -> None:

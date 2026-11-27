@@ -91,3 +91,117 @@ def test_G02_restart_mid_transmission_releases_ptt_and_replays_nothing_blindly(
     assert im_b.inbox.log[-1].outcome == "stored"
     started.store.close()
     store_b.close()
+
+
+# ------------------------------------------------------- the API (T5.5)
+
+
+@pytest.mark.conformance("G01")
+def test_G01_browser_reconnect_with_the_same_idempotency_key_sends_once(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from pyrsos.gateway.api.app import Gateway, create_app
+    from pyrsos.gateway.api.auth import new_token, token_hash
+    from pyrsos.gateway.config import GatewayConfig, RadioConfig
+
+    sim = Simulation(83)
+    a = runtime_station(sim, config(A))
+    b = runtime_station(sim, config(B))
+    store_a, store_b = Store(tmp_path / "a.sqlite3"), Store(tmp_path / "b.sqlite3")
+    im_a = ImService(a.runtime, store_a, randbits=random.Random(3).getrandbits)
+    ImService(b.runtime, store_b, randbits=random.Random(4).getrandbits)
+    token = new_token()
+    store_a.client_add("browser", "user", token_hash(token), None)
+    gw = Gateway(
+        GatewayConfig(A, RadioConfig("sim"), tmp_path / "a.sqlite3"), a.runtime, store_a, im_a
+    )
+    http = TestClient(create_app(gw))
+    a.runtime.start()
+    b.runtime.start()
+    sim.run(until_ms=130_000)
+    a.runtime.connect(B, (PYRSOS_IM,))
+    sim.run(until_ms=sim.now_ms + 60_000)
+    headers = {"Authorization": f"Bearer {token}", "Idempotency-Key": "draft-17"}
+    body = {"to": B, "text": "73 de SV1TEU, same time tomorrow?"}
+    first = http.post("/api/v1/messages", headers=headers, json=body)
+    sim.run(until_ms=sim.now_ms + 2_000)  # the browser loses its connection here
+    again = http.post("/api/v1/messages", headers=headers, json=body)  # and sends it again
+    sim.run(until_ms=sim.now_ms + 300_000)
+    assert first.status_code == 202 and again.status_code == 200
+    assert first.json()["uid"] == again.json()["uid"]
+    assert len(store_a.outbox_all()) == 1 and store_a.outbox_all()[0].state is State.DELIVERED
+    assert len(store_b.inbox()) == 1
+    singles = [
+        r
+        for r in sim.capture.records
+        if r["station"] == A
+        and r["dir"] == "tx"
+        and decode_envelope(bytes.fromhex(r["frame"]), CTX).header.type is FrameType.RECORD_SINGLE
+    ]
+    assert len(singles) == 1  # one transmission of the message
+    store_a.close()
+    store_b.close()
+
+
+@pytest.mark.conformance("G03")
+def test_G03_an_unauthenticated_remote_client_gets_no_access(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from pyrsos.gateway.api.app import Gateway, create_app
+    from pyrsos.gateway.config import ConfigError, GatewayConfig, RadioConfig, load_config
+
+    sim = Simulation(84)
+    a = runtime_station(sim, config(A))
+    store = Store(tmp_path / "a.sqlite3")
+    gw = Gateway(
+        GatewayConfig(A, RadioConfig("sim"), tmp_path / "a.sqlite3"),
+        a.runtime,
+        store,
+        ImService(a.runtime, store),
+    )
+    remote = TestClient(create_app(gw), client=("203.0.113.7", 50123))
+    paths = [
+        "/api/v1/status",
+        "/api/v1/radio",
+        "/api/v1/stations",
+        "/api/v1/sessions",
+        "/api/v1/messages",
+    ]
+    for path in paths:
+        assert remote.get(path).status_code == 401
+    assert (
+        remote.post(
+            "/api/v1/messages", headers={"Idempotency-Key": "x"}, json={"to": B, "text": "x"}
+        ).status_code
+        == 401
+    )
+    assert remote.post("/api/v1/sessions", json={"peer": B}).status_code == 401
+    assert store.outbox_all() == [] and a.runtime.sessions == {}
+    # And it cannot be reached at all unless the operator chose so, with TLS.
+    station = tmp_path / "station.toml"
+    station.write_text(
+        f'[station]\ncallsign = "{A}"\n[radio]\nkind = "sim"\n[store]\npath = "a.sqlite3"\n'
+        '[api]\nlisten = "0.0.0.0"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="tls_cert and api.tls_key are required"):
+        load_config(station)
+    station.write_text(
+        f'[station]\ncallsign = "{A}"\n[radio]\nkind = "sim"\n[store]\npath = "a.sqlite3"\n'
+        '[api]\nlisten = "0.0.0.0"\ntls_cert = "cert.pem"\ntls_key = "key.pem"\n',
+        encoding="utf-8",
+    )
+    assert load_config(station).api.listen == "0.0.0.0"  # explicit, and with TLS
+    assert load_config_default(tmp_path).api.listen == "127.0.0.1"  # the default: local only
+    store.close()
+
+
+def load_config_default(tmp_path: Path):  # type: ignore[no-untyped-def]
+    from pyrsos.gateway.config import load_config
+
+    station = tmp_path / "default.toml"
+    station.write_text(
+        f'[station]\ncallsign = "{A}"\n[radio]\nkind = "sim"\n[store]\npath = "a.sqlite3"\n',
+        encoding="utf-8",
+    )
+    return load_config(station)

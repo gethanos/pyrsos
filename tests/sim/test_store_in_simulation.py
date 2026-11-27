@@ -32,6 +32,9 @@ class Unreadable:
     def save_half(self, used: UsedHalf) -> None:
         raise StoreUnavailable("disk I/O error")
 
+    def delete_half(self, used: UsedHalf) -> None:
+        raise StoreUnavailable("disk I/O error")
+
 
 class WriteOnlyFails(Unreadable):
     def load_halves(self, since_utc_s: int | None) -> list[UsedHalf]:

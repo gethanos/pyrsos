@@ -40,11 +40,18 @@ store, and every problem is reported at once, not only the first.
     [im]
     max_text = 4096
 
+    [api]
+    listen = "127.0.0.1"                   # anything else needs tls_cert and tls_key
+    port = 8080
+    submissions_per_minute = 20
+    max_queued = 100
+
 Relative paths are taken from the directory of the station file.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -99,6 +106,16 @@ class LogConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class ApiConfig:
+    listen: str = "127.0.0.1"  # spec 13.2: localhost unless configured otherwise
+    port: int = 8080
+    tls_cert: Path | None = None
+    tls_key: Path | None = None
+    submissions_per_minute: int = 20  # per client (spec 13.2)
+    max_queued: int = 100  # open messages per client (spec 13.2)
+
+
+@dataclass(frozen=True, slots=True)
 class GatewayConfig:
     callsign: str
     radio: RadioConfig
@@ -108,6 +125,7 @@ class GatewayConfig:
     limits: LimitsConfig = field(default_factory=LimitsConfig)
     log: LogConfig = field(default_factory=LogConfig)
     im_max_text: int = 4096
+    api: ApiConfig = field(default_factory=ApiConfig)
     source: Path | None = None
 
 
@@ -121,6 +139,7 @@ _KEYS: dict[str, set[str]] = {
     "store": {"path"},
     "log": {"path", "json", "max_bytes", "backups"},
     "im": {"max_text"},
+    "api": {"listen", "port", "tls_cert", "tls_key", "submissions_per_minute", "max_queued"},
 }
 _REQUIRED = {"station", "radio", "store"}
 
@@ -240,7 +259,29 @@ def load_config(path: str | Path) -> GatewayConfig:
         r.number("log", "backups", int, 0, 100, 5),
     )
     max_text = r.number("im", "max_text", int, 1, 4096, 4096)
+    api = ApiConfig(
+        r.get("api", "listen", str, "127.0.0.1"),
+        r.number("api", "port", int, 1, 65535, 8080),
+        r.path("api", "tls_cert"),
+        r.path("api", "tls_key"),
+        r.number("api", "submissions_per_minute", int, 1, 600, 20),
+        r.number("api", "max_queued", int, 1, 10_000, 100),
+    )
+    if not _loopback(api.listen) and (api.tls_cert is None or api.tls_key is None):
+        # Spec 13.2: remote access needs explicit configuration, TLS and authentication.
+        r.problems.append(
+            f"api.listen {api.listen!r} is not local: api.tls_cert and api.tls_key are required"
+        )
     if r.problems:
         raise ConfigError(source, r.problems)
     assert store_path is not None
-    return GatewayConfig(callsign, radio, store_path, audio, tuner, limits, log, max_text, source)
+    return GatewayConfig(
+        callsign, radio, store_path, audio, tuner, limits, log, max_text, api, source
+    )
+
+
+def _loopback(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"

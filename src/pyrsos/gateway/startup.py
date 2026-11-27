@@ -30,7 +30,6 @@ from typing import Protocol
 from pyrsos.gateway.config import ConfigError, GatewayConfig, load_config
 from pyrsos.gateway.logs import FaultLog, setup_logging
 from pyrsos.gateway.store import Store, StoreError
-from pyrsos.transport.halves import HALF_REUSE_HORIZON_MS
 
 
 class StartupError(Exception):
@@ -90,9 +89,6 @@ def start(
     except StoreError as e:
         logger.error("cannot start: %s", e)
         raise StartupError(str(e)) from e
-    pruned = store.prune_superseded_halves(HALF_REUSE_HORIZON_MS // 1000)
-    if pruned:
-        logger.info("dropped %d Session ID halves past their horizon", pruned)
     try:
         radio = open_radio(config)  # 4
     except Exception as e:

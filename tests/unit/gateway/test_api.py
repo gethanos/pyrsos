@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The gateway's REST API: tokens and roles, idempotency, rate limits (spec 13.2;
+decision 0054; T5.5)."""
+
+import random
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from pyrsos.gateway.api.app import Gateway, create_app
+from pyrsos.gateway.api.auth import Client, new_token, token_hash
+from pyrsos.gateway.config import ApiConfig, GatewayConfig, RadioConfig
+from pyrsos.gateway.im import ImService
+from pyrsos.gateway.store import Store
+from pyrsos.gateway.tokens import main as tokens
+from pyrsos.sim import Simulation
+from tests.conformance.test_conformance_im import config
+from tests.sim.test_runtime_in_simulation import A, B
+from tests.sim_runtime import runtime_station
+
+ROUTES = [
+    ("GET", "/api/v1/status"),
+    ("GET", "/api/v1/radio"),
+    ("GET", "/api/v1/stations"),
+    ("GET", "/api/v1/sessions"),
+    ("POST", "/api/v1/sessions"),
+    ("DELETE", "/api/v1/sessions/1"),
+    ("GET", "/api/v1/messages"),
+    ("POST", "/api/v1/messages"),
+]
+
+
+class Api:
+    def __init__(self, tmp_path: Path, api: ApiConfig | None = None) -> None:
+        self.sim = Simulation(91)
+        self.station = runtime_station(self.sim, config(A))
+        self.store = Store(tmp_path / "a.sqlite3")
+        self.im = ImService(self.station.runtime, self.store, randbits=random.Random(1).getrandbits)
+        cfg = GatewayConfig(A, RadioConfig("sim"), tmp_path / "a.sqlite3", api=api or ApiConfig())
+        self.gw = Gateway(cfg, self.station.runtime, self.store, self.im, "0.0.1", "abc")
+        self.http = TestClient(create_app(self.gw))
+        self.tokens = {r: self.issue(r) for r in ("viewer", "user", "operator")}
+
+    def issue(self, role: str, name: str | None = None) -> str:
+        token = new_token()
+        self.store.client_add(name or role, role, token_hash(token), None)
+        return token
+
+    def h(self, role: str, key: str | None = None) -> dict[str, str]:
+        headers = {"Authorization": f"Bearer {self.tokens[role]}"}
+        if key is not None:
+            headers["Idempotency-Key"] = key
+        return headers
+
+
+@pytest.fixture
+def api(tmp_path: Path):  # type: ignore[no-untyped-def]
+    a = Api(tmp_path)
+    yield a
+    a.store.close()
+
+
+def test_every_endpoint_needs_a_valid_token(api: Api) -> None:
+    for method, path in ROUTES:
+        for headers in ({}, {"Authorization": "Bearer pyr_wrong"}, {"Authorization": "Basic x"}):
+            r = api.http.request(method, path, headers=headers, json={})
+            assert r.status_code == 401, (method, path, headers)
+            assert r.headers["WWW-Authenticate"] == "Bearer"
+    api.store.client_revoke("viewer")
+    assert api.http.get("/api/v1/status", headers=api.h("viewer")).status_code == 401
+
+
+def test_roles(api: Api) -> None:
+    viewer, user, operator = (api.h(r) for r in ("viewer", "user", "operator"))
+    assert api.http.get("/api/v1/status", headers=viewer).json()["you"] == {
+        "name": "viewer",
+        "role": "viewer",
+    }
+    assert api.http.get("/api/v1/messages", headers=viewer).status_code == 403
+    assert api.http.post("/api/v1/sessions", headers=user, json={"peer": B}).status_code == 403
+    assert api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).status_code == 201
+    assert Client(1, "x", "operator").may("viewer") and not Client(1, "x", "viewer").may("user")
+
+
+def test_state_endpoints(api: Api) -> None:
+    viewer, operator = api.h("viewer"), api.h("operator")
+    status = api.http.get("/api/v1/status", headers=viewer).json()
+    assert (status["callsign"], status["version"], status["commit"], status["transmit"]) == (
+        A,
+        "0.0.1",
+        "abc",
+        "ok",
+    )
+    api.gw.inhibited = lambda: "ptt_stuck"
+    assert api.http.get("/api/v1/radio", headers=viewer).json() == {
+        "kind": "sim",
+        "model": None,
+        "transmit": "ptt_stuck",
+    }
+    assert api.http.get("/api/v1/stations", headers=viewer).json() == []
+    key = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).json()["id"]
+    [session] = api.http.get("/api/v1/sessions", headers=viewer).json()
+    assert (session["id"], session["peer"], session["responder"]) == (key, B, False)
+    assert api.http.delete(f"/api/v1/sessions/{key}", headers=operator).status_code == 204
+    assert api.http.delete("/api/v1/sessions/999", headers=operator).status_code == 404
+    assert (
+        api.http.post("/api/v1/sessions", headers=operator, json={"peer": "bad call"}).status_code
+        == 422
+    )
+
+
+def test_sessions_refused_without_a_half_history(api: Api) -> None:
+    api.gw.runtime.halves.blocked_until_ms = api.gw.runtime.now() + 3_600_000
+    r = api.http.post("/api/v1/sessions", headers=api.h("operator"), json={"peer": B})
+    assert r.status_code == 503 and int(r.headers["Retry-After"]) == 3600
+
+
+def test_submissions_need_an_idempotency_key_and_honour_it(api: Api) -> None:
+    body = {"to": B, "text": "ΓΕΙΑ 73"}
+    assert api.http.post("/api/v1/messages", headers=api.h("user"), json=body).status_code == 400
+    assert (
+        api.http.post("/api/v1/messages", headers=api.h("user", "k" * 129), json=body).status_code
+        == 400
+    )
+    first = api.http.post("/api/v1/messages", headers=api.h("user", "k1"), json=body)
+    again = api.http.post("/api/v1/messages", headers=api.h("user", "k1"), json=body)
+    assert (first.status_code, again.status_code) == (202, 200)
+    assert first.json()["uid"] == again.json()["uid"] and first.json()["state"] == "queued"
+    other = api.http.post(
+        "/api/v1/messages", headers=api.h("user", "k1"), json={"to": B, "text": "else"}
+    )
+    assert other.status_code == 409
+    by_operator = api.http.post("/api/v1/messages", headers=api.h("operator", "k1"), json=body)
+    assert (
+        by_operator.status_code == 202 and by_operator.json()["uid"] != first.json()["uid"]
+    )  # keys are per client
+    listing = api.http.get("/api/v1/messages", headers=api.h("user")).json()
+    assert [m["text"] for m in listing["outbox"]] == ["ΓΕΙΑ 73", "ΓΕΙΑ 73"] and listing[
+        "inbox"
+    ] == []
+    for bad in ({"to": "nope!", "text": "x"}, {"to": B, "text": ""}, {"to": B, "text": "x" * 4097}):
+        assert (
+            api.http.post(
+                "/api/v1/messages", headers=api.h("user", str(len(str(bad)))), json=bad
+            ).status_code
+            == 422
+        )
+
+
+def test_rate_limit_and_queue_cap(tmp_path: Path) -> None:
+    api = Api(tmp_path, ApiConfig(submissions_per_minute=3, max_queued=4))
+
+    def send(n: int) -> Any:
+        return api.http.post(
+            "/api/v1/messages", headers=api.h("user", f"k{n}"), json={"to": B, "text": "x"}
+        )
+
+    assert [send(n).status_code for n in range(3)] == [202, 202, 202]
+    limited = send(3)
+    assert limited.status_code == 429 and 1 <= int(limited.headers["Retry-After"]) <= 60
+    api.sim.run(until_ms=api.sim.now_ms + 60_000)
+    assert send(4).status_code == 202
+    capped = send(5)  # four open messages already
+    assert capped.status_code == 429 and "waiting" in capped.json()["detail"]
+    api.store.close()
+
+
+def test_the_token_tool(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    station = tmp_path / "station.toml"
+    station.write_text(
+        f'[station]\ncallsign = "{A}"\n[radio]\nkind = "sim"\n[store]\npath = "a.sqlite3"\n'
+    )
+    assert tokens([str(station), "add", "browser", "user"]) == 0
+    token = capsys.readouterr().out.strip()
+    with Store(tmp_path / "a.sqlite3") as store:
+        assert store.client_by_token(token_hash(token))[1:] == ("browser", "user")  # type: ignore[index]
+    assert tokens([str(station), "revoke", "browser"]) == 0
+    with Store(tmp_path / "a.sqlite3") as store:
+        assert store.client_by_token(token_hash(token)) is None
+    assert tokens([str(station), "revoke", "nobody"]) == 1
+    assert tokens([str(station), "add", "x", "root"]) == 2
+    assert tokens([str(station)]) == 2
