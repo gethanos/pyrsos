@@ -192,6 +192,30 @@ class ReceivedDatagram:
 
 
 @dataclass(frozen=True, slots=True)
+class RecordResult:
+    """A sent record's final outcome, for the application that sent it (spec
+    7.4 to 7.6): "accepted", "rejected" with the receiver's reason, "delivery
+    unknown" or "not sent" (decision 0033)."""
+
+    session: int
+    channel: int
+    record_id: int
+    outcome: str
+    reason: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelLink:
+    """An open channel of a connected session, as an application sees it."""
+
+    session: int
+    peer: str
+    channel: int
+    app: ProfileRef
+    peer_params: tuple[tuple[int, bytes], ...]  # the peer's parameter TLVs (spec 6.4)
+
+
+@dataclass(frozen=True, slots=True)
 class Answer:
     """The application's decision. ACCEPTED means the application took
     responsibility, durably where its profile requires (Pyrsos-IM does); it
@@ -312,6 +336,8 @@ class StationRuntime:
         self.received_records: list[tuple[int, int, Any]] = []  # (time, key, RecordComplete)
         self.withdrawn_records: list[tuple[int, int, Any]] = []  # (time, key, RecordWithdrawn)
         self._applications: dict[ProfileRef, RecordHandler] = {}
+        self._result_listeners: list[Callable[[RecordResult], None]] = []
+        self._note_listeners: list[Callable[[int | None, str], None]] = []
         self._datagram_handlers: dict[ProfileRef, Callable[[ReceivedDatagram], None]] = {}
         self.received_datagrams: list[tuple[int, int, Any]] = []  # (time, key, DatagramReceived)
         self.presence = PresenceTable()
@@ -649,6 +675,16 @@ class StationRuntime:
                 self._post(("errors", owner[1]), Offence(action.header, action.code))
             elif isinstance(action, RecordDone | RecordRefused):
                 self.record_results.append((self.now(), owner[1], action))
+                if isinstance(action, RecordDone):
+                    result = RecordResult(
+                        owner[1],
+                        action.channel,
+                        action.record_id,
+                        action.outcome.value,
+                        action.reason,
+                    )
+                    for listener in self._result_listeners:
+                        listener(result)
             elif isinstance(action, BecomeResponder):
                 self._new_responder(action.request, auto_accept=True)  # spec 6.7
             else:
@@ -696,6 +732,8 @@ class StationRuntime:
             return
         key = owner[1] if len(owner) > 1 else None
         self.notes.append((self.now(), key, note))
+        for listener in self._note_listeners:
+            listener(key, note.kind)
         session = self.sessions.get(key) if key is not None else None
         if session is None:
             return
@@ -1064,6 +1102,30 @@ class StationRuntime:
         """The application's answer to a record it received (spec 7.5)."""
         self._post(("receiver", key), AppAnswer(channel, record_id, accepted, reason))
         self._drain()
+
+    def on_record_result(self, listener: Callable[[RecordResult], None]) -> None:
+        """``listener`` hears the final outcome of every record this station sent."""
+        self._result_listeners.append(listener)
+
+    def on_session_event(self, listener: Callable[[int | None, str], None]) -> None:
+        """``listener`` hears each session event by kind ("connected",
+        "channel_open", "closed" and the others of the session machines)."""
+        self._note_listeners.append(listener)
+
+    def channels_to(self, peer: str, app: ProfileRef) -> list[ChannelLink]:
+        """The open channels of ``app`` in connected sessions with ``peer``."""
+        links = []
+        for session in self.sessions.values():
+            if session.peer != peer or session.state.phase is not Phase.CONNECTED:
+                continue
+            if session.channels is None:
+                continue
+            for number in session.channels.open_numbers():
+                channel = session.channels.get(number)
+                if channel is not None and channel.app == app:
+                    params = tuple((t.type, t.value) for t in channel.peer_params)
+                    links.append(ChannelLink(session.key, peer, number, app, params))
+        return links
 
     def register_datagram_handler(
         self, app: ProfileRef, handler: Callable[[ReceivedDatagram], None]

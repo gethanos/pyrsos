@@ -16,6 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from pyrsos.apps.im import InboxUnavailable, Message
+from pyrsos.apps.im.outbox import OutboxEntry, State
 from pyrsos.gateway.store.migrations import MIGRATIONS
 from pyrsos.transport.halves import StoreUnavailable, UsedHalf
 
@@ -129,6 +130,70 @@ class Store:
             (peer,) if peer is not None else (),
         ).fetchall()
         return [(p, Message(_unsigned(u), c, t), a) for p, u, c, t, a in rows]
+
+    # ----------------------------------------------------- Pyrsos-IM outbox
+
+    def outbox_add(self, peer: str, message: Message, expires_utc_s: int | None) -> int:
+        """Stores a new Queued message, UID included, before any transmission."""
+        cur = self.db.execute(
+            "INSERT INTO im_outbox (peer, uid, created, text, state, expires)"
+            " VALUES (?, ?, ?, ?, 'queued', ?)",
+            (peer, _signed(message.uid), message.created, message.text, expires_utc_s),
+        )
+        assert cur.lastrowid is not None
+        return cur.lastrowid
+
+    def _entry(
+        self, row: tuple[int, str, int, int, str, str, str | None, int | None]
+    ) -> OutboxEntry:
+        i, peer, uid, created, text, state, reason, expires = row
+        return OutboxEntry(
+            i, peer, Message(_unsigned(uid), created, text), State(state), reason, expires
+        )
+
+    _COLUMNS = "id, peer, uid, created, text, state, reason, expires"
+
+    def outbox_entry(self, entry_id: int) -> OutboxEntry:
+        row = self.db.execute(
+            f"SELECT {self._COLUMNS} FROM im_outbox WHERE id = ?", (entry_id,)
+        ).fetchone()
+        return self._entry(row)
+
+    def outbox_open(self) -> list[OutboxEntry]:
+        rows = self.db.execute(
+            f"SELECT {self._COLUMNS} FROM im_outbox"
+            " WHERE state IN ('queued', 'sending', 'pending_retry') ORDER BY id"
+        ).fetchall()
+        return [self._entry(r) for r in rows]
+
+    def outbox_all(self) -> list[OutboxEntry]:
+        rows = self.db.execute(f"SELECT {self._COLUMNS} FROM im_outbox ORDER BY id").fetchall()
+        return [self._entry(r) for r in rows]
+
+    def outbox_move(
+        self,
+        entry_id: int,
+        to: State,
+        allowed: tuple[State, ...],
+        reason: str | None = None,
+        also_failed_by: str | None = None,
+    ) -> bool:
+        """One conditional update: the move happens only from an allowed state,
+        so concurrent events cannot leave a result that depends on their order."""
+        states = ", ".join(f"'{s.value}'" for s in allowed)
+        cur = self.db.execute(
+            f"UPDATE im_outbox SET state = ?, reason = ? WHERE id = ?"
+            f" AND (state IN ({states}) OR (state = 'failed' AND reason IS ? AND ? IS NOT NULL))",
+            (to.value, reason, entry_id, also_failed_by, also_failed_by),
+        )
+        return cur.rowcount == 1
+
+    def outbox_recover(self) -> int:
+        cur = self.db.execute(
+            "UPDATE im_outbox SET state = 'pending_retry'"
+            " WHERE state IN ('queued', 'sending', 'pending_retry')"
+        )
+        return cur.rowcount
 
     # ------------------------------------------- Session ID halves (spec 4.2)
 
