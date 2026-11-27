@@ -139,12 +139,17 @@ def runtime_station(
     duty_fraction: float = 0.5,
     rate_control: bool = False,
     half_store: HalfStore | None = None,
+    utc_base_s: int | None = None,
     radio: SimRadio | None = None,
 ) -> RuntimeStation:
     """A simulated station running ``StationRuntime``; call ``runtime.start()``."""
     name = config.station.callsign
     adapter = sim.add_station(
-        name, offset_ms=offset_ms, drift_ppm=drift_ppm, rate_control=rate_control
+        name,
+        offset_ms=offset_ms,
+        drift_ppm=drift_ppm,
+        rate_control=rate_control,
+        utc_base_s=utc_base_s,
     )
     # The burst size is the link profile's, as the adapter declares it (0044).
     config = dataclasses.replace(config, frames_per_burst=adapter.capabilities.frames_per_burst)

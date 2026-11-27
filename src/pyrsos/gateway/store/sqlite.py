@@ -310,6 +310,16 @@ class Store:
     # ------------------------------------------- Session ID halves (spec 4.2)
 
     @_serialized
+    def client_revoke_prefix(self, prefix: str) -> int:
+        """Revokes every client whose name starts with ``prefix``; returns how many."""
+        cur = self.db.execute(
+            "UPDATE api_client SET token_hash = 'revoked:' || id"
+            " WHERE substr(name, 1, ?) = ? AND token_hash NOT LIKE 'revoked:%'",
+            (len(prefix), prefix),
+        )
+        return cur.rowcount
+
+    @_serialized
     def load_halves(self, since_utc_s: int | None) -> list[UsedHalf]:
         try:
             rows = self.db.execute(

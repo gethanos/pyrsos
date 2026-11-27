@@ -10,7 +10,7 @@ dependencies = []
 
 [project.optional-dependencies]
 fast = ["crc32c>=2.4"]
-gateway = ["fastapi>=0.115", "uvicorn>=0.30", "pyserial>=3.5"]
+gateway = ["fastapi>=0.115", "uvicorn>=0.30", "websockets>=13", "pyserial>=3.5"]
 
 [dependency-groups]
 dev = [
@@ -24,6 +24,8 @@ dev = [
     "fastapi>=0.115",
     "httpx2>=2.16.2",
     "pytest-timeout>=2.3",
+    "uvicorn>=0.30",
+    "websockets>=13",
 ]
 
 [build-system]
@@ -94,4 +96,5 @@ forbidden_modules = ["pyrsos.codec", "pyrsos.state", "pyrsos.link_api", "pyrsos.
 allow_indirect_imports = true
 
 [tool.ruff.lint.per-file-ignores]
+"src/pyrsos/gateway/clock.py" = ["TID251"]  # the real clocks live here (Guide 6.1)
 "vectors/generate_vectors.py" = ["E501", "E702", "E741"]
