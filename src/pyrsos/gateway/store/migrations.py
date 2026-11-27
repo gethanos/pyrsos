@@ -34,4 +34,19 @@ MIGRATIONS: dict[int, str] = {
         PRIMARY KEY (peer, initiator, half)
     ) WITHOUT ROWID;
     """,
+    2: """
+    -- Pyrsos-IM: messages being sent, with their states (spec 10.4)
+    CREATE TABLE im_outbox (
+        id          INTEGER PRIMARY KEY,
+        peer        TEXT    NOT NULL,
+        uid         INTEGER NOT NULL UNIQUE,   -- fixed before the first transmission
+        created     INTEGER NOT NULL,          -- UTC Unix seconds, 0 = unknown
+        text        TEXT    NOT NULL,
+        state       TEXT    NOT NULL CHECK (state IN
+                        ('queued', 'sending', 'delivered', 'failed', 'pending_retry')),
+        reason      TEXT,                      -- why it failed
+        expires     INTEGER                    -- UTC Unix seconds, NULL if unknown
+    );
+    CREATE INDEX im_outbox_open ON im_outbox (state)
+    """,
 }
