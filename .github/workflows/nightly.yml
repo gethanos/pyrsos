@@ -49,6 +49,12 @@ jobs:
           uv run pytest tests/conformance/test_conformance_sessions.py
           tests/sim/test_session_scenarios_extra.py -p no:cacheprovider
 
+      - name: "Codecs: Python and Rust agree on 500,000 mutated frames"
+        if: always()
+        run: |
+          cargo build --locked --release --example decode_lines --manifest-path rust/pyrsos-codec/Cargo.toml
+          uv run python tools/codec_diff.py --cases 500000 --seed "$GITHUB_RUN_NUMBER"
+
       - name: "M4: record scenario, 2,000 seeds"
         if: always()
         env:
