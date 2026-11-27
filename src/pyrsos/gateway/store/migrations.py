@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Numbered schema migrations of the gateway store (Guide 3, spec 13.4).
+
+Each migration is applied once, in order, in its own transaction, and the
+database's user_version records the last one applied. A migration is never
+edited after it ships: a change is a new number.
+"""
+
+MIGRATIONS: dict[int, str] = {
+    1: """
+    -- Pyrsos-IM: received messages and the duplicate store (spec 10.3)
+    CREATE TABLE im_duplicate (
+        peer        TEXT    NOT NULL,
+        uid         INTEGER NOT NULL,          -- 64-bit UID, stored as signed
+        first_seen  INTEGER,                   -- UTC Unix seconds, NULL if unknown
+        PRIMARY KEY (peer, uid)
+    ) WITHOUT ROWID;
+    CREATE TABLE im_inbox (
+        id          INTEGER PRIMARY KEY,
+        peer        TEXT    NOT NULL,
+        uid         INTEGER NOT NULL,
+        created     INTEGER NOT NULL,          -- sender's UTC Unix seconds, 0 = unknown
+        arrived     INTEGER,                   -- UTC Unix seconds, NULL if unknown
+        text        TEXT    NOT NULL,
+        UNIQUE (peer, uid),
+        FOREIGN KEY (peer, uid) REFERENCES im_duplicate (peer, uid)
+    );
+    -- Session ID halves used, kept across restarts (spec 4.2)
+    CREATE TABLE session_half (
+        peer        TEXT    NOT NULL,
+        initiator   INTEGER NOT NULL CHECK (initiator IN (0, 1)),
+        half        INTEGER NOT NULL CHECK (half BETWEEN 1 AND 65535),
+        used        INTEGER,                   -- UTC Unix seconds, NULL if unknown
+        PRIMARY KEY (peer, initiator, half)
+    ) WITHOUT ROWID;
+    """,
+}

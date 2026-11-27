@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The gateway's SQLite store (spec 13.4, Guide 3; T5.2).
+
+WAL journal, synchronous=FULL: a committed transaction survives a power cut,
+which is what durable acceptance means (spec 7.5). Foreign keys on, and every
+write to the Pyrsos-IM inbox is one BEGIN IMMEDIATE transaction that writes
+the duplicate entry and the message together; the (peer, UID) primary key of
+the duplicate store lets the database itself refuse a second copy, also from
+another process.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable
+from pathlib import Path
+
+from pyrsos.apps.im import InboxUnavailable, Message
+from pyrsos.gateway.store.migrations import MIGRATIONS
+from pyrsos.transport.halves import StoreUnavailable, UsedHalf
+
+BUSY_TIMEOUT_MS = 5_000
+
+
+class StoreError(Exception):
+    """The store cannot be opened or its schema is newer than this gateway."""
+
+
+def _signed(uid: int) -> int:
+    return uid - (1 << 64) if uid >= 1 << 63 else uid
+
+
+def _unsigned(uid: int) -> int:
+    return uid + (1 << 64) if uid < 0 else uid
+
+
+class Store:
+    def __init__(self, path: str | Path, fault: Callable[[str], None] | None = None) -> None:
+        """Opens (and creates) the store at ``path``. ``fault`` is a test hook
+        called at each step of an inbox commit."""
+        self._fault = fault or (lambda step: None)
+        try:
+            self.db = sqlite3.connect(
+                str(path), isolation_level=None, timeout=BUSY_TIMEOUT_MS / 1000
+            )
+            self.db.execute("PRAGMA journal_mode=WAL")
+            self.db.execute("PRAGMA synchronous=FULL")
+            self.db.execute("PRAGMA foreign_keys=ON")
+            self.db.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+            self._migrate()
+        except (sqlite3.Error, StoreError) as e:
+            if hasattr(self, "db"):
+                self.db.close()
+            if isinstance(e, StoreError):
+                raise
+            raise StoreError(f"cannot open the store at {path}: {e}") from e
+
+    def close(self) -> None:
+        self.db.close()
+
+    def __enter__(self) -> Store:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    # ----------------------------------------------------------- schema
+
+    @property
+    def version(self) -> int:
+        return int(self.db.execute("PRAGMA user_version").fetchone()[0])
+
+    def _migrate(self) -> None:
+        current = self.version
+        latest = max(MIGRATIONS)
+        if current > latest:
+            raise StoreError(f"store schema {current} is newer than this gateway ({latest})")
+        for number in range(current + 1, latest + 1):
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                for statement in MIGRATIONS[number].split(";"):
+                    if statement.strip():
+                        self.db.execute(statement)
+                self.db.execute(f"PRAGMA user_version={number}")
+                self.db.execute("COMMIT")
+            except BaseException:
+                self.db.execute("ROLLBACK")
+                raise
+
+    # ------------------------------------------------------ Pyrsos-IM inbox
+
+    def commit_if_new(self, peer: str, message: Message, arrived_utc_s: int | None) -> bool:
+        """Spec 10.3 steps 2 and 3 in one transaction (InboxStore)."""
+        uid = _signed(message.uid)
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                cur = self.db.execute(
+                    "INSERT OR IGNORE INTO im_duplicate (peer, uid, first_seen) VALUES (?, ?, ?)",
+                    (peer, uid, arrived_utc_s),
+                )
+                if cur.rowcount == 0:
+                    self.db.execute("ROLLBACK")
+                    return False  # already stored: a duplicate
+                self._fault("after_duplicate")
+                self.db.execute(
+                    "INSERT INTO im_inbox (peer, uid, created, arrived, text)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (peer, uid, message.created, arrived_utc_s, message.text),
+                )
+                self._fault("after_message")
+                self._fault("before_commit")
+                self.db.execute("COMMIT")
+            except BaseException:
+                if self.db.in_transaction:
+                    self.db.execute("ROLLBACK")
+                raise
+            self._fault("after_commit")
+            return True
+        except sqlite3.Error as e:
+            raise InboxUnavailable(str(e)) from e
+
+    def inbox(self, peer: str | None = None) -> list[tuple[str, Message, int | None]]:
+        """Stored messages, in display order: created time, then arrival (10.4)."""
+        rows = self.db.execute(
+            "SELECT peer, uid, created, text, arrived FROM im_inbox"
+            + (" WHERE peer = ?" if peer is not None else "")
+            + " ORDER BY created, id",
+            (peer,) if peer is not None else (),
+        ).fetchall()
+        return [(p, Message(_unsigned(u), c, t), a) for p, u, c, t, a in rows]
+
+    # ------------------------------------------- Session ID halves (spec 4.2)
+
+    def load_halves(self, since_utc_s: int | None) -> list[UsedHalf]:
+        try:
+            rows = self.db.execute(
+                "SELECT peer, initiator, half, used FROM session_half"
+                " WHERE used IS NULL OR ? IS NULL OR used >= ?",
+                (since_utc_s, since_utc_s),
+            ).fetchall()
+        except sqlite3.Error as e:
+            raise StoreUnavailable(str(e)) from e
+        return [UsedHalf(p, bool(i), h, u) for p, i, h, u in rows]
+
+    def save_half(self, used: UsedHalf) -> None:
+        try:
+            self.db.execute(
+                "INSERT OR REPLACE INTO session_half (peer, initiator, half, used)"
+                " VALUES (?, ?, ?, ?)",
+                (used.peer, int(used.initiator), used.half, used.utc_s),
+            )
+        except sqlite3.Error as e:
+            raise StoreUnavailable(str(e)) from e
+
+    def prune_halves(self, before_utc_s: int) -> int:
+        """Drops halves known to be older than the horizon; returns how many."""
+        cur = self.db.execute(
+            "DELETE FROM session_half WHERE used IS NOT NULL AND used < ?", (before_utc_s,)
+        )
+        return cur.rowcount
