@@ -10,3 +10,6 @@ __pycache__/
 coverage.json
 conformance-report.json
 .hypothesis/
+
+# Rust
+target/

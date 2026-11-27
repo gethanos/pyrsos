@@ -1,0 +1,13 @@
+[package]
+name = "pyrsos-codec"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+license = "AGPL-3.0-or-later"
+description = "Pyrsos v1 frame codec, written from the specification (T0.4)"
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+serde_json = "1"
