@@ -1,13 +1,13 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # Pyrsos Protocol Specification v1.0
 
-1.0 rev 9 · 2026-11-24 · SV1TEU (Athanasios Antonios Georgalas)
+1.0 rev 10 · 2026-11-27 · SV1TEU (Athanasios Antonios Georgalas)
 
 Pyrsos v1.0 is the implementation baseline: a decentralized, modem-independent transport for amateur HF radio that offers applications reliable records, unreliable datagrams and logical channels, with Pyrsos Instant Messaging (Pyrsos-IM) as the first application profile. The name is Greek: a *pyrsos* (πυρσός) is a signal torch, the fire beacons with which ancient Greeks relayed messages across long distances. Drafts up to v1.0 rev 4 used the working name HFNET. It supersedes all v0.x drafts; nothing has been deployed, so no backward compatibility is kept and the wire version restarts at `0x01`.
 
 ## 1. Status and conventions
 
-**Status.** Ready for implementation since revision 2. Every decision needed to build the core stack is made; nothing in this document is waiting for an answer. The wire format in sections 4 to 8, 10 and Appendix A is frozen for the reference implementation; it becomes a public interoperability freeze once a second, independent codec reproduces the full vector file (section 14.1). Timer values are simulation defaults until RF measurements replace them. Section 12 (QSY) is an optional extension outside core conformance. The companion **Pyrsos Implementation Guide v1.0** defines the code-level interfaces, technology stack and task plan; this document stays the only normative source for anything on the wire.
+**Status.** Ready for implementation since revision 2. Every decision needed to build the core stack is made; nothing in this document is waiting for an answer. The wire format in sections 4 to 8, 10 and Appendix A is a public interoperability freeze since revision 10: two independent codecs, the reference codec and a second written from this document alone, reproduce the full vector file (section 14.1). Any change visible on the air needs a new wire version through the enhancement process (section 15.3). Clarifications that change no byte on the air, as in revision 10, remain possible. Timer values are simulation defaults until RF measurements replace them. Section 12 (QSY) is an optional extension outside core conformance. The companion **Pyrsos Implementation Guide v1.0** defines the code-level interfaces, technology stack and task plan; this document stays the only normative source for anything on the wire.
 
 **Scope.** This document specifies:
 
@@ -121,7 +121,7 @@ An adapter MUST provide:
 3. **Transmit jobs with a lifecycle.** Each submitted burst gets a unique job ID and reports these distinct events in order, omitting only those the modem cannot observe: `accepted`, `queued`, `ptt_on`, `tx_started`, `tx_completed`, `link_acked` (native ARQ only), and exactly one terminal event of `completed`, `failed` or `cancelled`. Command acceptance is never evidence of transmission. `tx_completed` is local and never evidence of remote delivery.
 4. **Backpressure.** A declared maximum queue depth, current depth on request, and refusal (not silent drop) when full.
 5. **Cancellation.** Cancel a queued job with a defined result; cancelling an on-air job reports whether any bytes were transmitted.
-6. **Health.** `ready`, `busy`, `degraded`, `restarting` and `failed` events, with a defined error category on failure (`config`, `device`, `modem`, `timeout`, `internal`).
+6. **Health.** `ready`, `busy`, `degraded`, `restarting` and `failed` events, with a defined error category on failure (`config`, `device`, `modem`, `timeout`, `internal`). `busy` and `ready` report the adapter's channel assessment: each carries the time it was made, in the adapter's declared clock domain (3.6), and a stale or unavailable assessment means unknown, never clear. An adapter without channel sensing declares so in its capabilities, and the transport then treats the channel as unknown.
 7. **Metrics.** The model in section 11.6, each value with its measurement age.
 8. **No PTT path.** The adapter MUST NOT expose PTT or raw RF control to the transport, applications or API clients. Keying is requested through the gateway transmit controller only.
 
@@ -147,7 +147,7 @@ The 32-bit Session ID is the concatenation `initiator_half (16) || responder_hal
 
 - The initiator picks `initiator_half` at random, nonzero, and distinct from the initiator half of every session it currently has open.
 - The responder picks `responder_half` the same way among its own open sessions.
-- Neither station MAY reuse a half for the same peer within the stale-frame horizon (simulation default 24 h).
+- Neither station MAY reuse a half for the same peer within the stale-frame horizon (simulation default 24 h). A station MUST keep the halves it used within that horizon across restarts (13.4); one that cannot MUST NOT open or accept sessions until the horizon has passed since it started.
 
 This makes the full ID unique among open sessions at both stations without any collision check, and makes a delayed frame from an earlier session between the same pair match the new session with probability about 2^-32. It replaces the v0.5.2 pair tag and handle and removes the pair-tag-collision reject reason.
 
@@ -369,7 +369,7 @@ Each station uses one operator-selected discovery channel per band, taken from a
 
 **Beacon interval.** With N estimated stations, measured beacon airtime T\_b and target occupancy C (simulation default 5%), the mean interval is `T_i >= N x T_b / C`, randomized by plus or minus 25%, and `TTL >= 2.5 x T_i`. T\_b is measured on the real link profile.
 
-**Channel access.** Before any transmission on a shared channel the gateway listens for a configurable minimum period, uses modem busy detection where available, and applies randomized backoff. Repeated discovery-envelope attempts (SESSION\_REQUEST, RESUME) use binary exponential backoff with full jitter, capped (simulation defaults: base 3 s, cap 60 s). Channel assessment is advisory; HF hidden terminals mean a quiet channel here may be busy at the peer, and nothing reserves a channel. Waiting for a busy channel is bounded: if the channel stays busy for the maximum deferral (simulation default 30 s), the attempt counts as a failed try under the backoff above and the operator is told the channel is busy. A station never transmits because it has waited long enough.
+**Channel access.** Before any transmission on a shared channel the gateway listens for a configurable minimum period, uses modem busy detection where available, and applies randomized backoff. Repeated discovery-envelope attempts (SESSION\_REQUEST, RESUME) use binary exponential backoff with full jitter, capped (simulation defaults: base 3 s, cap 60 s). Channel assessment is advisory; HF hidden terminals mean a quiet channel here may be busy at the peer, and nothing reserves a channel. Channel access reduces collisions but cannot prevent them: two stations that start within each other's propagation delay collide, and random backoff makes a long run of collisions rare without excluding it. Waiting for a busy channel is bounded: if the channel stays busy for the maximum deferral (simulation default 30 s), the attempt counts as a failed try under the backoff above and the operator is told the channel is busy. A station never transmits because it has waited long enough.
 
 ### 6.3 SESSION\_REQUEST (0x02)
 
@@ -402,7 +402,7 @@ The requested channels are numbered 1, 2, 3 ... in request order. Request IDs ar
 | Channel results, in request order: status (1, codes in 7.1), parameter length (1), parameter TLVs (the responder's own values; empty unless status 0) | 2 + length each |
 | Session TLVs (none defined in v1) | rest |
 
-Parameter TLVs always describe the sending station's own limits for that channel (for example the largest text it will receive). Each station MUST respect the peer's values when sending.
+Parameter TLVs always describe the sending station's own limits for that channel (for example the largest text it will receive). Each station MUST respect the peer's values when sending. A channel result with a nonzero status and a nonzero parameter length makes the frame invalid; it is discarded.
 
 **Negotiation rules.**
 
@@ -474,9 +474,9 @@ Split ranges mean both stations can open channels at once without glare.
 | 4 | Declined by policy or operator |
 | 5 | Channel number in use or out of range |
 
-An unassigned status is a refusal. A CHANNEL\_OPEN for channel 0, 255 or a number outside the opener's range gets status 5. A record frame (RECORD\_SINGLE, RECORD\_FRAGMENT, RECORD\_CANCEL) on channel 0 or 255 is answered with ERROR 0x0003 (8.6).
+An unassigned status is a refusal. A CHANNEL\_OPEN\_REPLY with a nonzero status and parameter bytes is invalid and discarded. A CHANNEL\_OPEN for channel 0, 255 or a number outside the opener's range gets status 5. A record frame (RECORD\_SINGLE, RECORD\_FRAGMENT, RECORD\_CANCEL) on channel 0 or 255 that is otherwise valid is answered with ERROR 0x0003 (8.6); a malformed one is discarded like any other invalid frame (5.4). A DATAGRAM on channel 0 or 255 is discarded without ERROR.
 
-A duplicate CHANNEL\_OPEN for an open channel with the same profile resends the cached reply. Records in flight on a closing channel end as REJECTED (reason 0x03).
+A duplicate CHANNEL\_OPEN for an open channel with the same profile resends the cached reply. Records in flight on a closing channel end as REJECTED (reason 0x03) at both ends. A station SHOULD NOT reuse a channel number it closed for a quarantine period (simulation default 600 s), so late frames of the old channel are never taken for the new one.
 
 ### 7.2 Record data frames
 
@@ -509,19 +509,22 @@ Rules:
 
 **Single or fragmented.** A record whose RECORD\_SINGLE frame fits the session MTU MUST be sent as RECORD\_SINGLE. Any longer record MUST be fragmented, and every fragment except the last SHOULD fill the MTU.
 
-**Receiver record-ID window** (per channel, per direction). The receiver tracks `newest`, the newest record ID seen, plus its incomplete records and the completed-ID cache. For a record frame with ID `r`:
+**Receiver record-ID window** (per channel, per direction). The receiver tracks `newest`, the newest record ID seen; the IDs it has seen among the 256 IDs ending at `newest`; its incomplete records; and the completed-ID cache. All comparisons use serial arithmetic (section 1). For a record frame with ID `r`, in this order:
 
-1. If `r` is newer than `newest` by 1 to 256 (serial arithmetic): new record; `newest = r`.
-2. If `r` is incomplete: continue reassembly.
-3. If `r` is in the completed cache: duplicate; do not redeliver; report its final status in the next RECORD\_ACK.
+1. If `r` is incomplete: continue reassembly.
+2. If `r` is in the completed cache: duplicate; do not redeliver; report its final status in the next RECORD\_ACK.
+3. If no record was seen yet on the channel, or `r` is newer than `newest` by 1 to 256: new record; `newest = r`.
 4. If `r` is newer than `newest` by more than 256: protocol violation; discard and send ERROR 0x0005.
-5. Otherwise (older and no longer tracked): stale; discard silently.
+5. If `r` is older than `newest` by less than 256 and was never seen: new record, which arrived after a newer one; `newest` does not move.
+6. Otherwise (older and no longer tracked): stale; discard silently.
 
-Because a sender never has more than 256 records outstanding and uses consecutive IDs, a correct sender never triggers rule 4 or 5 for live data.
+Because a sender never has more than 256 records outstanding and uses consecutive IDs, a correct sender never triggers rule 4 or 6 for live data, in whatever order its frames arrive.
 
 ### 7.3 Receiver rules
 
 - Hold at most a configured number of incomplete records per session (simulation default 8) and a fixed total reassembly budget per session (simulation default 256 KiB of fragment bytes). Incomplete records expire after a configured time without progress (simulation default 300 s).
+- An incomplete-record slot is taken when the first fragment of a new multi-fragment record is accepted, and freed when the record completes or ends otherwise; a RECORD\_SINGLE takes none. A complete record's bytes count against the reassembly budget until the application answers (7.5).
+- A new multi-fragment record that finds every slot taken is dropped without acknowledgement and without entering the record-ID window, so its retransmission is taken as new once a slot frees. It is not rejected.
 - Fragment custody is session-scoped and in memory. If the session ends, incomplete records are discarded and the sender retries in a new session. Only application acceptance (7.5) is durable.
 - Keep, per channel, the outcome of at least the 256 most recently completed record IDs, so a retransmission or poll after a lost ACK gets the same final status again.
 
@@ -558,7 +561,9 @@ A set bit means held in this session; a clear bit confirms nothing. The sender a
 | 0x10-0x3F (or with bit 7) | Defined by the channel's application profile |
 | others | Reserved |
 
-**When to acknowledge.** A receiver SHOULD send one aggregated RECORD\_ACK at the end of each received burst that changed record state, and MUST send one when it receives a frame with POLL set that carried record data or a LINK\_PROBE while records are outstanding. It MUST report every record whose status changed since its last ACK, newest change first, splitting across frames only if the MTU requires.
+**When to acknowledge.** A receiver SHOULD send one aggregated RECORD\_ACK at the end of each received burst that changed record state, and MUST send one when it receives a frame with POLL set that carried record data or a LINK\_PROBE while records are outstanding. It MUST report every record whose status changed since its last ACK, newest change first, splitting across frames only if the MTU requires. A change counts as reported once a RECORD\_ACK carrying the record's current entry has been transmitted.
+
+A RECORD\_ACK answering a LINK\_PROBE reports every unreported change, every incomplete record, every record waiting for the application, and every final status (ACCEPTED or REJECTED) decided within the status-retention period. That period MUST be at least the application timeout (7.5) plus the longest time a sender keeps polling (7.6) (simulation default 300 s). A final status older than that may go unreported; a sender still polling then ends the record "delivery unknown".
 
 ### 7.5 Application acceptance
 
@@ -572,21 +577,24 @@ If the application cannot answer within a configured time (simulation default 30
 ### 7.6 Sender rules and RECORD\_CANCEL
 
 - After sending fragments, the sender waits for link completion from the adapter, then for a RECORD\_ACK, up to the link profile's ACK timeout. On timeout it resends only fragments not yet held, each in a new frame with a new sequence number, and sets POLL on the last frame of the burst.
-- RECEIVED stops fragment retransmission; the sender then waits for ACCEPTED or REJECTED and MAY poll with LINK\_PROBE.
-- Retries are bounded per fragment (simulation default 6) and per record lifetime (application-set expiry or the session end). On exhaustion the record fails with "delivery unknown" if any fragment was ever sent, otherwise "not sent".
-- **RECORD\_CANCEL (0x33):** Channel (1), Record ID (2). The sender stops sending the record. The receiver discards partial state and answers REJECTED 0x05, or ACCEPTED if the application already accepted it.
+- RECEIVED stops fragment retransmission; the sender then waits for ACCEPTED or REJECTED and MAY poll with LINK\_PROBE, at most as many times as it would retry a fragment, with growing waits.
+- Retries are bounded per fragment, not per record: a fragment is sent at most 1 + N times without being held (simulation default N = 6). A burst that never left the station (failed or cancelled by the adapter, or dropped after the maximum deferral of 6.2) is not a send: it is queued again and counts against a separate per-fragment limit for local failures (simulation default 6). Either limit, or the record lifetime (application-set expiry or the session end), ends the record with "delivery unknown" if any fragment was ever on the air, otherwise "not sent".
+- A sender's ACK wait for a record starts when none of the record's frames is left in its transmit queue, whichever frame carries POLL.
+- **RECORD\_CANCEL (0x33):** Channel (1), Record ID (2). The sender stops sending the record and withdraws its frames not yet on the air. The receiver discards partial state and answers REJECTED 0x05, or ACCEPTED if the application already accepted it; a record never seen is remembered as REJECTED 0x05, so late fragments of it are never delivered.
 
 ### 7.7 Flow control
 
 Every RECORD\_ACK and LINK\_PROBE\_REPLY carries the receiver's current credit: how many new fragments (a RECORD\_SINGLE counts as one) it will accept. The initial credit is exchanged in session setup.
 
-- After each credit update (taken from the frame with the newest sequence number), the sender MAY send at most that many fragments it has never sent before. Retransmissions do not consume credit.
+- Credit is an absolute snapshot, not an additive grant. The sender takes the credit of the frame with the newest sequence number; an older frame arriving later does not change the credit, though the entries of an older RECORD\_ACK still count. After each credit update, the sender MAY send at most that many fragments it has never sent before. Retransmissions do not consume credit.
+- Credit limits the admission of new data, never the completion or retransmission of records the receiver already admitted. A sender spends credit on its oldest records first.
+- The receiver computes its credit as its free reassembly bytes divided by the largest fragment (MTU minus 20 bytes). When every incomplete-record slot (7.3) is taken, it advertises no more than the fragments its incomplete records still miss. An advertised credit counts from the moment its frame is transmitted.
 - Credit 0 means receiver busy. The sender sends no new record data and probes with LINK\_PROBE at backoff until credit reopens.
-- A receiver MAY drop new fragments beyond the credit it advertised; it does not acknowledge them.
+- The receiver stays authoritative: it MAY drop new fragments beyond the credit it advertised, and a new record it cannot admit (7.3), without acknowledging them.
 
 ### 7.8 DATAGRAM (0x34)
 
-Channel (1), payload (rest, 1 to MTU - 14 bytes). Available only with capability bit 1. Datagrams fit in one frame, are sent once, are deduplicated by the anti-replay window, consume no credit and are never acknowledged by the transport. A datagram on a channel that is not open is discarded.
+Channel (1), payload (rest, 1 to MTU - 14 bytes). Available only with capability bit 1. Datagrams fit in one frame, are sent once, are deduplicated by the anti-replay window, consume no credit and are never acknowledged by the transport. A datagram on channel 0 or 255, or on a channel that is not open, is discarded. Deduplication is not delivery: a datagram can be lost.
 
 ### 7.9 Scheduling (local behaviour)
 
@@ -669,7 +677,7 @@ Reasons: 0 normal, 1 operator request, 2 link failure, 3 radio failure, 4 protoc
 
 ERROR is sent only in a session, only for a frame that passed CRC and session lookup, and at most once per offending sequence number. An ERROR never triggers an ERROR. Errors are diagnostic: correct behaviour never depends on receiving one.
 
-In v1 exactly two cases require ERROR: a record frame on channel 0 or 255 (0x0003, 7.1) and a record ID too far ahead of the receiver's window (0x0005, 7.2 rule 4). Every other invalid session frame is discarded silently.
+In v1 exactly two cases require ERROR: an otherwise valid record frame on channel 0 or 255 (0x0003, 7.1) and a record ID too far ahead of the receiver's window (0x0005, 7.2 rule 4). Every other invalid session frame is discarded silently.
 
 ## 9. State machines
 
@@ -685,6 +693,7 @@ The core session has six initiator states and six responder states; QSY adds its
 | REQUEST\_SENT | SESSION\_REJECT | Report reason and retry-after | CLOSED |
 | REQUEST\_SENT | Timeout, retries left | Backoff (6.2), resend same request | REQUEST\_SENT |
 | REQUEST\_SENT | Retry limit (default 4) | Report failure | CLOSED |
+| REQUEST\_SENT | Local cancel | Withdraw the request; send nothing; report cancelled. A later SESSION\_ACCEPT matches no request; the responder's idle limit in ACCEPTED (9.2) closes its side | CLOSED |
 | REQUEST\_SENT | SESSION\_REQUEST from same peer, this station lower | Discard incoming | REQUEST\_SENT |
 | REQUEST\_SENT | SESSION\_REQUEST from same peer, this station higher | Cancel own request; handle incoming as responder | Responder REQUEST\_RECEIVED |
 | CONNECTED | Keepalive interval idle | Send LINK\_PROBE (POLL) | CONNECTED |
@@ -1048,7 +1057,7 @@ Before any RF trial each candidate link profile is also run through a Watterson-
 
 ### 14.3 Invariants (checked on every simulated run)
 
-1. Every session reaches CONNECTED or CLOSED at both ends within a bounded time for any finite loss pattern.
+1. Every session reaches CONNECTED or CLOSED at both ends within a bounded time for any finite loss pattern, provided every frame that is delivered arrives within a bounded delay and timers fire as scheduled.
 2. No frame waits on a missing sequence number; no sequence number is reused for different bytes.
 3. A record is reported ACCEPTED only after the receiving application accepted it; an Pyrsos-IM message is never shown twice.
 4. A link ACK never changes record state.
@@ -1084,7 +1093,7 @@ Before any RF trial each candidate link profile is also run through a Watterson-
 | S04 | Session | No common link profile | REJECT reason 2 |
 | S05 | Session | ACCEPT selecting an unoffered profile | Initiator fails locally, sends nothing |
 | S06 | Session | Glare, both heard | One session; lower callsign's request wins |
-| S07 | Session | Glare, collision | Backoff resolves within retry limit |
+| S07 | Session | Glare, collision | One session, or, if every attempt of both collides, both setups reported failed after the retry limit |
 | S08 | Session | Busy station | Explicit REJECT reason 1, never silence |
 | S09 | Session | Session ID halves | Never zero; unique among open sessions; not reused within horizon |
 | S10 | Session | Channel accepted for some, rejected for others | Session up; only accepted channels usable |
@@ -1263,6 +1272,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Revision | Date | Changes |
 | --- | --- | --- |
+| 1.0 rev 10 | 2026-11-27 | Public interoperability freeze (decision 0047, section 1); clarifications from building and testing the reference implementation, no byte on the air changed (decision 0048): adapter channel assessment (3.5); Session ID halves kept across restarts (4.2); channel access cannot prevent collisions (6.2); refused channels carry no parameters (6.4, 7.1); ERROR 0x0003 only for otherwise valid record frames, datagrams on channel 0 or 255 discarded, channel numbers quarantined (7.1); record-ID window for records arriving out of order (7.2); incomplete-record slots and admission (7.3); when a change counts as reported, and what a LINK\_PROBE is answered with (7.4); retry limits per fragment, local failures counted apart, the ACK wait, cancel (7.6); credit as a snapshot, its computation and its scope (7.7); datagram loss (7.8); local cancel of an unanswered request (9.1); the delay assumption of invariant 1 (14.3); S07 outcome (14.4); a lost RATE\_CONFIRM (A.5) |
 | 1.0 rev 9 | 2026-11-24 | Antenna tuner support in the gateway (decision 0015), wire format unchanged: an operator tune request and its events (13.2); tuning carriers under the transmit controller, never during a session exchange or rendezvous (12.3, 13.3); tuning in the regulatory review (13.5); station observations keep their frequency and profiles (13.4); tuning during QSY and further station hardware added to 16.1 |
 | 1.0 rev 8 | 2026-11-20 | QSY earlier and rule clarifications (decision 0011). 15.2: QSY is built and tested in simulation at M6 (Q01 to Q05 move from M9), used on air only after the M8 review; 12 says so. Clarified, wire format unchanged: field ranges in 5.4 step 8 and unassigned values; the initiator also verifies a nonzero responder half (6.4); reserved capability bits ignored (5.6); where a TLV type is known, repeated TLVs, invalid known values and critical application parameters (5.7); unassigned reasons and statuses (6.5, 7.1, 7.4, 8.3); RESUME transition ID by cause (8.3); the two cases that require ERROR (7.1, 8.6); QSY transition ID 0 invalid (12.2). New rules with invalid vectors: a BEACON lists at least one link profile (X-BEACON-EMPTYLINK-001) and RECORD\_SINGLE carries at least one byte (X-RECORD-EMPTY-001) |
 | 1.0 rev 7 | 2026-11-18 | Governance, no wire change (decision 0008). 15.3: the contributor patent promise is withdrawn; the project maintainer has final authority over HEPs, interoperable and registered IDs and the Pyrsos names, and contributions confer no authority; the contributions row no longer claims relicensing is impossible |
@@ -1331,6 +1341,7 @@ The simulator decides per burst, from its channel model, whether the whole burst
 - **Downshift** by one mode after 2 consecutive lost or undecodable data bursts, or SNR 3 dB below the current mode's target; to mode 0 at once after link loss or recovery.
 - Exchange: the receiver sends RATE\_REQUEST (transaction, mode); the sender answers RATE\_ACCEPT (transaction, mode) and sends its next data burst in the new mode; the receiver sends RATE\_CONFIRM after decoding that burst.
 - Until RATE\_CONFIRM, the receiver decodes both the old and new mode and the sender treats the old mode as the fallback. If the sender gets no RATE\_CONFIRM after 2 data bursts in the new mode, or RATE\_REQUEST/ACCEPT fails after 3 tries, both return to the last confirmed mode.
+- The receiver repeats RATE\_CONFIRM with each of the next 2 data bursts it decodes in the new mode, and a sender takes a RATE\_CONFIRM for the change it accepted last even after falling back. The mode a sender uses is thus always one its receiver confirmed, or a pending one for at most 2 bursts.
 - Transaction IDs increment per request; duplicates repeat the cached answer and never move a deadline.
 
 ### A.6 Metrics
