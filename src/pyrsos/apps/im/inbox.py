@@ -15,6 +15,7 @@ the strength of anything volatile.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -50,20 +51,26 @@ class Inbox:
         self.store = store
         self.max_text = max_text  # this station's own maximum (spec 10.1)
         self.log: list[Received] = []
+        self.listeners: list[Callable[[Received], None]] = []  # hear every record handled
 
     def receive(self, peer: str, record: bytes, arrived_utc_s: int | None) -> Answer:
         try:
             message = decode_record(record, self.max_text)
         except ImRecordError as e:
-            self.log.append(Received(peer, None, "rejected", e.reason))
+            self._record(Received(peer, None, "rejected", e.reason))
             return Answer(False, e.reason)
         try:
             new = self.store.commit_if_new(peer, message, arrived_utc_s)
         except InboxUnavailable:
-            self.log.append(Received(peer, message, "rejected", ImReject.STORAGE_FAILURE))
+            self._record(Received(peer, message, "rejected", ImReject.STORAGE_FAILURE))
             return Answer(False, ImReject.STORAGE_FAILURE)  # 0x93: retryable
-        self.log.append(Received(peer, message, "stored" if new else "duplicate"))
+        self._record(Received(peer, message, "stored" if new else "duplicate"))
         return Answer(True)
+
+    def _record(self, received: Received) -> None:
+        self.log.append(received)
+        for listener in self.listeners:
+            listener(received)
 
     def on_record(self, record: ReceivedRecord, arrived_utc_s: int | None = None) -> Answer:
         """The runtime's RecordHandler for a Pyrsos-IM channel."""

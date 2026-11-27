@@ -338,6 +338,7 @@ class StationRuntime:
         self._applications: dict[ProfileRef, RecordHandler] = {}
         self._result_listeners: list[Callable[[RecordResult], None]] = []
         self._note_listeners: list[Callable[[int | None, str], None]] = []
+        self._station_listeners: list[Callable[[str, str, bool], None]] = []
         self._datagram_handlers: dict[ProfileRef, Callable[[ReceivedDatagram], None]] = {}
         self.received_datagrams: list[tuple[int, int, Any]] = []  # (time, key, DatagramReceived)
         self.presence = PresenceTable()
@@ -448,7 +449,7 @@ class StationRuntime:
         except DecodeError:
             return
         frame = Frame(h, body)
-        self.presence.heard(h.source, now, body.presence_ttl if isinstance(body, Beacon) else None)
+        self._heard(h.source, now, body.presence_ttl if isinstance(body, Beacon) else None)
         if isinstance(body, Beacon):
             if self._beacon_machine is not None:
                 self._post(("beacon",), StationsHeard(len(self.presence.recent(now))))
@@ -530,7 +531,7 @@ class StationRuntime:
         if verdict is Verdict.DUPLICATE:  # step 4: only the duplicate response (9.3)
             self._post(("session", session.key), DuplicateReceived(frame))
             return
-        self.presence.heard(session.peer, now)
+        self._heard(session.peer, now)
         # The record receiver goes first: spec 5.3 asks an answer to a POLL to
         # start with any due RECORD_ACK, so its ACK is queued before the session
         # machine's LINK_PROBE_REPLY (decision 0044).
@@ -841,7 +842,10 @@ class StationRuntime:
             DatagramConfig(state.session_id, session.responder, negotiated, self.cfg.context.mtu)
         )
         session.datagrams = DatagramState()
+        before = self.presence.presence(state.peer, self.now())
+        was_reachable = self.presence.reachable(state.peer, self.now())
         self.presence.exchanged(state.peer, self.now())
+        self._station_changed(state.peer, before, was_reachable)
         setup = SetupChannels(state.request.channels, state.accept.channels)
         self._post(("channels", session.key), setup)
         if self.cfg.identification:
@@ -1102,6 +1106,26 @@ class StationRuntime:
         """The application's answer to a record it received (spec 7.5)."""
         self._post(("receiver", key), AppAnswer(channel, record_id, accepted, reason))
         self._drain()
+
+    def _heard(self, callsign: str, now: int, beacon_ttl_s: int | None = None) -> None:
+        before = self.presence.presence(callsign, now)
+        self.presence.heard(callsign, now, beacon_ttl_s)
+        self._station_changed(callsign, before)
+
+    def _station_changed(
+        self, callsign: str, before: object, was_reachable: bool | None = None
+    ) -> None:
+        now = self.now()
+        after = self.presence.presence(callsign, now)
+        reachable = self.presence.reachable(callsign, now)
+        if after != before or (was_reachable is not None and reachable != was_reachable):
+            for listener in self._station_listeners:
+                listener(callsign, after.value, reachable)
+
+    def on_station(self, listener: Callable[[str, str, bool], None]) -> None:
+        """``listener`` hears (callsign, presence, reachable) when a station is first
+        heard, or its presence or reachability changes (spec 6.2)."""
+        self._station_listeners.append(listener)
 
     def on_record_result(self, listener: Callable[[RecordResult], None]) -> None:
         """``listener`` hears the final outcome of every record this station sent."""

@@ -118,12 +118,16 @@ class FaultLog:
         self.logger = logger
         self._now = monotonic_ms
         self.active: dict[str, tuple[int, str]] = {}  # kind -> (since, detail)
+        # hear (kind, detail, None) when a fault starts, (kind, detail, seconds) when it clears
+        self.listeners: list[Callable[[str, str, float | None], None]] = []
 
     def fault(self, kind: str, detail: str) -> None:
         """A fault is present now; repeated reports of it are not logged again."""
         if kind in self.active:
             return
         self.active[kind] = (self._now(), detail)
+        for listener in self.listeners:
+            listener(kind, detail, None)
         self.logger.warning(
             "%s fault: %s", kind, detail, extra={"fields": {"fault": kind, "state": "started"}}
         )
@@ -133,6 +137,8 @@ class FaultLog:
             return
         since, detail = self.active.pop(kind)
         seconds = (self._now() - since) / 1000
+        for listener in self.listeners:
+            listener(kind, detail, seconds)
         self.logger.info(
             "%s fault cleared after %.1f s: %s",
             kind,

@@ -182,3 +182,20 @@ def test_the_token_tool(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
     assert tokens([str(station), "revoke", "nobody"]) == 1
     assert tokens([str(station), "add", "x", "root"]) == 2
     assert tokens([str(station)]) == 2
+
+
+def test_a_repeated_session_request_returns_the_session_it_opened(api: Api) -> None:
+    operator = api.h("operator")
+    first = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B})
+    again = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B})
+    assert (first.status_code, again.status_code) == (201, 200)
+    assert first.json()["id"] == again.json()["id"] and again.json()["state"] == "request_sent"
+    assert len(api.gw.runtime.sessions) == 1  # no second attempt
+    key = first.json()["id"]
+    assert api.http.delete(f"/api/v1/sessions/{key}", headers=operator).status_code == 204
+    assert (
+        api.http.delete(f"/api/v1/sessions/{key}", headers=operator).status_code == 204
+    )  # harmless
+    assert api.gw.runtime.sessions[key].state.phase.value == "closed"
+    third = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B})
+    assert third.status_code == 201 and third.json()["id"] != key  # closed: a new one

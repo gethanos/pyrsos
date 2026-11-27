@@ -119,6 +119,7 @@ class Outbox:
         self._next_try: dict[int, int] = {}  # id -> earliest retry
         self._backoff: dict[int, int] = {}
         self._in_flight: dict[tuple[int, int, int], int] = {}  # (session, channel, record) -> id
+        self.listeners: list[Callable[[OutboxEntry], None]] = []  # hear every change of state
 
     # ------------------------------------------------------------ lifecycle
 
@@ -146,6 +147,7 @@ class Outbox:
         expires = None if utc is None else utc + self.expiry_ms // 1000
         entry_id = self.store.outbox_add(peer, message, expires)
         self._deadline[entry_id] = self._mono() + self.expiry_ms
+        self._announce(entry_id)
         self.pump()
         return uid
 
@@ -161,6 +163,7 @@ class Outbox:
         entry_id, new = self.store.outbox_add_once(client, key, peer, message, expires)
         if new:
             self._deadline[entry_id] = self._mono() + self.expiry_ms
+            self._announce(entry_id)
             self.pump()
         return self.store.outbox_entry(entry_id), new
 
@@ -190,7 +193,7 @@ class Outbox:
             record_id = self.link.send(link, record, left)  # the transport cancels it at expiry
             if record_id is None:
                 continue
-            self.store.outbox_move(entry.id, State.SENDING, (State.QUEUED, State.PENDING_RETRY))
+            self._move(entry.id, State.SENDING, (State.QUEUED, State.PENDING_RETRY))
             self._in_flight[(link.session, link.channel, record_id)] = entry.id
 
     def result(self, result: RecordResult) -> None:
@@ -199,7 +202,7 @@ class Outbox:
         if entry_id is None:
             return
         if result.outcome == "accepted":
-            self.store.outbox_move(entry_id, State.DELIVERED, OPEN, also_failed_by=EXPIRED)
+            self._move(entry_id, State.DELIVERED, OPEN, also_failed_by=EXPIRED)
             return
         expired = self._mono() >= self._deadline.get(entry_id, 0)
         if result.outcome == "rejected" and result.reason is not None:
@@ -215,11 +218,31 @@ class Outbox:
         else:
             self._retry_later(entry_id)
 
+    def _move(
+        self,
+        entry_id: int,
+        to: State,
+        allowed: tuple[State, ...],
+        reason: str | None = None,
+        also_failed_by: str | None = None,
+    ) -> bool:
+        """A state change in the store; listeners hear it only if it happened."""
+        moved = self.store.outbox_move(entry_id, to, allowed, reason, also_failed_by)
+        if moved:
+            self._announce(entry_id)
+        return moved
+
+    def _announce(self, entry_id: int) -> None:
+        if self.listeners:
+            entry = self.store.outbox_entry(entry_id)
+            for listener in self.listeners:
+                listener(entry)
+
     def _fail(self, entry_id: int, reason: str) -> None:
-        self.store.outbox_move(entry_id, State.FAILED, OPEN, reason=reason)
+        self._move(entry_id, State.FAILED, OPEN, reason=reason)
 
     def _retry_later(self, entry_id: int) -> None:
-        self.store.outbox_move(entry_id, State.PENDING_RETRY, (State.QUEUED, State.SENDING))
+        self._move(entry_id, State.PENDING_RETRY, (State.QUEUED, State.SENDING))
         wait = min(RETRY_MAX_MS, self._backoff.get(entry_id, RETRY_FIRST_MS // 2) * 2)
         self._backoff[entry_id] = wait
         self._next_try[entry_id] = self._mono() + wait

@@ -16,23 +16,29 @@ Endpoints are ``async``, so they run on the event loop that also drives the
 station runtime and never alongside it.
 """
 
+import asyncio
+import contextlib
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Response, WebSocket
 from pydantic import BaseModel, Field
 
 from pyrsos.apps.im.outbox import OutboxEntry
 from pyrsos.codec.callsign import is_canonical
 from pyrsos.gateway.api.auth import Client, token_hash
 from pyrsos.gateway.config import GatewayConfig
+from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import PYRSOS_IM, ImService
 from pyrsos.gateway.store import Store
 from pyrsos.transport.runtime import SessionsUnavailable, StationRuntime
 
 WINDOW_MS = 60_000
+AUTH_TIMEOUT_S = 10.0
+CLOSE_UNAUTHORIZED = 4401  # no valid token in the first message
+CLOSE_TOO_SLOW = 4008  # could not keep up: reconnect with "since"
 
 
 @dataclass
@@ -46,6 +52,7 @@ class Gateway:
     version: str = "unknown"
     commit: str = "unknown"
     inhibited: Callable[[], str | None] = lambda: None
+    events: EventBus = field(default_factory=EventBus)
     _recent: dict[int, deque[int]] = field(default_factory=dict)
 
     def now(self) -> int:
@@ -145,13 +152,17 @@ def create_app(gw: Gateway) -> FastAPI:
     async def connect(body: SessionIn, c: Operator, response: Response) -> dict[str, Any]:
         if not is_canonical(body.peer):
             raise HTTPException(422, "not a valid callsign")
+        for s in gw.runtime.sessions.values():  # a repeated request: the session it opened
+            if s.peer == body.peer and s.state.phase.value != "closed" and not s.responder:
+                response.status_code = 200
+                return {"id": s.key, "peer": body.peer, "state": s.state.phase.value}
         try:
             key = gw.runtime.connect(body.peer, (PYRSOS_IM,))
         except SessionsUnavailable as e:
             raise HTTPException(
                 503, str(e), {"Retry-After": str(max(1, e.retry_after_s))}
             ) from None
-        return {"id": key, "peer": body.peer}
+        return {"id": key, "peer": body.peer, "state": gw.runtime.sessions[key].state.phase.value}
 
     @app.delete("/api/v1/sessions/{key}", status_code=204)
     async def disconnect(key: int, c: Operator) -> None:
@@ -200,7 +211,74 @@ def create_app(gw: Gateway) -> FastAPI:
             response.status_code = 200  # the same submission again: its current state
         return _outbound(gw.store.outbox_entry(entry.id))
 
+    @app.websocket("/api/v1/events")
+    async def events(ws: WebSocket) -> None:
+        """The event stream (spec 13.2, decision 0056). The first message must be
+        {"token": ..., "since": <last seq seen, optional>}; a browser cannot set an
+        Authorization header on a WebSocket, and a token in the URL would end up
+        in logs. Nothing a client sends afterwards is acted on."""
+        await ws.accept()
+        try:
+            first = await asyncio.wait_for(ws.receive_json(), AUTH_TIMEOUT_S)
+        except Exception:  # timeout, not JSON, or gone: no stream
+            await _close(ws, CLOSE_UNAUTHORIZED, "the first message must carry a token")
+            return
+        token = first.get("token") if isinstance(first, dict) else None
+        found = (
+            gw.store.client_by_token(token_hash(token))
+            if isinstance(token, str) and token
+            else None
+        )
+        if found is None:
+            await _close(ws, CLOSE_UNAUTHORIZED, "a valid token is required")
+            return
+        client = Client(*found)
+        bus = gw.events
+        sub = bus.subscribe(client, asyncio.get_running_loop())
+        closed = asyncio.Event()
+
+        async def reader() -> None:  # notices the client leaving; ignores what it says
+            try:
+                while (await ws.receive())["type"] != "websocket.disconnect":
+                    pass
+            finally:
+                closed.set()
+
+        listening = asyncio.create_task(reader())
+        try:
+            base = bus.seq  # every later event reaches this subscription's queue
+            await ws.send_json({"type": "hello", "seq": base, "role": client.role})
+            since = first.get("since")
+            if isinstance(since, int) and not isinstance(since, bool):
+                missed = bus.since(since, client)
+                if missed is None:
+                    await ws.send_json({"type": "resync", "seq": base})
+                else:
+                    for event in missed:
+                        if event.seq <= base:
+                            await ws.send_json(event.json())
+            while not closed.is_set():
+                if sub.too_slow:
+                    await _close(ws, CLOSE_TOO_SLOW, "too slow: reconnect with since")
+                    break
+                try:
+                    event = await asyncio.wait_for(sub.queue.get(), 0.5)
+                except TimeoutError:
+                    continue
+                if event.seq > base:
+                    await ws.send_json(event.json())
+        except Exception:  # the client went away mid-send
+            pass
+        finally:
+            bus.unsubscribe(sub)
+            listening.cancel()
+
     return app
+
+
+async def _close(ws: WebSocket, code: int, reason: str) -> None:
+    with contextlib.suppress(Exception):  # already gone
+        await ws.close(code, reason)
 
 
 def _rate_limit(gw: Gateway, c: Client) -> None:

@@ -11,7 +11,8 @@
    `/stations`, `/sessions` (list, open, close) and `/messages` (list, submit). Every endpoint
    and dependency is `async`, so requests run on the event loop that drives the station runtime
    and never alongside it; the store is opened so that loop may use it whichever thread opened
-   it.
+   it. *Corrected in 0057: the store no longer relies on one loop; every call is
+   serialized by its own lock.*
 2. **Every request needs a bearer token,** whatever the client's address (G03). The store keeps
    only the token's SHA-256; a token is printed once when issued
    (`python -m pyrsos.gateway.tokens STATION_FILE add NAME ROLE`) and can be revoked, which

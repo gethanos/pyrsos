@@ -191,3 +191,58 @@ def test_build_info_without_a_package_or_git(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(logs.metadata, "version", no_package)
     monkeypatch.setattr(logs.subprocess, "run", no_git)
     assert build_info() == ("unknown", "unknown")
+
+
+def _openssl(*args: str) -> None:
+    import shutil
+    import subprocess
+
+    if shutil.which("openssl") is None:
+        pytest.skip("openssl is not installed")
+    subprocess.run(["openssl", *args], check=True, capture_output=True)
+
+
+def test_the_api_tls_pair_is_loaded_before_anything_opens(tmp_path: Path) -> None:
+    from pyrsos.gateway.startup import tls_context
+
+    for name in ("a", "b"):
+        _openssl(
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "2",
+            "-subj",
+            "/CN=gw",
+            "-keyout",
+            str(tmp_path / f"{name}.key"),
+            "-out",
+            str(tmp_path / f"{name}.pem"),
+        )
+    assert tls_context(tmp_path / "a.pem", tmp_path / "a.key").minimum_version.name == "TLSv1_2"
+    tls = '\n[api]\nlisten = "0.0.0.0"\ntls_cert = "{cert}"\ntls_key = "{key}"\n'
+    opened: list[GatewayConfig] = []
+
+    def radio(c: GatewayConfig) -> SimRadio:
+        opened.append(c)
+        return SimRadio()
+
+    for cert, key, problem in (
+        ("a.pem", "missing.key", "No such file"),
+        ("a.pem", "b.key", "cannot be used"),  # not a pair
+        ("a.key", "a.key", "cannot be used"),  # not a certificate
+    ):
+        path = station_file(tmp_path, tls.format(cert=cert, key=key))
+        with pytest.raises(StartupError, match=problem):
+            start(path, radio, Clock(), to_stderr=False)
+    assert opened == [] and not (tmp_path / "gw.sqlite3").exists()
+    good = start(
+        station_file(tmp_path, tls.format(cert="a.pem", key="a.key")),
+        radio,
+        Clock(),
+        to_stderr=False,
+    )
+    assert good.inhibited is None
+    good.store.close()

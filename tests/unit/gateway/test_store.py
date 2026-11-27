@@ -333,3 +333,34 @@ def test_an_idempotent_submission_that_fails_stores_nothing(tmp_path: Path) -> N
     store.close()
     with pytest.raises(StoreUnavailable):
         store.delete_half(UsedHalf("P", True, 1, None))
+
+
+def test_many_threads_share_one_store_safely(tmp_path: Path) -> None:
+    # The API's WebSocket handlers and the runtime may call the store from
+    # different threads; its lock keeps each call, and each transaction, whole.
+    import threading
+
+    from pyrsos.apps.im import Message as M
+
+    store = Store(tmp_path / "gw.sqlite3")
+    store.client_add("c", "user", "h" * 64, None)
+    errors: list[BaseException] = []
+
+    def work(n: int) -> None:
+        try:
+            for i in range(400):
+                store.client_by_token("h" * 64)
+                store.commit_if_new(f"P{n}", M(n * 1000 + i, 0, "x"), None)
+                store.inbox(f"P{n}")
+                store.save_half(UsedHalf(f"P{n}", True, i + 1, None))
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=work, args=(n,)) for n in range(12)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert len(store.inbox()) == 12 * 400 and len(store.load_halves(None)) == 12 * 400
+    store.close()
