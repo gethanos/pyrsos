@@ -168,10 +168,27 @@ jobs:
           cargo build --locked --release --example decode_lines
           cd ../.. && uv run python tools/codec_diff.py --cases 20000 --seed 1
 
+  gateway-extra:
+    name: "10 The gateway extra installs on its own"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+      - name: A clean environment with only the gateway extra
+        run: |
+          uv venv /tmp/gw
+          uv pip install --python /tmp/gw/bin/python ".[gateway]"
+          /tmp/gw/bin/python -c "import pyrsos.gateway.api.app, pyrsos.gateway.startup; print('ok')"
+
   gates:
     name: CI gates
     if: always()
-    needs: [lint, types, imports, vectors, tests, dco, rust]
+    needs: [lint, types, imports, vectors, tests, dco, rust, gateway-extra]
     runs-on: ubuntu-24.04
     steps:
       - name: All gates green

@@ -3,7 +3,8 @@
 
 In this order, each step only after the one before it succeeded:
 
-1. read and check the whole station file; nothing is opened before that;
+1. read and check the whole station file, and the API's TLS pair if one is
+   configured; nothing else is opened before that;
 2. start logging, whose first line names the version and commit;
 3. open the store;
 4. open the radio and audio devices;
@@ -22,6 +23,7 @@ blindly, because transmit queues live only in memory (spec 13.3).
 from __future__ import annotations
 
 import logging
+import ssl
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,6 +51,15 @@ class PttRadio(Protocol):
     def unkey(self) -> None: ...
 
     def hard_release(self) -> None: ...
+
+
+def tls_context(cert: Path, key: Path) -> ssl.SSLContext:
+    """The API's server TLS context, loaded from the station file's pair; raises
+    OSError or ssl.SSLError when the files cannot be read or do not match."""
+    context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(cert, key)
+    return context
 
 
 def release_ptt(radio: PttRadio) -> str | None:
@@ -82,6 +93,12 @@ def start(
         config = load_config(config_path)  # 1: nothing opened yet
     except ConfigError as e:
         raise StartupError(str(e)) from e
+    tls = config.api.tls_cert, config.api.tls_key
+    if tls[0] is not None and tls[1] is not None:
+        try:
+            tls_context(tls[0], tls[1])  # 1: a TLS pair that cannot be used stops here
+        except (OSError, ssl.SSLError) as e:
+            raise StartupError(f"api.tls_cert and api.tls_key cannot be used: {e}") from e
     logger = setup_logging(config.log, to_stderr)  # 2
     logger.info("station %s, store %s", config.callsign, config.store_path)
     try:
@@ -107,4 +124,4 @@ def start(
     return Started(config, logger, store, radio, faults, inhibited)
 
 
-__all__ = ["PttRadio", "Started", "StartupError", "release_ptt", "start"]
+__all__ = ["PttRadio", "Started", "StartupError", "release_ptt", "start", "tls_context"]

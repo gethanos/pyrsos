@@ -145,13 +145,17 @@ def create_app(gw: Gateway) -> FastAPI:
     async def connect(body: SessionIn, c: Operator, response: Response) -> dict[str, Any]:
         if not is_canonical(body.peer):
             raise HTTPException(422, "not a valid callsign")
+        for s in gw.runtime.sessions.values():  # a repeated request: the session it opened
+            if s.peer == body.peer and s.state.phase.value != "closed" and not s.responder:
+                response.status_code = 200
+                return {"id": s.key, "peer": body.peer, "state": s.state.phase.value}
         try:
             key = gw.runtime.connect(body.peer, (PYRSOS_IM,))
         except SessionsUnavailable as e:
             raise HTTPException(
                 503, str(e), {"Retry-After": str(max(1, e.retry_after_s))}
             ) from None
-        return {"id": key, "peer": body.peer}
+        return {"id": key, "peer": body.peer, "state": gw.runtime.sessions[key].state.phase.value}
 
     @app.delete("/api/v1/sessions/{key}", status_code=204)
     async def disconnect(key: int, c: Operator) -> None:
