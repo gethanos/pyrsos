@@ -716,6 +716,7 @@ A scenario is a TOML file: stations and their configuration, channel model per p
 6. Coverage at least 95% for `codec` and `state`, 90% for `transport` and `apps`, 80% overall.
 7. Every conformance ID listed in the spec catalogue for the current milestone has a passing test (a script compares the IDs).
 8. DCO sign-off on every commit.
+9. The Rust codec (`rust/pyrsos-codec`, T0.4): `cargo fmt --check`, `cargo clippy -D warnings`, every golden vector, and agreement with the Python codec on 20,000 mutated frames (`tools/codec_diff.py`; 500,000 nightly, decision 0047).
 
 ## 8. Task plan
 
