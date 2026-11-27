@@ -138,6 +138,7 @@ def runtime_station(
     duty_fraction: float = 0.5,
     rate_control: bool = False,
     half_store: HalfStore | None = None,
+    radio: SimRadio | None = None,
 ) -> RuntimeStation:
     """A simulated station running ``StationRuntime``; call ``runtime.start()``."""
     name = config.station.callsign
@@ -151,7 +152,7 @@ def runtime_station(
         {CHANNEL_PROFILE: BAND_HZ},
         DutyCycle(sim_profile.MAX_BURST_MS + 1_000, duty_fraction),
     )
-    controller = SimTransmitController(adapter.clock, sim, SimRadio(), policy)
+    controller = SimTransmitController(adapter.clock, sim, radio or SimRadio(), policy)
     port = SimPort(adapter, controller)
     halves = HalfHistory(adapter.clock.monotonic_ms, adapter.clock.utc_s, half_store)
     rng = random.Random(f"{sim.seed}:{name}")
