@@ -180,26 +180,6 @@ def test_halves_written_by_one_process_bind_the_next(tmp_path: Path) -> None:
     assert history.used("DL1ABC", False) == set() and history.used("SV9XXX", True) == set()
 
 
-def test_ages_with_and_without_a_clock(tmp_path: Path) -> None:
-    store = Store(tmp_path / "gw.sqlite3")
-    day = 24 * 3600
-    now = 1_800_000_000
-    store.save_half(UsedHalf("P", True, 1, now - 3600))  # an hour old: 23 h left
-    store.save_half(UsedHalf("P", True, 2, now - day - 1))  # past the horizon
-    store.save_half(UsedHalf("P", True, 3, None))  # time unknown: a full horizon from restart
-    clock = Clock(now)
-    history = HalfHistory(clock.monotonic_ms, clock.utc_s, store)
-    assert history.used("P", True) == {1, 3}
-    clock.mono = 23 * 3600 * 1000
-    assert history.used("P", True) == {3}
-    clock.mono = day * 1000
-    assert history.used("P", True) == set()
-    blind = Clock(None)  # no clock now: every stored half gets a full horizon
-    assert HalfHistory(blind.monotonic_ms, blind.utc_s, store).used("P", True) == {1, 2, 3}
-    assert store.prune_halves(now - day) == 1  # only the one known to be old
-    store.close()
-
-
 def test_recording_writes_through_and_times_out_in_memory(tmp_path: Path) -> None:
     store = Store(tmp_path / "gw.sqlite3")
     clock = Clock(None)
@@ -240,20 +220,103 @@ def test_the_inbox_as_a_runtime_record_handler(tmp_path: Path) -> None:
         assert (answer.accepted, answer.reason) == (False, ImReject.TEXT_TOO_LONG)
 
 
-def test_a_clock_far_ahead_of_the_stored_halves_is_not_trusted(tmp_path: Path) -> None:
-    # Decision 0052: a clock more than the horizon ahead of the newest stored half
-    # cannot be told from a station that was off that long; every half then gets
-    # a full horizon from the restart, and nothing is refused.
+# ----------------- restart-conservative monotonic quarantine (decision 0053)
+
+HOUR, DAY_S = 3600, 24 * 3600
+
+
+def loaded(store: Store, utc: int | None) -> tuple[HalfHistory, Clock]:
+    clock = Clock(utc)
+    return HalfHistory(clock.monotonic_ms, clock.utc_s, store), clock
+
+
+def test_a_half_used_just_before_a_restart_with_the_clock_far_ahead(tmp_path: Path) -> None:
+    # The exact case: used 30 minutes before the restart, and the clock now 23 h
+    # fast. The stored time would make it look 23.5 h old; it is not consulted.
     store = Store(tmp_path / "gw.sqlite3")
     t = 1_800_000_000
-    store.save_half(UsedHalf("P", True, 7, t))
-    store.save_half(UsedHalf("P", True, 8, t - 3600))
-    ahead = Clock(t + 2 * 24 * 3600)
-    history = HalfHistory(ahead.monotonic_ms, ahead.utc_s, store)
-    assert history.clock_doubted and history.used("P", True) == {7, 8} and not history.blocked()
-    near = Clock(t + 3600)
-    trusted = HalfHistory(near.monotonic_ms, near.utc_s, store)
-    assert not trusted.clock_doubted and trusted.used("P", True) == {7, 8}
-    near.mono = 23 * 3600 * 1000 + 1
-    assert trusted.used("P", True) == set()  # 8 aged out an hour earlier, 7 now too
+    store.save_half(UsedHalf("P", True, 7, t - HOUR // 2))
+    history, clock = loaded(store, t + 23 * HOUR)
+    for hours in (0, 1, 12, 23):
+        clock.mono = hours * HOUR * 1000
+        assert history.used("P", True) == {7}, hours
+    clock.mono = DAY_S * 1000 - 1
+    assert history.used("P", True) == {7}  # a full day of running time
+    clock.mono = DAY_S * 1000
+    assert history.used("P", True) == set()
+    assert store.load_halves(None) == []  # released, and gone from the store
     store.close()
+
+
+@pytest.mark.parametrize("stored", [1, 1_800_000_000, 4_000_000_000, None])
+@pytest.mark.parametrize(
+    "now", [1_800_000_000 - 30 * DAY_S, 1_800_000_000, 1_800_000_000 + 30 * DAY_S, None]
+)
+def test_stored_times_and_the_clock_decide_nothing(
+    tmp_path: Path, stored: int | None, now: int | None
+) -> None:
+    store = Store(tmp_path / "gw.sqlite3")
+    store.save_half(UsedHalf("P", False, 9, stored))
+    history, clock = loaded(store, now)
+    clock.mono = DAY_S * 1000 - 1
+    assert history.used("P", False) == {9}  # every combination: a full day from the load
+    clock.mono = DAY_S * 1000
+    assert history.used("P", False) == set()
+    store.close()
+
+
+def test_the_clock_jumping_while_running_changes_no_deadline(tmp_path: Path) -> None:
+    store = Store(tmp_path / "gw.sqlite3")
+    history, clock = loaded(store, 1_800_000_000)
+    history.record("P", True, 3)
+    for jump in (+10 * DAY_S, -10 * DAY_S, +1, None):
+        clock.utc = None if jump is None else 1_800_000_000 + jump
+        clock.mono += HOUR * 1000
+        assert history.used("P", True) == {3}
+    clock.mono = DAY_S * 1000
+    assert history.used("P", True) == set()
+    store.close()
+
+
+def test_repeated_restarts_reset_the_horizon_and_never_shorten_it(tmp_path: Path) -> None:
+    path = tmp_path / "gw.sqlite3"
+    with Store(path) as store:
+        history, clock = loaded(store, 1_800_000_000)
+        history.record("P", True, 5)
+        clock.mono = 23 * HOUR * 1000  # stopped an hour before release
+    for _ in range(3):  # three more starts, each stopped 23 h in
+        with Store(path) as store:
+            history, clock = loaded(store, None)
+            clock.mono = 23 * HOUR * 1000
+            assert history.used("P", True) == {5}
+    with Store(path) as store:  # finally a full day of running time
+        history, clock = loaded(store, None)
+        clock.mono = DAY_S * 1000
+        assert history.used("P", True) == set()
+    with Store(path) as store:
+        assert store.load_halves(None) == []
+
+
+def test_a_store_that_cannot_delete_keeps_the_half_reserved(tmp_path: Path) -> None:
+    from pyrsos.transport.halves import StoreUnavailable
+
+    class NoDelete:
+        def __init__(self) -> None:
+            self.rows = [UsedHalf("P", True, 1, None)]
+
+        def load_halves(self, since_utc_s: int | None) -> list[UsedHalf]:
+            return list(self.rows)
+
+        def save_half(self, used: UsedHalf) -> None:
+            self.rows.append(used)
+
+        def delete_half(self, used: UsedHalf) -> None:
+            raise StoreUnavailable("read-only")
+
+    store = NoDelete()
+    clock = Clock(None)
+    history = HalfHistory(clock.monotonic_ms, clock.utc_s, store)
+    clock.mono = DAY_S * 1000
+    assert history.used("P", True) == set() and store.rows  # free here, still stored
+    again = HalfHistory(clock.monotonic_ms, clock.utc_s, store)
+    assert again.used("P", True) == {1}  # the next start reserves it again

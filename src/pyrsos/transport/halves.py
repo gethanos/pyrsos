@@ -6,15 +6,19 @@ within the horizon (simulation default 24 h), MUST keep the halves it used
 across restarts, and one that cannot MUST NOT open or accept sessions until
 the horizon has passed since it started.
 
-The history lives in memory and, given a store, is written through to it.
-Ages work without a synchronized clock: each half is stored with its UTC
-time when the station has one, and with none otherwise. At start-up a half
-with a known time keeps the rest of its horizon; one without is treated as
-used at the moment of the restart, which is never too early (decision 0050).
+The quarantine is a runtime safety interval, measured only on the monotonic
+clock of a running gateway (decision 0053): a stored half is unavailable until
+it has spent the whole horizon in a running gateway after being loaded into it.
+Every load gives every stored half a fresh deadline, now plus the horizon; the
+deadline itself is never stored. A half leaves the store only when its deadline
+passes in a running gateway. The UTC time stored with a half is diagnostic only
+and decides nothing, so no clock error, jump or absence can release a half
+early: time while the gateway is off never counts.
 """
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -31,7 +35,7 @@ class UsedHalf:
     peer: str
     initiator: bool  # the half this station chose as initiator, or as responder
     half: int
-    utc_s: int | None  # when it was used, if the station knew the time
+    utc_s: int | None  # when it was used, if known: for diagnosis only (decision 0053)
 
 
 class HalfStore(Protocol):
@@ -42,6 +46,9 @@ class HalfStore(Protocol):
 
     def save_half(self, used: UsedHalf) -> None:
         """Writes one used half durably. Raises StoreUnavailable."""
+
+    def delete_half(self, used: UsedHalf) -> None:
+        """Removes a half whose horizon has passed. Raises StoreUnavailable."""
 
 
 class HalfHistory:
@@ -60,8 +67,7 @@ class HalfHistory:
         self.horizon_ms = horizon_ms
         self._used: dict[tuple[str, bool], dict[int, int]] = {}  # half -> expiry (monotonic)
         self.blocked_until_ms: int | None = None
-        self.clock_doubted = False  # stored times ignored at start-up (decision 0052)
-        now, utc = monotonic_ms(), utc_s()
+        now = monotonic_ms()
         if store is None:
             return
         try:
@@ -73,20 +79,9 @@ class HalfHistory:
             self.blocked_until_ms = now + horizon_ms
             self._store = None
             return
-        # A clock ahead of the newest stored time by more than the horizon cannot
-        # be told from a station that was off that long; either way the stored
-        # times are not trusted, and every half gets a full horizon from now
-        # (decision 0052). A clock behind them is already safe: such halves
-        # count as just used.
-        times = [u.utc_s for u in loaded if u.utc_s is not None]
-        trusted = utc is not None and (not times or utc - max(times) <= horizon_ms // 1000)
-        self.clock_doubted = utc is not None and not trusted
+        # Every stored half, whatever its stored time says: a full horizon from now.
         for used in loaded:
-            left = horizon_ms
-            if trusted and used.utc_s is not None and utc is not None:
-                left = horizon_ms - max(0, utc - used.utc_s) * 1000
-            if left > 0:
-                self._used.setdefault((used.peer, used.initiator), {})[used.half] = now + left
+            self._used.setdefault((used.peer, used.initiator), {})[used.half] = now + horizon_ms
 
     def blocked(self) -> bool:
         """True while sessions must be refused for want of the history."""
@@ -104,11 +99,20 @@ class HalfHistory:
         return -(-(self.blocked_until_ms - self._mono()) // 1000)
 
     def used(self, peer: str, initiator: bool) -> set[int]:
+        self.sweep()
+        return set(self._used.get((peer, initiator), {}))
+
+    def sweep(self) -> None:
+        """Releases every half whose deadline has passed in this running gateway,
+        and deletes it from the store. A half the store cannot delete stays in
+        memory as free and in the store as used, which is only conservative."""
         now = self._mono()
-        halves = self._used.get((peer, initiator), {})
-        for half in [h for h, expiry in halves.items() if expiry <= now]:
-            del halves[half]
-        return set(halves)
+        for (peer, initiator), halves in self._used.items():
+            for half in [h for h, deadline in halves.items() if deadline <= now]:
+                del halves[half]
+                if self._store is not None:
+                    with contextlib.suppress(StoreUnavailable):
+                        self._store.delete_half(UsedHalf(peer, initiator, half, None))
 
     def record(self, peer: str, initiator: bool, half: int) -> None:
         """Marks ``half`` used; written to the store first, so a half that may

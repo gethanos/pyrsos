@@ -30,12 +30,12 @@
    milliseconds; JSON Lines on request; the file is rotated at its size cap with a set number
    of old files. A persistent fault (radio, audio, adapter) is logged once when it starts and
    once when it clears, with its duration.
-6. **A clock ahead of the stored halves** (spec 4.2). A clock more than the horizon ahead of
+6. **A clock ahead of the stored halves** (spec 4.2). *Corrected in 0053: a forward jump smaller than the horizon went undetected and could shorten a half's quarantine by up to the jump; Session ID halves no longer use the wall clock at all.* A clock more than the horizon ahead of
    the newest stored Session ID half cannot be told from a station that was off that long, so
    the stored times are not trusted: every stored half gets a full horizon from the restart.
    This replaces the earlier plan to refuse sessions in that case: keeping some thousands of
    halves out of 65,535 costs nothing, while refusing sessions would have cost a day after
    every long break. A clock behind the stored times was already safe.
-7. **Pruning by stored time only.** At start-up the store drops halves older than the newest
+7. **Pruning by stored time only.** *Replaced in 0053: halves leave the store only when their horizon passes in a running gateway.* At start-up the store drops halves older than the newest
    stored one by more than the horizon. It compares stored times with each other, never with
    the clock, so a wrong clock cannot make it drop a half too early.
