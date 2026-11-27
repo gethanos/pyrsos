@@ -15,8 +15,13 @@ from pyrsos.apps.im.codec import (
     new_uid,
     peer_max_text,
 )
+from pyrsos.apps.im.inbox import Inbox, InboxStore, InboxUnavailable, Received
 
 __all__ = [
+    "Inbox",
+    "InboxStore",
+    "InboxUnavailable",
+    "Received",
     "MAX_TEXT_DEFAULT",
     "MAX_TEXT_LIMIT",
     "MAX_TEXT_PARAM",
