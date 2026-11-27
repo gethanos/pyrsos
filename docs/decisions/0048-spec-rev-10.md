@@ -32,4 +32,4 @@
    - From rate control: a lost RATE_CONFIRM (A.5, 0045).
 3. **A known gap.** 4.2 now requires the Session ID half history to survive a
    restart. The reference implementation keeps it in memory; persistence comes
-   with the gateway store (T5.2).
+   with the gateway store (T5.2). *Closed in 0050.*

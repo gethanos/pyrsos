@@ -87,7 +87,7 @@ Pyrsos is young. What exists today:
 | Adapter contract and simulator (M2) | Done: fake, loopback and simulated adapters, channel models, discrete-event simulator with captures, simulated transmit controller |
 | Sessions (M3) | Done: session setup and recovery, beacons, presence, channel access, channels, liveness, DISCONNECT, ERROR and identification, run together by the station runtime; every session scenario passes over 2,000 seeds |
 | Records and flow control (M4) | Done: reliable records with acknowledgement, the application path, credit flow control, cancel and expiry, datagrams, the scheduler and Pyrsos-SIM rate control; gate passed over 2,000 seeds |
-| Pyrsos-IM and gateway (M5) | In progress: the Pyrsos-IM codec with strict UTF-8 validation |
+| Pyrsos-IM and gateway (M5) | In progress: the Pyrsos-IM codec with strict UTF-8 validation; the gateway store with an atomic inbox and duplicate store, and Session ID halves kept across restarts |
 | Multi-station simulation and QSY (M6) | Planned |
 | First real link profiles and RF trials (M7, M8) | Planned |
 
