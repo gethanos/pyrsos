@@ -7,8 +7,7 @@
 
 ## Context
 
-Practices for the gateway and for measurement, adopted after reviewing the
-open HF modem Mercury (github.com/Rhizomatica/mercury).
+Practices for the gateway's configuration and logging, and for measurement.
 
 ## Decisions
 
