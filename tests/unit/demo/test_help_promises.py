@@ -155,3 +155,17 @@ def test_station_information_means_what_the_help_says(two: Two) -> None:
     two.connect()
     [reached] = two.api(two.a, "GET", "/api/v1/stations").json()
     assert reached["two_way_age_s"] is not None
+
+
+def test_two_way_contact_is_renewed_by_answers_and_only_by_them(two: Two) -> None:
+    """Help: "When a session with it was set up, or when it last answered something
+    this station sent. Only an answer counts"."""
+    assert "Only an answer counts" in HELP
+    two.connect()
+    two.run(30 * 60_000)  # a quiet session: keepalive probes are answered
+    [quiet] = two.api(two.a, "GET", "/api/v1/stations").json()
+    two.send(two.a, two.b.call, "still there?", "k1")
+    two.run(60_000)
+    [after] = two.api(two.a, "GET", "/api/v1/stations").json()
+    assert after["two_way_age_s"] < 60  # the RECORD_ACK renewed it
+    assert after["two_way_age_s"] <= quiet["two_way_age_s"] + 60

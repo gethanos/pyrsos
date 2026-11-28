@@ -158,6 +158,11 @@ RETRY_BUSY_MS = 1_000  # wait before trying the radio again after a refusal
 POLL_FLOOR_MS = 4_000
 TURNAROUND_GUARD_MS = 300
 
+# Frames that only answer something the other station received from us: a
+# RECORD_ACK and a LINK_PROBE_REPLY (spec 7.4, 8.1). Receiving one is two-way
+# contact (decision 0069).
+ANSWERS = frozenset({FrameType.RECORD_ACK, FrameType.LINK_PROBE_REPLY})
+
 
 class SessionsUnavailable(Exception):
     """No session can be opened now: the Session ID half history is missing or
@@ -547,6 +552,11 @@ class StationRuntime:
             self._post(("session", session.key), DuplicateReceived(frame))
             return
         self._heard(session.peer, now)
+        if h.type in ANSWERS and session.state.phase is Phase.CONNECTED:
+            # An answer to something this station sent: the peer heard us, and we
+            # hear it. That is two-way contact, renewed for as long as it lasts
+            # (decision 0069); hearing any other frame is not.
+            self._two_way(session.peer, now)
         # The record receiver goes first: spec 5.3 asks an answer to a POLL to
         # start with any due RECORD_ACK, so its ACK is queued before the session
         # machine's LINK_PROBE_REPLY (decision 0044).
@@ -857,10 +867,7 @@ class StationRuntime:
             DatagramConfig(state.session_id, session.responder, negotiated, self.cfg.context.mtu)
         )
         session.datagrams = DatagramState()
-        before = self.presence.presence(state.peer, self.now())
-        was_reachable = self.presence.reachable(state.peer, self.now())
-        self.presence.exchanged(state.peer, self.now())
-        self._station_changed(state.peer, before, was_reachable)
+        self._two_way(state.peer, self.now())  # the setup exchange completed
         setup = SetupChannels(state.request.channels, state.accept.channels)
         self._post(("channels", session.key), setup)
         if self.cfg.identification:
@@ -1129,6 +1136,12 @@ class StationRuntime:
         before = self.presence.presence(callsign, now)
         self.presence.heard(callsign, now, beacon_ttl_s)
         self._station_changed(callsign, before)
+
+    def _two_way(self, callsign: str, now: int) -> None:
+        before = self.presence.presence(callsign, now)
+        was_reachable = self.presence.reachable(callsign, now)
+        self.presence.exchanged(callsign, now)
+        self._station_changed(callsign, before, was_reachable)
 
     def _station_changed(
         self, callsign: str, before: object, was_reachable: bool | None = None

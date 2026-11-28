@@ -484,3 +484,36 @@ def test_a_request_withdrawn_in_flight_leaves_no_session_on_either_side() -> Non
     sim.run(until_ms=sim.now_ms + 200_000)
     assert all(s.state.phase is Phase.CLOSED for s in b.runtime.sessions.values())
     assert all(s.state.phase is Phase.CLOSED for s in a.runtime.sessions.values())
+
+
+def test_only_answers_renew_two_way_contact() -> None:
+    # Decision 0069: a RECORD_ACK or LINK_PROBE_REPLY from the peer in a connected
+    # session is two-way contact; a frame it merely sends is not.
+    from pyrsos.codec import DecodeContext, decode_envelope
+    from pyrsos.codec.registry import FrameType
+
+    sim = Simulation(91)
+    a, b = runtime_station(sim, cfg(A)), runtime_station(sim, cfg(B))
+    a.runtime.start()
+    b.runtime.start()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    set_up = a.runtime.presence.last_exchanged(B)
+    assert set_up is not None
+    ctx = DecodeContext(256, 128)
+    # B's answers do not reach A from now on; its other frames still do.
+    a.port.drop_rx = lambda f: (
+        decode_envelope(f, ctx).header.type
+        in (
+            FrameType.RECORD_ACK,
+            FrameType.LINK_PROBE_REPLY,
+        )
+    )
+    b.runtime.send_record(next(iter(b.runtime.sessions)), 1, b"from B")
+    sim.run(until_ms=sim.now_ms + 60_000)
+    assert a.runtime.presence.last_exchanged(B) == set_up  # heard B, but no answer
+    assert a.runtime.presence.last_heard(B) > set_up
+    a.port.drop_rx = None
+    a.runtime.send_record(key, 1, b"from A")
+    sim.run(until_ms=sim.now_ms + 60_000)
+    assert a.runtime.presence.last_exchanged(B) > set_up  # B's RECORD_ACK answered
