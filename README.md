@@ -24,6 +24,14 @@ uv sync --extra gateway
 uv run python -m pyrsos.demo
 ```
 
+On Windows, install uv in PowerShell first, then run the same three commands:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+The demo is checked on Linux and Windows in CI and should run on macOS too; a real radio will need Linux first.
+
 Open the two addresses it prints, sign in with each token, press **Connect** and write. The
 interface's **Help** explains the rest. `--loss 0.2` makes the simulated band lose a fifth of
 all bursts, to watch retries at work; `--fresh` starts with empty stores.

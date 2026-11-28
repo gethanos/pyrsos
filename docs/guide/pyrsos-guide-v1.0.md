@@ -49,7 +49,7 @@ The reference implementation is Python 3.12+ on asyncio with almost no runtime d
 | Simulator | Pure-Python discrete-event, seeded `random.Random` per run | Deterministic, no NumPy in the core |
 | Web UI (M5) | Static HTML/JS served by the gateway, no build step | Low maintenance; third parties can build better clients on the API |
 | CI | GitHub Actions: lint, types, tests on Python 3.12 and 3.13, vectors, coverage gate | Public, free for open source |
-| Platforms | Linux x86\_64 and arm64 (Raspberry Pi 4/5) first; macOS for development; Windows after M8 | Where shacks and gateways actually run |
+| Platforms | The gateway on a real radio: Linux x86\_64 and arm64 (Raspberry Pi 4/5) first; macOS for development; Windows after M8. The simulation demo: checked in CI on Linux and Windows (gate 11), expected to run on macOS | Where shacks and gateways actually run; testers use what they have |
 
 ## 3. Lessons applied from other systems
 
@@ -735,6 +735,7 @@ A scenario is a Python function of a seed: it builds the stations and their conf
 8. DCO sign-off on every commit.
 9. The Rust codec (`rust/pyrsos-codec`, T0.4): `cargo fmt --check`, `cargo clippy -D warnings`, every golden vector, and agreement with the Python codec on 20,000 mutated frames (`tools/codec_diff.py`).
 10. The `gateway` extra installs on its own in a clean environment and its modules import (decision 0055).
+11. The demo works on Linux and Windows: its tests and the gateway's pass, and `tools/ci/demo_smoke.py` runs the real demo as a browser would (pages, event streams, a session, a message delivered and announced) (decision 0067).
 
 The nightly workflow runs the long checks, each test with a 2-hour limit (decision 0061): 100,000 fuzzed inputs per decoder, the session scenarios over 2,000 seeds, the record scenario over 2,000, the M5 scenario over 200, and 500,000 mutated frames through both codecs.
 
