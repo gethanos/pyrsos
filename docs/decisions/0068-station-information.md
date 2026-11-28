@@ -9,7 +9,8 @@
 
 1. **Heard and reached are kept apart.** The presence table keeps, per station, when a frame
    from it last arrived and, separately, when a two-way exchange last completed. Hearing a
-   station does not mean it hears you; on HF the two differ often.
+   station does not mean it hears you; on HF the two differ often. *Refined in 0069: two-way contact is also
+   renewed by every answer from the other station in a session.*
 2. **The modem's measurement belongs to the station it came from.** The runtime's `receive`
    takes the SNR and mode the adapter reports with a frame, and keeps them for the station
    the frame came from once the frame is attributed (discovery source or session peer). The

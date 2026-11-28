@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # Pyrsos Open Protocol Pledge
 
 1. The Pyrsos protocol (frame formats, procedures, registries and test

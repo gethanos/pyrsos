@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # Pyrsos 🔥
 
 **An open protocol for data over amateur HF radio: one shared layer between independent modems and the applications that use them.**

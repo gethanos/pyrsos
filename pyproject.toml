@@ -1,12 +1,32 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 [project]
 name = "pyrsos"
-version = "0.0.1"
+version = "0.1.0"
 description = "Pyrsos reference implementation: open data transport for amateur HF radio"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "AGPL-3.0-or-later"
 license-files = ["LICENSE", "LICENSE-SPEC"]
+authors = [{ name = "Athanasios Antonios Georgalas (SV1TEU)" }]
+keywords = ["amateur radio", "ham radio", "HF", "data protocol", "modem", "messaging"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Telecommunications Industry",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Communications :: Ham Radio",
+    "Typing :: Typed",
+]
 dependencies = []
+
+[project.urls]
+Homepage = "https://pyrsos.sv1teu.me"
+Repository = "https://github.com/gethanos/pyrsos"
+Documentation = "https://github.com/gethanos/pyrsos/blob/main/docs/spec/pyrsos-spec-v1.0.md"
+Issues = "https://github.com/gethanos/pyrsos/issues"
 
 [project.optional-dependencies]
 fast = ["crc32c>=2.4"]
