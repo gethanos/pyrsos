@@ -63,7 +63,7 @@ class Gateway:
 
 class MessageIn(BaseModel):
     to: str = Field(min_length=1, max_length=12)
-    text: str = Field(min_length=1)
+    text: str = Field(min_length=1, max_length=4096)  # characters; bytes checked below
 
 
 class SessionIn(BaseModel):
@@ -105,12 +105,59 @@ SECURITY_HEADERS = {
 }
 
 
+MAX_BODY = 65_536  # bytes of any request body; a message is at most 4,096 (decision 0071)
+
+
+class BodyLimit:
+    """Refuses a request body over MAX_BODY with 413 before anything parses it, and
+    before authentication, so no client can make the gateway read or parse an
+    arbitrarily large body (decision 0071)."""
+
+    def __init__(self, app: Any, limit: int = MAX_BODY) -> None:
+        self.app, self.limit = app, limit
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        declared = dict(scope.get("headers") or []).get(b"content-length")
+        if declared is not None and (not declared.isdigit() or int(declared) > self.limit):
+            await _refuse(send)
+            return
+        seen, refused = 0, False
+
+        async def limited() -> Any:
+            nonlocal seen, refused
+            message = await receive()
+            if message["type"] == "http.request" and not refused:
+                seen += len(message.get("body", b""))
+                if seen > self.limit:  # answer now, and tell the app the client left
+                    refused = True
+                    await _refuse(send)
+                    return {"type": "http.disconnect"}
+            return message
+
+        async def guarded(message: Any) -> None:
+            if not refused:  # once refused, nothing the app says reaches the client
+                await send(message)
+
+        await self.app(scope, limited, guarded)
+
+
+async def _refuse(send: Any) -> None:
+    body = b'{"detail":"request body too large"}'
+    headers = [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]
+    await send({"type": "http.response.start", "status": 413, "headers": headers})
+    await send({"type": "http.response.body", "body": body})
+
+
 def _ui_file(name: str) -> bytes:
     return resources.files("pyrsos.gateway.ui").joinpath(name).read_bytes()
 
 
 def create_app(gw: Gateway) -> FastAPI:
     app = FastAPI(title="Pyrsos gateway", version=gw.version, docs_url=None, redoc_url=None)
+    app.add_middleware(BodyLimit)
 
     @app.middleware("http")
     async def security_headers(
@@ -274,6 +321,13 @@ def create_app(gw: Gateway) -> FastAPI:
             raise HTTPException(422, "not a valid callsign")
         if len(body.text.encode("utf-8")) > 4096:
             raise HTTPException(422, "text longer than 4096 bytes")
+        existing = gw.store.outbox_by_key(c.id, idempotency_key)
+        if existing is not None:  # a retry: its state, before any limit (decision 0071)
+            entry = gw.store.outbox_entry(existing)
+            if (entry.peer, entry.message.text) != (body.to, body.text):
+                raise HTTPException(409, "this Idempotency-Key was used for a different message")
+            response.status_code = 200
+            return _outbound(entry)
         _rate_limit(gw, c)
         if gw.store.outbox_open_count(c.id) >= gw.config.api.max_queued:
             raise HTTPException(
