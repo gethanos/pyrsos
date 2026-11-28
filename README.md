@@ -33,7 +33,8 @@ On Windows, install uv in PowerShell first, then run the same three commands:
 powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
-The demo is checked on Linux and Windows in CI and should run on macOS too; a real radio will need Linux first.
+The demo is checked on Linux and Windows in CI and should run on macOS. Using Pyrsos with a real
+radio isn't built yet; when it is, it will be supported on Linux first, then on other systems.
 
 Open the two addresses it prints, sign in with each token, press **Connect** and write. The
 interface's **Help** explains the rest. `--loss 0.2` makes the simulated band lose a fifth of
@@ -63,6 +64,7 @@ things to try and how to report what you find.
 | [Implementation guide](docs/guide/pyrsos-guide-v1.0.md) | How the reference implementation is built and tested, and the task plan |
 | [Golden vectors](vectors/pyrsos-v1-vectors.json) | Valid and invalid frames, to check any implementation byte for byte |
 | [Decision notes](docs/decisions/) | Every decision taken while building, with its reasons |
+| [Release notes](docs/releases/) | What each release contains, what was verified, and its known limits |
 
 ## Contributing
 
