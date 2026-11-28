@@ -67,7 +67,10 @@ class ImService:
 
     def _on_event(self, session: int | None, kind: str) -> None:
         if kind == "channel_open":
-            self.outbox.pump()
+            # Heard while the runtime is handling its events: send once it is done
+            # (decision 0063), at the same moment of simulated or real time.
+            scheduler = self.runtime.scheduler
+            scheduler.schedule(scheduler.now_ms, self.outbox.pump)
         elif kind == "closed" and session is not None:
             self.outbox.session_ended(session)
 

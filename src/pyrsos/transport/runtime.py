@@ -1160,6 +1160,8 @@ class StationRuntime:
     def send_datagram(self, key: int, channel: int, payload: bytes) -> bool:
         """Sends ``payload`` once, unacknowledged (spec 7.8); False if nothing was
         sent: no DATAGRAM capability, channel not open, or too large (D01)."""
+        if self._draining:  # as for send_record (decision 0063)
+            raise RuntimeError("send_datagram called from inside an event handler; schedule it")
         session = self.sessions.get(key)
         if session is None or session.datagrams is None:
             return False
@@ -1194,7 +1196,14 @@ class StationRuntime:
         """Sends ``data`` as a record on an open channel of the session ``key``;
         returns its record ID, or None if it could not start (size, too many
         outstanding, channel not open). The outcome follows in
-        ``record_results`` (decision 0033)."""
+        ``record_results`` (decision 0033).
+
+        Not from inside the runtime's own event handling (a listener or record
+        handler): there the record could only be queued, and its ID and refusal
+        would not be known yet. Such a caller schedules the send instead
+        (decision 0063)."""
+        if self._draining:
+            raise RuntimeError("send_record called from inside an event handler; schedule it")
         session = self.sessions.get(key)
         if session is None or session.records is None or session.channels is None:
             return None
