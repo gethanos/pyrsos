@@ -70,7 +70,7 @@ Pyrsos is an open, reusable radio transport; instant messaging is its first work
 | Identity is not authentication | A callsign addresses a station; nothing in v1 proves who sent a frame |
 | Operator and gateway control RF | Protocol code requests transmissions; only the gateway transmit controller keys PTT |
 
-**Non-goals for v1.** Mesh routing, relaying, store-and-forward, group messaging, file transfer, voice, encryption, authentication, a custom waveform, and drop-in replacement of VARA or another modem inside third-party software. The record and channel design deliberately leaves room for file transfer and store-and-forward as future application profiles without changing the transport.
+**Non-goals for v1.** Mesh routing, relaying, store-and-forward, group messaging, file transfer, voice, encryption, authentication, and a custom waveform. The record and channel design deliberately leaves room for file transfer and store-and-forward as future application profiles without changing the transport.
 
 ## 3. Architecture and layer contracts
 
@@ -983,7 +983,7 @@ The API is not part of the RF protocol, but these rules are normative for confor
 - Every submission carries a client-generated idempotency key, persisted before anything is queued; a repeated key returns the existing state and never queues a second transmission.
 - No endpoint exposes PTT or raw radio control. A WebSocket connection is never permission to transmit.
 
-Suggested resources: `/api/v1/status`, `/radio`, `/stations`, `/sessions`, `/sessions/{id}/channels`, `/messages`, `/beacon`, with events `station.*`, `session.*`, `record.*`, `message.queued|sending|delivered|failed|pending_retry`, `radio.*`, `link.metrics`.
+Suggested resources: `/api/v1/status`, `/radio`, `/stations`, `/sessions`, `/sessions/{id}/channels`, `/messages`, `/beacon`, with events `station.*`, `session.*`, `record.*`, `message.queued|sending|delivered|failed|pending_retry`, `message.received`, `radio.*`, `link.metrics`. `message.received` announces a new Pyrsos-IM message stored in the inbox, with its `uid` (16 hexadecimal digits), `from` (the sender's callsign), `text` and `created` (the sender's UTC Unix seconds, 0 if unknown). It is sent once per stored message, never for a duplicate or a rejected record, and only to clients that may read messages (user and operator).
 
 **Antenna tuner.** An operator may ask the gateway to tune the station's antenna tuner for a given frequency. The gateway sets the radio to that frequency and starts the tuner through its own radio control, for example a radio's built-in tuner over CAT; the request names a frequency, never a PTT action. Results are reported as `radio.tune_started`, `radio.tune_completed` and `radio.tune_failed`. A station may also be configured to tune automatically before its first transmission on a frequency it has not tuned for.
 
@@ -1176,7 +1176,7 @@ The Python reference implementation is built so that wire bugs, protocol bugs an
 5. **M4 Records, datagrams, flow control.** Gate: R, F, D tests; invariants 3, 4, 9.
 6. **M5 Pyrsos-IM and gateway.** Gate: M and G tests.
 7. **M6 Multi-station simulation and QSY.** QSY (section 12) is built and tested on Pyrsos-SIM. Gate: shared-channel scenarios with 10 or more stations stay within beacon occupancy targets and resolve glare; Q01 to Q05 pass; the scenarios run with and without QSY and the report states the difference.
-8. **M7 First real link profile.** Evaluate ARDOP, FreeDATA/Codec2 modes and other open modems on narrowband performance, MTU, burst behaviour, link ARQ, robust mode, timing uncertainty, Linux support and licence. Gate: one registered profile passes K04 and K05 in a Watterson simulation.
+8. **M7 First real link profile.** Evaluate open modems such as ARDOP, FreeDATA/Codec2 modes and Mercury, in no set order, on narrowband performance, MTU, burst behaviour, link ARQ, robust mode, timing uncertainty, Linux support and licence. Gate: one registered profile passes K04 and K05 in a Watterson simulation.
 9. **M8 RF trials.** Gate: regulatory review done, including automatic frequency changes (13.5); timers recalibrated from measured airtime and turnaround. QSY stays off on air until the review clears it and a link profile meets the timing bound (3.6).
 10. **M9 Extensions.** QSY enabled on air where M8 cleared it, tuned adaptive rate, new application profiles (file transfer, telemetry), store-and-forward as an application service.
 11. **M10 Independent interoperability.** Gate: a second implementation with a different adapter passes the full catalogue against the reference.
@@ -1188,7 +1188,7 @@ Pyrsos protects the amateur-radio ethic of shared knowledge with copyleft and op
 
 | Asset | Licence or rule | Effect |
 | --- | --- | --- |
-| Reference implementation (transport, adapters, gateway, simulator, tools) | GNU AGPL-3.0-or-later | Anyone may use, study, modify and share. Whoever distributes it, or runs a modified version as a network service, must publish the complete source under the same licence |
+| Reference implementation (transport, adapters, gateway, simulator, tools) | GNU AGPL-3.0-or-later | Anyone may use, study, modify and share. Whoever distributes it, or runs a modified version as a network service, must offer the complete source under the same licence to the people who receive it or use it |
 | Specification, registries, golden vectors and generator | CC BY-SA 4.0 | Derived specifications stay open under the same terms |
 | The protocol itself | Open Protocol Pledge (`PROTOCOL-PLEDGE.md`) | Anyone may implement Pyrsos without fee or permission |
 | Contributions | Developer Certificate of Origin (signed-off commits), no CLA | Contributors keep the copyright in their contributions, so the project cannot relicense them on its own |
@@ -1196,14 +1196,14 @@ Pyrsos protects the amateur-radio ethic of shared knowledge with copyleft and op
 | The names "Pyrsos" and "Pyrsos compatible" | Project policy: used only for implementations that pass the conformance suite and publish their source under an OSI-approved licence | The project endorses and lists only open implementations |
 
 - **Public artifacts.** Specification, registries, vectors and conformance suite live in one public repository with the reference implementation.
-- **Change process.** Numbered Pyrsos Enhancement Proposals (HEPs) with rationale, wire impact and new vectors. Envelope or core-frame changes need a wire-version review; changes inside one application or link profile do not.
+- **Change process.** Numbered enhancement proposals (`docs/proposals/`) with rationale, wire impact and new vectors. Envelope or core-frame changes need a wire-version review; changes inside one application or link profile do not.
 - **Experimental registry range.** First come, first served, no review.
-- **Decisions.** The project maintainer, currently SV1TEU, has final authority over HEPs, assignments of interoperable and registered IDs, and the use of the Pyrsos names. Contributions, participation and technical review do not confer ownership of the project or authority over its decisions.
+- **Decisions.** The project maintainer, currently SV1TEU, has final authority over enhancement proposals, assignments of interoperable and registered IDs, and the use of the Pyrsos names. Contributions, participation and technical review do not confer ownership of the project or authority over its decisions.
 - **Independence.** No proprietary modem protocol is ever reverse-engineered or required, and no implementation, maintainer or vendor is privileged by the specification.
 
 ## 16. Open decisions and changes from v0.5.2
 
-Nothing is open for development: every item below is a decided default that measurement or a real application may revise later through the HEP process. Section 16.2 records how each v0.5.2 issue and external-review finding was resolved.
+Nothing is open for development: every item below is a decided default that measurement or a real application may revise later through an enhancement proposal. Section 16.2 records how each v0.5.2 issue and external-review finding was resolved.
 
 ### 16.1 Decided defaults and deferred work
 
@@ -1215,7 +1215,7 @@ Nothing is open for development: every item below is a decided default that meas
 | Beacon airtime and interval | Formula in 6.2; simulated T\_b = 2.0 s | After measuring real beacon airtime |
 | Session, recovery and record timers | Section 9.4 | After RF trials (M8) |
 | Pyrsos-IM duplicate retention / message expiry | 30 days / 24 h | After field use |
-| Authentication | None in v1, not planned | Only via a HEP after a regulatory check |
+| Authentication | None in v1, not planned | Only via an enhancement proposal after a regulatory check |
 | Licensing and governance | Section 15.3 | Fixed |
 | Regulatory review | A task before RF trials (M8); every RF behaviour is configurable, so code structure does not depend on its outcome | Before M8 |
 | Antenna tuning during QSY | A tuning carrier is never keyed in a rendezvous (12.3); how a station treats a candidate it cannot reach without one is open | When QSY is built (M6) |
@@ -1272,7 +1272,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Revision | Date | Changes |
 | --- | --- | --- |
-| 1.0 rev 11 | 2026-11-28 | Pyrsos-IM: a message whose record ended REJECTED 0x03 (channel closed) is Pending retry, not Failed (10.4, decision 0064); no byte on the air changed |
+| 1.0 rev 11 | 2026-11-28 | Pyrsos-IM: a message whose record ended REJECTED 0x03 (channel closed) is Pending retry, not Failed (10.4, decision 0064). 13.2 lists the gateway event `message.received` with its payload (decision 0056). Editorial: enhancement proposals named in full (15.3, 16); the AGPL row states the source obligation exactly (15.3); M7 candidates (15.2); non-goals (1). No byte on the air changed |
 | 1.0 rev 10 | 2026-11-27 | Public interoperability freeze (decision 0047, section 1); clarifications from building and testing the reference implementation, no byte on the air changed (decision 0048): adapter channel assessment (3.5); Session ID halves kept across restarts (4.2); channel access cannot prevent collisions (6.2); refused channels carry no parameters (6.4, 7.1); ERROR 0x0003 only for otherwise valid record frames, datagrams on channel 0 or 255 discarded, channel numbers quarantined (7.1); record-ID window for records arriving out of order (7.2); incomplete-record slots and admission (7.3); when a change counts as reported, and what a LINK\_PROBE is answered with (7.4); retry limits per fragment, local failures counted apart, the ACK wait, cancel (7.6); credit as a snapshot, its computation and its scope (7.7); datagram loss (7.8); local cancel of an unanswered request (9.1); the delay assumption of invariant 1 (14.3); S07 outcome (14.4); a lost RATE\_CONFIRM (A.5) |
 | 1.0 rev 9 | 2026-11-24 | Antenna tuner support in the gateway (decision 0015), wire format unchanged: an operator tune request and its events (13.2); tuning carriers under the transmit controller, never during a session exchange or rendezvous (12.3, 13.3); tuning in the regulatory review (13.5); station observations keep their frequency and profiles (13.4); tuning during QSY and further station hardware added to 16.1 |
 | 1.0 rev 8 | 2026-11-20 | QSY earlier and rule clarifications (decision 0011). 15.2: QSY is built and tested in simulation at M6 (Q01 to Q05 move from M9), used on air only after the M8 review; 12 says so. Clarified, wire format unchanged: field ranges in 5.4 step 8 and unassigned values; the initiator also verifies a nonzero responder half (6.4); reserved capability bits ignored (5.6); where a TLV type is known, repeated TLVs, invalid known values and critical application parameters (5.7); unassigned reasons and statuses (6.5, 7.1, 7.4, 8.3); RESUME transition ID by cause (8.3); the two cases that require ERROR (7.1, 8.6); QSY transition ID 0 invalid (12.2). New rules with invalid vectors: a BEACON lists at least one link profile (X-BEACON-EMPTYLINK-001) and RECORD\_SINGLE carries at least one byte (X-RECORD-EMPTY-001) |
