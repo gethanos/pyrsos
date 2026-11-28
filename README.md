@@ -11,6 +11,20 @@ provides them once, as an open transport any application can use and any openly 
 modem can carry. Open specification, golden test vectors for independent implementations, and
 a reference implementation under the AGPL.
 
+## How it fits together
+
+Pyrsos sits in the middle of three layers:
+
+- **Applications** own meaning: what a message or a file is. Pyrsos-IM, the messaging in the
+  demo, is the first; anyone can build others.
+- **The Pyrsos transport** owns delivery: finding stations, sessions, channels, reliable
+  records, datagrams, flow control and recovery.
+- **Link profiles and adapters** own the air: any modem whose waveform is openly described can
+  carry Pyrsos.
+
+The [specification](docs/spec/pyrsos-spec-v1.0.md) defines the middle layer and its contracts
+with the other two; the [homepage](https://pyrsos.sv1teu.me) explains the ideas behind it.
+
 ![Pyrsos-IM, the first application on Pyrsos, in the simulation demo: two stations exchanging messages](docs/images/demo.png)
 
 *Pyrsos-IM, the first application built on Pyrsos, in the simulation demo. Nothing is transmitted.*
