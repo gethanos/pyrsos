@@ -295,3 +295,14 @@ def test_what_is_not_published(pair: Pair) -> None:
     assert pair.bus_a.seq == before
     pair.bus_a._record(RecordResult(1, 1, 0, "rejected", 0x12))
     assert pair.bus_a.kept[-1].data == {"session": 1, "channel": 1, "record_id": 0, "reason": 0x12}
+
+
+def test_link_metrics_are_published_at_most_every_two_seconds_per_mode() -> None:
+    now = [0]
+    bus = EventBus(monotonic_ms=lambda: now[0])
+    for t, mode in ((0, 1), (500, 1), (1_900, 1), (2_000, 1), (2_100, 2), (2_200, 2)):
+        now[0] = t
+        bus.link_metrics(7.04, mode)
+    assert [(e.data["mode"], e.data["snr_db"]) for e in bus.kept] == [(1, 7.0), (1, 7.0), (2, 7.0)]
+    bus.link_metrics(None, 2)  # the same mode within two seconds: not again
+    assert len(bus.kept) == 3

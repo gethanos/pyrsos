@@ -52,6 +52,7 @@ from pyrsos.gateway.logs import FaultLog
 from pyrsos.transport.runtime import RecordResult, StationRuntime
 
 KEEP = 1_000  # events kept for clients that reconnect
+LINK_EVERY_MS = 2_000  # link.metrics at most this often while the mode stays the same
 QUEUE = 500  # events waiting for one client before it counts as too slow
 NEEDS = {
     "station": "viewer",
@@ -98,8 +99,15 @@ class Subscription:
 
 
 class EventBus:
-    def __init__(self, utc_s: Callable[[], int | None] = lambda: None, keep: int = KEEP) -> None:
+    def __init__(
+        self,
+        utc_s: Callable[[], int | None] = lambda: None,
+        keep: int = KEEP,
+        monotonic_ms: Callable[[], int] | None = None,
+    ) -> None:
         self._utc = utc_s
+        self._mono = monotonic_ms
+        self._last_link: tuple[int, int | None] | None = None  # when, mode
         # Sequence numbers start again with every run of the gateway; the run
         # identifier tells a client whether its "since" still means anything.
         self.run = secrets.token_hex(8)
@@ -208,5 +216,14 @@ class EventBus:
     def link_metrics(
         self, snr_db: float | None, mode: int | None, quality: str | None = None
     ) -> None:
-        """What the modem reports about the link; the gateway's adapter glue calls it."""
-        self.publish("link.metrics", {"snr_db": snr_db, "mode": mode, "quality": quality})
+        """What the modem reports about the link; the gateway's adapter glue calls it
+        with each received frame. Given a clock, it publishes at most every
+        LINK_EVERY_MS unless the mode changes, so a busy link cannot flood clients."""
+        if self._mono is not None:
+            now = self._mono()
+            last = self._last_link
+            if last is not None and now - last[0] < LINK_EVERY_MS and last[1] == mode:
+                return
+            self._last_link = (now, mode)
+        snr = None if snr_db is None else round(snr_db, 1)
+        self.publish("link.metrics", {"snr_db": snr, "mode": mode, "quality": quality})

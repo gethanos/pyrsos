@@ -109,3 +109,49 @@ def test_after_the_warm_up_the_stations_show_real_time_and_beacon(tmp_path: Path
     assert all(not s.station.runtime.sessions for s in stations)
     for s in stations:
         s.store.close()
+
+
+def test_fresh_removes_only_the_demos_own_stores(tmp_path: Path) -> None:
+    from pyrsos.demo.__main__ import reset, store_files
+
+    _, stations = build(tmp_path, seed=1, loss=0.0)
+    for s in stations:
+        s.store.close()
+    keep = tmp_path / "notes.txt"
+    keep.write_text("mine")
+    (tmp_path / "other.sqlite3").write_bytes(b"x")
+    assert all(store_files(tmp_path, c)[0].is_file() for c in CALLS)
+    assert reset(tmp_path) >= 2
+    assert not any(p.exists() for c in CALLS for p in store_files(tmp_path, c))
+    assert keep.read_text() == "mine" and (tmp_path / "other.sqlite3").exists()
+    assert reset(tmp_path) == 0
+
+
+def test_the_demo_says_which_stores_it_uses(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    import uvicorn
+
+    async def serve(self: object) -> None:  # no servers: only the start-up messages
+        return None
+
+    monkeypatch.setattr(uvicorn.Server, "serve", serve)
+    asyncio.run(main(["--data", str(tmp_path), "--port", "18999"]))
+    assert f"Stores in {tmp_path.resolve()}: new." in capsys.readouterr().out
+    asyncio.run(main(["--data", str(tmp_path), "--port", "18999"]))
+    assert "reopened, with the conversations of earlier runs" in capsys.readouterr().out
+    asyncio.run(main(["--data", str(tmp_path), "--port", "18999", "--fresh"]))
+    assert ": new." in capsys.readouterr().out
+
+
+def test_the_demo_reports_link_metrics(tmp_path: Path) -> None:
+    sim, (a, b) = build(tmp_path, seed=9, loss=0.0, utc_s=1_800_000_000)
+    for s in (a, b):
+        s.station.runtime.start()
+    sim.run(until_ms=sim.now_ms + WARM_UP_MS + 200_000)  # beacons are heard
+    metrics = [e for e in a.events.kept if e.type == "link.metrics"]
+    assert metrics and set(metrics[0].data) == {"snr_db", "mode", "quality"}
+    for s in (a, b):
+        s.store.close()

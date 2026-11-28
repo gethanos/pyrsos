@@ -62,6 +62,24 @@ def station_config(call: str) -> RuntimeConfig:
     )
 
 
+def store_files(data: Path, call: str) -> list[Path]:
+    """The demo's own files for one station: its store and SQLite's companions."""
+    base = data / f"{call.lower()}.sqlite3"
+    return [base, base.with_name(base.name + "-wal"), base.with_name(base.name + "-shm")]
+
+
+def reset(data: Path) -> int:
+    """Removes the demo's own store files in ``data``, and nothing else; returns
+    how many it removed."""
+    removed = 0
+    for call in CALLS:
+        for path in store_files(data, call):
+            if path.is_file():
+                path.unlink()
+                removed += 1
+    return removed
+
+
 def build(
     data: Path, seed: int, loss: float, utc_s: int | None = None
 ) -> tuple[Simulation, list[DemoStation]]:
@@ -80,8 +98,9 @@ def build(
         )
         runtime = adapter_station.runtime
         im = ImService(runtime, store, randbits=random.Random(f"{seed}:{call}").getrandbits)
-        events = EventBus(runtime.clock.utc_s)
+        events = EventBus(runtime.clock.utc_s, monotonic_ms=runtime.clock.monotonic_ms)
         events.attach(runtime, im)
+        adapter_station.port.on_link = events.link_metrics
         config = GatewayConfig(
             call, RadioConfig("sim", "Pyrsos-SIM"), data / f"{call.lower()}.sqlite3"
         )
@@ -118,17 +137,29 @@ async def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--loss", type=float, default=0.0, help="share of bursts lost, 0 to 0.5")
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument(
+        "--fresh", action="store_true", help="start with empty stores (removes only the demo's own)"
+    )
     args = parser.parse_args(argv)
     if not 0.0 <= args.loss <= 0.5:
         parser.error("--loss must be 0 to 0.5")
     clock = SystemClock()
-    sim, stations = build(args.data, args.seed, args.loss, clock.utc_s())
+    data = args.data.resolve()
+    if args.fresh:
+        reset(data)
+    earlier = any(store_files(data, call)[0].is_file() for call in CALLS)
+    sim, stations = build(data, args.seed, args.loss, clock.utc_s())
     for s in stations:
         s.station.runtime.start()
     # A station keeps silent on discovery for two minutes after it starts (4.4);
     # the demo lets that pass in simulated time at once.
     sim.run(until_ms=sim.now_ms + WARM_UP_MS)
-    print("\nPyrsos demo: two gateways, linked by the simulator. Nothing is transmitted.\n")
+    print("\nPyrsos demo: two gateways, linked by the simulator. Nothing is transmitted.")
+    if earlier:
+        print(f"Stores in {data}: reopened, with the conversations of earlier runs.")
+        print("Start with --fresh to begin with empty ones.\n")
+    else:
+        print(f"Stores in {data}: new.\n")
     servers = []
     for n, s in enumerate(stations):
         port = args.port + n
