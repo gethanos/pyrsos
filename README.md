@@ -87,7 +87,7 @@ Pyrsos is young. What exists today:
 | Adapter contract and simulator (M2) | Done: fake, loopback and simulated adapters, channel models, discrete-event simulator with captures, simulated transmit controller |
 | Sessions (M3) | Done: session setup and recovery, beacons, presence, channel access, channels, liveness, DISCONNECT, ERROR and identification, run together by the station runtime; every session scenario passes over 2,000 seeds |
 | Records and flow control (M4) | Done: reliable records with acknowledgement, the application path, credit flow control, cancel and expiry, datagrams, the scheduler and Pyrsos-SIM rate control; gate passed over 2,000 seeds |
-| Pyrsos-IM and gateway (M5) | In progress: two gateways exchange Pyrsos-IM messages in simulation through a web interface, with retries across sessions by message UID, expiry and restarts on both sides; a station file read whole before anything opens, safe start-up with PTT released and verified, diagnosable logs, a REST API with bearer tokens, roles, idempotency keys and rate limits, and live events over WebSocket |
+| Pyrsos-IM and gateway (M5) | Done: two whole gateways exchange Pyrsos-IM messages in simulation through their web interfaces and APIs; the gate runs them end to end over 200 seeds with lossy links, repeated submissions and restarts, and every message is delivered exactly once |
 | Multi-station simulation and QSY (M6) | Planned |
 | First real link profiles and RF trials (M7, M8) | Planned |
 
@@ -106,7 +106,7 @@ uv run python -m pyrsos.demo
 It prints two addresses and a sign-in token for each station. Open both in your browser, sign
 in, connect one station to the other and send a message. `--loss 0.2` makes the simulated band
 lose a fifth of all bursts, to watch retries at work; `--data DIR` chooses where the two stores
-live, so a restart keeps the conversation.
+live, so a restart keeps the conversation. `--fresh` starts with empty stores.
 
 ## Documents
 
