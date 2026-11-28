@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 [package]
 name = "pyrsos-codec"
 version = "0.1.0"
@@ -5,6 +6,8 @@ edition = "2021"
 rust-version = "1.75"
 license = "AGPL-3.0-or-later"
 description = "Pyrsos v1 frame codec, written from the specification (T0.4)"
+repository = "https://github.com/gethanos/pyrsos"
+homepage = "https://pyrsos.sv1teu.me"
 publish = false
 
 [dependencies]

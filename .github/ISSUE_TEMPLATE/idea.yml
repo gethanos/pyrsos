@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 name: Idea or question
 description: An idea for Pyrsos, a question about the design, or a suggestion for the documents.
 labels: [idea]

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
 name: Test report
 description: You tried something from TESTING.md; tell us how it went, good or bad.
 labels: [test report]

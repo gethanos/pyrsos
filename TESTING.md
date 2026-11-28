@@ -1,3 +1,4 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # Testing Pyrsos
 
 Thank you for testing. This release is a **simulation**: two Pyrsos gateways run on your
