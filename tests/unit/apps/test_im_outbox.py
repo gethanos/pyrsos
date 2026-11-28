@@ -202,3 +202,18 @@ def test_a_send_the_transport_refuses_stays_queued(tmp_path: Path) -> None:
     outbox.submit(PEER, "later")
     assert state(store) == (State.QUEUED, None)
     store.close()
+
+
+def test_a_record_cut_off_by_its_channel_closing_is_retried(tmp_path: Path) -> None:
+    # Spec 10.4 (revision 11): REJECTED 0x03 means the channel closed under the
+    # record; the receiving application never judged the message (decision 0064).
+    store, clock, link, outbox = setup(tmp_path)
+    uid = outbox.submit(PEER, "cut off")
+    done(outbox, 0, "rejected", 0x03)
+    assert state(store) == (State.PENDING_RETRY, None)
+    clock.mono += 30_000
+    outbox.pump()
+    assert decode_record(link.sent[-1][1]).uid == uid  # sent again, same UID
+    done(outbox, 1, "rejected", 0x02)  # a real refusal still fails it
+    assert state(store) == (State.FAILED, "0x02")
+    store.close()

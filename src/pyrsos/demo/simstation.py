@@ -74,6 +74,8 @@ class SimPort:
     _job: int | None = None
     violations: list[object] = field(default_factory=list)
     drop_rx: Callable[[bytes], bool] | None = None  # a test loses chosen frames on arrival
+    # hears what the modem reports with each received frame: (SNR in dB, mode)
+    on_link: Callable[[float | None, int], None] | None = None
 
     def __post_init__(self) -> None:
         self.tracker = JobTracker(self.adapter.capabilities)
@@ -110,6 +112,8 @@ class SimPort:
             self.runtime.channel_busy(event.health is Health.BUSY)  # the busy detector
         elif isinstance(event, RxFrame):
             if self.drop_rx is None or not self.drop_rx(event.data):
+                if self.on_link is not None:
+                    self.on_link(event.snr_db, event.mode)
                 self.runtime.receive(event.data)
         elif isinstance(event, JobEvent) and event.job_id == self._job:
             violation = self.tracker.observe(event)

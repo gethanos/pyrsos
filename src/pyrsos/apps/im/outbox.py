@@ -9,8 +9,8 @@ store shows it once (10.3, M03). Its state follows spec 10.4:
 - Queued: submitted and stored with its UID;
 - Sending: handed to the transport, which is not delivery;
 - Delivered: the transport reported ACCEPTED, the only proof of delivery;
-- Failed: REJECTED without bit 7, too long for the peer, or expired;
-- Pending retry: REJECTED with bit 7, or the outcome is unknown.
+- Failed: REJECTED without bit 7 (except 0x03), too long for the peer, or expired;
+- Pending retry: REJECTED with bit 7 or 0x03 (channel closed), or the outcome is unknown.
 
 Every change is one conditional update in the store, applied only while the
 message is in a state it may leave, so the stored result does not depend on
@@ -33,6 +33,7 @@ EXPIRY_MS = 24 * 3600 * 1000  # spec 10.4 simulation default
 RETRY_FIRST_MS = 30_000  # wait after a retryable outcome, doubling
 RETRY_MAX_MS = 600_000
 EXPIRED = "expired"
+CHANNEL_CLOSED = 0x03  # spec 7.4: REJECTED because the channel closed
 PEER_LIMIT = "too long for the peer"
 
 
@@ -208,8 +209,11 @@ class Outbox:
         if result.outcome == "rejected" and result.reason is not None:
             if result.reason == 0x05 or expired:
                 self._fail(entry_id, EXPIRED)  # the transport cancelled it at expiry
-            elif result.reason & 0x80:
-                self._retry_later(entry_id)  # retryable (spec 7.4)
+            elif result.reason & 0x80 or result.reason == CHANNEL_CLOSED:
+                # Retryable (spec 7.4), or cut off by its channel closing: the
+                # receiver never decided about the message, and its UID makes a
+                # resend safe (spec 10.4, revision 11; decision 0064).
+                self._retry_later(entry_id)
             else:
                 self._fail(entry_id, f"{result.reason:#04x}")
             return

@@ -60,6 +60,14 @@ jobs:
           cargo build --locked --release --example decode_lines --manifest-path rust/pyrsos-codec/Cargo.toml
           uv run python tools/codec_diff.py --cases 500000 --seed "$GITHUB_RUN_NUMBER"
 
+      - name: "M5: two whole gateways end to end, 200 seeds"
+        if: always()
+        env:
+          PYRSOS_SCENARIO_SEEDS: "200"
+        run: >-
+          uv run pytest tests/sim/test_m5_scenario.py -p no:cacheprovider
+          --timeout=7200
+
       - name: "M4: record scenario, 2,000 seeds"
         if: always()
         env:
