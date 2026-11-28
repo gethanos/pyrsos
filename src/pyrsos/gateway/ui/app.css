@@ -24,7 +24,7 @@ body{margin:0;display:flex;flex-direction:column;background:var(--night);color:v
 .pill{font-size:13px;padding:2px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
 .pill.ok{color:var(--phosphor);border-color:color-mix(in srgb,var(--phosphor) 50%,transparent)}
 .pill.bad{color:var(--flame);border-color:color-mix(in srgb,var(--flame) 55%,transparent)}
-.link{margin-left:auto;background:none;border:0;color:var(--muted);cursor:pointer;font:inherit;text-decoration:underline}
+.link{background:none;border:0;color:var(--muted);cursor:pointer;font:inherit;text-decoration:underline}
 main{flex:1;min-height:0;display:flex}
 .login{margin:8vh auto;max-width:440px;padding:0 20px}
 .login h1{font-family:Georgia,serif;font-weight:400;font-size:32px;margin:0 0 10px}
@@ -50,6 +50,8 @@ textarea{resize:vertical}
 .list li .who{font-family:var(--mono);font-weight:500;font-size:15px}
 .list li .what{font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 #stations li .what{white-space:normal}
+#stations li .grow.open{cursor:pointer}
+#stations li .grow.open:hover .who{text-decoration:underline}
 .list li .what.ok{color:var(--phosphor)} .list li .what.wait{color:var(--ember)}
 .list li .grow{flex:1;min-width:0}
 .list li.sel{border-color:var(--ember);background:color-mix(in srgb,var(--ember) 14%,transparent)}
@@ -80,3 +82,21 @@ textarea{resize:vertical}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .foot{font-size:12px;color:var(--muted);text-align:center;padding:6px;border-top:1px solid var(--line)}
 @media (max-width:720px){.app{grid-template-columns:1fr}.side{border-right:0;border-bottom:1px solid var(--line);max-height:40vh}}
+
+/* help (decision 0062) */
+.link+.link{margin-left:14px}
+#helpbutton{margin-left:auto}
+#helpbutton+#signout{margin-left:14px}
+.start{margin:24px auto 0;max-width:520px;padding:18px 22px;border:1px solid var(--line);border-radius:14px;background:color-mix(in srgb,var(--panel) 60%,transparent)}
+.start h3{margin:0 0 8px;font-size:17px}
+.start ol{margin:0 0 10px;padding-left:20px;display:grid;gap:6px}
+.help{max-width:560px;width:calc(100% - 32px);color:var(--text);background:var(--deep);border:1px solid var(--line);border-radius:14px;padding:18px 22px}
+.help::backdrop{background:rgba(5,10,25,.55)}
+.help header{display:flex;align-items:center;justify-content:space-between}
+.help header h2{margin:0;font-size:20px}
+.help header .link{margin-left:0}
+.help h3{margin:16px 0 4px;font-size:15px;color:var(--ember)}
+.help p{margin:0 0 6px}
+.help dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px}
+.help dt{font-weight:600} .help dd{margin:0;color:var(--muted)}
+.threadhead h2.plain{font-family:var(--sans);font-weight:500;font-size:18px;color:var(--muted)}

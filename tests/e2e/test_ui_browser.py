@@ -83,8 +83,8 @@ def test_two_operators_talk_through_the_interface(demo) -> None:  # type: ignore
         a.fill("#connectpeer", "demo2")
         a.click("#connectform button")
         a.locator("#stations li", has_text="Connected").wait_for(timeout=60_000)
-        a.click("#newmsg")
-        a.fill("#to", "demo2")
+        # Connecting opened the conversation, ready to type in (decision 0062).
+        a.locator("#peer", has_text="DEMO2").wait_for(timeout=5_000)
         a.fill("#text", "Καλησπέρα από DEMO1. Copy?")
         a.click("#compose button[type=submit]")
         a.locator("#msgs li", has_text="Delivered").wait_for(timeout=60_000)
