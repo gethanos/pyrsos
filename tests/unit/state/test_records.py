@@ -527,3 +527,23 @@ def test_the_ack_wait_starts_when_nothing_of_the_record_is_queued() -> None:
     assert dropped.state.records[(1, 0)].queued == frozenset()
     got = TX.step(state, ack(AckReceived(1, 0)), 26).state
     assert TX.step(got, FrameNotSent(f2), 30).actions == ()  # RECEIVED: nothing to wait for
+
+
+def test_a_fragment_not_sent_during_a_cancel_is_let_go() -> None:
+    # Decision 0071: a fragment that was with the modem when the record was
+    # cancelled, and then reported not sent, is not queued again: spec 7.6 says a
+    # record being cancelled sends no more fragments, and repeated failures must
+    # not end the record before the cancel's answer does.
+    from pyrsos.state import CancelRecord
+    from pyrsos.state.session import FrameNotSent
+
+    step = send(b"z" * (3 * PART))
+    sent = frames(step)
+    state = on_air(step.state, sent[:2]).state  # the third is still with the modem
+    cancelling = TX.step(state, CancelRecord(1, 0), 1_000).state
+    for n in range(10):  # however often it comes back unsent
+        after = TX.step(cancelling, FrameNotSent(sent[2]), 1_100 + n)
+        assert frames(after) == [] and done(after) == []
+        cancelling = after.state
+    record = cancelling.records[(1, 0)]
+    assert record.cancelling and not record.queued
