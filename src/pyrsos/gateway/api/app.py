@@ -21,9 +21,10 @@ import contextlib
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from importlib import resources
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Response, WebSocket
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, WebSocket
 from pydantic import BaseModel, Field
 
 from pyrsos.apps.im.outbox import OutboxEntry
@@ -83,8 +84,51 @@ def _outbound(e: OutboxEntry) -> dict[str, Any]:
     }
 
 
+# The web interface (T5.7): three files shipped with the package, no others.
+UI_FILES = {
+    "index.html": "text/html; charset=utf-8",
+    "app.css": "text/css; charset=utf-8",
+    "app.js": "text/javascript; charset=utf-8",
+}
+# Only this gateway's own files and connections; no frames, no plugins, no
+# third-party anything (decision 0059).
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+        "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cache-Control": "no-store",
+}
+
+
+def _ui_file(name: str) -> bytes:
+    return resources.files("pyrsos.gateway.ui").joinpath(name).read_bytes()
+
+
 def create_app(gw: Gateway) -> FastAPI:
     app = FastAPI(title="Pyrsos gateway", version=gw.version, docs_url=None, redoc_url=None)
+
+    @app.middleware("http")
+    async def security_headers(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        response = await call_next(request)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        return response
+
+    @app.get("/", include_in_schema=False)
+    async def ui_page() -> Response:
+        return Response(_ui_file("index.html"), media_type=UI_FILES["index.html"])
+
+    @app.get("/ui/{name}", include_in_schema=False)
+    async def ui_asset(name: str) -> Response:
+        if name not in UI_FILES or name == "index.html":
+            raise HTTPException(404, "not found")
+        return Response(_ui_file(name), media_type=UI_FILES[name])
 
     async def client(authorization: Annotated[str | None, Header()] = None) -> Client:
         scheme, _, token = (authorization or "").partition(" ")
@@ -213,8 +257,9 @@ def create_app(gw: Gateway) -> FastAPI:
 
     @app.websocket("/api/v1/events")
     async def events(ws: WebSocket) -> None:
-        """The event stream (spec 13.2, decision 0056). The first message must be
-        {"token": ..., "since": <last seq seen, optional>}; a browser cannot set an
+        """The event stream (spec 13.2, decisions 0056, 0058). The first message must
+        be {"token": ..., "run": ..., "since": ...} ("run" and "since" from the last
+        event seen, when resuming); a browser cannot set an
         Authorization header on a WebSocket, and a token in the URL would end up
         in logs. Nothing a client sends afterwards is acted on."""
         await ws.accept()
@@ -247,10 +292,10 @@ def create_app(gw: Gateway) -> FastAPI:
         listening = asyncio.create_task(reader())
         try:
             base = bus.seq  # every later event reaches this subscription's queue
-            await ws.send_json({"type": "hello", "seq": base, "role": client.role})
-            since = first.get("since")
+            await ws.send_json({"type": "hello", "run": bus.run, "seq": base, "role": client.role})
+            since, run = first.get("since"), first.get("run")
             if isinstance(since, int) and not isinstance(since, bool):
-                missed = bus.since(since, client)
+                missed = bus.since(since, client, run if isinstance(run, str) else None)
                 if missed is None:
                     await ws.send_json({"type": "resync", "seq": base})
                 else:

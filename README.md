@@ -87,11 +87,26 @@ Pyrsos is young. What exists today:
 | Adapter contract and simulator (M2) | Done: fake, loopback and simulated adapters, channel models, discrete-event simulator with captures, simulated transmit controller |
 | Sessions (M3) | Done: session setup and recovery, beacons, presence, channel access, channels, liveness, DISCONNECT, ERROR and identification, run together by the station runtime; every session scenario passes over 2,000 seeds |
 | Records and flow control (M4) | Done: reliable records with acknowledgement, the application path, credit flow control, cancel and expiry, datagrams, the scheduler and Pyrsos-SIM rate control; gate passed over 2,000 seeds |
-| Pyrsos-IM and gateway (M5) | In progress: Pyrsos-IM messages go from one gateway's outbox to another's inbox in simulation, with retries across sessions by message UID, expiry, and restarts on both sides; a station file read whole before anything opens, safe start-up with PTT released and verified, diagnosable logs, a REST API with bearer tokens, roles, idempotency keys and rate limits, and live events over WebSocket |
+| Pyrsos-IM and gateway (M5) | In progress: two gateways exchange Pyrsos-IM messages in simulation through a web interface, with retries across sessions by message UID, expiry and restarts on both sides; a station file read whole before anything opens, safe start-up with PTT released and verified, diagnosable logs, a REST API with bearer tokens, roles, idempotency keys and rate limits, and live events over WebSocket |
 | Multi-station simulation and QSY (M6) | Planned |
 | First real link profiles and RF trials (M7, M8) | Planned |
 
 > ⚠️ **Not on the air yet.** Do not transmit with Pyrsos software until field testing and the regulatory review are complete.
+
+## Try it: two stations on one computer
+
+The demo runs two Pyrsos gateways, each with its own store and web interface, linked by the
+simulator in real time. Nothing is transmitted and no radio is needed.
+
+```bash
+uv sync --extra gateway
+uv run python -m pyrsos.demo
+```
+
+It prints two addresses and a sign-in token for each station. Open both in your browser, sign
+in, connect one station to the other and send a message. `--loss 0.2` makes the simulated band
+lose a fifth of all bursts, to watch retries at work; `--data DIR` chooses where the two stores
+live, so a restart keeps the conversation.
 
 ## Documents
 

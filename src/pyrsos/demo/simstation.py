@@ -1,0 +1,167 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""A station runtime on a simulated adapter and transmit controller (T3.6, T5.7).
+
+The simulator drives the runtime in virtual time: the station's clock is a
+simulated clock, its timers run on the simulation's queue, and its radio is
+the simulated adapter keyed through the simulated transmit controller. The
+adapter and controller keep their async contract (Guide 6.4, 6.6); their
+simulated versions never wait, so ``run_now`` completes each call at once.
+It joins the simulator and the gateway's transmit controller, two packages
+that do not import each other (Guide 5), so it lives in ``pyrsos.demo``, the
+one package allowed above both. The tests and the demo use it.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import random
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass, field
+from typing import Any
+
+from pyrsos.adapters.sim import profile as sim_profile
+from pyrsos.gateway.txcontrol import (
+    DutyCycle,
+    SimGrant,
+    SimRadio,
+    SimTransmitController,
+    TxDenied,
+    TxPolicy,
+    TxRequest,
+)
+from pyrsos.link_api import (
+    AdapterEvent,
+    Health,
+    HealthEvent,
+    JobEvent,
+    JobState,
+    JobTracker,
+    RxFrame,
+    TxJob,
+)
+from pyrsos.sim.runner import Simulation
+from pyrsos.sim.station import PTT_ON_MS, SimAdapter
+from pyrsos.transport.halves import HalfHistory, HalfStore
+from pyrsos.transport.runtime import RuntimeConfig, StationRuntime
+
+CHANNEL_PROFILE = 1
+DIAL_HZ = 14_100_000
+PASSBAND_HZ = (300, 2_800)
+BAND_HZ = (14_000_000, 14_350_000)
+_TERMINAL = (JobState.COMPLETED, JobState.FAILED, JobState.CANCELLED)
+
+
+def run_now[T](coro: Coroutine[Any, Any, T]) -> T:
+    """Runs a coroutine that never waits, as the simulated adapter's and
+    controller's do; raises if it would have to wait."""
+    try:
+        coro.send(None)
+    except StopIteration as done:
+        return done.value  # type: ignore[no-any-return]
+    coro.close()
+    raise RuntimeError("a simulated coroutine tried to wait")
+
+
+@dataclass
+class SimPort:
+    """The runtime's radio: one burst at a time, keyed through the controller."""
+
+    adapter: SimAdapter
+    controller: SimTransmitController
+    runtime: StationRuntime | None = None
+    tracker: JobTracker = field(init=False)
+    _grant: SimGrant | None = None
+    _job: int | None = None
+    violations: list[object] = field(default_factory=list)
+    drop_rx: Callable[[bytes], bool] | None = None  # a test loses chosen frames on arrival
+
+    def __post_init__(self) -> None:
+        self.tracker = JobTracker(self.adapter.capabilities)
+        self.adapter.listener = self.on_event
+
+    def transmit(self, frame: bytes, robust: bool) -> tuple[str, int | None] | None:
+        burst = 3 + 2 + len(frame)  # A.3: header, length, frame
+        airtime = PTT_ON_MS + sim_profile.airtime_ms(burst, sim_profile.ROBUST_MODE)
+        # A rate burst of the simulated modem may still be on the air ahead of the
+        # job (decision 0045): the grant covers it too.
+        rate_burst = PTT_ON_MS + sim_profile.airtime_ms(4, sim_profile.ROBUST_MODE) + 20
+        request = TxRequest(CHANNEL_PROFILE, DIAL_HZ, PASSBAND_HZ, airtime + rate_burst + 100)
+        try:
+            grant = run_now(self.controller.request(request))
+            run_now(grant.__aenter__())
+        except TxDenied as denied:
+            at = self.controller.retry_at(request) if denied.reason == "duty_cycle" else None
+            return denied.reason, None if at is None else self._true_time(at)
+        self._grant = grant
+        job = TxJob((frame,), robust=robust, pollable_last=False)
+        self._job = run_now(self.adapter.submit(job))
+        violation = self.tracker.submitted(self._job, self.adapter.clock.monotonic_ms())
+        if violation is not None:
+            self.violations.append(violation)
+        return None
+
+    def _true_time(self, station_ms: int) -> int:
+        # The controller works in the station's clock; the scheduler in true time.
+        return self.adapter.sim.now_ms + (station_ms - self.adapter.clock.monotonic_ms())
+
+    def on_event(self, event: AdapterEvent) -> None:
+        assert self.runtime is not None
+        if isinstance(event, HealthEvent) and event.health in (Health.BUSY, Health.READY):
+            self.runtime.channel_busy(event.health is Health.BUSY)  # the busy detector
+        elif isinstance(event, RxFrame):
+            if self.drop_rx is None or not self.drop_rx(event.data):
+                self.runtime.receive(event.data)
+        elif isinstance(event, JobEvent) and event.job_id == self._job:
+            violation = self.tracker.observe(event)
+            if violation is not None:
+                self.violations.append(violation)
+            if event.state in _TERMINAL:
+                grant, self._grant, self._job = self._grant, None, None
+                assert grant is not None
+                run_now(grant.__aexit__(None, None, None))
+                self.runtime.transmitted(event.state is JobState.COMPLETED)
+
+
+@dataclass
+class RuntimeStation:
+    runtime: StationRuntime
+    adapter: SimAdapter
+    controller: SimTransmitController
+    port: SimPort
+
+
+def runtime_station(
+    sim: Simulation,
+    config: RuntimeConfig,
+    *,
+    offset_ms: int = 0,
+    drift_ppm: int = 0,
+    duty_fraction: float = 0.5,
+    rate_control: bool = False,
+    half_store: HalfStore | None = None,
+    utc_base_s: int | None = None,
+    radio: SimRadio | None = None,
+) -> RuntimeStation:
+    """A simulated station running ``StationRuntime``; call ``runtime.start()``."""
+    name = config.station.callsign
+    adapter = sim.add_station(
+        name,
+        offset_ms=offset_ms,
+        drift_ppm=drift_ppm,
+        rate_control=rate_control,
+        utc_base_s=utc_base_s,
+    )
+    # The burst size is the link profile's, as the adapter declares it (0044).
+    config = dataclasses.replace(config, frames_per_burst=adapter.capabilities.frames_per_burst)
+    policy = TxPolicy(
+        frozenset({CHANNEL_PROFILE}),
+        {CHANNEL_PROFILE: BAND_HZ},
+        DutyCycle(sim_profile.MAX_BURST_MS + 1_000, duty_fraction),
+    )
+    controller = SimTransmitController(adapter.clock, sim, radio or SimRadio(), policy)
+    port = SimPort(adapter, controller)
+    halves = HalfHistory(adapter.clock.monotonic_ms, adapter.clock.utc_s, half_store)
+    rng = random.Random(f"{sim.seed}:{name}")
+    runtime = StationRuntime(config, adapter.clock, sim, port, rng, halves)
+    port.runtime = runtime
+    return RuntimeStation(runtime, adapter, controller, port)

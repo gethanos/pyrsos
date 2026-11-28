@@ -163,15 +163,16 @@ pyrsos/
     link_api/              adapter protocol, job lifecycle, metrics, profiles
     adapters/              fake/, loopback/, sim/ (Pyrsos-SIM), later real modems
     apps/im/               Pyrsos-IM codec, inbox, duplicate store
-    gateway/               config, api/, auth, store/, radio/, txcontrol/
+    gateway/               config, api/, auth, store/, ui/ (web interface), radio/, txcontrol/
     sim/                   channel models, scenarios, runner, pyrcap replay
+    demo/                  simulated stations joining sim and gateway; the two-station demo
   tests/
     conformance/           one test per catalogue ID (C01, R04, ...)
     unit/  property/  sim/
   rust/pyrsos-codec/        second independent codec (M0 gate)
 ```
 
-**Allowed dependencies:** `codec` depends on nothing. `state` on `codec`. `transport` on `state`, `codec`, `link_api`. `apps` on the transport application API only. `gateway` and `sim` may use everything. `adapters` on `link_api` only.
+**Allowed dependencies:** `demo` may use everything; nothing imports it. `codec` depends on nothing. `state` on `codec`. `transport` on `state`, `codec`, `link_api`. `apps` on the transport application API only. `gateway` and `sim` may use everything below them, but not each other. `adapters` on `link_api` only.
 
 ### 5.1 Conventions
 

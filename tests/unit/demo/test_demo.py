@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The demo's two gateways, end to end through their APIs, in simulated time
+(T5.7; decision 0059). The browser test does the same through the interface."""
+
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from pyrsos.demo.__main__ import CALLS, WARM_UP_MS, build, main
+from pyrsos.gateway.api.app import create_app
+
+
+def test_two_gateways_talk_through_their_apis(tmp_path: Path) -> None:
+    sim, (a, b) = build(tmp_path, seed=7, loss=0.1, utc_s=1_800_000_000)
+    http_a, http_b = TestClient(create_app(a.gateway)), TestClient(create_app(b.gateway))
+    auth_a = {"Authorization": f"Bearer {a.token}"}
+    auth_b = {"Authorization": f"Bearer {b.token}"}
+    for s in (a, b):
+        s.station.runtime.start()
+    sim.run(until_ms=sim.now_ms + WARM_UP_MS)
+    # A writes before any session exists; the message waits.
+    sent = http_a.post(
+        "/api/v1/messages",
+        headers=auth_a | {"Idempotency-Key": "1"},
+        json={"to": b.call, "text": "Καλησπέρα, copy?"},
+    )
+    assert sent.status_code == 202 and sent.json()["state"] == "queued"
+    assert http_a.post("/api/v1/sessions", headers=auth_a, json={"peer": b.call}).status_code == 201
+    sim.run(until_ms=sim.now_ms + 300_000)
+    [out] = http_a.get("/api/v1/messages", headers=auth_a).json()["outbox"]
+    assert out["state"] == "delivered"
+    [got] = http_b.get("/api/v1/messages", headers=auth_b).json()["inbox"]
+    assert (got["from"], got["text"], got["uid"]) == (a.call, "Καλησπέρα, copy?", out["uid"])
+    stations = http_b.get("/api/v1/stations", headers=auth_b).json()
+    assert [s["callsign"] for s in stations] == [a.call]
+    assert [x.call for x in (a, b)] == list(CALLS)
+    for s in (a, b):
+        s.store.close()
+
+
+def test_every_run_has_new_tokens_and_the_old_ones_stop_working(tmp_path: Path) -> None:
+    _, first = build(tmp_path, seed=1, loss=0.0)
+    old = first[0].token
+    for s in first:
+        s.store.close()
+    _, second = build(tmp_path, seed=1, loss=0.0)
+    http = TestClient(create_app(second[0].gateway))
+    assert http.get("/api/v1/status", headers={"Authorization": f"Bearer {old}"}).status_code == 401
+    assert (
+        http.get(
+            "/api/v1/status", headers={"Authorization": f"Bearer {second[0].token}"}
+        ).status_code
+        == 200
+    )
+    for s in second:
+        s.store.close()
+
+
+def test_the_loss_is_bounded() -> None:
+    import asyncio
+
+    with pytest.raises(SystemExit):
+        asyncio.run(main(["--loss", "0.9"]))
+
+
+def test_the_simulator_keeps_up_with_the_clock() -> None:
+    import asyncio
+
+    from pyrsos.demo.__main__ import run_realtime
+    from pyrsos.gateway.clock import SystemClock
+    from pyrsos.sim import Simulation
+
+    class Clock(SystemClock):
+        t = 0
+
+        def monotonic_ms(self) -> int:
+            Clock.t += 500  # half a second passes between readings
+            return Clock.t
+
+    async def go() -> int:
+        sim, stop = Simulation(1), asyncio.Event()
+        task = asyncio.create_task(run_realtime(sim, stop, Clock()))
+        await asyncio.sleep(0.2)
+        stop.set()
+        await task
+        return sim.now_ms
+
+    assert asyncio.run(go()) >= 1_000  # several readings: simulated time followed them
+    real = SystemClock()
+    assert real.monotonic_ms() >= 0 and (real.utc_s() or 0) > 1_700_000_000

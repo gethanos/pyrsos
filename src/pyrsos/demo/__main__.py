@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Two Pyrsos gateways on one machine, linked by the simulator (T5.7; decision 0059).
+
+    uv run --extra gateway python -m pyrsos.demo [--data DIR] [--loss 0.1]
+
+Each station has its own store, runtime, Pyrsos-IM and web interface on its own
+port (http://127.0.0.1:8081 and :8082 by default). The simulator runs in real
+time; nothing is transmitted and no radio is used. On start the demo prints a
+sign-in token for each station's operator; open both addresses in two browser
+windows and talk from one to the other.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import random
+import secrets
+from dataclasses import dataclass
+from pathlib import Path
+
+from pyrsos.codec import ProfileRef
+from pyrsos.codec.registry import Capability
+from pyrsos.demo.simstation import RuntimeStation, runtime_station
+from pyrsos.gateway.api.app import Gateway, create_app
+from pyrsos.gateway.api.auth import new_token, token_hash
+from pyrsos.gateway.clock import SystemClock
+from pyrsos.gateway.config import GatewayConfig, RadioConfig
+from pyrsos.gateway.events import EventBus
+from pyrsos.gateway.im import PYRSOS_IM, ImService
+from pyrsos.gateway.logs import build_info
+from pyrsos.gateway.store import Store
+from pyrsos.sim import Simulation
+from pyrsos.sim.channel import PathModel
+from pyrsos.state import AppSupport, StationConfig
+from pyrsos.transport.runtime import RuntimeConfig
+
+SIM_PROFILE = ProfileRef(0x8001, 1)  # Pyrsos-SIM (Appendix A)
+CALLS = ("DEMO1", "DEMO2")  # not the format of any real callsign
+STEP_S = 0.05  # how often the simulator catches up with real time
+WARM_UP_MS = 125_000  # past the discovery silence after start-up (spec 4.4)
+
+
+@dataclass
+class DemoStation:
+    call: str
+    station: RuntimeStation
+    store: Store
+    im: ImService
+    events: EventBus
+    gateway: Gateway
+    token: str
+
+
+def station_config(call: str) -> RuntimeConfig:
+    station = StationConfig(call, (SIM_PROFILE,), Capability.DATAGRAM, 20_000, 64)
+    return RuntimeConfig(station, (AppSupport(PYRSOS_IM),), auto_accept=True)
+
+
+def build(
+    data: Path, seed: int, loss: float, utc_s: int | None = None
+) -> tuple[Simulation, list[DemoStation]]:
+    """The two stations, ready to start; the simulator has not run yet."""
+    data.mkdir(parents=True, exist_ok=True)
+    sim = Simulation(seed, PathModel(loss=loss))
+    version, commit = build_info()
+    stations = []
+    for call in CALLS:
+        store = Store(data / f"{call.lower()}.sqlite3")
+        adapter_station = runtime_station(
+            sim, station_config(call), half_store=store, utc_base_s=utc_s
+        )
+        runtime = adapter_station.runtime
+        im = ImService(runtime, store, randbits=random.Random(f"{seed}:{call}").getrandbits)
+        events = EventBus(runtime.clock.utc_s)
+        events.attach(runtime, im)
+        config = GatewayConfig(
+            call, RadioConfig("sim", "Pyrsos-SIM"), data / f"{call.lower()}.sqlite3"
+        )
+        gateway = Gateway(config, runtime, store, im, version, commit, events=events)
+        store.client_revoke_prefix("demo operator")  # a new token every run
+        token = new_token()
+        store.client_add(
+            f"demo operator {secrets.token_hex(4)}", "operator", token_hash(token), None
+        )
+        stations.append(DemoStation(call, adapter_station, store, im, events, gateway, token))
+    return sim, stations
+
+
+async def run_realtime(sim: Simulation, stop: asyncio.Event, clock: SystemClock) -> None:
+    """Advances the simulator to keep up with the real monotonic clock."""
+    started, base = clock.monotonic_ms(), sim.now_ms
+    while not stop.is_set():
+        sim.run(until_ms=base + clock.monotonic_ms() - started)
+        await asyncio.sleep(STEP_S)
+
+
+async def main(argv: list[str] | None = None) -> None:
+    import uvicorn  # part of the gateway extra
+
+    parser = argparse.ArgumentParser(
+        prog="python -m pyrsos.demo",
+        description="Two Pyrsos gateways on one machine, linked by the simulator.",
+    )
+    parser.add_argument(
+        "--data", type=Path, default=Path("pyrsos-demo"), help="where the stores live"
+    )
+    parser.add_argument(
+        "--port", type=int, default=8081, help="the first station's port; the second uses the next"
+    )
+    parser.add_argument("--loss", type=float, default=0.0, help="share of bursts lost, 0 to 0.5")
+    parser.add_argument("--seed", type=int, default=1)
+    args = parser.parse_args(argv)
+    if not 0.0 <= args.loss <= 0.5:
+        parser.error("--loss must be 0 to 0.5")
+    clock = SystemClock()
+    sim, stations = build(args.data, args.seed, args.loss, clock.utc_s())
+    for s in stations:
+        s.station.runtime.start()
+    # A station keeps silent on discovery for two minutes after it starts (4.4);
+    # the demo lets that pass in simulated time at once.
+    sim.run(until_ms=sim.now_ms + WARM_UP_MS)
+    print("\nPyrsos demo: two gateways, linked by the simulator. Nothing is transmitted.\n")
+    servers = []
+    for n, s in enumerate(stations):
+        port = args.port + n
+        print(f"  {s.call}: http://127.0.0.1:{port}\n    token: {s.token}\n")
+        config = uvicorn.Config(
+            create_app(s.gateway), host="127.0.0.1", port=port, log_level="warning"
+        )
+        servers.append(uvicorn.Server(config))
+    print("Open both addresses, sign in with each token, connect one station to the other")
+    print("and send a message. Messages written before a session opens wait for it.\n")
+    stop = asyncio.Event()
+    ticking = asyncio.create_task(run_realtime(sim, stop, clock))
+    try:
+        await asyncio.gather(*(server.serve() for server in servers))
+    finally:
+        stop.set()
+        await ticking
+        for s in stations:
+            s.store.close()
+
+
+if __name__ == "__main__":  # pragma: no cover
+    asyncio.run(main())

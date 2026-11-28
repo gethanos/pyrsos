@@ -31,7 +31,7 @@
    transmit.
 5. **Roles.** Viewers get station, session, radio and link events; users and operators also get
    record and message events, which carry message text.
-6. **Missed events.** The bus keeps the last 1,000 events. A client that reconnects with the
+6. **Missed events.** *Corrected in 0058: resuming also needs the run identifier, since sequence numbers start again when the gateway restarts.* The bus keeps the last 1,000 events. A client that reconnects with the
    sequence number of the last event it saw gets what it missed, in order, followed by live
    events; if some are no longer kept it gets `{"type": "resync"}` and reloads state from the
    REST API.
