@@ -89,3 +89,23 @@ def test_the_simulator_keeps_up_with_the_clock() -> None:
     assert asyncio.run(go()) >= 1_000  # several readings: simulated time followed them
     real = SystemClock()
     assert real.monotonic_ms() >= 0 and (real.utc_s() or 0) > 1_700_000_000
+
+
+def test_after_the_warm_up_the_stations_show_real_time_and_beacon(tmp_path: Path) -> None:
+    # The warm-up moves the simulated clocks on at once; they start that much in
+    # the past, so the times the stations write are the real time (decision 0060).
+    real = 1_800_000_000
+    sim, stations = build(tmp_path, seed=3, loss=0.0, utc_s=real)
+    for s in stations:
+        assert s.station.runtime.cfg.beacons_on and s.station.runtime.cfg.beacon is not None
+        s.station.runtime.start()
+    sim.run(until_ms=sim.now_ms + WARM_UP_MS)
+    for s in stations:
+        assert s.station.runtime.clock.utc_s() == real
+    sim.run(until_ms=sim.now_ms + 200_000)  # beacons: each hears the other without a session
+    a, b = stations
+    assert b.call in a.station.runtime.presence.recent(a.station.runtime.now())
+    assert a.call in b.station.runtime.presence.recent(b.station.runtime.now())
+    assert all(not s.station.runtime.sessions for s in stations)
+    for s in stations:
+        s.store.close()

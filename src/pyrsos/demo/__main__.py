@@ -21,6 +21,7 @@ from pathlib import Path
 
 from pyrsos.codec import ProfileRef
 from pyrsos.codec.registry import Capability
+from pyrsos.codec.tlv import LinkProfiles
 from pyrsos.demo.simstation import RuntimeStation, runtime_station
 from pyrsos.gateway.api.app import Gateway, create_app
 from pyrsos.gateway.api.auth import new_token, token_hash
@@ -32,7 +33,7 @@ from pyrsos.gateway.logs import build_info
 from pyrsos.gateway.store import Store
 from pyrsos.sim import Simulation
 from pyrsos.sim.channel import PathModel
-from pyrsos.state import AppSupport, StationConfig
+from pyrsos.state import AppSupport, BeaconConfig, StationConfig
 from pyrsos.transport.runtime import RuntimeConfig
 
 SIM_PROFILE = ProfileRef(0x8001, 1)  # Pyrsos-SIM (Appendix A)
@@ -54,7 +55,11 @@ class DemoStation:
 
 def station_config(call: str) -> RuntimeConfig:
     station = StationConfig(call, (SIM_PROFILE,), Capability.DATAGRAM, 20_000, 64)
-    return RuntimeConfig(station, (AppSupport(PYRSOS_IM),), auto_accept=True)
+    # Beacons on, so each station appears in the other's list of stations heard.
+    beacon = BeaconConfig(call, Capability.DATAGRAM, 1, (LinkProfiles((SIM_PROFILE,)),))
+    return RuntimeConfig(
+        station, (AppSupport(PYRSOS_IM),), auto_accept=True, beacon=beacon, beacons_on=True
+    )
 
 
 def build(
@@ -67,8 +72,11 @@ def build(
     stations = []
     for call in CALLS:
         store = Store(data / f"{call.lower()}.sqlite3")
+        # The warm-up below moves the simulated clocks on by WARM_UP_MS at once, so
+        # they start that much in the past and show real time after it.
+        utc_base = None if utc_s is None else utc_s - WARM_UP_MS // 1000
         adapter_station = runtime_station(
-            sim, station_config(call), half_store=store, utc_base_s=utc_s
+            sim, station_config(call), half_store=store, utc_base_s=utc_base
         )
         runtime = adapter_station.runtime
         im = ImService(runtime, store, randbits=random.Random(f"{seed}:{call}").getrandbits)
