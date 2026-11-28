@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # Pyrsos Protocol Specification v1.0
 
-1.0 rev 10 · 2026-11-27 · SV1TEU (Athanasios Antonios Georgalas)
+1.0 rev 11 · 2026-11-28 · SV1TEU (Athanasios Antonios Georgalas)
 
 Pyrsos v1.0 is the implementation baseline: a decentralized, modem-independent transport for amateur HF radio that offers applications reliable records, unreliable datagrams and logical channels, with Pyrsos Instant Messaging (Pyrsos-IM) as the first application profile. The name is Greek: a *pyrsos* (πυρσός) is a signal torch, the fire beacons with which ancient Greeks relayed messages across long distances. Drafts up to v1.0 rev 4 used the working name HFNET. It supersedes all v0.x drafts; nothing has been deployed, so no backward compatibility is kept and the wire version restarts at `0x01`.
 
@@ -824,10 +824,10 @@ Duplicate entries are retained for at least the retention period (open decision;
 | Queued | Submitted and persisted with its UID |
 | Sending | First fragment handed to the transport |
 | Delivered | Transport reports ACCEPTED |
-| Failed | REJECTED without bit 7, or the message's expiry passed |
-| Pending retry | REJECTED with bit 7, or the session ended with delivery unknown |
+| Failed | REJECTED without bit 7 and with a reason other than 0x03, or the message's expiry passed |
+| Pending retry | REJECTED with bit 7 or with reason 0x03 (channel closed), or the session ended with delivery unknown |
 
-A message in Pending retry is sent again, with the same UID, in the current or a later session, until it is Delivered or its expiry (simulation default 24 h) passes. The receiver's duplicate store guarantees it is shown at most once. Ordering for display uses the created time, then arrival order.
+A record cut off by its channel closing (REJECTED 0x03, 7.1) was never judged by the receiving application, so the message is not Failed: the receiver's duplicate store makes a resend safe. A message in Pending retry is sent again, with the same UID, in the current or a later session, until it is Delivered or its expiry (simulation default 24 h) passes. The receiver's duplicate store guarantees it is shown at most once. Ordering for display uses the created time, then arrival order.
 
 Pyrsos-IM makes no claim that a message was read. A read receipt, if added, will be IM type 0x02 under a new channel parameter, not a change to delivery semantics.
 
@@ -1272,6 +1272,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Revision | Date | Changes |
 | --- | --- | --- |
+| 1.0 rev 11 | 2026-11-28 | Pyrsos-IM: a message whose record ended REJECTED 0x03 (channel closed) is Pending retry, not Failed (10.4, decision 0064); no byte on the air changed |
 | 1.0 rev 10 | 2026-11-27 | Public interoperability freeze (decision 0047, section 1); clarifications from building and testing the reference implementation, no byte on the air changed (decision 0048): adapter channel assessment (3.5); Session ID halves kept across restarts (4.2); channel access cannot prevent collisions (6.2); refused channels carry no parameters (6.4, 7.1); ERROR 0x0003 only for otherwise valid record frames, datagrams on channel 0 or 255 discarded, channel numbers quarantined (7.1); record-ID window for records arriving out of order (7.2); incomplete-record slots and admission (7.3); when a change counts as reported, and what a LINK\_PROBE is answered with (7.4); retry limits per fragment, local failures counted apart, the ACK wait, cancel (7.6); credit as a snapshot, its computation and its scope (7.7); datagram loss (7.8); local cancel of an unanswered request (9.1); the delay assumption of invariant 1 (14.3); S07 outcome (14.4); a lost RATE\_CONFIRM (A.5) |
 | 1.0 rev 9 | 2026-11-24 | Antenna tuner support in the gateway (decision 0015), wire format unchanged: an operator tune request and its events (13.2); tuning carriers under the transmit controller, never during a session exchange or rendezvous (12.3, 13.3); tuning in the regulatory review (13.5); station observations keep their frequency and profiles (13.4); tuning during QSY and further station hardware added to 16.1 |
 | 1.0 rev 8 | 2026-11-20 | QSY earlier and rule clarifications (decision 0011). 15.2: QSY is built and tested in simulation at M6 (Q01 to Q05 move from M9), used on air only after the M8 review; 12 says so. Clarified, wire format unchanged: field ranges in 5.4 step 8 and unassigned values; the initiator also verifies a nonzero responder half (6.4); reserved capability bits ignored (5.6); where a TLV type is known, repeated TLVs, invalid known values and critical application parameters (5.7); unassigned reasons and statuses (6.5, 7.1, 7.4, 8.3); RESUME transition ID by cause (8.3); the two cases that require ERROR (7.1, 8.6); QSY transition ID 0 invalid (12.2). New rules with invalid vectors: a BEACON lists at least one link profile (X-BEACON-EMPTYLINK-001) and RECORD\_SINGLE carries at least one byte (X-RECORD-EMPTY-001) |
