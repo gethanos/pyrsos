@@ -171,13 +171,24 @@ class SimTransmitController:
         if not grant.keyed:
             return
         now = self._now()
-        self.radio.unkey()
+        try:
+            self.radio.unkey()
+        except Exception as e:  # the command failed: the strongest release, inhibited
+            self.log.append((now, f"unkey failed: {e}"))
+            self._drop("ptt_unverified")
+            return
         assert grant.keyed_at is not None
         grant.ended_at = now
         self._active = None
         self.policy.duty.record(grant.keyed_at, now)
         self.log.append((now, f"unkeyed {why}"))
-        if self.radio.keyed:  # readback: PTT did not drop
+        try:
+            still_keyed = self.radio.keyed
+        except Exception as e:
+            self.log.append((now, f"PTT read-back failed: {e}"))
+            self._drop("ptt_unverified")
+            return
+        if still_keyed:  # readback: PTT did not drop
             self._drop("ptt_stuck")
 
     def radio_fault(self) -> None:
@@ -186,20 +197,29 @@ class SimTransmitController:
         self._drop("radio_fault")
 
     def _drop(self, reason: str) -> None:
+        """Stops transmitting at once. The inhibit is latched first, so no failure
+        of the release itself can leave the controller able to key (decision 0071)."""
         now = self._now()
+        self.inhibited = reason
+        self.log.append((now, f"inhibited {reason}"))
         if self._active is not None:
             grant = self._active
             self._active = None
-            assert grant.keyed_at is not None
-            grant.ended_at = now
-            self.policy.duty.record(grant.keyed_at, now)
-        self.radio.hard_release()
-        self.inhibited = reason
-        self.log.append((now, f"inhibited {reason}"))
+            if grant.keyed_at is not None:
+                grant.ended_at = now
+                self.policy.duty.record(grant.keyed_at, now)
+        try:
+            self.radio.hard_release()
+        except Exception as e:  # stays inhibited; recovery must verify PTT
+            self.log.append((now, f"direct PTT release failed: {e}"))
 
     def recovered(self) -> bool:
         """Re-enables transmission only when the radio reads back unkeyed and healthy."""
-        if self.radio.keyed or not self.radio.healthy:
+        try:
+            unsafe = self.radio.keyed or not self.radio.healthy
+        except Exception:
+            return False  # cannot verify: stays inhibited
+        if unsafe:
             return False
         self.inhibited = None
         self.log.append((self._now(), "recovered"))
