@@ -248,7 +248,7 @@ def test_coverage_main(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("message", "ok"),
     [
-        ("feat: x\n\nSigned-off-by: Αθανάσιος Γεωργαλάς <info@gethanos.com>\n", True),
+        ("feat: x\n\nSigned-off-by: Αθανάσιος Παράδειγμα <ham@example.org>\n", True),
         ("feat: x\n\nSigned-off-by: A B <a@b.c>\nCo-authored-by: C <c@d.e>", True),
         ("feat: x\n", False),
         ("feat: x\n\nSigned-off-by: A B\n", False),
