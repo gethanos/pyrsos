@@ -85,7 +85,9 @@ def build(
 ) -> tuple[Simulation, list[DemoStation]]:
     """The two stations, ready to start; the simulator has not run yet."""
     data.mkdir(parents=True, exist_ok=True)
-    sim = Simulation(seed, PathModel(loss=loss))
+    sim = Simulation(
+        seed, PathModel(loss=loss, snr_spread_db=3.0)
+    )  # the modem measures SNR per burst
     version, commit = build_info()
     stations = []
     for call in CALLS:

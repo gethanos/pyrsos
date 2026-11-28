@@ -1,0 +1,46 @@
+name: Test report
+description: You tried something from TESTING.md; tell us how it went, good or bad.
+labels: [test report]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System and Python
+      description: For example "Debian 13, Python 3.13.5".
+    validations:
+      required: true
+  - type: checkboxes
+    id: tried
+    attributes:
+      label: What you tried (TESTING.md)
+      options:
+        - label: 1. First contact
+        - label: 2. A message before a session
+        - label: 3. Close in the middle
+        - label: 4. A poor band
+        - label: 5. Restarts
+        - label: 6. A station that is not there
+        - label: 7. Two tabs, sign out
+        - label: 8. Text
+  - type: dropdown
+    id: result
+    attributes:
+      label: Overall
+      options:
+        - Everything worked as described
+        - Mostly, with the problems below
+        - Not really, see below
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: What you noticed
+      description: What surprised you, what was unclear, what you would change. Successes help too.

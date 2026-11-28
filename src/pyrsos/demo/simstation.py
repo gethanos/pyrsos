@@ -114,7 +114,7 @@ class SimPort:
             if self.drop_rx is None or not self.drop_rx(event.data):
                 if self.on_link is not None:
                     self.on_link(event.snr_db, event.mode)
-                self.runtime.receive(event.data)
+                self.runtime.receive(event.data, event.snr_db, event.mode)
         elif isinstance(event, JobEvent) and event.job_id == self._job:
             violation = self.tracker.observe(event)
             if violation is not None:

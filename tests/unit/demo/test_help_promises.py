@@ -139,3 +139,19 @@ def test_signing_out_closes_the_page_only(two: Two) -> None:
 def test_the_page_carries_its_own_help() -> None:
     for text in ("Getting started", "How this works", "Waiting to retry"):
         assert text in HELP
+
+
+def test_station_information_means_what_the_help_says(two: Two) -> None:
+    """Help: "Hearing a station does not mean it hears you"; "Two-way contact";
+    "Over ten minutes old it is marked stale; with no measurement it says unknown"."""
+    from pyrsos.gateway.api.app import LINK_STALE_S
+
+    assert "Hearing a station does not mean it hears you" in HELP
+    assert "Over ten minutes old it is marked stale" in HELP and LINK_STALE_S == 600
+    assert '"Link quality unknown"' in SCRIPT and '" (stale)"' in SCRIPT
+    two.run(120_000)  # beacons only
+    [heard] = two.api(two.a, "GET", "/api/v1/stations").json()
+    assert heard["heard_age_s"] is not None and heard["two_way_age_s"] is None  # heard, not reached
+    two.connect()
+    [reached] = two.api(two.a, "GET", "/api/v1/stations").json()
+    assert reached["two_way_age_s"] is not None

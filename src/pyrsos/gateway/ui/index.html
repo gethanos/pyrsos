@@ -91,6 +91,11 @@
   <header><h2 id="helptitle">How this works</h2><button class="link" id="helpclose" type="button">Close</button></header>
   <h3>Stations</h3>
   <p>A station appears under <i>Stations</i> when this station hears it. The dot is bright when it was heard recently. <i>Connect</i> opens a session with it and opens its conversation; <i>Close</i> ends the session.</p>
+  <dl>
+    <dt>Heard</dt><dd>When a frame from it last arrived here. Hearing a station does not mean it hears you.</dd>
+    <dt>Two-way contact</dt><dd>When the two stations last completed an exchange in both directions.</dd>
+    <dt>SNR</dt><dd>The signal-to-noise ratio the modem measured on its last frame, and how old that measurement is. Over ten minutes old it is marked stale; with no measurement it says unknown.</dd>
+  </dl>
   <h3>Messages</h3>
   <dl>
     <dt>Queued</dt><dd>Stored here, waiting to be sent. If there is no session with the station, it waits for one.</dd>

@@ -80,6 +80,15 @@ def test_two_operators_talk_through_the_interface(demo) -> None:  # type: ignore
         a.fill("#token", token_a)
         a.click("#loginform button")
         a.locator("#stream.ok").wait_for(timeout=10_000)
+        # Station information (decision 0068): heard, not yet reached, measured.
+        a.locator("#stations li", has_text="DEMO2").wait_for(timeout=60_000)
+        row = a.locator("#stations li", has_text="DEMO2").inner_text()
+        assert "Heard" in row and "No two-way contact yet" in row and "SNR" in row
+        a.fill("#connectpeer", "q9zz")
+        a.click("#connectform button")
+        a.locator("#stations li", has_text="Q9ZZ").locator(
+            ".what", has_text="Never heard"
+        ).wait_for(timeout=10_000)
         a.fill("#connectpeer", "demo2")
         a.click("#connectform button")
         a.locator("#stations li", has_text="Connected").wait_for(timeout=60_000)

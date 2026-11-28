@@ -36,7 +36,8 @@ The demo is checked on Linux and Windows in CI and should run on macOS too; a re
 
 Open the two addresses it prints, sign in with each token, press **Connect** and write. The
 interface's **Help** explains the rest. `--loss 0.2` makes the simulated band lose a fifth of
-all bursts, to watch retries at work; `--fresh` starts with empty stores.
+all bursts, to watch retries at work; `--fresh` starts with empty stores. [TESTING.md](TESTING.md) has
+things to try and how to report what you find.
 
 ## Where it stands
 

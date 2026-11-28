@@ -1,0 +1,52 @@
+name: Bug report
+description: Something did not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. Security problems go privately through the Security tab, not here.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System and Python
+      description: For example "Windows 11, Python 3.12.10" (`uv run python -V`).
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      description: How you started it, for example `uv run python -m pyrsos.demo --loss 0.2`.
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did
+      description: Step by step, so someone else can do the same.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Terminal output
+      description: What the demo or gateway printed. Remove any access tokens first.
+      render: text
