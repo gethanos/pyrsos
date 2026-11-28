@@ -56,3 +56,14 @@ def test_the_script_parses() -> None:
     path = Path(str(resources.files("pyrsos.gateway.ui").joinpath("app.js")))
     done = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+def test_the_page_carries_its_own_help() -> None:
+    page = resources.files("pyrsos.gateway.ui").joinpath("index.html").read_text(encoding="utf-8")
+    for text in (
+        "Getting started",
+        "How this works",
+        "Waiting to retry",
+        "Signing out closes this page only",
+    ):
+        assert text in page

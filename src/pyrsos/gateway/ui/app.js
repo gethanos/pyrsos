@@ -77,6 +77,7 @@ function showLogin(message) {
   $("app").hidden = true;
   $("login").hidden = false;
   $("signout").hidden = true;
+  $("helpbutton").hidden = true;
   $("transmit").hidden = true;
   $("stream").hidden = true;
   $("call").textContent = "";
@@ -100,6 +101,7 @@ async function start() {
   $("login").hidden = true;
   $("app").hidden = false;
   $("signout").hidden = false;
+  $("helpbutton").hidden = false;
   await reloadAll(result);
   openStream();
 }
@@ -266,6 +268,11 @@ function renderStations() {
     text.className = "grow";
     text.append(span(call, "who"), what);
     const parts = [span("", "dot " + (presence || "none")), text];
+    if (state.role !== "viewer") {
+      text.classList.add("open");
+      text.title = "Open the conversation with " + call;
+      text.addEventListener("click", () => openPeer(call));
+    }
     if (state.role === "operator") {
       if (session) parts.push(button("Close", (b) => closeSession(session.id, b)));
       else parts.push(button("Connect", () => connect(call)));
@@ -298,6 +305,8 @@ function peers() {
   const seen = new Map(); // peer -> newest time
   for (const m of state.outbox) seen.set(m.to, Math.max(seen.get(m.to) || 0, m.created));
   for (const m of state.inbox) seen.set(m.from, Math.max(seen.get(m.from) || 0, m.created));
+  // The open conversation is listed even before its first message, at the top.
+  if (state.peer && !seen.has(state.peer)) seen.set(state.peer, Number.MAX_SAFE_INTEGER);
   return [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([peer]) => peer);
 }
 
@@ -386,6 +395,8 @@ function renderThread() {
   list.replaceChildren();
   const composing = state.peer !== null || !$("to").hidden;
   $("compose").hidden = state.role === "viewer" || !composing;
+  $("start").hidden = state.peer !== null || !$("to").hidden || state.role === "viewer";
+  $("peer").classList.toggle("plain", !state.peer);
   if (!state.peer) {
     $("peer").textContent = $("to").hidden ? "Choose a conversation" : "New message";
     $("nomsgs").hidden = true;
@@ -425,7 +436,12 @@ function renderThread() {
 
 async function connect(peer) {
   const result = await api("POST", "/api/v1/sessions", { peer });
-  if (result.status >= 300) alert(detail(result));
+  if (result.status >= 300) {
+    alert(detail(result));
+    return;
+  }
+  // Connecting to a station is the start of talking to it (decision 0062).
+  if (state.role !== "viewer") openPeer(peer);
   await loadSessions();
 }
 
@@ -499,6 +515,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("compose").addEventListener("submit", send);
   $("connectform").addEventListener("submit", connectFromForm);
   $("newmsg").addEventListener("click", newMessage);
+  $("helpbutton").addEventListener("click", () => $("help").showModal());
+  $("helpclose").addEventListener("click", () => $("help").close());
   $("peerconnect").addEventListener("click", () => {
     if (state.peer) connect(state.peer);
   });
