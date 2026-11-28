@@ -37,7 +37,7 @@ BIG = DecodeContext(mtu=65536, discovery_max=65536)
 u8, u16, u32 = st.integers(0, 0xFF), st.integers(0, 0xFFFF), st.integers(0, 0xFFFFFFFF)
 nonzero16 = st.integers(1, 0xFFFF)
 caps = u16.map(Capability)
-callsign = st.sampled_from(["SV1TEU", "DL1ABC", "SV1TEU/P", "DL/SV1TEU", "K1A", "VK2/G4XYZ/MM"])
+callsign = st.sampled_from(["SV1TEU", "QD1ABC", "SV1TEU/P", "DL/SV1TEU", "QK1A", "VK2/QG4XY/MM"])
 refs = st.builds(ProfileRef, u16, u8)
 value = st.binary(max_size=12)
 
@@ -160,7 +160,7 @@ def test_arbitrary_payloads_never_raise_anything_but_decode_error(
     case: tuple[FrameType, bytes],
 ) -> None:
     ftype, payload = case
-    dst = None if ftype is FrameType.BEACON else "DL1ABC"
+    dst = None if ftype is FrameType.BEACON else "QD1ABC"
     data = encode_envelope(DiscoveryHeader(ftype, 1, "SV1TEU", dst), payload)
     try:
         frame = decode_frame(data, BIG)

@@ -33,7 +33,7 @@ from tests.sim_runtime import runtime_station
 SEEDS = int(os.environ.get("PYRSOS_SCENARIO_SEEDS", "20"))
 SIM = ProfileRef(0x8001, 1)
 IM = AppSupport(ProfileRef(0x0001, 1))
-A, B = "SV1TEU", "DL1ABC"
+A, B = "SV1TEU", "QD1ABC"
 REJECTED_BY_APP = 0x91
 
 

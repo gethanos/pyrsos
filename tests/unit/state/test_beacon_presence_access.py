@@ -128,30 +128,30 @@ def test_startup_silence_blocks_discovery_frames_only() -> None:
 
 def test_presence_recent_stale_expired() -> None:
     table = PresenceTable(default_ttl_s=300, retention_ms=3_600_000)
-    assert table.presence("DL1ABC", 0) is Presence.EXPIRED  # never heard
-    table.heard("DL1ABC", 1_000, beacon_ttl_s=100)
-    assert table.presence("DL1ABC", 100_999) is Presence.RECENT
-    assert table.presence("DL1ABC", 101_000) is Presence.STALE
-    assert table.presence("DL1ABC", 3_601_000) is Presence.EXPIRED
-    table.heard("DL1ABC", 150_000)  # any valid frame refreshes; the beacon's TTL stays
-    assert table.presence("DL1ABC", 249_999) is Presence.RECENT
-    table.heard("K1A", 0)  # never beaconed: the default TTL
-    assert table.presence("K1A", 299_999) is Presence.RECENT
-    assert table.presence("K1A", 300_000) is Presence.STALE
-    table.heard("K1A", 0)  # an older report never moves it back
-    assert table.recent(200_000) == ["DL1ABC", "K1A"]
+    assert table.presence("QD1ABC", 0) is Presence.EXPIRED  # never heard
+    table.heard("QD1ABC", 1_000, beacon_ttl_s=100)
+    assert table.presence("QD1ABC", 100_999) is Presence.RECENT
+    assert table.presence("QD1ABC", 101_000) is Presence.STALE
+    assert table.presence("QD1ABC", 3_601_000) is Presence.EXPIRED
+    table.heard("QD1ABC", 150_000)  # any valid frame refreshes; the beacon's TTL stays
+    assert table.presence("QD1ABC", 249_999) is Presence.RECENT
+    table.heard("QK1A", 0)  # never beaconed: the default TTL
+    assert table.presence("QK1A", 299_999) is Presence.RECENT
+    assert table.presence("QK1A", 300_000) is Presence.STALE
+    table.heard("QK1A", 0)  # an older report never moves it back
+    assert table.recent(200_000) == ["QD1ABC", "QK1A"]
     table.expire(3_650_000)
-    assert len(table) == 1  # K1A forgotten, DL1ABC heard later is still listed
+    assert len(table) == 1  # QK1A forgotten, QD1ABC heard later is still listed
 
 
 def test_reachable_only_after_a_two_way_exchange() -> None:
     table = PresenceTable()
-    table.heard("DL1ABC", 0, beacon_ttl_s=100)
-    assert not table.reachable("DL1ABC", 1)
-    table.exchanged("DL1ABC", 10)
-    assert table.reachable("DL1ABC", 20)
-    assert not table.reachable("DL1ABC", table.retention_ms + 10)
-    assert not table.reachable("K1A", 0)
+    table.heard("QD1ABC", 0, beacon_ttl_s=100)
+    assert not table.reachable("QD1ABC", 1)
+    table.exchanged("QD1ABC", 10)
+    assert table.reachable("QD1ABC", 20)
+    assert not table.reachable("QD1ABC", table.retention_ms + 10)
+    assert not table.reachable("QK1A", 0)
 
 
 # ----------------------------------------------------------- channel access

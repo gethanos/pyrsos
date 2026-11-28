@@ -20,7 +20,7 @@
    and `link.metrics` (what the modem reports; the gateway's adapter glue publishes it, T5.9).
    One addition: `message.received`, a new message stored in the inbox, so a client need not
    poll for incoming messages; duplicates and rejections publish nothing. Spec 13.2 is
-   informative and will list it in its next revision.
+   informative and will list it in its next revision. *Done in revision 11, with its payload.*
 3. **Sources hear, they do not reach in.** The runtime offers `on_station` beside its record
    and session listeners; the outbox, the inbox and the fault log each keep a list of listeners.
    The event bus subscribes to them; nothing in the transport or in Pyrsos-IM knows the bus.

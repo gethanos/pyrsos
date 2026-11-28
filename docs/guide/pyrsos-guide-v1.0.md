@@ -21,10 +21,10 @@ The Markdown files in the repository are the authoritative copies of both docume
 
 ### 1.1 How we build together
 
-- **Repository.** `github.com/gethanos/pyrsos`, private until the codec passes every golden vector in two independent implementations (T0.4), then public; default branch `main`, protected; every change through a pull request with green CI.
-- **One task per session.** Each working session names one task ID from section 8 (for example `T1.3`). Claude clones the public repository in its sandbox, implements the task with its tests, runs the full test suite, and returns a patch series (`git format-patch`) plus a short summary. Thanos reviews, applies, signs off (DCO) and pushes.
+- **Repository.** `github.com/gethanos/pyrsos`, public from the first test release; default branch `main`, protected; every change through a pull request with green CI.
+- **One task per session.** Each working session names one task ID from section 8 (for example `T1.3`). Development uses AI-assisted implementation: Claude prepares the proposed patch series (`git format-patch`) with its tests and a short summary; the project maintainer makes the technical decisions, reviews, approves, signs off (DCO) and merges each change, and the CI gates check every change before it is merged.
 - **Definition of done** for every task: code, type-checked, tests for every rule touched (with conformance IDs), vectors pass, CI green, docs updated if an interface changed.
-- **Spec questions found while coding** are never resolved silently in code. Claude records the decision in a short HEP-style note in `docs/decisions/` within the same patch, and the specification is updated to match.
+- **Spec questions found while coding** are never resolved silently in code. The decision is recorded in a short note in `docs/decisions/` within the same patch, and the specification is updated to match. A note is a record: a later change adds a correction marker, it never rewrites the note.
 - **Order is fixed by section 8.** Later tasks may not start before the gate of the milestone they depend on is green.
 
 ## 2. Technology stack
@@ -49,7 +49,7 @@ The reference implementation is Python 3.12+ on asyncio with almost no runtime d
 | Simulator | Pure-Python discrete-event, seeded `random.Random` per run | Deterministic, no NumPy in the core |
 | Web UI (M5) | Static HTML/JS served by the gateway, no build step | Low maintenance; third parties can build better clients on the API |
 | CI | GitHub Actions: lint, types, tests on Python 3.12 and 3.13, vectors, coverage gate | Public, free for open source |
-| Platforms | Linux x86\_64 and arm64 (Raspberry Pi 4/5) first; macOS for development; Windows after M8 | Where shacks and gateways actually run |
+| Platforms | The gateway on a real radio: Linux x86\_64 and arm64 (Raspberry Pi 4/5) first; macOS for development; Windows after M8. The simulation demo: checked in CI on Linux and Windows (gate 11), expected to run on macOS | Where shacks and gateways actually run; testers use what they have |
 
 ## 3. Lessons applied from other systems
 
@@ -66,9 +66,9 @@ Pyrsos borrows proven mechanisms and avoids known failure patterns; nothing belo
 | ARDOP | Control frames must be robust whatever the data mode | Robust mode (spec 11.2) |
 | ARDOP | The receiver's quality reports drive speed changes | Receiver-driven rate (spec 11.5, Appendix A.5) |
 | ARDOP | Listen before transmitting and use a busy detector | Channel access (spec 6.2), transmit controller |
-| VARA | A closed implementation makes every application depend on one developer's decisions | Open adapter API, an independently implementable specification and golden vectors (spec 3.5, 14) |
+| VARA | A capable, widely used modem shows what careful HF engineering delivers; because it is closed, the applications built on it follow one developer's decisions | Open adapter API, an independently implementable specification and golden vectors (spec 3.5, 14) |
 | VARA | Licence terms set by one party decide who may use, redistribute or build on it | Copyleft, open registry rule, Open Protocol Pledge (spec 15.3) |
-| PACTOR | Memory ARQ (combining repeated copies) is a large gain on fading channels | Combining stays inside the modem; Pyrsos keeps link retransmissions byte-identical so a modem can combine them, and each link profile declares whether it does (spec 11.7) |
+| PACTOR | Memory ARQ (combining repeated copies) is a large gain on fading channels | Combining stays inside the modem; the link layer's own retries repeat byte-identical frames so a modem can combine them, and each link profile declares whether it does (spec 11.7). Pyrsos's own retransmissions are new frames |
 | Winlink B2F | Stable message IDs prevent duplicates across reconnects | Pyrsos-IM 64-bit UID and duplicate store (spec 10) |
 | Reticulum | A generic resource transfer frees applications from reliability code | Reliable records (spec 7) |
 | Reticulum | Built-in encryption can make a protocol unsuitable in some amateur-radio contexts, depending on national rules | No encryption in v1; encryption research only behind the lab boundary (spec 13.1, 13.6) |
@@ -145,7 +145,7 @@ pyrsos/
   LICENSE                  AGPL-3.0-or-later (code)
   LICENSE-SPEC             CC BY-SA 4.0 (spec, registries, vectors)
   PROTOCOL-PLEDGE.md
-  CONTRIBUTING.md          DCO sign-off, HEP process, task workflow
+  CONTRIBUTING.md          DCO sign-off, enhancement proposals, task workflow
   README.md
   pyproject.toml
   docs/
@@ -676,6 +676,22 @@ The round trip is measured from the adapter's `tx_completed` event of the burst 
 ### 6.9 Station runtime (`pyrsos/transport/runtime.py`)
 
 `StationRuntime` runs the machines of one station together (decision 0029). It routes every received frame through the checks of spec 5.4 (envelope, discovery anti-replay per source, session lookup, DIR, per-session anti-replay, body) to the machines concerned; stamps each sent frame with the next number of its sequence space, the discovery space starting at a random value and each session's at 0 (spec 4.4); holds discovery frames through the start-up silence; keeps one transmit queue for the station; runs each machine's timers under that machine's ownership, with backoff jitter from the seeded random; and creates the channels, ERROR and identification machines when a session comes up and ends them, final CALLSIGN\_ID included, before a closed session is dropped. It is synchronous: events are queued and handled one at a time in arrival order. Time comes from the station's clock, timers from an injected scheduler, and the radio from a `RadioPort` that keys only through the transmit controller, so the simulator drives it in virtual time (`tests/sim_runtime.py`). Before every burst it runs channel access (decision 0024), fed by the adapter's busy detector through `channel_busy`: `busy` and `ready` health events (spec 3.5 item 6). A closed session's queued frames are dropped, except the answer to its DISCONNECT and the final CALLSIGN\_ID (decision 0031).
+### 6.10 Gateway (`pyrsos/gateway/`) and demo (`pyrsos/demo/`)
+
+What M5 built around the runtime, each part with the decision that records it:
+
+| Module | What it does | Decisions |
+| --- | --- | --- |
+| `gateway/config.py`, `devices.py` | The station file: one TOML file read and checked in full before anything opens; devices found again by identifier, or by a name only one device has | 0052 |
+| `gateway/startup.py`, `logs.py`, `clock.py` | Start-up in order: file, logs, store, radio, PTT released and verified, radio check, then the runtime; logs name version and commit; the real clocks | 0052, 0055 |
+| `gateway/store/` | SQLite in WAL mode with full sync; numbered migrations; one transaction per received message and its duplicate entry; the outbox; Session ID halves held for a full horizon of running time; every call under one lock | 0050, 0053, 0057 |
+| `apps/im/` | Pyrsos-IM codec, inbox and outbox: the UID stored before any send, states as spec 10.4, one conditional update per change | 0049, 0051, 0064 |
+| `gateway/im.py` | Joins inbox, outbox, runtime and store; sends through the scheduler, never from inside the runtime's event handling | 0051, 0063 |
+| `gateway/api/` | REST API: bearer tokens, roles, idempotency keys, rate limits, localhost unless configured with TLS | 0054, 0055 |
+| `gateway/events.py` | The event stream of spec 13.2 over WebSocket, resumable within a gateway run | 0056, 0058 |
+| `gateway/ui/` | The web interface: one page, no external resources, strict content policy, help that the tests hold to the code | 0059, 0060, 0062 |
+| `demo/` | Two gateways linked by the simulator in real time, and the simulated-station glue the tests share | 0059, 0060, 0065 |
+
 ## 7. Testing and CI
 
 Every spec rule is tested at the cheapest level that can prove it, and every conformance catalogue ID (spec 14.4) maps to exactly one named test, so coverage of the specification is measurable, not assumed.
@@ -693,7 +709,7 @@ Every spec rule is tested at the cheapest level that can prove it, and every con
 
 ### 7.2 Simulator scenarios
 
-A scenario is a TOML file: stations and their configuration, channel model per path (independent loss, Gilbert-Elliott parameters, delay, asymmetric settings), faults with times, the actions to drive (connect, send N records of size S, disconnect), and the expected outcomes. The runner executes it for a list of seeds (CI: 50 seeds per scenario; nightly: 2000) and checks all invariants after each run. A failing seed is printed with a one-line command that replays it, and the run writes an `.pyrcap` capture.
+A scenario is a Python function of a seed: it builds the stations and their configuration, the channel model per path (independent loss, Gilbert-Elliott parameters, delay, asymmetric settings), injects faults at chosen times, drives the actions (connect, send records, disconnect, restart) and checks the invariants after the run. Three sets exist: the session scenarios S01 to S10 (`tests/scenarios.py`), the record scenario (`tests/scenarios_records.py`) and the M5 scenario of two whole gateways (`tests/scenarios_m5.py`, decision 0065). `PYRSOS_SCENARIO_SEEDS` sets how many seeds run: a few in CI (20 for sessions, 5 for M5), 2,000 nightly for sessions and records, 200 for M5. A failing seed is reported by number, and runs from it are reproducible.
 
 `sim/channel.py` provides the channel models (decision 0020). Each direction of each station pair is a separate path with its own model, applied per burst in this order: Gilbert-Elliott fading in continuous time (exponential good and bad durations, so fades last seconds to minutes whatever the traffic), independent loss, delay with uniform jitter, reordering by holding a burst back, and duplication. A station that transmits at any time during an arrival does not hear it (half-duplex). Each path draws from its own random stream derived from the seed and its endpoints, so the same seed gives the same deliveries and adding a station never changes another path.
 
@@ -710,14 +726,18 @@ A scenario is a TOML file: stations and their configuration, channel model per p
 ### 7.4 CI gates (every pull request)
 
 1. `ruff check` and `ruff format --check`.
-2. `mypy --strict src/`.
+2. `mypy --strict src/ tools/`.
 3. Import-boundary check (section 5).
 4. `python vectors/generate_vectors.py` and a check that the committed JSON is unchanged.
-5. `pytest` on Python 3.12 and 3.13, including 50-seed simulation runs.
+5. `pytest` on Python 3.12 and 3.13, with the scenario seeds of section 7.2; every test has a 120 s limit, so a test that hangs fails by name (decision 0058).
 6. Coverage at least 95% for `codec` and `state`, 90% for `transport` and `apps`, 80% overall.
-7. Every conformance ID listed in the spec catalogue for the current milestone has a passing test (a script compares the IDs).
+7. Every conformance ID required by the enforced milestone (now M5) has a passing test.
 8. DCO sign-off on every commit.
-9. The Rust codec (`rust/pyrsos-codec`, T0.4): `cargo fmt --check`, `cargo clippy -D warnings`, every golden vector, and agreement with the Python codec on 20,000 mutated frames (`tools/codec_diff.py`; 500,000 nightly, decision 0047).
+9. The Rust codec (`rust/pyrsos-codec`, T0.4): `cargo fmt --check`, `cargo clippy -D warnings`, every golden vector, and agreement with the Python codec on 20,000 mutated frames (`tools/codec_diff.py`).
+10. The `gateway` extra installs on its own in a clean environment and its modules import (decision 0055).
+11. The demo works on Linux and Windows: its tests and the gateway's pass, and `tools/ci/demo_smoke.py` runs the real demo as a browser would (pages, event streams, a session, a message delivered and announced) (decision 0067).
+
+The nightly workflow runs the long checks, each test with a 2-hour limit (decision 0061): 100,000 fuzzed inputs per decoder, the session scenarios over 2,000 seeds, the record scenario over 2,000, the M5 scenario over 200, and 500,000 mutated frames through both codecs.
 
 ## 8. Task plan
 
@@ -793,9 +813,18 @@ Development starts with T0.1 and proceeds in order; each task fits one working s
 | T5.5 | REST API, tokens and roles, idempotency keys, rate limits | G01, G03 |
 | T5.6 | WebSocket events | Events match spec 13.2 |
 | T5.7 | Minimal web UI: stations, sessions, conversations | Usable end to end in the simulator |
-| T5.8 | Real transmit controller with Hamlib rigctld and serial PTT; layered PTT release (section 4), duty-cycle accounting, health monitoring during transmission; built-in tuner control with tuning carriers under the controller (spec 13.3) | Hardware-in-the-loop test with a dummy load, including process kill and USB unplug while keyed, and a tune request that keys only under a grant and stops at its limit |
+| T5.8 | Moved after the first public release (see below): it needs real hardware in the loop, and the first release is simulation only | |
 | T5.9 | End-to-end two-gateway simulation over Pyrsos-SIM | Gate M5: all M and G tests |
+
+### After the first public release
+
+The first public test release is simulation only. The next tasks put the gateway on a real
+radio, in this order, before M6:
+
+- **Station setup** (section 4.1): radio profiles, device discovery, audio pairing and the
+  setup wizard.
+- **T5.8** Real transmit controller with Hamlib rigctld and serial PTT; layered PTT release (section 4), duty-cycle accounting, health monitoring during transmission; built-in tuner control with tuning carriers under the controller (spec 13.3). Done when: a hardware-in-the-loop test with a dummy load, including process kill and USB unplug while keyed, and a tune request that keys only under a grant and stops at its limit.
 
 ### M6 onward
 
-M6 builds the multi-station scenarios (10 or more stations, hidden terminals, capture) and publishes a performance report. It also builds QSY (spec 12) on Pyrsos-SIM: the QSY state machines in `state/qsy`, retuning and the timing model in the simulator, and tests Q01 to Q05; the scenarios run with and without QSY, the report states the difference, and the catalogue claims the `qsy` extension when the gate closes (decision 0011). The M6 QSY design also settles how a station treats a candidate it cannot reach without a tuning carrier, since none may be keyed during a rendezvous (spec 12.3, 16.1). QSY stays off on air until the M8 review clears it. M7 evaluates real modems and registers the first interoperable link profile; M8 is RF trials after the regulatory review; M9 to M11 follow spec 15.2. Tasks for those milestones are written when M6 closes, using measurements from the simulator. Measurement rules for M7 onward: a channel simulator or bench is trusted only after it reproduces published figures for a known modem; adapters for modems with a deterministic test backend (for example a virtual-clock audio socket) run in CI on it; and results that did not work out are kept in decision notes with the ones that did. The first task after the M5 gate is station setup (section 4.1): radio profiles, device discovery, audio pairing and the setup wizard. It is done when, on a clean Linux machine with real hardware, a radio with built-in USB is set up in under five minutes by choosing only its model and USB port. It must be finished before M7, whose modem setup reuses its discovery.
+M6 builds the multi-station scenarios (10 or more stations, hidden terminals, capture) and publishes a performance report. It also builds QSY (spec 12) on Pyrsos-SIM: the QSY state machines in `state/qsy`, retuning and the timing model in the simulator, and tests Q01 to Q05; the scenarios run with and without QSY, the report states the difference, and the catalogue claims the `qsy` extension when the gate closes (decision 0011). The M6 QSY design also settles how a station treats a candidate it cannot reach without a tuning carrier, since none may be keyed during a rendezvous (spec 12.3, 16.1). QSY stays off on air until the M8 review clears it. M7 evaluates real modems and registers the first interoperable link profile; M8 is RF trials after the regulatory review; M9 to M11 follow spec 15.2. Tasks for those milestones are written when M6 closes, using measurements from the simulator. Measurement rules for M7 onward: a channel simulator or bench is trusted only after it reproduces published figures for a known modem; adapters for modems with a deterministic test backend (for example a virtual-clock audio socket) run in CI on it; and results that did not work out are kept in decision notes with the ones that did. Station setup (section 4.1) comes first after the first public release, with T5.8 (see above). It is done when, on a clean Linux machine with real hardware, a radio with built-in USB is set up in under five minutes by choosing only its model and USB port. It must be finished before M7, whose modem setup reuses its discovery.

@@ -14,7 +14,7 @@ from pyrsos.codec import ProfileRef
 from pyrsos.gateway.store import Store
 from pyrsos.transport.runtime import ChannelLink, RecordResult
 
-PEER = "DL1ABC"
+PEER = "QD1ABC"
 DAY = 24 * 3600 * 1000
 
 

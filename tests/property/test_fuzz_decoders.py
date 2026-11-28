@@ -126,7 +126,7 @@ def damaged_vectors(draw: st.DrawFn) -> bytes:
     return append_crc(bytes(data))
 
 
-callsigns = st.sampled_from(["SV1TEU", "DL1ABC", "K1A", "SV1TEU/P", "VK2/G4XYZ/MM"])
+callsigns = st.sampled_from(["SV1TEU", "QD1ABC", "QK1A", "SV1TEU/P", "VK2/QG4XY/MM"])
 payloads = st.binary(max_size=300)
 
 

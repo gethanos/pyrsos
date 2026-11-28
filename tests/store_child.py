@@ -17,7 +17,7 @@ from pyrsos.gateway.store import Store
 from pyrsos.transport.halves import UsedHalf
 
 MESSAGE = Message(0xFEDCBA9876543210, 1_794_916_800, "ΓΕΙΑ 73")
-PEER = "DL1ABC"
+PEER = "QD1ABC"
 
 
 def crash(path: str, step: str, peer: str = PEER) -> None:

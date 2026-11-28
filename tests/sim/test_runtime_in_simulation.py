@@ -11,7 +11,7 @@ from tests.sim_runtime import RuntimeStation, runtime_station
 
 SIM = ProfileRef(0x8001, 1)
 IM = AppSupport(ProfileRef(0x0001, 1))
-A, B = "SV1TEU", "DL1ABC"
+A, B = "SV1TEU", "QD1ABC"
 CTX = DecodeContext(256, 128)
 
 
@@ -174,13 +174,13 @@ def test_timers_of_one_session_never_touch_another() -> None:
     sim = Simulation(4)
     a = runtime_station(sim, cfg(A))
     b = runtime_station(sim, cfg(B))
-    c = runtime_station(sim, cfg("K1A"))
+    c = runtime_station(sim, cfg("QK1A"))
     for s in (a, b, c):
         s.runtime.start()
     sim.run(until_ms=130_000)
     first = a.runtime.connect(B, (IM.app,))
     sim.run(until_ms=sim.now_ms + 40_000)
-    second = a.runtime.connect("K1A", (IM.app,))
+    second = a.runtime.connect("QK1A", (IM.app,))
     sim.run(until_ms=sim.now_ms + 40_000)
     a.runtime.disconnect(first)  # cancels all of its own timers
     start = sim.now_ms

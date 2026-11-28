@@ -67,3 +67,11 @@ def test_the_page_carries_its_own_help() -> None:
         "Signing out closes this page only",
     ):
         assert text in page
+
+
+def test_the_interface_is_named_for_the_application_it_is() -> None:
+    # The page is Pyrsos-IM, one application on Pyrsos, not the project itself.
+    page = resources.files("pyrsos.gateway.ui").joinpath("index.html").read_text(encoding="utf-8")
+    script = resources.files("pyrsos.gateway.ui").joinpath("app.js").read_text(encoding="utf-8")
+    assert "<title>Pyrsos-IM</title>" in page and "</svg>Pyrsos-IM</span>" in page
+    assert 'document.title = "Pyrsos-IM · " + s.callsign' in script

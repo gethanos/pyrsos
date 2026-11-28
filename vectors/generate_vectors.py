@@ -25,7 +25,7 @@ assert crc32c(b"123456789") == 0xE3069283
 
 VERSION = 0x01
 SID = 0x3A7C51E2
-I, R = "SV1TEU", "DL1ABC"
+I, R = "SV1TEU", "QD1ABC"
 
 
 def be(n, l):
@@ -906,11 +906,11 @@ window_vectors = [
 compare_vectors = [
     dict(a=a, b=b, lower=min(a.encode(), b.encode()).decode())
     for a, b in [
-        ("DL1ABC", "SV1TEU"),
-        ("SV1", "SV1A"),
+        ("QD1ABC", "SV1TEU"),
+        ("SV1", "QS1A"),
         ("SV1TEU", "SV1TEU/P"),
         ("DL/SV1TEU", "SV1TEU"),
-        ("9A1A", "A1A"),
+        ("9A1A", "Q1A"),
     ]
 ]
 

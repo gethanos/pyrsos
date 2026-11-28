@@ -83,7 +83,7 @@ BODIES = {
 def header(ftype: FrameType) -> DiscoveryHeader:
     if ftype is FrameType.BEACON:
         return DiscoveryHeader(ftype, 1, "SV1TEU", None)
-    return DiscoveryHeader(ftype, 1, "SV1TEU", "DL1ABC")
+    return DiscoveryHeader(ftype, 1, "SV1TEU", "QD1ABC")
 
 
 def frame_of(body: Any) -> bytes:
@@ -485,7 +485,7 @@ def test_valid_locators(text: str) -> None:
         "SM18",  # field above R
         "KS18",
         "km18",  # lowercase
-        "KM1A",  # square must be digits
+        "QKM1A",  # square must be digits
         "KMA8",
         "KM18YA",  # subsquare above X
         "KM18AY",

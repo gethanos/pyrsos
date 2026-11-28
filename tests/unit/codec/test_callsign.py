@@ -16,7 +16,7 @@ from pyrsos.codec import (
 from pyrsos.codec.callsign import callsign_key
 from tests.golden import by_id, discovery_callsign_bytes, frame, vectors
 
-VALID = ["A", "SV1TEU", "SV1TEU/P", "DL/SV1TEU", "9A1A", "A1A", "SV1TEU/QRP/M", "X" * 12, "1"]
+VALID = ["A", "SV1TEU", "SV1TEU/P", "DL/SV1TEU", "9A1A", "Q1A", "SV1TEU/QRP/M", "X" * 12, "1"]
 
 INVALID = {
     "empty": "",
@@ -117,11 +117,11 @@ def test_callsign_order_vectors(case: dict[str, str]) -> None:
 
 
 def test_spec_examples_and_ascii_order() -> None:
-    assert compare_callsigns("DL1ABC", "SV1TEU") == -1
-    assert compare_callsigns("SV1", "SV1A") == -1
+    assert compare_callsigns("QD1ABC", "SV1TEU") == -1
+    assert compare_callsigns("QS1", "QS1A") == -1  # a prefix is lower (spec 4.1)
     # '/' (0x2F) < '0'-'9' (0x30-0x39) < 'A'-'Z' (0x41-0x5A)
-    assert compare_callsigns("SV1/P", "SV10") == -1
-    assert compare_callsigns("SV10", "SV1A") == -1
+    assert compare_callsigns("QS1/P", "QS10") == -1
+    assert compare_callsigns("QS10", "QS1A") == -1
 
 
 def test_equal_callsigns_compare_equal() -> None:

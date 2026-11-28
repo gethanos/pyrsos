@@ -39,7 +39,7 @@ from pyrsos.state import (
     UnknownResumeState,
 )
 
-A, B = "SV1TEU", "DL1ABC"
+A, B = "SV1TEU", "QD1ABC"
 SIM = ProfileRef(0x8001, 1)
 IM = ChannelRequest(ProfileRef(0x0001, 1), ())
 

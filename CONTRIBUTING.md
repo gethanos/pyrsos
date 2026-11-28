@@ -9,11 +9,15 @@ Contributing does not confer ownership of the project or authority over its
 decisions (`PROTOCOL-PLEDGE.md`, point 5).
 
 ## What goes where
-- Changes visible on the air (frames, procedures, registries) need an Pyrsos
-  Enhancement Proposal (HEP) in `docs/heps/` with rationale, wire impact and
-  new vectors in `vectors/generate_vectors.py`.
+- Changes visible on the air (frames, procedures, registries) start as an
+  enhancement proposal in `docs/proposals/`: copy the template, describe the
+  motivation, the wire impact and the new vectors in
+  `vectors/generate_vectors.py` (see `docs/proposals/README.md`).
 - Implementation-only changes are normal pull requests.
-- Decisions taken while coding go in `docs/decisions/NNNN-title.md`.
+- Decisions taken while coding go in `docs/decisions/NNNN-title.md`. Decision
+  notes are a record: a later change adds a correction marker, it never
+  rewrites the note.
+- Security problems are reported privately (`SECURITY.md`), not in issues.
 
 ## Workflow
 Work follows the task IDs in the Implementation Guide, section 8.

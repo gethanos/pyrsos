@@ -221,7 +221,7 @@ def test_probe_fields_are_not_restricted() -> None:
 
 
 def test_callsign_fields() -> None:
-    for body in (CallsignId("K1A"), Disconnect(6, "VK2/G4XYZ/MM"), Disconnect(0xFF, "SV1TEU")):
+    for body in (CallsignId("QK1A"), Disconnect(6, "VK2/QG4XY/MM"), Disconnect(0xFF, "SV1TEU")):
         assert roundtrip(body) == body
     for ftype, prefix in ((FrameType.CALLSIGN_ID, b""), (FrameType.DISCONNECT, b"\x00")):
         # Length 0 or 13 is rejected from the length byte, before reading.

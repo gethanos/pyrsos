@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The station file and device resolution (Guide 4.1; decisions 0018, 0052; T5.4)."""
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -34,7 +35,7 @@ max_key_down_s = 20
 path = "data/gateway.sqlite3"
 
 [log]
-path = "/var/log/pyrsos/gateway.log"
+path = "@LOG@"
 json = true
 max_bytes = 1048576
 backups = 3
@@ -51,14 +52,17 @@ def write(tmp_path: Path, text: str) -> Path:
 
 
 def test_a_full_station_file(tmp_path: Path) -> None:
-    c = load_config(write(tmp_path, FULL))
+    # An absolute path on this platform (with a drive on Windows), written with
+    # forward slashes, which every platform accepts in the station file.
+    log = (tmp_path / "logs" / "gateway.log").resolve()
+    c = load_config(write(tmp_path, FULL.replace("@LOG@", log.as_posix())))
     assert c.callsign == "SV1TEU" and c.radio.model == "Icom IC-7300"
     assert c.radio.serial == DeviceRef("/dev/serial/by-id/usb-IC-7300-if00", "IC-7300")
     assert c.audio.input == DeviceRef("usb-1-2", "USB Audio CODEC")
     assert (c.tuner.kind, c.tuner.tune_on_new_frequency) == ("builtin", True)
     assert (c.limits.duty_fraction, c.limits.max_key_down_s) == (0.4, 20)
     assert c.store_path == tmp_path.resolve() / "data/gateway.sqlite3"  # relative to the file
-    assert c.log.path == Path("/var/log/pyrsos/gateway.log") and c.log.json
+    assert c.log.path == log and c.log.json  # an absolute path is kept as it is
     assert (c.log.max_bytes, c.log.backups, c.im_max_text) == (1048576, 3, 2048)
 
 
@@ -66,7 +70,7 @@ def test_a_minimal_simulated_station(tmp_path: Path) -> None:
     c = load_config(
         write(
             tmp_path,
-            '[station]\ncallsign = "DL1ABC"\n[radio]\nkind = "sim"\n[store]\npath = "s.db"\n',
+            '[station]\ncallsign = "QD1ABC"\n[radio]\nkind = "sim"\n[store]\npath = "s.db"\n',
         )
     )
     assert c.radio.kind == "sim" and c.radio.serial is None and c.log.path is None
@@ -75,7 +79,7 @@ def test_a_minimal_simulated_station(tmp_path: Path) -> None:
         load_config(
             write(
                 tmp_path,
-                '[station]\ncallsign = "DL1ABC"\n[radio]\nkind = "sim"\n'
+                '[station]\ncallsign = "QD1ABC"\n[radio]\nkind = "sim"\n'
                 '[store]\npath = "s.db"\n[limits]\nduty_fraction = 1\n',
             )
         ).limits.duty_fraction
@@ -190,3 +194,14 @@ def test_the_api_section(tmp_path: Path) -> None:
     assert load_config(write(tmp_path, base + '[api]\nlisten = "localhost"\n')).api.tls_cert is None
     with pytest.raises(ConfigError, match="not local"):
         load_config(write(tmp_path, base + '[api]\nlisten = "gateway.example.org"\n'))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="drive letters exist only on Windows")
+def test_on_windows_a_rooted_path_without_a_drive_uses_the_station_files_drive(
+    tmp_path: Path,
+) -> None:
+    # "/var/log/gateway.log" is absolute on Linux but has no drive on Windows,
+    # so it is taken on the drive of the station file, as Windows itself reads it.
+    text = '[station]\ncallsign = "SV1TEU"\n[radio]\nkind = "sim"\n[store]\npath = "s.db"\n'
+    c = load_config(write(tmp_path, text + '[log]\npath = "/var/log/gateway.log"\n'))
+    assert c.log.path == Path(tmp_path.resolve().drive + "/var/log/gateway.log")
