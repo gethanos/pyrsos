@@ -51,7 +51,7 @@ def test_frames_that_never_reach_a_machine() -> None:
     notes = len(b.runtime.notes)
     request = SessionRequest(7, 0x1111, Capability(0), 4096, 64, (SIM,), (), ())
     b.runtime.receive(b"\x00\x01junk")  # envelope fails
-    b.runtime.receive(disc(FrameType.SESSION_REQUEST, request, dst="K1A"))  # for another station
+    b.runtime.receive(disc(FrameType.SESSION_REQUEST, request, dst="QK1A"))  # for another station
     b.runtime.receive(disc(FrameType.SESSION_REQUEST, request, src=B))  # its own callsign
     header = DiscoveryHeader(FrameType.SESSION_REQUEST, 600, A, B)
     b.runtime.receive(encode_envelope(header, b"\x00"))  # body fails
@@ -106,7 +106,7 @@ def test_glare_through_the_runtime() -> None:
     up_a = [s for s in a.runtime.sessions.values() if s.state.phase is Phase.CONNECTED]
     up_b = [s for s in b.runtime.sessions.values() if s.state.phase is Phase.CONNECTED]
     assert len(up_a) == len(up_b) == 1 and up_a[0].session_id == up_b[0].session_id
-    # DL1ABC is lower than SV1TEU: B keeps its own request and A answers it (6.7).
+    # QD1ABC is lower than SV1TEU: B keeps its own request and A answers it (6.7).
     assert up_a[0].responder and not up_b[0].responder
 
 

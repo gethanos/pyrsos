@@ -59,7 +59,7 @@ from pyrsos.state import (
     UnknownResumeState,
 )
 
-ME, PEER = "SV1TEU", "DL1ABC"  # SV1TEU is higher than DL1ABC (spec 4.1)
+ME, PEER = "SV1TEU", "QD1ABC"  # SV1TEU is higher than QD1ABC (spec 4.1)
 SIM = ProfileRef(0x8001, 1)
 IM = ChannelRequest(ProfileRef(0x0001, 1), ())
 CAPS = Capability.DATAGRAM | Capability.QSY
@@ -208,7 +208,7 @@ def test_9_1_row06_retry_limit_reports_failure() -> None:
 
 
 def test_9_1_row07_glare_lower_station_discards_the_incoming_request() -> None:
-    low = Initiator(config(PEER))  # DL1ABC calling SV1TEU
+    low = Initiator(config(PEER))  # QD1ABC calling SV1TEU
     state = low.step(SessionState(), Connect(ME, 9, 0x1111, (SIM,)), 0).state
     incoming = disc(
         ME,
@@ -286,7 +286,7 @@ def test_9_1_row13_disconnect_received_is_acknowledged_and_closes() -> None:
     assert ack.body == DisconnectAck(5) and notes(step) == [Notify("disconnected", 5)]
     # L06: a DISCONNECT with another callsign is ignored.
     wrong = INIT.step(
-        init_connected(), sess(FrameType.DISCONNECT, Disconnect(5, "K1A"), True), 5_000
+        init_connected(), sess(FrameType.DISCONNECT, Disconnect(5, "QK1A"), True), 5_000
     )
     assert wrong.state.phase is Phase.CONNECTED and sent(wrong) == []
 
@@ -350,7 +350,7 @@ def test_9_2_row01_idle_request_validates_and_asks_policy() -> None:
     step = RESP.step(SessionState(), disc(ME, PEER, FrameType.SESSION_REQUEST, state.request), 0)
     assert notes(step) == [Notify("request")] and StartTimer("operator", 60_000) in step.actions
     # Not addressed to this station: ignored.
-    other = RESP.step(SessionState(), disc(ME, "K1A", FrameType.SESSION_REQUEST, state.request), 0)
+    other = RESP.step(SessionState(), disc(ME, "QK1A", FrameType.SESSION_REQUEST, state.request), 0)
     assert other.state.phase is Phase.IDLE
     # No common link profile: REJECT reason 2 at once (S04).
     none = Responder(config(PEER, links=(ProfileRef(0x8002, 1),)))
@@ -511,7 +511,7 @@ def test_9_3_duplicate_request_while_the_operator_decides_changes_nothing() -> N
 def test_frames_from_other_stations_sessions_or_requests_are_ignored() -> None:
     state = request_sent()
     for event in (
-        disc("K1A", ME, FrameType.SESSION_ACCEPT, accept_body()),  # another station
+        disc("QK1A", ME, FrameType.SESSION_ACCEPT, accept_body()),  # another station
         disc(PEER, ME, FrameType.SESSION_ACCEPT, accept_body(request_id=8)),  # another request
         disc(PEER, ME, FrameType.SESSION_REJECT, SessionReject(8, 1, 0)),
         disc(PEER, ME, FrameType.RESUME_ACK, ResumeAck(SID, ResumeStatus.RESUMED, 0)),
@@ -542,7 +542,7 @@ def test_frames_from_other_stations_sessions_or_requests_are_ignored() -> None:
             st
         )
         assert RESP.step(
-            st, disc("K1A", PEER, FrameType.RESUME, Resume(SID, ResumeCause.LINK_LOSS, 0)), 10
+            st, disc("QK1A", PEER, FrameType.RESUME, Resume(SID, ResumeCause.LINK_LOSS, 0)), 10
         ) == Step(st)
     recovering = RESP.step(resp_connected(), LinkLost(), 1_000).state
     assert RESP.step(recovering, QsyWanted(), 10) == Step(recovering)
@@ -560,7 +560,7 @@ def test_frames_from_other_stations_sessions_or_requests_are_ignored() -> None:
 
 def test_remaining_frames_that_change_nothing() -> None:
     rec = init_recovering()
-    beacon_like = disc("K1A", ME, FrameType.SESSION_REJECT, SessionReject(1, 1, 0))
+    beacon_like = disc("QK1A", ME, FrameType.SESSION_REJECT, SessionReject(1, 1, 0))
     assert INIT.step(rec, beacon_like, 10) == Step(rec)
     conn = resp_connected()
     assert RESP.step(conn, beacon_like, 10) == Step(conn)
@@ -644,7 +644,7 @@ def test_unknown_resume_is_answered_at_most_every_10_s_per_source() -> None:
     assert (
         station.handle(UnknownResumeState(), resume, 0, (SID,)).actions == ()
     )  # held: the session answers
-    to_other = disc(ME, "K1A", FrameType.RESUME, Resume(SID, ResumeCause.LINK_LOSS, 0)).frame
+    to_other = disc(ME, "QK1A", FrameType.RESUME, Resume(SID, ResumeCause.LINK_LOSS, 0)).frame
     assert station.handle(UnknownResumeState(), to_other, 0, ()).actions == ()
     probe = sess(FrameType.LINK_PROBE, LinkProbe(1, 0, 0), False).frame
     assert station.handle(UnknownResumeState(), probe, 0, ()).actions == ()

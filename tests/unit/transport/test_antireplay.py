@@ -86,9 +86,9 @@ def test_limits() -> None:
 def test_discovery_keeps_one_space_per_source() -> None:
     r = DiscoveryReplay(64)
     assert r.check("SV1TEU", 100, 0) is A
-    assert r.check("DL1ABC", 100, 0) is A  # same number, other source
+    assert r.check("QD1ABC", 100, 0) is A  # same number, other source
     assert r.check("SV1TEU", 100, 1) is D
-    assert r.check("DL1ABC", 40000, 1) is S  # more than half the space behind 100
+    assert r.check("QD1ABC", 40000, 1) is S  # more than half the space behind 100
     assert len(r) == 2
 
 
@@ -116,12 +116,12 @@ def test_only_accepted_frames_keep_a_source_alive() -> None:
 def test_expire_drops_idle_sources_only() -> None:
     r = DiscoveryReplay(64, idle_limit_ms=1000)
     r.check("SV1TEU", 1, 0)
-    r.check("DL1ABC", 1, 500)
+    r.check("QD1ABC", 1, 500)
     r.expire(999)
     assert len(r) == 2
     r.expire(1000)
     assert len(r) == 1
-    assert r.check("DL1ABC", 1, 1000) is D
+    assert r.check("QD1ABC", 1, 1000) is D
     r.expire(1500)
     assert len(r) == 0
 

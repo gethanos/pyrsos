@@ -50,7 +50,7 @@ u8, u16, u32 = st.integers(0, 0xFF), st.integers(0, 0xFFFF), st.integers(0, 0xFF
 nonzero16 = st.integers(1, 0xFFFF)
 data_channel = st.integers(1, 254)
 data = st.binary(min_size=1, max_size=40)
-callsign = st.sampled_from(["SV1TEU", "DL1ABC", "SV1TEU/P", "DL/SV1TEU", "K1A"])
+callsign = st.sampled_from(["SV1TEU", "QD1ABC", "SV1TEU/P", "DL/SV1TEU", "QK1A"])
 refs = st.builds(ProfileRef, u16, u8)
 value = st.binary(max_size=8)
 params = st.lists(

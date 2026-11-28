@@ -139,7 +139,7 @@ Stations are addressed by callsign, sessions by a 32-bit ID built from two local
 
 **Syntax policy.** Whether a string is a plausible amateur callsign is a separate, configurable local check. The wire format does not depend on any national rule.
 
-**Ordering.** Where this spec compares callsigns (glare, tie-breaks), it compares the canonical ASCII bytes left to right; if one is a prefix of the other, the shorter is lower. `DL1ABC` < `SV1TEU`; `SV1` < `SV1A`.
+**Ordering.** Where this spec compares callsigns (glare, tie-breaks), it compares the canonical ASCII bytes left to right; if one is a prefix of the other, the shorter is lower. `QD1ABC` < `SV1TEU`; `QS1` < `QS1A`.
 
 ### 4.2 Session ID
 
@@ -1017,26 +1017,26 @@ An implementation conforms to Pyrsos v1 core when it reproduces every valid vect
 
 Vectors are language-neutral JSON: field values, `payload_hex`, `frame_hex` (uppercase, no separators, CRC included) and, for invalid vectors, `expected`. A conforming decoder turns `frame_hex` into the stated fields; a conforming encoder turns the fields into exactly `frame_hex`. Expected bytes are always produced independently of the encoder under test.
 
-The session vectors use Session ID `0x3A7C51E2` between initiator `SV1TEU` (half `0x3A7C`) and responder `DL1ABC` (half `0x51E2`). Link profile `0x8001` v1 is an experimental placeholder until real profiles are registered.
+The session vectors use Session ID `0x3A7C51E2` between initiator `SV1TEU` (half `0x3A7C`) and responder `QD1ABC` (half `0x51E2`). Link profile `0x8001` v1 is an experimental placeholder until real profiles are registered.
 
 ```json
 [
   {"id": "V-BEACON-001", "envelope": "discovery", "source": "SV1TEU", "sequence": 1,
    "frame_hex": "010100000106005356315445550000020E1000010203800101030300010101044B4D313802E52A8C"},
-  {"id": "V-SESSION-REQUEST-001", "envelope": "discovery", "source": "SV1TEU", "destination": "DL1ABC", "sequence": 2,
+  {"id": "V-SESSION-REQUEST-001", "envelope": "discovery", "source": "SV1TEU", "destination": "QD1ABC", "sequence": 2,
    "description": "Request 1, half 0x3A7C, offer 0x8001 v1, channel 1 = Pyrsos-IM v1 with max text 4096",
-   "frame_hex": "01020000020606535631544555444C3141424300013A7C0002000010000040018001010100010104100210003CB09E97"},
-  {"id": "V-SESSION-ACCEPT-001", "envelope": "discovery", "source": "DL1ABC", "destination": "SV1TEU", "sequence": 7,
+   "frame_hex": "0102000002060653563154455551443141424300013A7C0002000010000040018001010100010104100210009D4F4A90"},
+  {"id": "V-SESSION-ACCEPT-001", "envelope": "discovery", "source": "QD1ABC", "destination": "SV1TEU", "sequence": 7,
    "description": "Session 0x3A7C51E2, link 0x8001 v1, channel 1 accepted, responder max text 1024",
-   "frame_hex": "01030000070606444C3141424353563154455500013A7C51E2000200001000004080010101000410020400EB162C55"},
+   "frame_hex": "0103000007060651443141424353563154455500013A7C51E20002000010000040800101010004100204002ECF9E23"},
   {"id": "V-RECORD-SINGLE-IM-001", "envelope": "session", "flags": "02", "sequence": 0,
    "description": "Channel 1 record 0: Pyrsos-IM MESSAGE 'ΓΕΙΑ 73'",
    "frame_hex": "0130023A7C51E20000010000010123456789ABCDEF6AFC41C0CE93CE95CE99CE912037331F8AA9D0"},
   {"id": "V-RECORD-ACK-MULTI-001", "envelope": "session", "flags": "01", "sequence": 2,
    "description": "Credit 40; record 2 RECEIVED; record 3 REJECTED 0x84; record 4 PARTIAL fragments 8 and 10",
    "frame_hex": "0132013A7C51E200020028030100020101000303840100040000080105F04BFEB0"},
-  {"id": "V-RESUME-001", "envelope": "discovery", "source": "SV1TEU", "destination": "DL1ABC", "sequence": 9,
-   "frame_hex": "01050000090606535631544555444C314142433A7C51E200000042A83B3D"}
+  {"id": "V-RESUME-001", "envelope": "discovery", "source": "SV1TEU", "destination": "QD1ABC", "sequence": 9,
+   "frame_hex": "010500000906065356315445555144314142433A7C51E20000003C4728FE"}
 ]
 ```
 

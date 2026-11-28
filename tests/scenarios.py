@@ -45,7 +45,7 @@ SIM = ProfileRef(0x8001, 1)
 OTHER_LINK = ProfileRef(0x8002, 1)
 IM = AppSupport(ProfileRef(0x0001, 1))
 TEL = ProfileRef(0x0100, 1)
-A, B, C = "SV1TEU", "DL1ABC", "K1A"
+A, B, C = "SV1TEU", "QD1ABC", "QK1A"
 CTX = DecodeContext(256, 128)
 START = 130_000  # after the start-up silence
 SETTLE = 1_800_000  # invariant 1: every session settles within this
@@ -322,7 +322,7 @@ def _glare(seed: int, collide: bool) -> list[str]:
     if up_a and up_b:
         w.expect(up_a[0].session_id == up_b[0].session_id, "different sessions")
         if not collide:
-            # DL1ABC is lower than SV1TEU: its request wins (spec 6.7).
+            # QD1ABC is lower than SV1TEU: its request wins (spec 6.7).
             w.expect(not up_b[0].responder, "the higher station's request won")
     check_invariants(w)
     return w.problems

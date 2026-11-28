@@ -13,7 +13,7 @@ from pyrsos.sim import Simulation
 from tests.conformance.test_conformance_im import config
 from tests.sim_runtime import runtime_station
 
-A, B = "SV1TEU", "DL1ABC"
+A, B = "SV1TEU", "QD1ABC"
 
 
 def test_messages_resent_when_a_new_channel_opens_each_get_their_own_record() -> None:

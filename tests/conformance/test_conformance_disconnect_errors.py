@@ -26,7 +26,7 @@ def test_L06_duplicate_disconnect_is_acknowledged_again_and_a_wrong_callsign_ign
     pair = Pair(seed=6)
     sid = pair.connect()
     # A DISCONNECT naming a station other than the peer is ignored (spec 8.5).
-    forged = Frame(SessionHeader(FrameType.DISCONNECT, sid, 9, False, False), Disconnect(1, "K1A"))
+    forged = Frame(SessionHeader(FrameType.DISCONNECT, sid, 9, False, False), Disconnect(1, "QK1A"))
     pair.feed(B, FrameReceived(forged))
     assert pair.phase(B) is Phase.CONNECTED and sent_by(pair, B, DisconnectAck) == []
     # A disconnects; its first ACK is lost, so it resends DISCONNECT.

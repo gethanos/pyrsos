@@ -5,7 +5,7 @@ Every event has a sequence number, a type, its data and, when the station
 knows the time, a UTC timestamp:
 
     {"seq": 42, "type": "message.delivered", "time": 1794916800,
-     "data": {"uid": "0123456789abcdef", "to": "DL1ABC", ...}}
+     "data": {"uid": "0123456789abcdef", "to": "QD1ABC", ...}}
 
 Types, as spec 13.2 names them:
 

@@ -58,7 +58,7 @@ def test_without_a_half_history_no_session_is_opened_or_accepted() -> None:
     assert 0 < caught.value.retry_after_s <= 24 * 3600
     # B cannot open its history either: a request from a third, healthy station
     # gets SESSION_REJECT busy with a retry-after, never silence (6.5).
-    c = runtime_station(sim, cfg("K1A"))
+    c = runtime_station(sim, cfg("QK1A"))
     c.runtime.start()
     sim.run(until_ms=sim.now_ms + 130_000)
     key = c.runtime.connect(B, (IM.app,))
@@ -74,7 +74,7 @@ def test_a_half_that_cannot_be_written_is_never_used() -> None:
     sim, a, b = stations(62, store_a=WriteOnlyFails(), store_b=WriteOnlyFails())
     with pytest.raises(SessionsUnavailable):
         a.runtime.connect(B, (IM.app,))
-    c = runtime_station(sim, cfg("K1A"))
+    c = runtime_station(sim, cfg("QK1A"))
     c.runtime.start()
     sim.run(until_ms=sim.now_ms + 130_000)
     key = c.runtime.connect(B, (IM.app,))

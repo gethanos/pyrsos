@@ -48,7 +48,7 @@ from tests.conformance.test_conformance_im import config
 from tests.sim_runtime import runtime_station
 
 SEEDS = int(os.environ.get("PYRSOS_SCENARIO_SEEDS", "5"))
-A, B = "SV1TEU", "DL1ABC"
+A, B = "SV1TEU", "QD1ABC"
 LIVES = 3  # lives that end abruptly; then one clean life to finish
 MINUTE = 60_000
 GREEK = "Καλησπέρα από την Αθήνα, η κεραία δουλεύει και το σήμα έρχεται καθαρό. "

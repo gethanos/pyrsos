@@ -170,14 +170,14 @@ class Clock:
 def test_halves_written_by_one_process_bind_the_next(tmp_path: Path) -> None:
     path = tmp_path / "gw.sqlite3"
     Store(path).close()
-    done = child("halves", str(path), "DL1ABC", "777")  # every half but 777, then exit
+    done = child("halves", str(path), "QD1ABC", "777")  # every half but 777, then exit
     assert done.returncode == 0, done.stderr
     clock = Clock()
     with Store(path) as store:
         history = HalfHistory(clock.monotonic_ms, clock.utc_s, store)
-    used = history.used("DL1ABC", True)
+    used = history.used("QD1ABC", True)
     assert len(used) == 0xFFFE and 777 not in used
-    assert history.used("DL1ABC", False) == set() and history.used("SV9XXX", True) == set()
+    assert history.used("QD1ABC", False) == set() and history.used("SV9XXX", True) == set()
 
 
 def test_recording_writes_through_and_times_out_in_memory(tmp_path: Path) -> None:

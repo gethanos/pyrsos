@@ -9,7 +9,7 @@
   },
   "context": {
     "initiator": "SV1TEU",
-    "responder": "DL1ABC",
+    "responder": "QD1ABC",
     "session_id": "3A7C51E2",
     "link_profile": "0x8001 v1 (Pyrsos-SIM)",
     "note": "Discovery-envelope sequences shown are per source station and arbitrary; session sequences are per direction."
@@ -61,7 +61,7 @@
       "description": "Request 1, half 0x3A7C, caps 0x0002, max record 4096, credit 64, offer 0x8001 v1, channel 1 = Pyrsos-IM v1 with max text 4096",
       "envelope": "discovery",
       "source": "SV1TEU",
-      "destination": "DL1ABC",
+      "destination": "QD1ABC",
       "fields": {
         "type": "SESSION_REQUEST",
         "sequence": 2,
@@ -91,13 +91,13 @@
         "tlvs": []
       },
       "payload_hex": "00013A7C000200001000004001800101010001010410021000",
-      "frame_hex": "01020000020606535631544555444C3141424300013A7C0002000010000040018001010100010104100210003CB09E97"
+      "frame_hex": "0102000002060653563154455551443141424300013A7C0002000010000040018001010100010104100210009D4F4A90"
     },
     {
       "id": "V-SESSION-ACCEPT-001",
       "description": "Session 0x3A7C51E2, caps 0x0002, max record 4096, credit 64, link 0x8001 v1, channel 1 accepted with responder max text 1024",
       "envelope": "discovery",
-      "source": "DL1ABC",
+      "source": "QD1ABC",
       "destination": "SV1TEU",
       "fields": {
         "type": "SESSION_ACCEPT",
@@ -125,13 +125,13 @@
         "tlvs": []
       },
       "payload_hex": "00013A7C51E2000200001000004080010101000410020400",
-      "frame_hex": "01030000070606444C3141424353563154455500013A7C51E2000200001000004080010101000410020400EB162C55"
+      "frame_hex": "0103000007060651443141424353563154455500013A7C51E20002000010000040800101010004100204002ECF9E23"
     },
     {
       "id": "V-SESSION-REJECT-001",
       "description": "Request 1 rejected: busy, retry after 120 s",
       "envelope": "discovery",
-      "source": "DL1ABC",
+      "source": "QD1ABC",
       "destination": "SV1TEU",
       "fields": {
         "type": "SESSION_REJECT",
@@ -141,14 +141,14 @@
         "retry_after": 120
       },
       "payload_hex": "0001010078",
-      "frame_hex": "01040000080606444C314142435356315445550001010078538C7029"
+      "frame_hex": "01040000080606514431414243535631544555000101007813E2EC19"
     },
     {
       "id": "V-RESUME-001",
       "description": "Resume session after link loss",
       "envelope": "discovery",
       "source": "SV1TEU",
-      "destination": "DL1ABC",
+      "destination": "QD1ABC",
       "fields": {
         "type": "RESUME",
         "sequence": 9,
@@ -157,13 +157,13 @@
         "transition_id": 0
       },
       "payload_hex": "3A7C51E2000000",
-      "frame_hex": "01050000090606535631544555444C314142433A7C51E200000042A83B3D"
+      "frame_hex": "010500000906065356315445555144314142433A7C51E20000003C4728FE"
     },
     {
       "id": "V-RESUME-ACK-001",
       "description": "Resumed, credit 32",
       "envelope": "discovery",
-      "source": "DL1ABC",
+      "source": "QD1ABC",
       "destination": "SV1TEU",
       "fields": {
         "type": "RESUME_ACK",
@@ -173,13 +173,13 @@
         "credit": 32
       },
       "payload_hex": "3A7C51E2000020",
-      "frame_hex": "010600000A0606444C314142435356315445553A7C51E2000020BBCA7ACE"
+      "frame_hex": "010600000A06065144314142435356315445553A7C51E2000020246F1BE4"
     },
     {
       "id": "V-RESUME-ACK-UNKNOWN-001",
       "description": "Responder lost state: unknown session",
       "envelope": "discovery",
-      "source": "DL1ABC",
+      "source": "QD1ABC",
       "destination": "SV1TEU",
       "fields": {
         "type": "RESUME_ACK",
@@ -189,7 +189,7 @@
         "credit": 0
       },
       "payload_hex": "3A7C51E2010000",
-      "frame_hex": "010600000B0606444C314142435356315445553A7C51E2010000622388DA"
+      "frame_hex": "010600000B06065144314142435356315445553A7C51E2010000FD86E9F0"
     },
     {
       "id": "V-LINK-PROBE-001",
@@ -758,7 +758,7 @@
     {
       "id": "X-TRAILING-001",
       "description": "RESUME with one extra payload byte",
-      "frame_hex": "01050000090606535631544555444C314142433A7C51E200000000DDF4FE08",
+      "frame_hex": "010500000906065356315445555144314142433A7C51E2000000000D57C42B",
       "expected": "discard",
       "spec_rule": "5.4 step 8"
     },
@@ -856,14 +856,14 @@
     {
       "id": "X-SESSION-HALF-001",
       "description": "SESSION_ACCEPT with responder half 0x0000",
-      "frame_hex": "01030000070606444C3141424353563154455500013A7C0000000200001000004080010101000077890B57",
+      "frame_hex": "0103000007060651443141424353563154455500013A7C00000002000010000040800101010000A3E29068",
       "expected": "initiator fails setup",
       "spec_rule": "4.2"
     },
     {
       "id": "X-REQUEST-ID-001",
       "description": "SESSION_REQUEST with Request ID 0",
-      "frame_hex": "01020000020606535631544555444C3141424300003A7C00020000100000400180010101000101041002100086FF5C19",
+      "frame_hex": "0102000002060653563154455551443141424300003A7C0002000010000040018001010100010104100210002700881E",
       "expected": "discard",
       "spec_rule": "6.3"
     },
@@ -1056,14 +1056,14 @@
   ],
   "callsign_order": [
     {
-      "a": "DL1ABC",
+      "a": "QD1ABC",
       "b": "SV1TEU",
-      "lower": "DL1ABC"
+      "lower": "QD1ABC"
     },
     {
       "a": "SV1",
-      "b": "SV1A",
-      "lower": "SV1"
+      "b": "QS1A",
+      "lower": "QS1A"
     },
     {
       "a": "SV1TEU",
@@ -1077,7 +1077,7 @@
     },
     {
       "a": "9A1A",
-      "b": "A1A",
+      "b": "Q1A",
       "lower": "9A1A"
     }
   ]

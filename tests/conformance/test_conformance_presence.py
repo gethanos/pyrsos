@@ -60,7 +60,7 @@ def beaconing(sim: Simulation, adapter: object, first_sequence: int) -> Host:
 @pytest.mark.conformance("A06")
 def test_A06_restart_within_presence_ttl_is_silent_then_accepted() -> None:
     sim = Simulation(6)
-    a, b = sim.add_station("SV1TEU"), sim.add_station("DL1ABC")
+    a, b = sim.add_station("SV1TEU"), sim.add_station("QD1ABC")
     listener = Listener()
     before = beaconing(sim, a, first_sequence=50_000)
     sim.run(until_ms=600_000)

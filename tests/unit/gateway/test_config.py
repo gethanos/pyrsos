@@ -66,7 +66,7 @@ def test_a_minimal_simulated_station(tmp_path: Path) -> None:
     c = load_config(
         write(
             tmp_path,
-            '[station]\ncallsign = "DL1ABC"\n[radio]\nkind = "sim"\n[store]\npath = "s.db"\n',
+            '[station]\ncallsign = "QD1ABC"\n[radio]\nkind = "sim"\n[store]\npath = "s.db"\n',
         )
     )
     assert c.radio.kind == "sim" and c.radio.serial is None and c.log.path is None
@@ -75,7 +75,7 @@ def test_a_minimal_simulated_station(tmp_path: Path) -> None:
         load_config(
             write(
                 tmp_path,
-                '[station]\ncallsign = "DL1ABC"\n[radio]\nkind = "sim"\n'
+                '[station]\ncallsign = "QD1ABC"\n[radio]\nkind = "sim"\n'
                 '[store]\npath = "s.db"\n[limits]\nduty_fraction = 1\n',
             )
         ).limits.duty_fraction

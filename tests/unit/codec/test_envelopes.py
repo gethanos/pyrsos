@@ -239,7 +239,7 @@ def test_destination_callsign_is_validated() -> None:
 def test_beacon_with_a_destination_is_accepted() -> None:
     # spec 5.1 restricts broadcast to BEACON; no rule forbids a directed BEACON
     # (decision 0007), so the envelope accepts it and round-trips it.
-    h = DiscoveryHeader(FrameType.BEACON, 5, "SV1TEU", "DL1ABC")
+    h = DiscoveryHeader(FrameType.BEACON, 5, "SV1TEU", "QD1ABC")
     raw = decode_envelope(encode_envelope(h, b"\x00"), CTX)
     assert raw.header == h
 
@@ -250,8 +250,8 @@ def test_beacon_with_a_destination_is_accepted() -> None:
 @pytest.mark.parametrize(
     "header",
     [
-        DiscoveryHeader(FrameType.LINK_PROBE, 1, "SV1TEU", "DL1ABC"),  # session type
-        DiscoveryHeader(0x07, 1, "SV1TEU", "DL1ABC"),  # reserved
+        DiscoveryHeader(FrameType.LINK_PROBE, 1, "SV1TEU", "QD1ABC"),  # session type
+        DiscoveryHeader(0x07, 1, "SV1TEU", "QD1ABC"),  # reserved
         DiscoveryHeader(FrameType.SESSION_REQUEST, 1, "SV1TEU", None),  # broadcast
         DiscoveryHeader(FrameType.BEACON, 65536, "SV1TEU", None),
         DiscoveryHeader(FrameType.BEACON, -1, "SV1TEU", None),
