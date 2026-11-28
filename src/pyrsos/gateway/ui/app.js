@@ -114,6 +114,7 @@ async function reloadAll(status) {
   state.role = s.you.role;
   state.callsign = s.callsign;
   $("call").textContent = s.callsign;
+  document.title = "Pyrsos-IM · " + s.callsign; // two stations, two tabs: tell them apart
   const transmit = $("transmit");
   transmit.hidden = false;
   transmit.textContent = s.transmit === "ok" ? "Transmit ready" : "Transmit inhibited: " + s.transmit;

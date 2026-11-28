@@ -10,11 +10,13 @@ provides them once, as an open transport any application can use and any openly 
 modem can carry. Open specification, golden test vectors for independent implementations, and
 a reference implementation under the AGPL.
 
-![Two Pyrsos stations exchanging messages in the simulation demo](docs/images/demo.png)
+![Pyrsos-IM, the first application on Pyrsos, in the simulation demo: two stations exchanging messages](docs/images/demo.png)
+
+*Pyrsos-IM, the first application built on Pyrsos, in the simulation demo. Nothing is transmitted.*
 
 ## Try it: two stations on one computer
 
-The demo runs two Pyrsos gateways, DEMO1 and DEMO2, each with its own store and web interface,
+The demo runs Pyrsos-IM, the first application on Pyrsos, on two gateways, DEMO1 and DEMO2, each with its own store and web interface,
 linked by the simulator. Nothing is transmitted and no radio is needed. You need Python 3.12 or
 later and [uv](https://docs.astral.sh/uv/).
 

@@ -154,7 +154,7 @@ async def main(argv: list[str] | None = None) -> None:
     # A station keeps silent on discovery for two minutes after it starts (4.4);
     # the demo lets that pass in simulated time at once.
     sim.run(until_ms=sim.now_ms + WARM_UP_MS)
-    print("\nPyrsos demo: two gateways, linked by the simulator. Nothing is transmitted.")
+    print("\nPyrsos-IM demo: two gateways, linked by the Pyrsos simulator. Nothing is transmitted.")
     if earlier:
         print(f"Stores in {data}: reopened, with the conversations of earlier runs.")
         print("Start with --fresh to begin with empty ones.\n")
