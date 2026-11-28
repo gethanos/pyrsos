@@ -135,6 +135,7 @@ async function loadMessages() {
     $("norights").hidden = false;
     $("compose").hidden = true;
     $("newmsg").hidden = true;
+    $("nopeers").hidden = true;
     renderPeers();
     return;
   }
@@ -233,13 +234,6 @@ function span(text, className) {
   return s;
 }
 
-function stack(who, what) {
-  const div = document.createElement("div");
-  div.className = "grow";
-  div.append(span(who, "who"), document.createElement("br"), span(what, "what"));
-  return div;
-}
-
 function button(text, onClick) {
   const b = document.createElement("button");
   b.type = "button";
@@ -253,17 +247,33 @@ function button(text, onClick) {
 }
 
 function renderStations() {
+  // One row per station: heard, in a session, or both (decision 0060).
   const list = $("stations");
   list.replaceChildren();
-  for (const s of state.stations) {
-    const dot = span("", "dot " + s.presence);
-    const what = s.presence === "recent" ? "Heard recently" : "Not heard lately";
-    const parts = [dot, stack(s.callsign, what)];
-    const open = state.sessions.some((x) => x.peer === s.callsign && x.state !== "closed");
-    if (state.role === "operator" && !open) parts.push(button("Connect", () => connect(s.callsign)));
+  const calls = new Set(state.stations.map((s) => s.callsign));
+  for (const s of state.sessions) if (s.state !== "closed") calls.add(s.peer);
+  const heard = new Map(state.stations.map((s) => [s.callsign, s.presence]));
+  for (const call of [...calls].sort()) {
+    const presence = heard.get(call);
+    const session = sessionWith(call);
+    const notes = [];
+    if (session) notes.push(sessionLabel(session));
+    if (presence === "recent") notes.push("heard recently");
+    else if (presence) notes.push("not heard lately");
+    if (notes.length) notes[0] = notes[0][0].toUpperCase() + notes[0].slice(1);
+    const what = span(notes.join(" · "), "what" + (session && session.state === "connected" ? " ok" : ""));
+    const text = document.createElement("div");
+    text.className = "grow";
+    text.append(span(call, "who"), what);
+    const parts = [span("", "dot " + (presence || "none")), text];
+    if (state.role === "operator") {
+      if (session) parts.push(button("Close", (b) => closeSession(session.id, b)));
+      else parts.push(button("Connect", () => connect(call)));
+    }
     list.append(item(parts));
   }
-  $("nostations").hidden = state.stations.length > 0;
+  $("nostations").hidden = calls.size > 0;
+  $("stationcount").textContent = calls.size ? String(calls.size) : "";
 }
 
 function sessionLabel(s) {
@@ -276,21 +286,12 @@ function sessionLabel(s) {
     closing: "Closing",
     closed: "Closed",
   };
-  return (labels[s.state] || s.state) + (s.responder ? ", they called" : "");
+  return labels[s.state] || s.state;
 }
 
 function renderSessions() {
-  const list = $("sessions");
-  list.replaceChildren();
-  const shown = state.sessions.filter((s) => s.state !== "closed");
-  for (const s of shown) {
-    const parts = [stack(s.peer, sessionLabel(s))];
-    if (state.role === "operator") parts.push(button("Close", (b) => closeSession(s.id, b)));
-    list.append(item(parts));
-  }
-  $("nosessions").hidden = shown.length > 0;
-  renderPeerState();
-  renderStations(); // a station's Connect button follows its sessions
+  renderStations(); // sessions are shown with their stations
+  renderThread(); // the conversation's state and its messages' labels follow them
 }
 
 function peers() {
@@ -300,12 +301,33 @@ function peers() {
   return [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([peer]) => peer);
 }
 
+function lastMessage(peer) {
+  const all = [
+    ...state.inbox.filter((m) => m.from === peer).map((m) => ({ ...m, dir: "in" })),
+    ...state.outbox.filter((m) => m.to === peer).map((m) => ({ ...m, dir: "out" })),
+  ].sort((a, b) => a.created - b.created);
+  return all[all.length - 1];
+}
+
 function renderPeers() {
   const list = $("peers");
   list.replaceChildren();
-  for (const peer of peers()) {
-    const unsent = state.outbox.filter((m) => m.to === peer && m.state !== "delivered").length;
-    const li = item([stack(peer, unsent ? unsent + " not delivered yet" : "")], "pick");
+  const all = peers();
+  for (const peer of all) {
+    const waiting = state.outbox.filter(
+      (m) => m.to === peer && (m.state === "queued" || m.state === "sending" || m.state === "pending_retry"),
+    ).length;
+    const last = lastMessage(peer);
+    let preview = last ? (last.dir === "out" ? "You: " : "") + last.text : "";
+    let kind = "what";
+    if (waiting) {
+      preview = waiting + (waiting === 1 ? " message" : " messages") + " waiting";
+      kind = "what wait";
+    }
+    const text = document.createElement("div");
+    text.className = "grow";
+    text.append(span(peer, "who"), span(preview, kind));
+    const li = item([text], "pick");
     if (peer === state.peer) li.classList.add("sel");
     li.tabIndex = 0;
     li.addEventListener("click", () => openPeer(peer));
@@ -314,6 +336,7 @@ function renderPeers() {
     });
     list.append(li);
   }
+  $("nopeers").hidden = all.length > 0 || state.role === "viewer";
 }
 
 function openPeer(peer) {
@@ -326,13 +349,31 @@ function openPeer(peer) {
   $("text").focus();
 }
 
+function sessionWith(peer) {
+  const live = state.sessions.filter((s) => s.peer === peer && s.state !== "closed");
+  return live.find((s) => s.state === "connected") || live[0] || null;
+}
+
 function renderPeerState() {
+  const connectButton = $("peerconnect");
+  connectButton.hidden = true;
   if (!state.peer) {
     $("peerstate").textContent = "";
     return;
   }
-  const open = state.sessions.find((s) => s.peer === state.peer && s.state === "connected");
-  $("peerstate").textContent = open ? "Connected" : "No session: messages wait until one opens";
+  const session = sessionWith(state.peer);
+  if (session && session.state === "connected") {
+    $("peerstate").textContent = "Connected";
+  } else if (session) {
+    $("peerstate").textContent = sessionLabel(session) + "…";
+  } else {
+    // A message waits for a session; only an operator opens one (decision 0060).
+    $("peerstate").textContent = "No session: messages wait until one opens";
+    if (state.role === "operator") {
+      connectButton.textContent = "Connect to " + state.peer;
+      connectButton.hidden = false;
+    }
+  }
 }
 
 function when(seconds) {
@@ -368,6 +409,9 @@ function renderThread() {
     } else {
       let label = STATES[m.state] || m.state;
       if (m.state === "failed" && m.reason) label += " (" + m.reason + ")";
+      const waiting = m.state === "queued" || m.state === "pending_retry";
+      const session = sessionWith(state.peer);
+      if (waiting && !(session && session.state === "connected")) label += ", waiting for a session";
       status = span(label + (m.created ? " · " + when(m.created) : ""), "st " + m.state);
     }
     li.append(text, status);
@@ -455,6 +499,9 @@ document.addEventListener("DOMContentLoaded", () => {
   $("compose").addEventListener("submit", send);
   $("connectform").addEventListener("submit", connectFromForm);
   $("newmsg").addEventListener("click", newMessage);
+  $("peerconnect").addEventListener("click", () => {
+    if (state.peer) connect(state.peer);
+  });
   $("text").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();

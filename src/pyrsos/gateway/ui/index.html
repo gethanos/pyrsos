@@ -32,25 +32,28 @@
 
   <div class="app" id="app" hidden>
     <aside class="side">
-      <section>
-        <h2>Stations heard</h2>
-        <ul class="list" id="stations"></ul>
-        <p class="muted small" id="nostations">No stations heard yet.</p>
-      </section>
-      <section>
-        <h2>Sessions</h2>
-        <ul class="list" id="sessions"></ul>
-        <p class="muted small" id="nosessions">No sessions.</p>
-        <form class="inline" id="connectform" hidden>
-          <label class="sr" for="connectpeer">Callsign</label>
-          <input id="connectpeer" placeholder="Callsign" maxlength="12" spellcheck="false">
-          <button class="btn ghost" type="submit">Connect</button>
-        </form>
-      </section>
-      <section>
-        <h2>Conversations</h2>
+      <section class="panel">
+        <header class="panelhead">
+          <h2>Conversations</h2>
+          <button class="btn ghost small" id="newmsg" type="button">+ New</button>
+        </header>
         <ul class="list" id="peers"></ul>
-        <button class="btn ghost wide" id="newmsg" type="button">New message</button>
+        <p class="empty" id="nopeers">No conversations yet. Write a message to start one.</p>
+      </section>
+      <section class="panel">
+        <header class="panelhead">
+          <h2>Stations</h2>
+          <span class="count" id="stationcount"></span>
+        </header>
+        <ul class="list" id="stations"></ul>
+        <p class="empty" id="nostations">No stations heard yet. Stations appear here when their signals are heard.</p>
+        <form class="callform" id="connectform" hidden>
+          <label for="connectpeer">Call a station</label>
+          <div class="inline">
+            <input id="connectpeer" placeholder="Callsign" maxlength="12" spellcheck="false">
+            <button class="btn ghost" type="submit">Connect</button>
+          </div>
+        </form>
       </section>
     </aside>
 
@@ -58,6 +61,7 @@
       <header class="threadhead">
         <h2 id="peer">Choose a conversation</h2>
         <span class="muted small" id="peerstate"></span>
+        <button class="btn ghost small" id="peerconnect" type="button" hidden></button>
       </header>
       <ol class="msgs" id="msgs" aria-live="polite"></ol>
       <p class="muted center" id="nomsgs">No messages yet.</p>

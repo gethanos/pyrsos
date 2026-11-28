@@ -82,7 +82,7 @@ def test_two_operators_talk_through_the_interface(demo) -> None:  # type: ignore
         a.locator("#stream.ok").wait_for(timeout=10_000)
         a.fill("#connectpeer", "demo2")
         a.click("#connectform button")
-        a.locator("#sessions li", has_text="Connected").wait_for(timeout=60_000)
+        a.locator("#stations li", has_text="Connected").wait_for(timeout=60_000)
         a.click("#newmsg")
         a.fill("#to", "demo2")
         a.fill("#text", "Καλησπέρα από DEMO1. Copy?")
