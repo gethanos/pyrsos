@@ -1,0 +1,64 @@
+# Testing Pyrsos
+
+Thank you for testing. This release is a **simulation**: two Pyrsos gateways run on your
+computer and talk through the Pyrsos simulator. Nothing is transmitted, and no radio is
+needed. Everything above the radio link is the real software: Pyrsos-IM, the gateway, its
+store, API, events and web interface.
+
+## Set up
+
+You need Python 3.12 or later, [uv](https://docs.astral.sh/uv/) and git. The demo is checked
+on Linux and Windows and should run on macOS too.
+
+```bash
+git clone https://github.com/gethanos/pyrsos.git && cd pyrsos
+uv sync --extra gateway
+uv run python -m pyrsos.demo --fresh
+```
+
+It prints two addresses (DEMO1 and DEMO2) and a sign-in token for each. Open each address in
+its own browser tab and sign in. Press **Help** in the interface for what everything means.
+
+## Things to try
+
+Each takes a few minutes. Note what you expected and what happened; both matter.
+
+1. **First contact.** Wait until each station appears under *Stations* (about half a minute).
+   Check what it says: heard, no two-way contact yet, an SNR. Press **Connect** on DEMO1, write
+   to DEMO2, reply from DEMO2.
+2. **A message before a session.** Restart with `--fresh`, write from DEMO1 to DEMO2 before
+   connecting. It should say *Queued, waiting for a session*, then go out when you connect.
+3. **Close in the middle.** Send a long message (paste a few paragraphs) and press **Close**
+   while it is *Sending*. Connect again: it should go through *Waiting to retry* to *Delivered*,
+   and arrive once.
+4. **A poor band.** Restart with `--loss 0.2`. Send several messages both ways and watch the
+   retries. Every message should end *Delivered*, and arrive once.
+5. **Restarts.** Stop the demo (Ctrl+C) in the middle of a conversation and start it again
+   *without* `--fresh`: the conversation should still be there, and anything unsent should be
+   sent once you connect.
+6. **A station that is not there.** Under *Call a station*, connect to `Q9ZZ`. It should say
+   *Never heard* and *Calling*, and the call should end in a reported failure. Other sessions
+   keep working meanwhile, though they may be slower while it calls.
+7. **Two tabs, sign out.** Sign out of DEMO1 and write to it from DEMO2. Sign in to DEMO1 again:
+   the message should be there.
+8. **Text.** Greek, emoji, long lines, empty lines: what you send should arrive exactly.
+
+## Reporting
+
+Open an issue and choose **Test report** (it worked, or partly) or **Bug report** (something
+went wrong). Please include:
+
+- the version: the output of `git rev-parse --short HEAD`;
+- your system (`Linux`, `Windows 11`, `macOS 15`…) and Python version (`uv run python -V`);
+- the command you started the demo with;
+- what you did, what you expected, what happened;
+- the demo's terminal output, and a screenshot if it helps.
+
+Security problems go privately to the maintainer as [SECURITY.md](SECURITY.md) describes, not
+in an issue.
+
+## Not part of this release
+
+Real radios and modems, many stations on one channel, moving off the calling frequency and any
+transmission on the air. **Do not transmit with Pyrsos software** until field testing and the
+regulatory review are complete.
