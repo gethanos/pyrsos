@@ -46,7 +46,9 @@ store, and every problem is reported at once, not only the first.
     submissions_per_minute = 20
     max_queued = 100
 
-Relative paths are taken from the directory of the station file.
+Relative paths are taken from the directory of the station file. On Windows, a path
+that starts with / but names no drive is taken on the station file's drive, as
+Windows itself reads it; forward slashes work on every platform.
 """
 
 from __future__ import annotations
