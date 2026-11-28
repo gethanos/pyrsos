@@ -38,23 +38,31 @@ textarea{resize:vertical}
 .btn.ghost{background:transparent;color:var(--text);border-color:var(--line)}
 .btn.ghost:hover{border-color:var(--ember)}
 .btn.small{padding:3px 10px;font-size:13px}
-.btn.wide{width:100%;margin-top:8px}
 .btn:disabled{opacity:.5;cursor:default}
-.app{flex:1;min-height:0;display:grid;grid-template-columns:280px 1fr}
-.side{border-right:1px solid var(--line);padding:14px;overflow-y:auto;background:var(--deep)}
-.side h2{font-size:13px;font-weight:500;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin:14px 0 8px}
-.list{list-style:none;margin:0;padding:0;display:grid;gap:4px}
-.list li{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:8px}
-.list li .who{font-family:var(--mono);font-weight:500}
-.list li .what{font-size:12px;color:var(--muted)}
+.app{flex:1;min-height:0;display:grid;grid-template-columns:300px minmax(0,1fr)}
+.side{border-right:1px solid var(--line);padding:16px 14px;overflow-y:auto;background:var(--deep);display:flex;flex-direction:column;gap:18px}
+.panel{display:flex;flex-direction:column;gap:6px}
+.panelhead{display:flex;align-items:center;justify-content:space-between;padding:0 4px 8px;border-bottom:1px solid var(--line)}
+.panelhead h2{margin:0;font-size:15px;font-weight:600;color:var(--text);letter-spacing:.01em}
+.count{font-size:12px;color:var(--muted)}
+.list{list-style:none;margin:4px 0 0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.list li{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:color-mix(in srgb,var(--panel) 55%,transparent)}
+.list li .who{font-family:var(--mono);font-weight:500;font-size:15px}
+.list li .what{font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+#stations li .what{white-space:normal}
+.list li .what.ok{color:var(--phosphor)} .list li .what.wait{color:var(--ember)}
 .list li .grow{flex:1;min-width:0}
-.list li.sel{background:color-mix(in srgb,var(--ember) 16%,transparent)}
+.list li.sel{border-color:var(--ember);background:color-mix(in srgb,var(--ember) 14%,transparent)}
 .list li.pick{cursor:pointer}
-.list li.pick:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}
-.dot.recent{background:var(--phosphor)} .dot.stale{background:var(--ember)}
-.inline{display:flex;gap:6px;margin-top:8px}
-.inline input{flex:1;font-family:var(--mono);text-transform:uppercase}
+.list li.pick:hover{border-color:color-mix(in srgb,var(--ember) 60%,transparent)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--muted);flex:none}
+.dot.recent{background:var(--phosphor);box-shadow:0 0 6px var(--phosphor)} .dot.stale{background:var(--ember)}
+.empty{font-size:13px;color:var(--muted);margin:6px 4px 0}
+.callform{margin-top:8px;padding:10px;border:1px dashed var(--line);border-radius:10px;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
+.callform label{font-size:13px}
+.inline{display:flex;gap:6px}
+.inline input{flex:1;width:0;font-family:var(--mono);text-transform:uppercase}
+.inline .btn,.list li .btn{flex:none}
 .thread{display:flex;flex-direction:column;min-height:0;padding:14px 18px}
 .threadhead{display:flex;align-items:baseline;gap:12px;border-bottom:1px solid var(--line);padding-bottom:8px}
 .threadhead h2{margin:0;font-family:var(--mono);font-size:20px;font-weight:500}
