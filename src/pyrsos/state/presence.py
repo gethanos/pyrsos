@@ -27,6 +27,7 @@ class _Seen:
     last_ms: int
     ttl_ms: int
     reachable: bool = False
+    exchanged_ms: int | None = None  # the last completed two-way exchange
 
 
 @dataclass(slots=True)
@@ -47,7 +48,9 @@ class PresenceTable:
     def exchanged(self, callsign: str, now_ms: int) -> None:
         """A completed two-way exchange with ``callsign``: it is reachable."""
         self.heard(callsign, now_ms)
-        self._stations[callsign].reachable = True
+        seen = self._stations[callsign]
+        seen.reachable = True
+        seen.exchanged_ms = max(seen.exchanged_ms or now_ms, now_ms)
 
     def presence(self, callsign: str, now_ms: int) -> Presence:
         seen = self._stations.get(callsign)
@@ -62,6 +65,21 @@ class PresenceTable:
             and seen.reachable
             and self.presence(callsign, now_ms) is not Presence.EXPIRED
         )
+
+    def last_heard(self, callsign: str) -> int | None:
+        """When a valid frame from ``callsign`` last arrived, or None if never."""
+        seen = self._stations.get(callsign)
+        return None if seen is None else seen.last_ms
+
+    def last_exchanged(self, callsign: str) -> int | None:
+        """When a two-way exchange with ``callsign`` last completed, or None if never.
+        Hearing a station is not the same: it may not hear us."""
+        seen = self._stations.get(callsign)
+        return None if seen is None else seen.exchanged_ms
+
+    def known(self, now_ms: int) -> list[str]:
+        """Every station still within retention, recent or stale, in callsign order."""
+        return sorted(c for c in self._stations if self.presence(c, now_ms) is not Presence.EXPIRED)
 
     def recent(self, now_ms: int) -> list[str]:
         """Recent stations in callsign order; their count is N - 1 for beacons (6.2)."""

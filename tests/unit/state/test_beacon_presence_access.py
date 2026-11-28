@@ -222,3 +222,23 @@ def test_other_events_change_nothing() -> None:
     state = ACCESS.step(AccessState(), WantToSend(), 0).state
     assert ACCESS.step(state, StationsHeard(3), 1).state == state
     assert ACCESS.step(state, WantToSend(), 1).actions == ()  # already trying
+
+
+def test_heard_and_two_way_contact_are_kept_apart() -> None:
+    # Hearing a station is not reaching it (decision 0068).
+    from pyrsos.state.presence import PresenceTable
+
+    table = PresenceTable()
+    table.heard("QD1ABC", 1_000)
+    assert table.last_heard("QD1ABC") == 1_000 and table.last_exchanged("QD1ABC") is None
+    assert not table.reachable("QD1ABC", 2_000)
+    table.exchanged("QD1ABC", 5_000)
+    assert table.last_exchanged("QD1ABC") == 5_000 and table.reachable("QD1ABC", 6_000)
+    table.heard("QD1ABC", 9_000)  # heard again: the two-way contact keeps its own time
+    assert (table.last_heard("QD1ABC"), table.last_exchanged("QD1ABC")) == (9_000, 5_000)
+    assert table.last_heard("Q1A") is None and table.last_exchanged("Q1A") is None
+    stale_at = 9_000 + table.default_ttl_s * 1000
+    assert (
+        table.known(stale_at) == ["QD1ABC"] and table.recent(stale_at) == []
+    )  # stale, still listed
+    assert table.known(9_000 + table.retention_ms) == []

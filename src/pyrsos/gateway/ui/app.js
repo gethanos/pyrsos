@@ -125,7 +125,36 @@ async function reloadAll(status) {
 
 async function loadStations() {
   state.stations = (await api("GET", "/api/v1/stations")).data || [];
+  state.stationsAt = Date.now(); // ages in the answer are as of this moment
   renderStations();
+}
+
+// "4 min ago" from an age in seconds at fetch time, kept current between fetches.
+function ago(ageS) {
+  const s = ageS + Math.floor((Date.now() - state.stationsAt) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.floor(s / 60) + " min ago";
+  if (s < 86400) return Math.floor(s / 3600) + " h ago";
+  return Math.floor(s / 86400) + " d ago";
+}
+
+// What we know about a station, and only that (decision 0068): heard is not
+// reachable, and an old or missing measurement is never shown as a good link.
+function stationLines(station) {
+  if (!station) return ["Never heard"];
+  const lines = [];
+  lines.push((station.presence === "recent" ? "Heard " : "Not heard lately: last ") + ago(station.heard_age_s));
+  lines.push(station.two_way_age_s === null ? "No two-way contact yet" : "Two-way contact " + ago(station.two_way_age_s));
+  const link = station.link;
+  if (!link || link.snr_db === null) {
+    lines.push("Link quality unknown");
+  } else {
+    let text = "SNR " + link.snr_db.toFixed(1) + " dB";
+    if (link.mode !== null) text += ", mode " + link.mode;
+    text += ", " + ago(link.age_s);
+    lines.push(link.stale ? text + " (stale)" : text);
+  }
+  return lines;
 }
 
 async function loadSessions() {
@@ -196,7 +225,8 @@ function openStream() {
     state.seq = event.seq;
     const family = event.type.split(".")[0];
     if (family === "station") reloadSoon(["stations"]);
-    else if (family === "session") reloadSoon(["sessions"]);
+    else if (family === "session") reloadSoon(["sessions", "stations"]); // two-way contact
+    else if (family === "link") reloadSoon(["stations"]); // a new measurement
     else if (family === "message" || family === "record") reloadSoon(["messages"]);
     else if (family === "radio") reloadAll();
   };
@@ -250,25 +280,25 @@ function button(text, onClick) {
 }
 
 function renderStations() {
-  // One row per station: heard, in a session, or both (decision 0060).
+  // One row per station: heard, in a session, or both (decisions 0060, 0068).
   const list = $("stations");
   list.replaceChildren();
   const calls = new Set(state.stations.map((s) => s.callsign));
   for (const s of state.sessions) if (s.state !== "closed") calls.add(s.peer);
-  const heard = new Map(state.stations.map((s) => [s.callsign, s.presence]));
+  const known = new Map(state.stations.map((s) => [s.callsign, s]));
   for (const call of [...calls].sort()) {
-    const presence = heard.get(call);
+    const station = known.get(call);
+    const presence = station ? station.presence : "none";
     const session = sessionWith(call);
-    const notes = [];
-    if (session) notes.push(sessionLabel(session));
-    if (presence === "recent") notes.push("heard recently");
-    else if (presence) notes.push("not heard lately");
-    if (notes.length) notes[0] = notes[0][0].toUpperCase() + notes[0].slice(1);
-    const what = span(notes.join(" · "), "what" + (session && session.state === "connected" ? " ok" : ""));
     const text = document.createElement("div");
     text.className = "grow";
-    text.append(span(call, "who"), what);
-    const parts = [span("", "dot " + (presence || "none")), text];
+    text.append(span(call, "who"));
+    if (session) text.append(span(sessionLabel(session), "what" + (session.state === "connected" ? " ok" : "")));
+    for (const line of stationLines(station)) {
+      const kind = line.endsWith("(stale)") || line.startsWith("Never") || line.endsWith("unknown") ? " dim" : "";
+      text.append(span(line, "what small" + kind));
+    }
+    const parts = [span("", "dot " + presence), text];
     if (state.role !== "viewer") {
       text.classList.add("open");
       text.title = "Open the conversation with " + call;
@@ -527,6 +557,12 @@ document.addEventListener("DOMContentLoaded", () => {
       $("compose").requestSubmit();
     }
   });
+  setInterval(() => {
+    if (!$("app").hidden) renderStations(); // ages move on
+  }, 15000);
+  setInterval(() => {
+    if (!$("app").hidden) loadStations(); // new measurements and stations
+  }, 60000);
   if (token()) start();
   else showLogin("");
 });

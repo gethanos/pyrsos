@@ -37,6 +37,7 @@ from pyrsos.gateway.store import Store
 from pyrsos.transport.runtime import SessionsUnavailable, StationRuntime
 
 WINDOW_MS = 60_000
+LINK_STALE_S = 600  # a modem measurement older than this is reported as stale
 AUTH_TIMEOUT_S = 10.0
 CLOSE_UNAUTHORIZED = 4401  # no valid token in the first message
 CLOSE_TOO_SLOW = 4008  # could not keep up: reconnect with "since"
@@ -178,12 +179,42 @@ def create_app(gw: Gateway) -> FastAPI:
 
     @app.get("/api/v1/stations")
     async def stations(c: Viewer) -> list[dict[str, Any]]:
-        now = gw.runtime.now()
-        table = gw.runtime.presence
-        return [
-            {"callsign": call, "presence": table.presence(call, now).value}
-            for call in table.recent(now)
-        ]
+        """Every station heard within retention, recent or stale (decision 0068).
+        Ages are in seconds at the moment of the answer; heard and two-way
+        contact are reported apart, and a modem measurement older than
+        LINK_STALE_S says so instead of passing for the link now."""
+        rt = gw.runtime
+        now = rt.now()
+        utc = rt.clock.utc_s()
+        table = rt.presence
+        out = []
+        for call in table.known(now):
+            heard = table.last_heard(call)
+            exchanged = table.last_exchanged(call)
+            report = rt.link_report(call)
+            link = None
+            if report is not None:
+                age = (now - report[0]) // 1000
+                link = {
+                    "snr_db": None if report[1] is None else round(report[1], 1),
+                    "mode": report[2],
+                    "age_s": age,
+                    "stale": age > LINK_STALE_S,
+                    "source": "modem",
+                }
+            heard_age = None if heard is None else (now - heard) // 1000
+            out.append(
+                {
+                    "callsign": call,
+                    "presence": table.presence(call, now).value,
+                    "heard_age_s": heard_age,
+                    "heard_utc": None if utc is None or heard_age is None else utc - heard_age,
+                    "two_way_age_s": None if exchanged is None else (now - exchanged) // 1000,
+                    "reachable": table.reachable(call, now),
+                    "link": link,
+                }
+            )
+        return out
 
     @app.get("/api/v1/sessions")
     async def sessions(c: Viewer) -> list[dict[str, Any]]:

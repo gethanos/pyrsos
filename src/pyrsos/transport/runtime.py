@@ -339,6 +339,8 @@ class StationRuntime:
         self._result_listeners: list[Callable[[RecordResult], None]] = []
         self._note_listeners: list[Callable[[int | None, str], None]] = []
         self._station_listeners: list[Callable[[str, str, bool], None]] = []
+        self._rx_measure: tuple[float | None, int | None] | None = None
+        self._link_by_peer: dict[str, tuple[int, float | None, int | None]] = {}
         self._datagram_handlers: dict[ProfileRef, Callable[[ReceivedDatagram], None]] = {}
         self.received_datagrams: list[tuple[int, int, Any]] = []  # (time, key, DatagramReceived)
         self.presence = PresenceTable()
@@ -423,8 +425,21 @@ class StationRuntime:
 
     # ======================================================== receiving
 
-    def receive(self, data: bytes) -> None:
-        """A frame from the modem (spec 5.4)."""
+    def receive(self, data: bytes, snr_db: float | None = None, mode: int | None = None) -> None:
+        """A frame from the modem (spec 5.4), with what the modem measured on it, if
+        anything. The measurement is kept for the station the frame came from."""
+        self._rx_measure = (snr_db, mode)
+        try:
+            self._receive(data)
+        finally:
+            self._rx_measure = None
+
+    def link_report(self, callsign: str) -> tuple[int, float | None, int | None] | None:
+        """(when, SNR in dB, mode) of the last frame from ``callsign`` the modem
+        measured, or None if no frame from it carried a measurement."""
+        return self._link_by_peer.get(callsign)
+
+    def _receive(self, data: bytes) -> None:
         now = self.now()
         if self._floor_until > now:  # the answer came: the floor returns after the guard
             self._floor_until = min(self._floor_until, now + TURNAROUND_GUARD_MS)
@@ -1108,6 +1123,9 @@ class StationRuntime:
         self._drain()
 
     def _heard(self, callsign: str, now: int, beacon_ttl_s: int | None = None) -> None:
+        measure = self._rx_measure
+        if measure is not None and measure[0] is not None:
+            self._link_by_peer[callsign] = (now, measure[0], measure[1])
         before = self.presence.presence(callsign, now)
         self.presence.heard(callsign, now, beacon_ttl_s)
         self._station_changed(callsign, before)

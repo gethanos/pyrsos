@@ -689,7 +689,7 @@ What M5 built around the runtime, each part with the decision that records it:
 | `gateway/im.py` | Joins inbox, outbox, runtime and store; sends through the scheduler, never from inside the runtime's event handling | 0051, 0063 |
 | `gateway/api/` | REST API: bearer tokens, roles, idempotency keys, rate limits, localhost unless configured with TLS | 0054, 0055 |
 | `gateway/events.py` | The event stream of spec 13.2 over WebSocket, resumable within a gateway run | 0056, 0058 |
-| `gateway/ui/` | The web interface: one page, no external resources, strict content policy, help that the tests hold to the code | 0059, 0060, 0062 |
+| `gateway/ui/` | The web interface: one page, no external resources, strict content policy, help that the tests hold to the code; per station, last heard, two-way contact and the modem's last measurement with its age | 0059, 0060, 0062, 0068 |
 | `demo/` | Two gateways linked by the simulator in real time, and the simulated-station glue the tests share | 0059, 0060, 0065 |
 
 ## 7. Testing and CI

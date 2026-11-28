@@ -100,3 +100,5 @@ textarea{resize:vertical}
 .help dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px}
 .help dt{font-weight:600} .help dd{margin:0;color:var(--muted)}
 .threadhead h2.plain{font-family:var(--sans);font-weight:500;font-size:18px;color:var(--muted)}
+.list li .what.small{font-size:12px}
+.list li .what.dim{opacity:.7;font-style:italic}

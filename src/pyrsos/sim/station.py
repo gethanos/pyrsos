@@ -267,7 +267,7 @@ class SimAdapter:
         for frame in burst.frames:
             self._record("rx" if heard else "deaf", frame, burst.mode, delivery.src)
             if heard:
-                self._emit(RxFrame(frame, burst.mode, self.clock.monotonic_ms(), None))
+                self._emit(RxFrame(frame, burst.mode, self.clock.monotonic_ms(), delivery.snr_db))
 
     # ----------------------------------------------------------------- helpers
 
