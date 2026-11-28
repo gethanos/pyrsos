@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # Pyrsos Protocol Specification v1.0
 
-1.0 rev 11 · 2026-11-28 · SV1TEU (Athanasios Antonios Georgalas)
+1.0 rev 12 · 2026-11-29 · SV1TEU (Athanasios Antonios Georgalas)
 
 Pyrsos v1.0 is the implementation baseline: a decentralized, modem-independent transport for amateur HF radio that offers applications reliable records, unreliable datagrams and logical channels, with Pyrsos Instant Messaging (Pyrsos-IM) as the first application profile. The name is Greek: a *pyrsos* (πυρσός) is a signal torch, the fire beacons with which ancient Greeks relayed messages across long distances. Drafts up to v1.0 rev 4 used the working name HFNET. It supersedes all v0.x drafts; nothing has been deployed, so no backward compatibility is kept and the wire version restarts at `0x01`.
 
@@ -973,9 +973,9 @@ Pyrsos v1 provides integrity against accidental errors, stale-frame rejection an
 
 Payloads are never encrypted or obscured on amateur RF. Any future authentication (signatures) is a separate extension that must first be checked against Greek and other applicable rules, independently of any encryption question.
 
-### 13.2 Gateway API (reference implementation, informative)
+### 13.2 Gateway API
 
-The API is not part of the RF protocol, but these rules are normative for conforming gateways:
+The API is not part of the RF protocol: an implementation of Pyrsos need not offer this API, or any API like it, to conform. A gateway that does let applications submit traffic or control the station follows these rules, which are normative:
 
 - Listen on localhost by default. Remote access requires explicit configuration, TLS, and authenticated clients.
 - Separate roles: **viewer** (read state), **user** (submit and read messages), **operator** (sessions, beacons, QSY, channel and radio settings). Only an operator-authorized policy can cause transmission.
@@ -983,7 +983,7 @@ The API is not part of the RF protocol, but these rules are normative for confor
 - Every submission carries a client-generated idempotency key, persisted before anything is queued; a repeated key returns the existing state and never queues a second transmission.
 - No endpoint exposes PTT or raw radio control. A WebSocket connection is never permission to transmit.
 
-Suggested resources: `/api/v1/status`, `/radio`, `/stations`, `/sessions`, `/sessions/{id}/channels`, `/messages`, `/beacon`, with events `station.*`, `session.*`, `record.*`, `message.queued|sending|delivered|failed|pending_retry`, `message.received`, `radio.*`, `link.metrics`. `message.received` announces a new Pyrsos-IM message stored in the inbox, with its `uid` (16 hexadecimal digits), `from` (the sender's callsign), `text` and `created` (the sender's UTC Unix seconds, 0 if unknown). It is sent once per stored message, never for a duplicate or a rejected record, and only to clients that may read messages (user and operator).
+The reference implementation's resources and events, given for orientation and informative: `/api/v1/status`, `/radio`, `/stations`, `/sessions`, `/sessions/{id}/channels`, `/messages`, `/beacon`, with events `station.*`, `session.*`, `record.*`, `message.queued|sending|delivered|failed|pending_retry`, `message.received`, `radio.*`, `link.metrics`. `message.received` announces a new Pyrsos-IM message stored in the inbox, with its `uid` (16 hexadecimal digits), `from` (the sender's callsign), `text` and `created` (the sender's UTC Unix seconds, 0 if unknown). It is sent once per stored message, never for a duplicate or a rejected record, and only to clients that may read messages (user and operator).
 
 **Antenna tuner.** An operator may ask the gateway to tune the station's antenna tuner for a given frequency. The gateway sets the radio to that frequency and starts the tuner through its own radio control, for example a radio's built-in tuner over CAT; the request names a frequency, never a PTT action. Results are reported as `radio.tune_started`, `radio.tune_completed` and `radio.tune_failed`. A station may also be configured to tune automatically before its first transmission on a frequency it has not tuned for.
 
@@ -1272,6 +1272,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Revision | Date | Changes |
 | --- | --- | --- |
+| 1.0 rev 12 | 2026-11-29 | 13.2 states what is normative: the safety and security rules for a gateway that offers an API; the reference implementation's resource and event names are informative, and an implementation need not offer this API. Editorial; no byte on the air changed |
 | 1.0 rev 11 | 2026-11-28 | Pyrsos-IM: a message whose record ended REJECTED 0x03 (channel closed) is Pending retry, not Failed (10.4, decision 0064). 13.2 lists the gateway event `message.received` with its payload (decision 0056). Editorial: enhancement proposals named in full (15.3, 16); the AGPL row states the source obligation exactly (15.3); M7 candidates (15.2); non-goals (1). No byte on the air changed |
 | 1.0 rev 10 | 2026-11-27 | Public interoperability freeze (decision 0047, section 1); clarifications from building and testing the reference implementation, no byte on the air changed (decision 0048): adapter channel assessment (3.5); Session ID halves kept across restarts (4.2); channel access cannot prevent collisions (6.2); refused channels carry no parameters (6.4, 7.1); ERROR 0x0003 only for otherwise valid record frames, datagrams on channel 0 or 255 discarded, channel numbers quarantined (7.1); record-ID window for records arriving out of order (7.2); incomplete-record slots and admission (7.3); when a change counts as reported, and what a LINK\_PROBE is answered with (7.4); retry limits per fragment, local failures counted apart, the ACK wait, cancel (7.6); credit as a snapshot, its computation and its scope (7.7); datagram loss (7.8); local cancel of an unanswered request (9.1); the delay assumption of invariant 1 (14.3); S07 outcome (14.4); a lost RATE\_CONFIRM (A.5) |
 | 1.0 rev 9 | 2026-11-24 | Antenna tuner support in the gateway (decision 0015), wire format unchanged: an operator tune request and its events (13.2); tuning carriers under the transmit controller, never during a session exchange or rendezvous (12.3, 13.3); tuning in the regulatory review (13.5); station observations keep their frequency and profiles (13.4); tuning during QSY and further station hardware added to 16.1 |

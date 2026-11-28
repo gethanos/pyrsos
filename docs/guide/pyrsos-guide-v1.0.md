@@ -3,13 +3,13 @@
 
 2026-11-17 · SV1TEU (Athanasios Antonios Georgalas)
 
-This guide turns the Pyrsos Protocol Specification v1.0 (rev 3, `docs/spec/pyrsos-spec-v1.0.md`) into a build plan: the stack, the interfaces in code, the tests, and a numbered task list that we work through one task per session. The specification decides what goes on the wire; this guide decides how the reference implementation is built.
+This guide turns the Pyrsos Protocol Specification v1.0 (`docs/spec/pyrsos-spec-v1.0.md`; its first line names the current revision) into a build plan: the stack, the interfaces in code, the tests, and a numbered task list that we work through one task per session. The specification decides what goes on the wire; this guide decides how the reference implementation is built.
 
 ## 1. How to use these documents
 
 | Document | Role | Changes through |
 | --- | --- | --- |
-| Pyrsos Protocol Specification v1.0 (`docs/spec/pyrsos-spec-v1.0.md`) | Normative: wire format, procedures, conformance | HEP process (spec 15.3) |
+| Pyrsos Protocol Specification v1.0 (`docs/spec/pyrsos-spec-v1.0.md`) | Normative: wire format, procedures, conformance | Enhancement proposals (spec 15.3, `docs/proposals/`) |
 | This Implementation Guide (`docs/guide/pyrsos-guide-v1.0.md`) | Normative for the reference implementation only: stack, interfaces, layout, tasks | Normal pull requests |
 | `vectors/pyrsos-v1-vectors.json` and `generate_vectors.py` | Normative test data; the file wins over any excerpt | Same change as the spec rule it tests |
 
