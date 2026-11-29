@@ -98,3 +98,37 @@ def test_frames_not_yet_allowed_wait_and_removal_keeps_the_rotation_right() -> N
     assert len(q) == 0 and q.choose(lambda e: True) is None
     with pytest.raises(ValueError):
         TxQueue(quantum=0)
+
+
+# ------------------------------------------------------- decision 0077
+
+
+def _bytes_served(q: TxQueue, picks: int) -> dict[tuple[int | None, int], int]:
+    served: dict[tuple[int | None, int], int] = {}
+    for _ in range(picks):
+        index = q.choose(lambda e: True)
+        assert index is not None
+        e = q.take(index)
+        served[e.flow] = served.get(e.flow, 0) + len(e.data)
+    return served
+
+
+def test_frames_larger_than_the_quantum_wait_their_fair_rounds() -> None:
+    # Finding 7: a 600-byte flow and a 60-byte flow, quantum 256, both always
+    # backlogged, share airtime by bytes: the large one is not served whenever it
+    # happens to be first in rotation.
+    q = TxQueue(quantum=256)
+    for _ in range(200):
+        q.push(entry("big", Lane.NORMAL, (1, 1), size=600))
+        q.push(entry("small", Lane.NORMAL, (1, 2), size=60))
+    served = _bytes_served(q, 150)
+    big, small = served[(1, 1)], served[(1, 2)]
+    assert abs(big - small) <= 600 + 60  # within one frame of each other
+    assert big > 0 and small > 0  # both progress
+
+
+def test_a_lone_large_frame_is_still_sent() -> None:
+    q = TxQueue(quantum=64)
+    q.push(entry("huge", Lane.BULK, (1, 1), size=1_000))
+    index = q.choose(lambda e: True)
+    assert index is not None and q.take(index).flow == (1, 1) and len(q) == 0

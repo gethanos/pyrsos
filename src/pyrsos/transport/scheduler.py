@@ -118,13 +118,16 @@ class TxQueue:
         return None
 
     def take(self, index: int) -> Queued:
-        """Removes the chosen frame and charges its flow."""
+        """Removes the chosen frame and charges its flow. If its deficit does not
+        cover it yet, the rounds it takes are played first: every waiting flow of
+        the lane earns a quantum per round, as deficit round robin does, so a frame
+        larger than the quantum waits its fair number of rounds (decision 0077)."""
         entry = self._entries.pop(index)
         if entry.lane > Lane.RETRANSMIT:
             rotation = self._rotation.get(entry.lane, [])
-            if self._deficit.get(entry.flow, 0) < len(entry.data):
-                for flow in rotation:  # a new round: every waiting flow earns a quantum
-                    self._deficit[flow] = self._deficit.get(flow, 0) + self.quantum
+            rounds = self._rounds(entry.flow, len(entry.data))
+            for flow in rotation:
+                self._deficit[flow] = self._deficit.get(flow, 0) + rounds * self.quantum
             self._deficit[entry.flow] -= len(entry.data)
             i = rotation.index(entry.flow)  # the next visit starts after this flow
             rotation[:] = rotation[i + 1 :] + rotation[: i + 1]
@@ -140,14 +143,21 @@ class TxQueue:
         return heads
 
     def _drr_pick(self, lane: Lane, heads: dict[Flow, int]) -> Flow:
-        """Deficit round robin: the first flow in visiting order whose deficit
-        covers its head frame, else the first one, which earns a new round."""
+        """Deficit round robin: the flow whose head frame is covered after the
+        fewest rounds, the earliest in visiting order among equals. With no frame
+        covered now, that is the flow DRR would serve after playing those rounds;
+        a frame is never sent before its deficit covers it (decision 0077)."""
         order = [f for f in self._rotation.get(lane, []) if f in heads]
         order += [f for f in heads if f not in order]
-        for flow in order:
-            if self._deficit.get(flow, 0) >= len(self._entries[heads[flow]].data):
-                return flow
-        return order[0]
+        return min(
+            order,
+            key=lambda f: (self._rounds(f, len(self._entries[heads[f]].data)), order.index(f)),
+        )
+
+    def _rounds(self, flow: Flow, size: int) -> int:
+        """Rounds of quanta ``flow`` still needs before its deficit covers ``size``."""
+        short = size - self._deficit.get(flow, 0)
+        return 0 if short <= 0 else -(-short // self.quantum)
 
     def _forget_idle(self) -> None:
         """A flow with nothing queued leaves its rotation and its deficit (DRR)."""
