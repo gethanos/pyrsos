@@ -59,7 +59,7 @@ class ReplayAdapter:
         self._unreported: list[int] = []
 
     async def open(self, profile: ProfileRef) -> AdapterCapabilities:
-        self._pending.append(HealthEvent(Health.READY))
+        self._pending.append(HealthEvent(Health.READY, at_ms=self._now))
         return self.capabilities
 
     async def close(self) -> None:

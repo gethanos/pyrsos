@@ -265,3 +265,43 @@ class _Overfilling(_Adapter):
     async def submit(self, job: TxJob) -> int:
         self.depth = 2
         return self.ids.pop(0)
+
+
+# ------------------------------------------------------- decision 0078
+
+
+def test_impossible_capabilities_are_refused() -> None:
+    # Finding 36: a declaration that cannot be true is refused before anything
+    # relies on it; valid boundary values pass.
+    import dataclasses
+
+    import pytest
+
+    good = caps()
+    assert dataclasses.replace(good, mtu=64, discovery_max=64, max_queue=1).mtu == 64
+    for change in (
+        {"mtu": 63},
+        {"discovery_max": 10},
+        {"robust_mode": 99},
+        {"modes": ()},
+        {"link_arq": "sometimes"},
+        {"max_queue": 0},
+        {"profiles": ()},
+        {"api_version": 0},
+        {"frames_per_burst": 0},
+        {"timing": dataclasses.replace(good.timing, rx_uncertainty_ms=-1)},
+    ):
+        with pytest.raises(ValueError, match="adapter capabilities"):
+            dataclasses.replace(good, **change)  # type: ignore[arg-type]
+
+
+def test_a_channel_assessment_carries_its_time() -> None:
+    # Finding 29: BUSY and READY without a time cannot be told from late ones.
+    import pytest
+
+    from pyrsos.link_api import Health, HealthEvent
+
+    with pytest.raises(ValueError):
+        HealthEvent(Health.READY)
+    assert HealthEvent(Health.BUSY, at_ms=5).at_ms == 5
+    assert HealthEvent(Health.FAILED).at_ms is None  # no assessment, no time

@@ -49,6 +49,7 @@ from pyrsos.apps.im.outbox import OutboxEntry
 from pyrsos.gateway.api.auth import Client
 from pyrsos.gateway.im import ImService
 from pyrsos.gateway.logs import FaultLog
+from pyrsos.link_api import Metrics
 from pyrsos.transport.runtime import RecordResult, StationRuntime
 
 KEEP = 1_000  # events kept for clients that reconnect
@@ -214,10 +215,16 @@ class EventBus:
             )
 
     def link_metrics(
-        self, snr_db: float | None, mode: int | None, quality: str | None = None
+        self,
+        snr_db: float | None,
+        mode: int | None,
+        quality: str | None = None,
+        **report: object,
     ) -> None:
         """What the modem reports about the link; the gateway's adapter glue calls it
-        with each received frame. Given a clock, it publishes at most every
+        with each received frame, and with the adapter's Metrics reports, whose
+        further fields (goodput, decode counts, whether measured or estimated) come
+        in ``report`` (decision 0078). Given a clock, it publishes at most every
         LINK_EVERY_MS unless the mode changes, so a busy link cannot flood clients."""
         if self._mono is not None:
             now = self._mono()
@@ -226,4 +233,17 @@ class EventBus:
                 return
             self._last_link = (now, mode)
         snr = None if snr_db is None else round(snr_db, 1)
-        self.publish("link.metrics", {"snr_db": snr, "mode": mode, "quality": quality})
+        self.publish("link.metrics", {"snr_db": snr, "mode": mode, "quality": quality, **report})
+
+    def adapter_metrics(self, m: Metrics) -> None:
+        """An adapter's Metrics report (spec 11.6), published as link.metrics with
+        every field it carries and whether it was measured or estimated."""
+        self.link_metrics(
+            m.snr_db,
+            m.mode,
+            m.quality,
+            goodput_bps=m.goodput_bps,
+            decode_ok=m.decode_ok,
+            decode_fail=m.decode_fail,
+            measured=m.measured,
+        )

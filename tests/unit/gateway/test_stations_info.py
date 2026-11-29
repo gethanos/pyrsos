@@ -64,7 +64,9 @@ def test_no_measurement_means_unknown(two) -> None:  # type: ignore[no-untyped-d
     runtime = a.station.runtime
     original = runtime.receive
 
-    def unmeasured(data: bytes, snr_db: float | None = None, mode: int | None = None) -> None:
+    def unmeasured(
+        data: bytes, snr_db: float | None = None, mode: int | None = None, at_ms: int | None = None
+    ) -> None:
         original(data)  # a modem that reports nothing
 
     runtime.receive = unmeasured  # type: ignore[method-assign]

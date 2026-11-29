@@ -206,7 +206,8 @@ def test_a_scripted_cancel_carries_bytes_on_air() -> None:
 def test_open_reports_health() -> None:
     a, _ = fake()
     assert asyncio.run(a.open(SIM)) == a.capabilities and a.opened == SIM
-    assert a.drain() == [HealthEvent(Health.READY)]
+    (ready,) = a.drain()
+    assert ready == HealthEvent(Health.READY, at_ms=ready.at_ms) and ready.at_ms is not None
     asyncio.run(a.open(ProfileRef(0x8002, 1)))
     assert a.drain() == [HealthEvent(Health.FAILED, ErrorCategory.CONFIG)]
 
@@ -247,6 +248,6 @@ def test_events_iterator_delivers_in_order_and_ends_on_close() -> None:
         return got
 
     got = asyncio.run(scenario())
-    assert got[0] == HealthEvent(Health.READY)
+    assert got[0] == HealthEvent(Health.READY, at_ms=got[0].at_ms)
     assert states(got) == list(SENT)
     assert isinstance(got[-1], RxFrame)

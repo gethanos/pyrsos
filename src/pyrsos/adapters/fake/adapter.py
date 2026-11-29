@@ -114,7 +114,7 @@ class FakeAdapter:
     async def open(self, profile: ProfileRef) -> AdapterCapabilities:
         self.opened = profile
         if profile in self.capabilities.profiles:
-            self._emit(HealthEvent(Health.READY))
+            self._emit(HealthEvent(Health.READY, at_ms=self.clock.monotonic_ms()))
         else:
             self._emit(HealthEvent(Health.FAILED, ErrorCategory.CONFIG))
         return self.capabilities

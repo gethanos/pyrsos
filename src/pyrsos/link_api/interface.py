@@ -51,6 +51,10 @@ class TimingDecl:
     measured: bool
 
 
+MIN_MTU = 64  # spec 11: the smallest session MTU a link profile may declare
+LINK_ARQ = frozenset({"native", "profile", "none"})
+
+
 @dataclass(frozen=True, slots=True)
 class AdapterCapabilities:
     api_version: int
@@ -64,10 +68,37 @@ class AdapterCapabilities:
     max_queue: int
     timing: TimingDecl
     frames_per_burst: int = 1  # most Pyrsos frames one burst carries (spec 11.1)
+    # A busy detector that reports every change (spec 3.5 item 6). False: none, and
+    # the transport treats the channel as unknown and relies on listening and
+    # backoff alone (spec 6.2; decision 0078).
+    channel_sensing: bool = True
 
     def __post_init__(self) -> None:
+        """A declaration that cannot be true is refused before anything relies on
+        it (spec 3.5, 11; decision 0078)."""
+        problems = []
+        if self.api_version < 1:
+            problems.append(f"API version {self.api_version}")
+        if not self.profiles:
+            problems.append("no link profile")
+        if self.mtu < MIN_MTU:
+            problems.append(f"MTU {self.mtu} below the minimum {MIN_MTU}")
+        if self.discovery_max < MIN_MTU:
+            problems.append(f"discovery maximum {self.discovery_max} below {MIN_MTU}")
+        if not self.modes or len(set(self.modes)) != len(self.modes):
+            problems.append("no modes, or a mode listed twice")
+        if self.robust_mode not in self.modes:
+            problems.append(f"robust mode {self.robust_mode} not among the modes")
+        if self.link_arq not in LINK_ARQ:
+            problems.append(f"link ARQ {self.link_arq!r}")
+        if self.max_queue < 1:
+            problems.append(f"queue of {self.max_queue}")
+        if self.timing.tx_uncertainty_ms < 0 or self.timing.rx_uncertainty_ms < 0:
+            problems.append("negative timing uncertainty")
         if not 1 <= self.frames_per_burst <= 255:
-            raise ValueError(f"frames per burst {self.frames_per_burst} is not 1 to 255")
+            problems.append(f"frames per burst {self.frames_per_burst} not 1 to 255")
+        if problems:
+            raise ValueError("adapter capabilities: " + "; ".join(problems))
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,8 +142,14 @@ class HealthEvent:
     # DEGRADED: which capabilities are reduced, each from DEGRADABLE. The adapter
     # still transmits and receives valid bursts; one that cannot reports FAILED.
     degraded: tuple[str, ...] = ()
+    # BUSY and READY: when the channel assessment was made, in the adapter's clock
+    # domain (spec 3.5 item 6, 3.6). Required: an assessment without a time cannot
+    # be told from a late one (decision 0078).
+    at_ms: int | None = None
 
     def __post_init__(self) -> None:
+        if self.health in (Health.BUSY, Health.READY) and self.at_ms is None:
+            raise ValueError(f"a {self.health.value} assessment needs its time")
         unknown = set(self.degraded) - DEGRADABLE
         if unknown:
             raise ValueError(f"unknown degraded capabilities: {sorted(unknown)}")

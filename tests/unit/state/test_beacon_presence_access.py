@@ -157,10 +157,13 @@ def test_reachable_only_after_a_two_way_exchange() -> None:
 # ----------------------------------------------------------- channel access
 
 ACCESS = ChannelAccess(listen_ms=300, backoff_ms=2_000, max_deferral_ms=30_000)
+# A channel the busy detector reported quiet long ago (decision 0078): channel
+# access needs an assessment before it listens.
+QUIET = ACCESS.step(AccessState(), ChannelQuiet(-1_000), 0).state
 
 
 def test_quiet_channel_listen_backoff_clear() -> None:
-    s = ACCESS.step(AccessState(), WantToSend(), 1_000)
+    s = ACCESS.step(QUIET, WantToSend(), 1_000)
     assert s.state.phase is Access.LISTENING
     assert s.actions == (StartTimer("deferral", 31_000), StartTimer("listen", 1_000))
     s = ACCESS.step(s.state, TimerFired("listen", 1_000), 1_000)
@@ -173,35 +176,35 @@ def test_quiet_channel_listen_backoff_clear() -> None:
 
 
 def test_recent_activity_extends_the_listen_period() -> None:
-    state = ACCESS.step(AccessState(), ChannelQuiet(), 5_000).state
+    state = ACCESS.step(AccessState(), ChannelQuiet(5_000), 5_000).state
     s = ACCESS.step(state, WantToSend(), 5_100)
     assert StartTimer("listen", 5_300) in s.actions  # quiet for 300 ms first
 
 
 def test_busy_restarts_listening_and_quiet_resumes() -> None:
-    s = ACCESS.step(AccessState(), WantToSend(), 0)
+    s = ACCESS.step(QUIET, WantToSend(), 0)
     s = ACCESS.step(s.state, TimerFired("listen", 0), 0)
-    s = ACCESS.step(s.state, ChannelBusy(), 500)  # heard a station during backoff
+    s = ACCESS.step(s.state, ChannelBusy(500), 500)  # heard a station during backoff
     assert s.state.phase is Access.LISTENING and s.actions == (CancelTimer("backoff"),)
     assert ACCESS.step(s.state, TimerFired("backoff", 900), 900).state.phase is Access.LISTENING
     assert ACCESS.step(s.state, TimerFired("listen", 900), 900).state.phase is Access.LISTENING
-    s = ACCESS.step(s.state, ChannelQuiet(), 4_000)
+    s = ACCESS.step(s.state, ChannelQuiet(4_000), 4_000)
     assert s.actions == (StartTimer("listen", 4_300),)
-    busy_while_listening = ACCESS.step(s.state, ChannelBusy(), 4_100)
+    busy_while_listening = ACCESS.step(s.state, ChannelBusy(4_100), 4_100)
     assert busy_while_listening.actions == (CancelTimer("listen"),)
 
 
 def test_want_while_busy_waits_for_quiet() -> None:
-    busy = ACCESS.step(AccessState(), ChannelBusy(), 0).state
+    busy = ACCESS.step(AccessState(), ChannelBusy(0), 0).state
     s = ACCESS.step(busy, WantToSend(), 100)
     assert s.actions == (StartTimer("deferral", 30_100),)
-    assert ACCESS.step(AccessState(), ChannelQuiet(), 0).state.phase is Access.IDLE
+    assert ACCESS.step(AccessState(), ChannelQuiet(0), 0).state.phase is Access.IDLE
 
 
 def test_busy_deferral_is_bounded() -> None:
     # Spec 6.2: after the maximum deferral the attempt fails and the operator
     # is told; it never transmits just because it waited long enough.
-    s = ACCESS.step(ACCESS.step(AccessState(), ChannelBusy(), 0).state, WantToSend(), 0)
+    s = ACCESS.step(ACCESS.step(AccessState(), ChannelBusy(0), 0).state, WantToSend(), 0)
     s = ACCESS.step(s.state, TimerFired("deferral", 30_000), 30_000)
     assert s.state.phase is Access.FAILED
     assert Notify("channel_busy") in s.actions
@@ -209,9 +212,7 @@ def test_busy_deferral_is_bounded() -> None:
     retry = ACCESS.step(s.state, WantToSend(), 40_000)  # the next try under 6.2 backoff
     assert retry.state.phase is Access.LISTENING
     clear = ACCESS.step(
-        ACCESS.step(
-            ACCESS.step(AccessState(), WantToSend(), 0).state, TimerFired("listen", 0), 0
-        ).state,
+        ACCESS.step(ACCESS.step(QUIET, WantToSend(), 0).state, TimerFired("listen", 0), 0).state,
         TimerFired("backoff", 10),
         10,
     ).state
@@ -219,7 +220,7 @@ def test_busy_deferral_is_bounded() -> None:
 
 
 def test_other_events_change_nothing() -> None:
-    state = ACCESS.step(AccessState(), WantToSend(), 0).state
+    state = ACCESS.step(QUIET, WantToSend(), 0).state
     assert ACCESS.step(state, StationsHeard(3), 1).state == state
     assert ACCESS.step(state, WantToSend(), 1).actions == ()  # already trying
 
@@ -242,3 +243,45 @@ def test_heard_and_two_way_contact_are_kept_apart() -> None:
         table.known(stale_at) == ["QD1ABC"] and table.recent(stale_at) == []
     )  # stale, still listed
     assert table.known(9_000 + table.retention_ms) == []
+
+
+# ------------------------------------------------------- decision 0078
+
+
+def test_an_unknown_channel_is_never_clear() -> None:
+    # Finding 30: with a busy detector the station starts UNKNOWN and listens only
+    # from a QUIET assessment; it never clears by waiting.
+    s = ACCESS.step(AccessState(), WantToSend(), 0)
+    assert s.actions == (StartTimer("deferral", 30_000),)  # no listen timer
+    for name in ("listen", "backoff"):
+        assert ACCESS.step(s.state, TimerFired(name, 1_000), 1_000).state.phase is Access.LISTENING
+    failed = ACCESS.step(s.state, TimerFired("deferral", 30_000), 30_000)
+    assert failed.state.phase is Access.FAILED  # bounded, never clear
+    quiet = ACCESS.step(s.state, ChannelQuiet(2_000), 2_000)
+    assert StartTimer("listen", 2_300) in quiet.actions  # now it listens
+
+
+def test_late_assessments_are_ignored_and_a_lost_adapter_is_unknown() -> None:
+    # Finding 29: each assessment carries its time; an older one arriving after a
+    # newer one changes nothing; losing the adapter makes the channel unknown.
+    from pyrsos.state import ChannelUnknown
+    from pyrsos.state.access import Assessment
+
+    busy = ACCESS.step(QUIET, ChannelBusy(5_000), 5_000).state
+    late = ACCESS.step(busy, ChannelQuiet(4_000), 5_100)  # made before the BUSY
+    assert late.state == busy and late.actions == ()
+    s = ACCESS.step(QUIET, WantToSend(), 0)
+    s = ACCESS.step(s.state, TimerFired("listen", 300), 300)  # backing off
+    lost = ACCESS.step(s.state, ChannelUnknown(), 400)
+    assert lost.state.channel is Assessment.UNKNOWN and lost.state.phase is Access.LISTENING
+    assert lost.actions == (CancelTimer("backoff"),)
+
+
+def test_without_a_detector_listening_and_backoff_alone_decide() -> None:
+    # Spec 6.2: busy detection "where available". An adapter that declares none
+    # is not stuck: the listen period runs from the wish to send, then backoff.
+    blind = ChannelAccess(listen_ms=300, backoff_ms=2_000, sensing=False)
+    s = blind.step(AccessState(), WantToSend(), 1_000)
+    assert StartTimer("listen", 1_300) in s.actions
+    s = blind.step(s.state, TimerFired("listen", 1_300), 1_300)
+    assert s.state.phase is Access.BACKING_OFF

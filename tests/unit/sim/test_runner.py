@@ -211,7 +211,10 @@ def test_open_close_and_events() -> None:
         return got
 
     got = asyncio.run(scenario())
-    assert got[:2] == [HealthEvent(Health.READY), HealthEvent(Health.FAILED, ErrorCategory.CONFIG)]
+    assert got[:2] == [
+        HealthEvent(Health.READY, at_ms=got[0].at_ms),
+        HealthEvent(Health.FAILED, ErrorCategory.CONFIG),
+    ]
     assert [e.data for e in rx(got)] == [b"\x01x"]
     submit(a, job(b"\x01late"))
     sim.run()
@@ -285,7 +288,7 @@ def test_replay_gives_a_station_exactly_what_it_heard() -> None:
         return [e async for e in replay.events()]
 
     events = asyncio.run(play())
-    assert events[0] == HealthEvent(Health.READY)
+    assert events[0] == HealthEvent(Health.READY, at_ms=events[0].at_ms)
     assert rx(events) == received(capture, "B")
     assert replay.step() is None
 

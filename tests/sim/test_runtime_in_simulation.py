@@ -536,7 +536,7 @@ def test_adapter_health_reaches_the_transmit_controller() -> None:
     assert port.controller.adapter_down is None  # still transmitting
     port.on_event(HealthEvent(Health.FAILED))
     assert port.controller.adapter_down == "failed"
-    port.on_event(HealthEvent(Health.READY))
+    port.on_event(HealthEvent(Health.READY, at_ms=a.runtime.now()))
     assert port.controller.adapter_down is None and port.degraded == ()
     with pytest.raises(ValueError):
         HealthEvent(Health.DEGRADED, degraded=("mood",))
@@ -727,11 +727,11 @@ def test_a_record_never_reaches_the_radio_after_its_expiry() -> None:
     sim.run(until_ms=130_000)
     key = connected(sim, a, b)
     sent = _transmissions(a)
-    a.runtime.channel_busy(True)  # the channel stays busy past the deadline
+    a.runtime.channel_busy(True, a.runtime.now())  # busy past the deadline
     a.runtime.send_record(key, 1, b"late " * 30, expires_in_ms=5_000)
     deadline = a.runtime.now() + 5_000
     sim.run(until_ms=sim.now_ms + 20_000)
-    a.runtime.channel_busy(False)
+    a.runtime.channel_busy(False, a.runtime.now())
     sim.run(until_ms=sim.now_ms + 20_000)
     data = {"RECORD_SINGLE", "RECORD_FRAGMENT"}
     assert not [k for k, _, _ in sent if k in data]  # none of its data went out
@@ -854,7 +854,7 @@ def test_closing_a_channel_takes_back_its_queued_frames_only() -> None:
     from pyrsos.state import Outcome, RecordDone
 
     sim, a, b, key = _two_channels()
-    a.runtime.channel_busy(True)  # everything waits in the queue
+    a.runtime.channel_busy(True, a.runtime.now())  # everything waits in the queue
     for number in (1, 2):
         a.runtime.send_record(key, number, b"r" * 40)
         a.runtime.send_datagram(key, number, b"d")
@@ -939,3 +939,55 @@ def test_a_lost_link_quality_starts_recovery_and_holds_data() -> None:
     a.runtime.send_record(key, 1, b"waits")
     sim.run(until_ms=sim.now_ms + 20_000)
     assert not [k for k, _, _ in sent if k in ("RECORD_SINGLE", "RECORD_FRAGMENT")]
+
+
+def test_a_late_delivered_frame_is_dated_by_its_arrival() -> None:
+    # Finding 37, decision 0078: the adapter's arrival time dates presence and the
+    # link report, so a frame delivered late never looks fresher than it is.
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    held: list[bytes] = []
+    a.port.drop_rx = lambda f: not held and not held.append(f)  # keep B's next frame
+    a.runtime.send_record(key, 1, b"ping")
+    sim.run(until_ms=sim.now_ms + 20_000)
+    a.port.drop_rx = None
+    assert held
+    arrived = a.runtime.now() - 7_000
+    a.runtime.receive(held[0], -3.0, 2, arrived)  # handed over 7 s late
+    report = a.runtime.link_report(B)
+    assert report is not None and report[0] == arrived and report[1] == -3.0
+
+
+def test_adapter_metrics_drive_quality_and_reach_the_gateway() -> None:
+    # Finding 38, decision 0078: a Metrics report's quality class drives the
+    # scheduler, and the whole report reaches the gateway's listener.
+    from pyrsos.link_api import Metrics
+    from pyrsos.transport.scheduler import Quality
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    seen: list[Metrics] = []
+    a.port.on_metrics = seen.append
+    report = Metrics(a.runtime.now(), -12.0, 5, 2, 1, 300.0, "poor", measured=False)
+    a.port.on_event(report)
+    assert a.runtime._tx.quality is Quality.POOR and seen == [report]
+
+
+def test_repeated_lost_assessments_do_not_restart_recovery() -> None:
+    # The reviewer's check on 0077: recovery follows the transition into Lost,
+    # not every repeated observation of it.
+    from pyrsos.transport.scheduler import Quality
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    a.runtime.set_link_quality(Quality.LOST)
+    session = a.runtime.sessions[key]
+    first = session.state
+    sim.run(until_ms=sim.now_ms + 1_000)
+    during = session.state
+    for _ in range(5):
+        a.runtime.set_link_quality(Quality.LOST)
+    assert session.state == during and during.phase is Phase.LINK_RECOVERY
+    assert first.phase is Phase.LINK_RECOVERY
