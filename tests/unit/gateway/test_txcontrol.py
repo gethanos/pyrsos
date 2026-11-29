@@ -301,3 +301,26 @@ def test_a_release_that_raises_never_clears_the_inhibit() -> None:
     radio.hard_release()
     radio.healthy = True
     assert ctl.recovered()  # only once the radio reads back released and healthy
+
+
+def test_adapter_failure_aborts_and_ready_restores_only_its_own_latch() -> None:
+    # Spec 13.3, decision 0071: RESTARTING or FAILED aborts the transmission and
+    # stops new ones until READY; READY never clears a radio fault.
+    _, radio, ctl = setup()
+
+    async def failing_mid_burst() -> None:
+        async with await ctl.request(REQ):
+            ctl.adapter_fault("failed")
+            assert not radio.keyed  # released at once
+
+    asyncio.run(failing_mid_burst())
+    assert denied(ctl) == "adapter_unavailable"
+    ctl.adapter_ready()
+    asyncio.run(transmit(ctl))  # working again
+    ctl.radio_fault()
+    ctl.adapter_fault("restarting")
+    ctl.adapter_ready()
+    assert denied(ctl) == "inhibited"  # the radio fault is still there
+    radio.healthy = True
+    assert ctl.recovered()
+    asyncio.run(transmit(ctl))

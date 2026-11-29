@@ -517,3 +517,28 @@ def test_only_answers_renew_two_way_contact() -> None:
     a.runtime.send_record(key, 1, b"from A")
     sim.run(until_ms=sim.now_ms + 60_000)
     assert a.runtime.presence.last_exchanged(B) > set_up  # B's RECORD_ACK answered
+
+
+def test_adapter_health_reaches_the_transmit_controller() -> None:
+    # Decision 0071: the station's port passes RESTARTING and FAILED on as an
+    # adapter fault, READY clears it, DEGRADED keeps working and names what is
+    # reduced, and only the defined capabilities can be named.
+    import pytest
+
+    from pyrsos.link_api import Health, HealthEvent
+
+    sim = Simulation(92)
+    a = runtime_station(sim, cfg(A))
+    a.runtime.start()
+    port = a.port
+    port.on_event(HealthEvent(Health.DEGRADED, degraded=("snr_reporting", "busy_detection")))
+    assert port.degraded == ("snr_reporting", "busy_detection")
+    assert port.controller.adapter_down is None  # still transmitting
+    port.on_event(HealthEvent(Health.FAILED))
+    assert port.controller.adapter_down == "failed"
+    port.on_event(HealthEvent(Health.READY))
+    assert port.controller.adapter_down is None and port.degraded == ()
+    with pytest.raises(ValueError):
+        HealthEvent(Health.DEGRADED, degraded=("mood",))
+    with pytest.raises(ValueError):
+        HealthEvent(Health.READY, degraded=("snr_reporting",))

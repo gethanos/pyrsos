@@ -104,6 +104,9 @@ class SimTransmitController:
         self.policy = policy
         self.last_activity_ms = last_activity_ms  # when the channel was last heard busy
         self.inhibited: str | None = None  # reason, until recovered()
+        # The adapter restarting or failed (spec 13.3): latched apart from the radio's
+        # faults, so the adapter's READY never clears a radio fault (decision 0071).
+        self.adapter_down: str | None = None
         self.log: list[tuple[int, str]] = []  # (time, what happened), for tests and captures
         self._active: SimGrant | None = None
 
@@ -116,6 +119,21 @@ class SimTransmitController:
             raise TxDenied(reason)
         return SimGrant(self, req)
 
+    def adapter_fault(self, reason: str) -> None:
+        """The adapter is restarting or failed: abort any transmission, release PTT,
+        and refuse new ones until the adapter reports READY (spec 13.3)."""
+        self.adapter_down = reason
+        self.log.append((self._now(), f"adapter {reason}"))
+        if self._active is not None:
+            self._unkey(self._active, f"adapter {reason}")
+
+    def adapter_ready(self) -> None:
+        """The adapter reports READY again. Clears only the adapter's own latch; a
+        radio fault still needs recovered(), with PTT read back released."""
+        if self.adapter_down is not None:
+            self.adapter_down = None
+            self.log.append((self._now(), "adapter ready"))
+
     async def emergency_stop(self) -> None:
         self._drop("emergency_stop")
 
@@ -125,6 +143,8 @@ class SimTransmitController:
         now = self._now()
         if self.inhibited is not None:
             return "inhibited"
+        if self.adapter_down is not None:
+            return "adapter_unavailable"
         if not self.radio.healthy:
             return "radio_unhealthy"
         if self._active is not None or self.radio.keyed:

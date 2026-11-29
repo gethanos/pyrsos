@@ -76,6 +76,7 @@ class SimPort:
     drop_rx: Callable[[bytes], bool] | None = None  # a test loses chosen frames on arrival
     # hears what the modem reports with each received frame: (SNR in dB, mode)
     on_link: Callable[[float | None, int], None] | None = None
+    degraded: tuple[str, ...] = ()  # what the adapter last said is reduced (DEGRADED)
 
     def __post_init__(self) -> None:
         self.tracker = JobTracker(self.adapter.capabilities)
@@ -102,14 +103,30 @@ class SimPort:
             self.violations.append(violation)
         return None
 
+    def _health(self, event: HealthEvent) -> None:
+        """Adapter health (spec 3.5 item 6, 13.3; decision 0071). BUSY and READY are
+        also the busy detector. DEGRADED keeps the station working and records what
+        is reduced; it grants nothing: the channel-access rules still treat a missing
+        or stale assessment as unknown. RESTARTING and FAILED abort any transmission
+        and stop new ones until READY."""
+        assert self.runtime is not None
+        if event.health in (Health.BUSY, Health.READY):
+            self.degraded = ()
+            self.controller.adapter_ready()
+            self.runtime.channel_busy(event.health is Health.BUSY)
+        elif event.health is Health.DEGRADED:
+            self.degraded = event.degraded
+        else:  # RESTARTING, FAILED
+            self.controller.adapter_fault(event.health.value)
+
     def _true_time(self, station_ms: int) -> int:
         # The controller works in the station's clock; the scheduler in true time.
         return self.adapter.sim.now_ms + (station_ms - self.adapter.clock.monotonic_ms())
 
     def on_event(self, event: AdapterEvent) -> None:
         assert self.runtime is not None
-        if isinstance(event, HealthEvent) and event.health in (Health.BUSY, Health.READY):
-            self.runtime.channel_busy(event.health is Health.BUSY)  # the busy detector
+        if isinstance(event, HealthEvent):
+            self._health(event)
         elif isinstance(event, RxFrame):
             if self.drop_rx is None or not self.drop_rx(event.data):
                 if self.on_link is not None:
