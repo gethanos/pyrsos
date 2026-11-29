@@ -303,11 +303,12 @@ def test_lanes_from_frame_kind_and_application_class() -> None:
         SessionHeader(FrameType.RECORD_SINGLE, sid, 0, False, False), RecordSingle(1, 0, b"x")
     )
     probe = Frame(SessionHeader(FrameType.LINK_PROBE, sid, 0, False, True), LinkProbe(1, 0, 0))
-    assert rt._lane(data, key, resend=False) == (Lane.BULK, (key, 1))
-    assert rt._lane(data, key, resend=True) == (Lane.RETRANSMIT, (key, -1))
-    assert rt._lane(probe, key, resend=False) == (Lane.CONTROL, (key, -1))
+    # A retransmission takes its channel's class too (decision 0077); whether a frame
+    # is one is marked on its queue entry, not by a lane of its own.
+    assert rt._lane(data, key) == (Lane.BULK, (key, 1))
+    assert rt._lane(probe, key) == (Lane.CONTROL, (key, -1))
     unknown = Frame(data.header, RecordSingle(9, 0, b"x"))
-    assert rt._lane(unknown, key, resend=False)[0] is Lane.NORMAL  # no such channel: normal
+    assert rt._lane(unknown, key)[0] is Lane.NORMAL  # no such channel: normal
     rt.set_link_quality(Quality.POOR)
     assert rt._tx.quality is Quality.POOR
     with pytest.raises(ValueError):

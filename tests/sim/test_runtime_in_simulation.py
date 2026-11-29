@@ -923,3 +923,19 @@ def test_a_repeated_record_frame_reaches_the_receiver_and_is_answered() -> None:
     sim.run(until_ms=sim.now_ms + 20_000)
     assert len(b.runtime.received_records) == 1  # never delivered twice
     assert FrameType.RECORD_ACK in sent_types(sim, B, since)  # and answered
+
+
+def test_a_lost_link_quality_starts_recovery_and_holds_data() -> None:
+    # Finding 39, spec 11.6: on Lost all data waits and every connected session
+    # enters recovery (8.3), as a lost link makes it.
+    from pyrsos.transport.scheduler import Quality
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    sent = _transmissions(a)
+    a.runtime.set_link_quality(Quality.LOST)
+    assert a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY
+    a.runtime.send_record(key, 1, b"waits")
+    sim.run(until_ms=sim.now_ms + 20_000)
+    assert not [k for k, _, _ in sent if k in ("RECORD_SINGLE", "RECORD_FRAGMENT")]

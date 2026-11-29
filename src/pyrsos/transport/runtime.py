@@ -108,6 +108,7 @@ from pyrsos.state import (
     IdentificationConfig,
     IdentificationState,
     Initiator,
+    LinkLost,
     LinkPaused,
     LinkResumed,
     LocalDisconnect,
@@ -1052,16 +1053,14 @@ class StationRuntime:
             header = replace(header, sequence=session.next_sequence)
             session.next_sequence = (session.next_sequence + 1) % SEQUENCE_SPACE
         stamped = Frame(header, frame.body)
-        lane, flow = self._lane(stamped, session_key, resend)
+        lane, flow = self._lane(stamped, session_key)
         data = encode_frame(stamped)
-        self._tx.push(Queued(stamped, data, session_key, lane, flow, robust, not_after_ms))
+        self._tx.push(Queued(stamped, data, session_key, lane, flow, robust, not_after_ms, resend))
 
-    def _lane(self, frame: Frame, key: int | None, resend: bool) -> tuple[Lane, Flow]:
-        """Spec 7.9: control first, then retransmissions, then new data in the
-        class of its channel's application (decision 0044)."""
+    def _lane(self, frame: Frame, key: int | None) -> tuple[Lane, Flow]:
+        """Spec 7.9: control first, then data in the class of its channel's
+        application, retransmissions included (decisions 0044, 0077)."""
         body = frame.body
-        if resend:
-            return Lane.RETRANSMIT, (key, -1)
         if not isinstance(body, RecordSingle | RecordFragment | Datagram):
             return Lane.CONTROL, (key, -1)
         session = self.sessions.get(key) if key is not None else None
@@ -1078,8 +1077,17 @@ class StationRuntime:
         return Lane(Lane.INTERACTIVE + klass - Priority.INTERACTIVE), (key, body.channel)
 
     def set_link_quality(self, quality: Quality) -> None:
-        """Spec 7.9, 11.6: when link quality degrades, bulk pauses first."""
+        """Spec 7.9, 11.6: as link quality degrades, bulk pauses first, then normal,
+        then all but small records, and on Lost all data waits while every connected
+        session enters recovery (8.3), as a lost link would make it (decision
+        0077). Control traffic always stays eligible."""
+        lost = quality is Quality.LOST and self._tx.quality is not Quality.LOST
         self._tx.quality = quality
+        if lost:
+            for session in list(self.sessions.values()):
+                if session.state.phase is Phase.CONNECTED:
+                    self._post(("session", session.key), LinkLost())
+            self._drain()
         self._pump()
 
     def _with_credit(self, frame: Frame) -> Frame:
