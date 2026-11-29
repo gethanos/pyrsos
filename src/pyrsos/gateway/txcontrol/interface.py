@@ -18,6 +18,18 @@ class TxRequest:
     occupied_hz: tuple[int, int]  # audio passband relative to dial
     est_airtime_ms: int
 
+    def __post_init__(self) -> None:
+        """The only way to key PTT takes no request that could slip past its
+        checks: a negative airtime would pass the duty cycle, reversed offsets
+        the band edges (decision 0079)."""
+        low, high = self.occupied_hz
+        if self.est_airtime_ms <= 0:
+            raise ValueError(f"estimated airtime {self.est_airtime_ms} ms is not positive")
+        if self.dial_hz <= 0:
+            raise ValueError(f"dial frequency {self.dial_hz} Hz is not positive")
+        if not low < high:
+            raise ValueError(f"occupied band {self.occupied_hz} is empty or reversed")
+
 
 class TxGrant(Protocol):
     async def __aenter__(self) -> "TxGrant": ...

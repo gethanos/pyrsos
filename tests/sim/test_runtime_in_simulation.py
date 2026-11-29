@@ -991,3 +991,72 @@ def test_repeated_lost_assessments_do_not_restart_recovery() -> None:
         a.runtime.set_link_quality(Quality.LOST)
     assert session.state == during and during.phase is Phase.LINK_RECOVERY
     assert first.phase is Phase.LINK_RECOVERY
+
+
+def _job_outcomes(station: RuntimeStation) -> list[bool]:
+    """Records what the port tells the runtime when each job ends."""
+    outcomes: list[bool] = []
+    original = station.runtime.transmitted
+
+    def record(sent: bool) -> None:
+        outcomes.append(sent)
+        original(sent)
+
+    station.runtime.transmitted = record  # type: ignore[method-assign]
+    return outcomes
+
+
+def test_a_refused_submission_releases_its_grant() -> None:
+    # Finding 32, decision 0079: QueueFull after keying would leave PTT keyed with
+    # no event ever to end it; the grant is released at once instead.
+    from pyrsos.link_api import QueueFull
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    real = a.adapter.submit
+
+    async def full(job: object) -> int:
+        raise QueueFull()
+
+    a.adapter.submit = full  # type: ignore[method-assign]
+    assert a.port.transmit(b"\x01x", True) == ("adapter_refused", None)
+    assert not a.controller.radio.keyed and a.controller._active is None
+    a.adapter.submit = real  # type: ignore[method-assign]
+    assert a.port.transmit(b"\x01x", True) is None  # the next one goes
+
+
+def test_what_counts_as_sent_when_a_job_ends() -> None:
+    # Findings 45, 46, decision 0079: a burst completed on the air counts as sent
+    # even if the job fails after it; one the watchdog cut never does, whatever
+    # the adapter reports afterwards.
+    from pyrsos.link_api import JobEvent, JobState
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    outcomes = _job_outcomes(a)
+    a.adapter.listener = None  # events are given by hand below
+
+    def end(*states: JobState) -> None:
+        assert a.port.transmit(b"\x01x", True) is None
+        job = a.port._job
+        assert job is not None
+        for state in states:
+            a.port.on_event(JobEvent(job, state, a.runtime.now()))
+
+    end(JobState.TX_COMPLETED, JobState.FAILED)
+    assert outcomes[-1] is True  # on the air before it failed
+    end(JobState.FAILED)
+    assert outcomes[-1] is False
+    assert a.port.transmit(b"\x01x", True) is None
+    grant = a.port._grant
+    assert grant is not None
+    a.controller._watchdog(grant)  # cut before the adapter says anything
+    a.port.on_event(JobEvent(a.port._job or 0, JobState.COMPLETED, a.runtime.now()))
+    assert outcomes[-1] is False and not a.controller.radio.keyed
+
+
+def test_nothing_is_keyed_before_the_adapter_is_ready() -> None:
+    # Finding 44, decision 0079: the controller starts with the adapter not ready;
+    # an assembled station is ready once its adapter has spoken.
+    sim, a, b = pair()
+    assert a.controller.adapter_down is None

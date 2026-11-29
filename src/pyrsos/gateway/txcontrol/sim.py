@@ -108,10 +108,14 @@ class SimTransmitController:
         # at start and after the adapter was lost (decision 0078).
         self.channel_sensing = channel_sensing
         self.channel: tuple[bool | None, int | None] = (None, None)
+        self.on_cut: Callable[[], None] | None = None  # the watchdog cut PTT
         self.inhibited: str | None = None  # reason, until recovered()
         # The adapter restarting or failed (spec 13.3): latched apart from the radio's
         # faults, so the adapter's READY never clears a radio fault (decision 0071).
-        self.adapter_down: str | None = None
+        # The adapter starts not ready: nothing is keyed before it has said READY,
+        # or given its first channel assessment, which only a ready adapter does
+        # (finding 44; decision 0079).
+        self.adapter_down: str | None = "not_ready"
         self.log: list[tuple[int, str]] = []  # (time, what happened), for tests and captures
         self._active: SimGrant | None = None
 
@@ -206,6 +210,8 @@ class SimTransmitController:
         if grant.keyed:
             grant.cut_by_watchdog = True
             self._unkey(grant, "watchdog")
+            if self.on_cut is not None:
+                self.on_cut()  # the adapter should stop the job too (decision 0079)
 
     def _unkey(self, grant: SimGrant, why: str) -> None:
         if not grant.keyed:

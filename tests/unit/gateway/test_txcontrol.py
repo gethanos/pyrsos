@@ -87,6 +87,7 @@ def setup(
     policy = TxPolicy(frozenset({1}), {1: BAND}, DutyCycle(10_000, fraction, 60_000), listen_ms)
     clock = sim.add_station("A").clock
     ctl = SimTransmitController(clock, sim, radio, policy)
+    ctl.adapter_ready()  # the adapter said READY (decision 0079)
     ctl.channel_assessed(False, quiet_since)
     return sim, radio, ctl
 
@@ -110,7 +111,7 @@ def test_a_grant_keys_on_entry_and_unkeys_on_exit() -> None:
     sim, radio, ctl = setup()
     asyncio.run(transmit(ctl))
     assert not radio.keyed and radio.keyed_count == 1
-    assert [what for _, what in ctl.log] == ["keyed", "unkeyed end"]
+    assert [what for _, what in ctl.log] == ["adapter ready", "keyed", "unkeyed end"]
     sim.run()  # the watchdog finds nothing left to cut
 
 
@@ -157,6 +158,7 @@ def test_band_needs_a_configured_channel_profile() -> None:
     sim = Simulation(1)
     policy = TxPolicy(frozenset({7}), {}, DutyCycle(10_000, 1.0))
     ctl = SimTransmitController(sim.add_station("A").clock, sim, SimRadio(), policy)
+    ctl.adapter_ready()
     ctl.channel_assessed(False, 0)
     assert denied(ctl, TxRequest(7, 14_100_000, (300, 2800), 1000)) == "band"
 
@@ -181,8 +183,11 @@ def test_the_controller_keys_only_on_a_quiet_assessment() -> None:
     ctl.channel_assessed(None, None)  # the adapter was lost
     assert denied(ctl) == "channel_unknown"
     fresh = SimTransmitController(ctl.clock, sim, SimRadio(), ctl.policy)
+    assert denied(fresh) == "adapter_unavailable"  # not ready yet (decision 0079)
+    fresh.adapter_ready()
     assert denied(fresh) == "channel_unknown"  # nothing assessed yet
     blind = SimTransmitController(ctl.clock, sim, SimRadio(), ctl.policy, channel_sensing=False)
+    blind.adapter_ready()
     asyncio.run(transmit(blind))
 
 
@@ -294,6 +299,7 @@ def failing_setup() -> tuple[FailingPtt, SimTransmitController]:
     radio = FailingPtt()
     policy = TxPolicy(frozenset({1}), {1: BAND}, DutyCycle(10_000, 1.0, 60_000), 0)
     ctl = SimTransmitController(sim.add_station("A").clock, sim, radio, policy)
+    ctl.adapter_ready()
     ctl.channel_assessed(False, -1_000_000)
     return radio, ctl
 
@@ -346,3 +352,22 @@ def test_adapter_failure_aborts_and_ready_restores_only_its_own_latch() -> None:
     radio.healthy = True
     assert ctl.recovered()
     asyncio.run(transmit(ctl))
+
+
+def test_malformed_requests_never_reach_the_controller() -> None:
+    # Finding 47, decision 0079: negative airtime would pass the duty cycle and
+    # reversed offsets the band edges; neither can even be built.
+    import pytest
+
+    for bad in (
+        dict(est_airtime_ms=-1),
+        dict(est_airtime_ms=0),
+        dict(occupied_hz=(2800, 300)),
+        dict(occupied_hz=(300, 300)),
+        dict(dial_hz=0),
+    ):
+        args = dict(channel_profile=1, dial_hz=14_100_000, occupied_hz=(300, 2800))
+        args |= dict(est_airtime_ms=1_000) | bad
+        with pytest.raises(ValueError):
+            TxRequest(**args)  # type: ignore[arg-type]
+    assert not DutyCycle(10_000, 1.0).allows(0, -5)  # and the duty cycle refuses it too

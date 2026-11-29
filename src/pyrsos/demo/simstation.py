@@ -80,10 +80,18 @@ class SimPort:
     on_link: Callable[[float | None, int], None] | None = None
     degraded: tuple[str, ...] = ()  # what the adapter last said is reduced (DEGRADED)
     on_metrics: Callable[[Metrics], None] | None = None  # the adapter's Metrics reports
+    _left: bool = False  # the current job's burst completed on the air
 
     def __post_init__(self) -> None:
         self.tracker = JobTracker(self.adapter.capabilities)
         self.adapter.listener = self.on_event
+        self.controller.on_cut = self._cut
+
+    def _cut(self) -> None:
+        """The watchdog cut PTT: ask the adapter to stop the job as well. Its end
+        is then reported as not sent, whatever it says (decision 0079)."""
+        if self._job is not None:
+            run_now(self.adapter.cancel(self._job))
 
     @property
     def channel_sensing(self) -> bool:
@@ -102,10 +110,16 @@ class SimPort:
         except TxDenied as denied:
             at = self.controller.retry_at(request) if denied.reason == "duty_cycle" else None
             return denied.reason, None if at is None else self._true_time(at)
-        self._grant = grant
         job = TxJob((frame,), robust=robust, pollable_last=False)
-        self._job = run_now(self.adapter.submit(job))
-        violation = self.tracker.submitted(self._job, self.adapter.clock.monotonic_ms())
+        try:
+            job_id = run_now(self.adapter.submit(job))
+        except Exception:
+            # Refused (QueueFull) or failed: no job, so no event will ever end this
+            # grant. Release it now; nothing was sent (decision 0079).
+            run_now(grant.__aexit__(None, None, None))
+            return "adapter_refused", None
+        self._grant, self._job, self._left = grant, job_id, False
+        violation = self.tracker.submitted(job_id, self.adapter.clock.monotonic_ms())
         if violation is not None:
             self.violations.append(violation)
         return None
@@ -158,11 +172,26 @@ class SimPort:
             violation = self.tracker.observe(event)
             if violation is not None:
                 self.violations.append(violation)
+            grant = self._grant
+            assert grant is not None
+            if event.state is JobState.TX_COMPLETED and not grant.cut_by_watchdog:
+                self._left = True  # the whole burst went on the air under the grant
             if event.state in _TERMINAL:
-                grant, self._grant, self._job = self._grant, None, None
-                assert grant is not None
+                self._grant, self._job = None, None
                 run_now(grant.__aexit__(None, None, None))
-                self.runtime.transmitted(event.state is JobState.COMPLETED)
+                self.runtime.transmitted(self._sent(event.state, grant))
+
+    def _sent(self, state: JobState, grant: SimGrant) -> bool:
+        """Whether a finished job's frame counts as sent (decision 0079). A burst
+        that completed on the air before PTT dropped was sent, even if the job
+        failed after it (a link-ARQ step, say): the peer may have it, and the
+        protocol's own acknowledgements settle the rest. A burst the watchdog cut
+        was not, whatever the adapter reports afterwards: the controller could no
+        longer vouch for it, so it goes again and the peer's duplicate handling
+        covers a copy that did arrive."""
+        if self._left:
+            return True
+        return state is JobState.COMPLETED and not grant.cut_by_watchdog
 
 
 @dataclass
