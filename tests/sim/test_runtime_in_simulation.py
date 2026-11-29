@@ -686,3 +686,35 @@ def test_a_closed_session_answers_resume_at_once() -> None:
     sim.run(until_ms=sim.now_ms + 40_000)
     assert FrameType.RESUME_ACK in sent_types(sim, B, back)
     assert a.runtime.sessions[key].state.phase is Phase.CLOSED
+
+
+def test_a_request_id_stays_reserved_while_its_session_lives() -> None:
+    # Decision 0075: the peer routes a request to any transaction it holds with
+    # that ID, open or lingering; so the ID is reserved for the session's whole
+    # life and 240 s after its close, not just 240 s after it was drawn.
+    from pyrsos.transport.runtime import REQUEST_ID_REUSE_MS
+
+    def drawn(station: RuntimeStation, *values: int) -> int:
+        """What _new_request_id picks when the random draws are ``values``."""
+        draws = iter(values)
+        real = station.runtime.rng.randint
+        station.runtime.rng.randint = lambda lo, hi: next(draws)  # type: ignore[method-assign]
+        try:
+            return station.runtime._new_request_id(B)
+        finally:
+            station.runtime.rng.randint = real  # type: ignore[method-assign]
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    rid = a.runtime.sessions[key].state.request.request_id  # type: ignore[union-attr]
+    other = rid + 1 if rid < 0xFFFF else 1
+    sim.run(until_ms=sim.now_ms + 2 * REQUEST_ID_REUSE_MS)  # a long session
+    assert a.runtime.sessions[key].state.phase is Phase.CONNECTED
+    assert drawn(a, rid, other) == other  # still reserved: the session lives
+    a.runtime.disconnect(key)
+    sim.run(until_ms=sim.now_ms + 30_000)
+    assert a.runtime.sessions[key].state.phase is Phase.CLOSED
+    assert drawn(a, rid, other) == other  # reserved after the close too
+    sim.run(until_ms=sim.now_ms + REQUEST_ID_REUSE_MS)
+    assert drawn(a, rid) == rid  # free at last
