@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # 0077 Scheduling: fair rounds, retransmissions in their class, five quality classes
 
-- Task: after 0.1.0 (external review, findings 7, 79, 39; 79 decided with the reviewer)
+- Task: after 0.1.0 (external review, findings 7, 79, 39)
 - Status: accepted
 - Wire impact: none; specification revision 12 (7.9, 11.6)
 - Refines: 0044

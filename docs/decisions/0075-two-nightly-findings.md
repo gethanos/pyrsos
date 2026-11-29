@@ -20,8 +20,7 @@ comes from the review fixes.
    keeps a closed one 120 s to answer duplicates, 6.7) and took the new request for a duplicate of
    the old, so the new session needed extra retries. A responder routes a request to any
    transaction it holds with that ID, open or lingering, so the reservation covers the session's
-   whole life plus twice the linger, not a time from the draw (the reviewer caught that a first
-   version counted from the draw, which a long session outlives). The initiator draws again on a
+   whole life plus twice the linger, not a time from the draw (a first version counted from the draw, which a long session outlives). The initiator draws again on a
    clash. Spec 6.3 says so. The scenarios' retry check counts per peer and per transaction.
 2. **"Left keyed" means keyed outside a grant (record scenario).** The invariant read the radio's
    PTT at one instant after the scenario settled; seed 384 checked it 237 ms into an ordinary

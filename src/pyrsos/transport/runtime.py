@@ -398,6 +398,9 @@ class StationRuntime:
         self._next_key = 1
         # spec 4.2: halves used within the horizon, kept across restarts when a
         # store is given (decision 0050)
+        # Spec 4.2: a runtime always says where its Session ID halves are kept. With
+        # no history given it cannot know what it used before, so it waits out the
+        # horizon before any session (decision 0080).
         self.halves = halves if halves is not None else HalfHistory(clock.monotonic_ms, clock.utc_s)
 
     # ============================================================ public

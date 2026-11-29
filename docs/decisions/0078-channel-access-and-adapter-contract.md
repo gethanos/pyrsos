@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # 0078 Channel access and the adapter contract
 
-- Task: after 0.1.0 (external review, findings 29, 30, 31, 36, 37, 38; 30 decided with the reviewer)
+- Task: after 0.1.0 (external review, findings 29, 30, 31, 36, 37, 38)
 - Status: accepted
 - Wire impact: none; specification revision 12 (3.5, 13.3)
 

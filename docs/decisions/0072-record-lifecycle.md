@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # 0072 The record lifecycle: endings, closures, outages and deadlines
 
-- Task: after 0.1.0 (external review, findings 8, 12, 62, 71, 72, 73, 80; decided with the reviewer)
+- Task: after 0.1.0 (external review, findings 8, 12, 62, 71, 72, 73, 80)
 - Status: accepted
 - Wire impact: none; specification revision 12 says it (7.1, 7.3, 8.3)
 - Refines: 0033, 0041
