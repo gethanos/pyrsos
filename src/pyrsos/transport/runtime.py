@@ -168,6 +168,11 @@ ANSWERS = frozenset({FrameType.RECORD_ACK, FrameType.LINK_PROBE_REPLY})
 # use the same rule when it is built (M6).
 HELD_PHASES = frozenset({Phase.LINK_RECOVERY})
 
+# A Request ID stays reserved toward its peer while its session lives and this long
+# after it closes: twice the time a responder keeps a closed transaction to answer
+# its duplicates (spec 6.3, 6.7, 9.3; decision 0075).
+REQUEST_ID_REUSE_MS = 2 * 120_000
+
 
 class SessionsUnavailable(Exception):
     """No session can be opened now: the Session ID half history is missing or
@@ -352,6 +357,8 @@ class StationRuntime:
         self._rx_measure: tuple[float | None, int | None] | None = None
         self._link_by_peer: dict[str, tuple[int, float | None, int | None]] = {}
         self._robust_sessions: set[int] = set()  # told to fall back to the robust mode
+        # (peer, Request ID) -> reserved until; None while its session lives (0075)
+        self._request_ids: dict[tuple[str, int], int | None] = {}
         self._datagram_handlers: dict[ProfileRef, Callable[[ReceivedDatagram], None]] = {}
         self.received_datagrams: list[tuple[int, int, Any]] = []  # (time, key, DatagramReceived)
         self.presence = PresenceTable()
@@ -398,9 +405,10 @@ class StationRuntime:
         Raises SessionsUnavailable while the half history is missing (4.2)."""
         if self.halves.blocked():
             raise SessionsUnavailable(self.halves.blocked_for_s())
-        request_id = self.rng.randint(1, 0xFFFF)  # drawn before the half, as always
+        request_id = self._new_request_id(peer)  # drawn before the half, as always
         half = self._fresh_half(peer, initiator=True)
         session = self._new_session(Initiator(self.cfg.station), responder=False)
+        self._request_ids[(peer, request_id)] = None  # reserved while the session lives
         channels = tuple(ChannelRequest(app, self._own_params(app)) for app in apps)
         connect = Connect(
             peer,
@@ -587,6 +595,23 @@ class StationRuntime:
             self._post(("records", session.key), FrameReceived(frame))
         if session.datagrams is not None:
             self._post(("datagrams", session.key), FrameReceived(frame))
+
+    def _new_request_id(self, peer: str) -> int:
+        """A random Request ID not reserved toward ``peer`` (spec 6.3, revision 12).
+        The peer routes a request to any transaction it still holds with that ID,
+        open or lingering after its close (6.7, 9.3), and would take a new request
+        for it. So an ID stays reserved while its session lives, and for
+        REQUEST_ID_REUSE_MS after it closes (decision 0075). A fresh draw only on a
+        clash."""
+        now = self.now()
+        self._request_ids = {
+            k: until for k, until in self._request_ids.items() if until is None or now < until
+        }
+        reserved = {rid for who, rid in self._request_ids if who == peer}
+        request_id = self.rng.randint(1, 0xFFFF)
+        while request_id in reserved:
+            request_id = self.rng.randint(1, 0xFFFF)
+        return request_id
 
     def _initiator_for(self, peer: str, request_id: int) -> Session | None:
         return next(
@@ -894,6 +919,12 @@ class StationRuntime:
     def _phase_changed(self, session: Session, before: Phase) -> None:
         if session.state.phase is not Phase.CLOSED or before is Phase.CLOSED:
             return
+        request = session.state.request
+        if not session.responder and request is not None:
+            # The peer may hold this transaction a while after the close: the ID stays
+            # reserved for REQUEST_ID_REUSE_MS from now (decision 0075).
+            key = (session.peer, request.request_id)
+            self._request_ids[key] = self.now() + REQUEST_ID_REUSE_MS
         self.closed.append((self.now(), session.key, session.session_id))
         # Invariant 7: nothing of a closed session goes out except the answer to
         # its DISCONNECT and, below, the final CALLSIGN_ID (decision 0031).

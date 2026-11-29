@@ -37,7 +37,7 @@ from pyrsos.codec.frames import ChannelResult
 from pyrsos.codec.registry import Capability, FrameType
 from pyrsos.sim import PathModel, Simulation
 from pyrsos.state import AppSupport, Phase, StationConfig
-from pyrsos.transport.runtime import RuntimeConfig
+from pyrsos.transport.runtime import REQUEST_ID_REUSE_MS, RuntimeConfig
 from tests.sim_runtime import RuntimeStation, runtime_station
 
 SEEDS = int(os.environ.get("PYRSOS_SCENARIO_SEEDS", "20"))
@@ -148,15 +148,34 @@ def check_invariants(w: World) -> None:
             previous = seen.setdefault((space, h.sequence), data)
             w.expect(previous == data, f"{call} reused sequence {h.sequence} in {space}")
         # 5. Retry loops are bounded.
-        requests = Counter(f.body.request_id for _, f in w.sent(call, FrameType.SESSION_REQUEST))  # type: ignore[union-attr]
-        w.expect(all(n <= 5 for n in requests.values()), f"{call} sent a request more than 5 times")
+        # Counted per transaction: per peer and Request ID, a gap longer than the
+        # reuse reservation starting a new one (decision 0075).
+        tries: Counter[tuple[str, int, int]] = Counter()
+        seen: dict[tuple[str, int], tuple[int, int]] = {}  # -> (last sent, transaction)
+        for at, f in w.sent(call, FrameType.SESSION_REQUEST):
+            ident = (f.header.destination, f.body.request_id)  # type: ignore[union-attr]
+            last_at, transaction = seen.get(ident, (at, 0))
+            if at - last_at > REQUEST_ID_REUSE_MS:
+                transaction += 1
+            seen[ident] = (at, transaction)
+            tries[(*ident, transaction)] += 1
+        w.expect(all(n <= 5 for n in tries.values()), f"{call} sent a request more than 5 times")
         disconnects = Counter(f.header.session_id for _, f in w.sent(call, FrameType.DISCONNECT))  # type: ignore[union-attr]
         w.expect(
             all(n <= 4 for n in disconnects.values()), f"{call} sent DISCONNECT more than 4 times"
         )
         w.expect(w.sim.pending() < 200, f"unbounded timers: {w.sim.pending()} pending")
-        # 7. No data after CLOSED; PTT never left keyed.
-        w.expect(not st.controller.radio.keyed, f"{call} left keyed")
+        # 7. No data after CLOSED; PTT never left keyed: keyed only inside a grant,
+        # and not past its estimate. The check may land in the middle of a normal
+        # transmission, a beacon or a probe, which is not "left keyed" (0075).
+        ctl = st.controller
+        grant = ctl._active
+        inside = (
+            grant is not None
+            and grant.keyed_at is not None
+            and w.sim.now_ms - grant.keyed_at <= grant.request.est_airtime_ms
+        )
+        w.expect(not ctl.radio.keyed or inside, f"{call} left keyed")
         for closed_at, _, sid in rt.closed:
             if sid is None:
                 continue
