@@ -152,7 +152,7 @@ def test_a_bulk_retransmission_never_delays_interactive_data() -> None:
 
 
 def test_oversized_retransmissions_share_fairly_too() -> None:
-    # The reviewer's check: deficit round robin holds for retransmissions as well
+    # Deficit round robin holds for retransmissions as well
     # as new data, frames larger than the quantum included.
     q = TxQueue(quantum=256)
     for _ in range(200):

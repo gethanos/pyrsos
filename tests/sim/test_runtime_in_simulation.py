@@ -879,7 +879,7 @@ def test_closing_a_channel_takes_back_its_queued_frames_only() -> None:
 
 
 def test_a_fragment_with_the_modem_at_the_close_is_delivery_unknown() -> None:
-    # The boundary the reviewer asked to test: a part handed to the modem, its
+    # The boundary that decides the outcome: a part handed to the modem, its
     # outcome not known, when the channel closes. It may have left.
     from pyrsos.state import Outcome, RecordDone
 
@@ -975,7 +975,7 @@ def test_adapter_metrics_drive_quality_and_reach_the_gateway() -> None:
 
 
 def test_repeated_lost_assessments_do_not_restart_recovery() -> None:
-    # The reviewer's check on 0077: recovery follows the transition into Lost,
+    # Decision 0077: recovery follows the transition into Lost,
     # not every repeated observation of it.
     from pyrsos.transport.scheduler import Quality
 
@@ -1053,7 +1053,7 @@ def test_what_counts_as_sent_when_a_job_ends() -> None:
     a.controller._watchdog(grant)  # cut before the adapter says anything
     a.port.on_event(JobEvent(a.port._job or 0, JobState.COMPLETED, a.runtime.now()))
     assert outcomes[-1] is False and not a.controller.radio.keyed
-    # The two orderings the reviewer asked for: the burst completed on the air
+    # Both orders of a cut and the burst completing: the burst completed on the air
     # before the cut stays sent; one that completes only after the cut does not.
     assert a.port.transmit(b"\x01x", True) is None
     job, grant = a.port._job or 0, a.port._grant

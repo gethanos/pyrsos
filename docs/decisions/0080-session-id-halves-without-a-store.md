@@ -21,4 +21,4 @@
 3. **Evidence.** A runtime built without a history refuses to open a session; a responder whose
    history has no store refuses an incoming request, which ends closed at the caller; a first-run
    history is not blocked. The test fails on the code before. The job-outcome test of 0079 also
-   covers both orders of a watchdog cut and the burst completing, as the reviewer asked.
+   covers both orders of a watchdog cut and the burst completing.

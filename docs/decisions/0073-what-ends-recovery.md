@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # 0073 What ends link recovery
 
-- Task: after 0.1.0 (observed while testing 0071; reviewed with the external reviewer)
+- Task: after 0.1.0 (observed while testing 0071)
 - Status: accepted
 - Wire impact: none; specification revision 12 (8.3)
 
