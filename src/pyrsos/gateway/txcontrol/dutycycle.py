@@ -56,8 +56,8 @@ class DutyCycle:
 
         Earlier transmissions only leave the window as time passes, so the
         window ending when the new one ends is the binding one."""
-        if airtime_ms > self.max_keydown_ms:
-            return False
+        if airtime_ms <= 0 or airtime_ms > self.max_keydown_ms:
+            return False  # nothing to account for, or too long (decision 0079)
         return self.used_ms(now_ms + airtime_ms) + airtime_ms <= self.budget_ms
 
     def next_allowed_ms(self, now_ms: int, airtime_ms: int) -> int | None:

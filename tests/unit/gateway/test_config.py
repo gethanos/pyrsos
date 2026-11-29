@@ -24,8 +24,8 @@ input = { id = "usb-1-2", name = "USB Audio CODEC" }
 output = { id = "usb-1-2", name = "USB Audio CODEC" }
 
 [tuner]
-kind = "builtin"
-tune_on_new_frequency = true
+kind = "none"
+tune_on_new_frequency = false
 
 [limits]
 duty_fraction = 0.4
@@ -59,7 +59,7 @@ def test_a_full_station_file(tmp_path: Path) -> None:
     assert c.callsign == "SV1TEU" and c.radio.model == "Icom IC-7300"
     assert c.radio.serial == DeviceRef("/dev/serial/by-id/usb-IC-7300-if00", "IC-7300")
     assert c.audio.input == DeviceRef("usb-1-2", "USB Audio CODEC")
-    assert (c.tuner.kind, c.tuner.tune_on_new_frequency) == ("builtin", True)
+    assert (c.tuner.kind, c.tuner.tune_on_new_frequency) == ("none", False)
     assert (c.limits.duty_fraction, c.limits.max_key_down_s) == (0.4, 20)
     assert c.store_path == tmp_path.resolve() / "data/gateway.sqlite3"  # relative to the file
     assert c.log.path == log and c.log.json  # an absolute path is kept as it is
@@ -205,3 +205,13 @@ def test_on_windows_a_rooted_path_without_a_drive_uses_the_station_files_drive(
     text = '[station]\ncallsign = "SV1TEU"\n[radio]\nkind = "sim"\n[store]\npath = "s.db"\n'
     c = load_config(write(tmp_path, text + '[log]\npath = "/var/log/gateway.log"\n'))
     assert c.log.path == Path(tmp_path.resolve().drive + "/var/log/gateway.log")
+
+
+def test_tuner_settings_are_refused_until_tuner_control_exists(tmp_path: Path) -> None:
+    # Finding 48, decision 0079: a tuner setting that would look active and do
+    # nothing is refused, naming what to write instead.
+    for tuner in ('kind = "builtin"', 'kind = "external"', "tune_on_new_frequency = true"):
+        text = FULL.replace("@LOG@", (tmp_path / "g.log").resolve().as_posix())
+        text = text.replace('kind = "none"\ntune_on_new_frequency = false', tuner)
+        with pytest.raises(ConfigError, match="tuner control is not available yet"):
+            load_config(write(tmp_path, text))

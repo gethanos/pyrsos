@@ -249,6 +249,14 @@ def load_config(path: str | Path) -> GatewayConfig:
         r.choice("tuner", "kind", {"none", "builtin", "external"}, "none"),
         r.get("tuner", "tune_on_new_frequency", bool, False),
     )
+    # The schema is ready, but tuner control comes with station setup (T5.8). Until
+    # then a tuner setting would look active and do nothing, so it is refused
+    # rather than ignored (decision 0079).
+    if tuner.kind != "none" or tuner.tune_on_new_frequency:
+        r.problems.append(
+            "tuner control is not available yet (station setup, T5.8): "
+            'use tuner.kind = "none" and tuner.tune_on_new_frequency = false'
+        )
     limits = LimitsConfig(
         r.number("limits", "duty_fraction", float, 0.01, 1.0, 0.5),
         r.number("limits", "max_key_down_s", int, 1, 600, 30),
