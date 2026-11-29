@@ -499,3 +499,35 @@ def test_invariant_one_ending_answer_against_timeout() -> None:
     answered = RX.step(held, AppAnswer(1, 0, accepted=True), 29_999).state
     late_timer = RX.step(answered, TimerFired("application:1:0", 30_000), 30_000).state
     assert late_timer.status(1, 0) == Final(Status.ACCEPTED)  # the answer came first
+
+
+# ------------------------------------------------------- decision 0076
+
+
+def test_a_duplicate_record_frame_goes_into_the_next_ack_without_redelivery() -> None:
+    # Spec 9.3 (finding 13): no redelivery; the record is reported again, at once
+    # when the repeat polls.
+    from pyrsos.state import DuplicateReceived
+
+    state = RX.step(opened(), single(0, b"hi"), 0).state
+    state = RX.step(state, AppAnswer(1, 0, accepted=True), 1).state
+    header = SessionHeader(FrameType.RECORD_SINGLE, SID, 1, False, True)  # polled
+    repeat = DuplicateReceived(Frame(header, RecordSingle(1, 0, b"hi")))
+    step = RX.step(state, repeat, 2)
+    assert complete(step) == []  # never delivered again
+    (ack,) = acks(step)
+    assert any(getattr(e, "record_id", None) == 0 for e in ack.entries)
+    unknown = DuplicateReceived(Frame(header, RecordSingle(1, 5, b"x")))
+    assert RX.step(state, unknown, 3).actions == ()
+
+
+def test_a_duplicate_cancel_gets_the_current_final_status() -> None:
+    from pyrsos.codec.frames import AckRejected, RecordCancel
+    from pyrsos.state import DuplicateReceived
+
+    header = SessionHeader(FrameType.RECORD_CANCEL, SID, 1, False, True)
+    cancel = Frame(header, RecordCancel(1, 0))
+    state = RX.step(opened(), FrameReceived(cancel), 0).state  # answered 0x05 once
+    step = RX.step(state, DuplicateReceived(cancel), 1)
+    (ack,) = acks(step)
+    assert AckRejected(1, 0, 0x05) in ack.entries

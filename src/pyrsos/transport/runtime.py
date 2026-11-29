@@ -55,6 +55,7 @@ from pyrsos.codec.frames import (
     Datagram,
     LinkProbeReply,
     RecordAck,
+    RecordCancel,
     RecordFragment,
     RecordSingle,
     Resume,
@@ -577,6 +578,9 @@ class StationRuntime:
         frame = Frame(h, body)
         if verdict is Verdict.DUPLICATE:  # step 4: only the duplicate response (9.3)
             self._post(("session", session.key), DuplicateReceived(frame))
+            if isinstance(body, RecordSingle | RecordFragment | RecordCancel):
+                # Record data and cancels have their own answers (9.3; decision 0076).
+                self._post(("receiver", session.key), DuplicateReceived(frame))
             return
         self._heard(session.peer, now)
         if h.type in ANSWERS and session.state.phase is Phase.CONNECTED:

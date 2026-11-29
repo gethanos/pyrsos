@@ -42,7 +42,7 @@ from pyrsos.codec.registry import ErrorCode, FrameType
 from pyrsos.state.channels import SessionEnding
 from pyrsos.state.interface import Action, CancelTimer, Event, StartTimer, Step, TimerFired
 from pyrsos.state.records import ChannelGone
-from pyrsos.state.session import FrameReceived, FrameSent
+from pyrsos.state.session import DuplicateReceived, FrameReceived, FrameSent
 
 WINDOW = 256  # record IDs (spec 7.2)
 COMPLETED_CACHE = 256  # finished record IDs remembered per channel (spec 7.3)
@@ -225,6 +225,8 @@ class RecordReceiver:
     def step(self, state: ReceiverState, event: Event, now_ms: int) -> Step[ReceiverState]:
         if isinstance(event, FrameReceived):
             return self._frame(state, event.frame, now_ms)
+        if isinstance(event, DuplicateReceived):
+            return self._duplicate(state, event.frame, now_ms)
         if isinstance(event, FrameSent) and event.frame is not None:
             return self._ack_sent(state, event.frame)
         if isinstance(event, AppAnswer):
@@ -288,6 +290,30 @@ class RecordReceiver:
             ack = self._acknowledge(step.state, step.state.changed, now_ms)
             return Step(ack.state, (*step.actions, *ack.actions))
         return step
+
+    def _duplicate(self, state: ReceiverState, frame: Frame, now_ms: int) -> Step[ReceiverState]:
+        """Spec 9.3: a repeat the anti-replay window already saw. Record data is not
+        delivered again; its record goes into the next RECORD_ACK, at once if the
+        repeat polls. A repeated RECORD_CANCEL gets the record's current final
+        status. Nothing else is touched, and no timer moves (decision 0076)."""
+        h, body = frame.header, frame.body
+        if (
+            not isinstance(h, SessionHeader)
+            or h.session_id != self.config.session_id
+            or h.dir_responder is self.config.responder
+        ):
+            return Step(state)
+        if isinstance(body, RecordCancel):
+            return self._cancelled(state, h, body, now_ms)
+        if not isinstance(body, RecordSingle | RecordFragment) or body.channel not in state.open:
+            return Step(state)
+        records = state.records(body.channel)
+        if body.record_id not in records.partial and body.record_id not in records.finished:
+            return Step(state)
+        state = self._changed(state, body.channel, body.record_id)
+        if h.poll:
+            return self._acknowledge(state, state.changed, now_ms)
+        return Step(state)
 
     def _record_frame(self, state: ReceiverState, frame: Frame, now_ms: int) -> Step[ReceiverState]:
         h, body = frame.header, frame.body
