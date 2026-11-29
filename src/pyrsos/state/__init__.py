@@ -35,6 +35,7 @@ from pyrsos.state.channels import (
     OpenChannel,
     SessionEnding,
     SetupChannels,
+    WithdrawControl,
 )
 from pyrsos.state.datagrams import (
     DatagramConfig,
@@ -177,6 +178,7 @@ __all__ = [
     "AppSupport",
     "Channel",
     "ChannelClosed",
+    "WithdrawControl",
     "ChannelConfig",
     "ChannelPhase",
     "Channels",
