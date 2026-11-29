@@ -762,3 +762,54 @@ def test_the_queue_never_picks_a_frame_past_its_deadline() -> None:
     ]
     assert a.runtime._next_allowed() is not None  # before it: picked
     assert isinstance(entry, Queued)
+
+
+def test_a_closing_peers_identification_does_not_end_recovery() -> None:
+    # Decision 0073, spec 8.3: B closes while the link is down and its final
+    # CALLSIGN_ID is the first frame A hears when the link returns. A must not
+    # resume on it; its RESUME then learns at once that the session is gone.
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    b_key = next(iter(b.runtime.sessions))
+    a.port.drop_rx = b.port.drop_rx = lambda f: True
+    for _ in range(60):
+        sim.run(until_ms=sim.now_ms + 5_000)
+        if a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY:
+            break
+    b.runtime.disconnect(b_key)
+    for _ in range(120):
+        sim.run(until_ms=sim.now_ms + 1_000)
+        if b.runtime.sessions[b_key].state.phase is Phase.CLOSED:
+            break
+    assert a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY
+    a.port.drop_rx = b.port.drop_rx = None  # back at once: B's last frames are heard
+    phases = []
+    for _ in range(60):
+        sim.run(until_ms=sim.now_ms + 1_000)
+        phases.append(a.runtime.sessions[key].state.phase)
+    assert Phase.CONNECTED not in phases  # never resumed on the identification
+    assert phases[-1] is Phase.CLOSED
+
+
+def test_a_disconnect_during_recovery_closes() -> None:
+    # Decision 0073, spec 8.5 before 8.3: a DISCONNECT heard while recovering is
+    # answered and closes the session, on either side.
+    from pyrsos.codec.registry import FrameType
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    b_key = next(iter(b.runtime.sessions))
+    a.port.drop_rx = lambda f: True  # only A loses the link
+    for _ in range(60):
+        sim.run(until_ms=sim.now_ms + 5_000)
+        if a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY:
+            break
+    assert a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY
+    a.port.drop_rx = None
+    b.runtime.disconnect(b_key)  # B, still connected, closes
+    since = sim.now_ms
+    sim.run(until_ms=sim.now_ms + 30_000)
+    assert a.runtime.sessions[key].state.phase is Phase.CLOSED
+    assert FrameType.DISCONNECT_ACK in sent_types(sim, A, since)
