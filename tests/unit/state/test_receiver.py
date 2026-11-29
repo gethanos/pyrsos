@@ -179,15 +179,39 @@ def test_records_whose_frames_arrive_out_of_order_are_not_stale() -> None:
     assert complete(step) == [RecordComplete(1, 6, b"six"), RecordComplete(1, 5, b"five")]
 
 
-def test_the_finished_cache_keeps_the_newest_256() -> None:
+def test_the_finished_cache_keeps_the_newest_256_final_statuses() -> None:
+    # Decision 0072: records still with the application are never evicted, so their
+    # answers or timeouts always release their bytes; final statuses beyond 256 are.
     roomy = RecordReceiver(ReceiverConfig(SID, True, 4096, initial_credit=1_000))
     state = opened(machine=roomy)
     for rid in range(300):
         state = roomy.step(state, single(rid, b"r"), 0).state
+    assert len(state.records(1).finished) == 300 and state.held_bytes == 300  # all held
+    for rid in range(300):  # the application answers, oldest first
+        state = roomy.step(state, AppAnswer(1, rid, accepted=True), 1).state
     records = state.records(1)
+    assert state.held_bytes == 0  # every byte released, the oldest included
     assert len(records.finished) == 256 and 0 not in records.finished and 299 in records.finished
-    again = roomy.step(state, single(299, b"r"), 0)
+    again = roomy.step(state, single(299, b"r"), 2)
     assert complete(again) == []
+
+
+def test_a_closing_channel_withdraws_records_waiting_for_the_application() -> None:
+    # Spec 7.1 (revision 12), decision 0072: undecided records end REJECTED 0x03 and
+    # their bytes are released; an accepted record stays ACCEPTED.
+    from pyrsos.state import ChannelGone, RecordWithdrawn
+
+    state = opened()
+    state = RX.step(state, single(0, b"kept"), 0).state
+    state = RX.step(state, AppAnswer(1, 0, accepted=True), 1).state
+    state = RX.step(state, single(1, b"waiting"), 2).state
+    gone = RX.step(state, ChannelGone(1), 3)
+    finished = gone.state.records(1).finished
+    assert finished[0].status.name == "ACCEPTED"
+    assert (finished[1].status.name, finished[1].reason) == ("REJECTED", 0x03)
+    assert RecordWithdrawn(1, 1) in gone.actions and gone.state.held_bytes == 0
+    late = RX.step(gone.state, AppAnswer(1, 1, accepted=True), 4)
+    assert late.state.records(1).finished[1].status.name == "REJECTED"
 
 
 # ------------------------------------------------------------- channels
