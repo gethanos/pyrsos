@@ -532,7 +532,14 @@ class StationRuntime:
         if target is not None and target.responder and target.state.phase is not Phase.CLOSED:
             self._post(("session", target.key), FrameReceived(frame))
             return
-        held = [s.session_id for s in self.sessions.values() if s.session_id is not None]
+        # Only sessions still open stop the unknown-session answer: a closed one
+        # lingering to answer duplicate DISCONNECTs is not held (spec 8.3, 8.5;
+        # decision 0071), so its peer learns at once that it is gone.
+        held = [
+            s.session_id
+            for s in self.sessions.values()
+            if s.session_id is not None and s.state.phase is not Phase.CLOSED
+        ]
         step = UnknownResume(self.callsign).handle(self._unknown, frame, now, held)
         self._unknown = step.state
         self._execute(("station",), step.actions)

@@ -548,6 +548,8 @@ class Initiator:
 
     def _recovery(self, state: SessionState, event: Event, now_ms: int) -> Step[SessionState]:
         t = self.cfg.timers
+        if isinstance(event, LocalDisconnect):  # abandon recovery (decision 0071)
+            return _close(state, kind="unconfirmed_records")
         if isinstance(event, TimerFired) and event.name == "recovery":
             within = now_ms - state.since_ms < t.recovery_budget_ms
             if state.attempts >= t.recovery_attempts or not within:
@@ -651,6 +653,8 @@ class Responder:
             return self._reject(state, event.reason, event.retry_after_s, now_ms)
         if isinstance(event, TimerFired) and event.name == "operator":
             return self._reject(state, 4, 0, now_ms)  # spec 6.5: operator did not answer
+        if isinstance(event, LocalDisconnect):  # Close on a pending call: declined (0071)
+            return self._reject(state, 4, 0, now_ms)
         return Step(state)  # a duplicate request while deciding: nothing cached yet
 
     def _accept(self, state: SessionState, event: AcceptRequest, now_ms: int) -> Step[SessionState]:
@@ -710,6 +714,10 @@ class Responder:
     def _accepted(self, state: SessionState, event: Event, now_ms: int) -> Step[SessionState]:
         if isinstance(event, TimerFired) and event.name == "idle":
             return Step(replace(state, phase=Phase.CLOSED), (*_cancel_all(), Notify("closed")))
+        if isinstance(event, LocalDisconnect):
+            # The caller may already count itself connected: tell it, as when
+            # connected (decision 0071).
+            return _start_disconnect(self.cfg, state, event.reason, responder=True)
         if not isinstance(event, FrameReceived):
             return Step(state)
         if self._duplicate_request(state, event.frame):  # spec 6.7, S02
@@ -806,6 +814,8 @@ class Responder:
 
     def _recovery(self, state: SessionState, event: Event, now_ms: int) -> Step[SessionState]:
         if isinstance(event, TimerFired) and event.name == "passive":
+            return _close(state, kind="unconfirmed_records")
+        if isinstance(event, LocalDisconnect):  # abandon recovery (decision 0071)
             return _close(state, kind="unconfirmed_records")
         if not isinstance(event, FrameReceived):
             return Step(state)

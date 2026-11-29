@@ -607,3 +607,82 @@ def test_a_recovering_session_sends_none_of_its_frames() -> None:
     assert key not in a.runtime._robust_sessions  # answered: back to the link's mode
     results = [r[2] for r in a.runtime.record_results if r[1] == key]
     assert [getattr(r, "outcome", None) and r.outcome.value for r in results] == ["accepted"]
+
+
+def test_close_works_in_every_phase() -> None:
+    # Decision 0071: Close on a pending call declines it; on an answered but
+    # unconfirmed session it starts the DISCONNECT exchange; in recovery it
+    # abandons recovery; repeated, it changes nothing.
+    sim, a, b = pair(b_auto=False)
+    sim.run(until_ms=130_000)
+    key = a.runtime.connect(B, (IM.app,))
+    sim.run(until_ms=sim.now_ms + 10_000)
+    (pending,) = b.runtime.sessions.values()
+    assert pending.state.phase is Phase.REQUEST_RECEIVED
+    b.runtime.disconnect(pending.key)
+    assert pending.state.phase is Phase.CLOSED
+    sim.run(until_ms=sim.now_ms + 30_000)
+    assert a.runtime.sessions[key].state.phase is Phase.CLOSED  # declined, and told
+    assert "rejected" in kinds(a)
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    b.port.drop_rx = lambda f: (
+        b.runtime.sessions
+        and all(  # type: ignore[assignment]
+            s.state.phase is Phase.ACCEPTED for s in b.runtime.sessions.values()
+        )
+    )
+    a.runtime.connect(B, (IM.app,))
+    for _ in range(40):
+        sim.run(until_ms=sim.now_ms + 500)
+        if any(s.state.phase is Phase.ACCEPTED for s in b.runtime.sessions.values()):
+            break
+    (accepted,) = b.runtime.sessions.values()
+    assert accepted.state.phase is Phase.ACCEPTED
+    b.runtime.disconnect(accepted.key)
+    assert accepted.state.phase is Phase.DISCONNECTING
+    b.runtime.disconnect(accepted.key)  # again: nothing more happens
+    assert accepted.state.phase is Phase.DISCONNECTING
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    a.port.drop_rx = b.port.drop_rx = lambda f: True
+    for _ in range(60):
+        sim.run(until_ms=sim.now_ms + 5_000)
+        if a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY:
+            break
+    a.runtime.disconnect(key)
+    assert a.runtime.sessions[key].state.phase is Phase.CLOSED
+
+
+def test_a_closed_session_answers_resume_at_once() -> None:
+    # Decision 0071, spec 8.3: a station that no longer holds a session answers
+    # RESUME with status 1, also while the closed session lingers to answer
+    # duplicate DISCONNECTs; the peer then closes at once.
+    from pyrsos.codec.registry import FrameType
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    b_key = next(iter(b.runtime.sessions))
+    a.port.drop_rx = b.port.drop_rx = lambda f: True  # the link is lost
+    for _ in range(60):
+        sim.run(until_ms=sim.now_ms + 5_000)
+        if a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY:
+            break
+    assert a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY
+    b.runtime.disconnect(b_key)  # B's operator closes; A cannot hear it
+    for _ in range(120):
+        sim.run(until_ms=sim.now_ms + 1_000)
+        if b.runtime.sessions[b_key].state.phase is Phase.CLOSED:
+            break
+    assert b.runtime.sessions[b_key].state.phase is Phase.CLOSED  # and lingering
+    assert a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY  # still trying
+    sim.run(until_ms=sim.now_ms + 15_000)  # B's last frames go out unheard
+    back = sim.now_ms
+    a.port.drop_rx = b.port.drop_rx = None  # the link returns within the linger
+    sim.run(until_ms=sim.now_ms + 40_000)
+    assert FrameType.RESUME_ACK in sent_types(sim, B, back)
+    assert a.runtime.sessions[key].state.phase is Phase.CLOSED
