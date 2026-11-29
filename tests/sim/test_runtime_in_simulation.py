@@ -893,3 +893,33 @@ def test_a_fragment_with_the_modem_at_the_close_is_delivery_unknown() -> None:
     _close(a, key, 1)
     done = [r[2] for r in a.runtime.record_results if r[1] == key]
     assert done == [RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN)]
+
+
+def test_a_repeated_record_frame_reaches_the_receiver_and_is_answered() -> None:
+    # Finding 13, decision 0076: the anti-replay window classifies an exact repeat
+    # as a duplicate; the runtime gives it to the receiver too, which answers with
+    # a RECORD_ACK instead of staying silent.
+    from pyrsos.codec.registry import FrameType
+    from pyrsos.transport.runtime import Answer
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    b.runtime.register_application(IM.app, lambda r: Answer(True))
+    record_frames: list[bytes] = []
+    original = a.port.transmit
+
+    def keep(frame: bytes, robust: bool) -> tuple[str, int | None] | None:
+        if decode_envelope(frame, DecodeContext(256, 128)).header.type == FrameType.RECORD_SINGLE:
+            record_frames.append(frame)
+        return original(frame, robust)
+
+    a.port.transmit = keep  # type: ignore[method-assign]
+    a.runtime.send_record(key, 1, b"once")
+    sim.run(until_ms=sim.now_ms + 30_000)
+    assert record_frames and len(b.runtime.received_records) == 1
+    since = sim.now_ms
+    b.runtime.receive(record_frames[0])  # the same bytes again: a link-layer repeat
+    sim.run(until_ms=sim.now_ms + 20_000)
+    assert len(b.runtime.received_records) == 1  # never delivered twice
+    assert FrameType.RECORD_ACK in sent_types(sim, B, since)  # and answered
