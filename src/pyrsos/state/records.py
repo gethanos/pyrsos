@@ -176,9 +176,12 @@ class CancelRecord(Event):
 
 @dataclass(frozen=True, slots=True)
 class ChannelGone(Event):
-    """The channel closed: its records end REJECTED 0x03 (spec 7.1, H02)."""
+    """The channel closed (spec 7.1, H02). ``withdrawn`` names the record parts the
+    runtime took back from its queue before they reached the modem, as (record ID,
+    part index): those never left. Every other part handed out may have."""
 
     number: int
+    withdrawn: frozenset[tuple[int, int]] = frozenset()
 
 
 # ------------------------------------------------------------------ actions
@@ -289,7 +292,7 @@ class RecordSender:
         if isinstance(event, TimerFired) and event.name.startswith("cancel:"):
             return self._cancel_due(state, event.name, now_ms)
         if isinstance(event, ChannelGone):
-            return self._channel_gone(state, event.number)
+            return self._channel_gone(state, event.number, event.withdrawn)
         if isinstance(event, SessionEnding):
             return self._end(state, lambda r: True, None, None)
         return Step(state)
@@ -674,23 +677,32 @@ class RecordSender:
         withdraw = (WithdrawQueued(record.channel, record.record_id),) if record.queued else ()
         return Step(self._without(state, record), (*timers, *withdraw, done))
 
-    def _channel_gone(self, state: SenderState, number: int) -> Step[SenderState]:
+    def _channel_gone(
+        self, state: SenderState, number: int, withdrawn: frozenset[tuple[int, int]]
+    ) -> Step[SenderState]:
         """The channel closed (spec 7.1, revision 12): a record of which nothing
         reached the modem ends REJECTED 0x03; one with any part on the air, or with
         the modem and its outcome not yet known, ends DELIVERY_UNKNOWN, because the
         receiver may already have accepted it, and an acceptance is never undone by
-        a close (decision 0072)."""
+        a close (decision 0072). Parts the runtime withdrew from its queue never
+        left, so they do not count; the boundary is then exact (decision 0074). The
+        channel's numbering ends with it: a new channel on the number starts at
+        record ID 0 (spec 7.2)."""
         actions: list[Action] = []
         for key in sorted(state.records):
             record = state.records[key]
             if record.channel != number:
                 continue
+            back = frozenset(i for r, i in withdrawn if r == record.record_id)
+            record = replace(record, queued=record.queued - back)
+            state = self._with(state, record)
             if record.may_have_left:
                 step = self._finish(state, record, Outcome.DELIVERY_UNKNOWN, None)
             else:
                 step = self._finish(state, record, Outcome.REJECTED, 0x03)
             state, actions = step.state, [*actions, *step.actions]
-        return Step(state, tuple(actions))
+        next_ids = MappingProxyType({k: v for k, v in state.next_id.items() if k != number})
+        return Step(replace(state, next_id=next_ids), tuple(actions))
 
     def _pause(self, state: SenderState) -> Step[SenderState]:
         if state.paused:

@@ -48,10 +48,13 @@ from pyrsos.codec import (
 from pyrsos.codec.clock import Clock
 from pyrsos.codec.frames import (
     Beacon,
+    ChannelClose,
+    ChannelOpen,
     ChannelRequest,
     ChannelResult,
     Datagram,
     LinkProbeReply,
+    RecordAck,
     RecordFragment,
     RecordSingle,
     Resume,
@@ -146,6 +149,7 @@ from pyrsos.state import (
     UnknownResume,
     UnknownResumeState,
     WantToSend,
+    WithdrawControl,
     WithdrawQueued,
 )
 from pyrsos.transport.antireplay import DiscoveryReplay, ReplayWindow, Verdict
@@ -725,10 +729,15 @@ class StationRuntime:
             elif isinstance(action, Notify):
                 self._notify(owner, action)
             elif isinstance(action, ChannelClosed):
-                # Records in flight on the channel end REJECTED 0x03 (H02).
-                self._post(("records", owner[1]), ChannelGone(action.number))
+                # The channel's lifetime ended (spec 7.1, H02; decision 0074): its
+                # records, acknowledgements and datagrams still waiting go first, then
+                # its machines end, the sender told exactly which parts never left.
+                withdrawn = self._withdraw_channel(owner[1], action.number)
+                self._post(("records", owner[1]), ChannelGone(action.number, withdrawn))
                 self._post(("receiver", owner[1]), ChannelGone(action.number))
                 self._post(("datagrams", owner[1]), ChannelGone(action.number))
+            elif isinstance(action, WithdrawControl):
+                self._withdraw_control(owner[1], action.number, action.frame_type)
             elif isinstance(action, DatagramReceived):
                 self._deliver_datagram(owner[1], action)
             elif isinstance(action, DatagramRefused):
@@ -784,6 +793,49 @@ class StationRuntime:
             )
 
         self._tx.remove_where(lambda e: e.key == key and ours(e.frame))
+
+    def _withdraw_channel(self, key: int, number: int) -> frozenset[tuple[int, int]]:
+        """Takes back from the queue every frame of channel ``number`` that has no
+        meaning once it closed: record data, datagrams, and the channel's entries in
+        RECORD_ACKs (an ACK left with no entry goes; one with entries for other
+        channels keeps them). Frames of other channels stay. A frame already with the
+        modem is not in the queue and finishes. Returns the record parts taken back,
+        as (record ID, part index) (decision 0074)."""
+        withdrawn: set[tuple[int, int]] = set()
+        kept: list[Queued] = []
+        for entry in self._tx:
+            body = entry.frame.body
+            if entry.key != key:
+                kept.append(entry)
+            elif isinstance(body, RecordSingle | RecordFragment) and body.channel == number:
+                index = body.index if isinstance(body, RecordFragment) else 0
+                withdrawn.add((body.record_id, index))
+            elif isinstance(body, Datagram) and body.channel == number:
+                continue
+            elif isinstance(body, RecordAck) and any(e.channel == number for e in body.entries):
+                others = tuple(e for e in body.entries if e.channel != number)
+                if others:
+                    frame = Frame(entry.frame.header, replace(body, entries=others))
+                    kept.append(entry._replace(frame=frame, data=encode_frame(frame)))
+            else:
+                kept.append(entry)
+        self._tx.replace_all(kept)
+        return frozenset(withdrawn)
+
+    def _withdraw_control(self, key: int, number: int, frame_type: FrameType) -> None:
+        """A channel transaction completed: copies of its OPEN or CLOSE still waiting
+        are obsolete (decision 0074). Other channels' control frames stay."""
+
+        def obsolete(entry: Queued) -> bool:
+            body = entry.frame.body
+            return (
+                entry.key == key
+                and entry.frame.header.type == frame_type
+                and isinstance(body, ChannelOpen | ChannelClose)
+                and body.channel == number
+            )
+
+        self._tx.remove_where(obsolete)
 
     def _arm(self, owner: Any, name: str, delay_ms: int) -> None:
         """A timer owned by ``owner``: a later start or a cancel by the same owner

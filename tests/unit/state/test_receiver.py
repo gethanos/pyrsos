@@ -206,12 +206,10 @@ def test_a_closing_channel_withdraws_records_waiting_for_the_application() -> No
     state = RX.step(state, AppAnswer(1, 0, accepted=True), 1).state
     state = RX.step(state, single(1, b"waiting"), 2).state
     gone = RX.step(state, ChannelGone(1), 3)
-    finished = gone.state.records(1).finished
-    assert finished[0].status.name == "ACCEPTED"
-    assert (finished[1].status.name, finished[1].reason) == ("REJECTED", 0x03)
     assert RecordWithdrawn(1, 1) in gone.actions and gone.state.held_bytes == 0
+    assert RecordWithdrawn(1, 0) not in gone.actions  # accepted: nothing to withdraw
     late = RX.step(gone.state, AppAnswer(1, 1, accepted=True), 4)
-    assert late.state.records(1).finished[1].status.name == "REJECTED"
+    assert late.state == gone.state and late.actions == ()  # the late answer finds nothing
 
 
 # ------------------------------------------------------------- channels
@@ -225,9 +223,10 @@ def test_records_on_a_channel_that_is_not_open_are_rejected() -> None:
 def test_closing_a_channel_ends_its_records_in_flight() -> None:
     state = feed(opened(1, 2), frag(0, 0, 2, b"a"), frag(0, 0, 2, b"b", channel=2)).state
     gone = RX.step(state, ChannelGone(1), 0)
-    assert gone.state.status(1, 0) == rejected(0x03)
-    assert gone.state.status(2, 0) == frozenset({0})
+    assert gone.state.status(2, 0) == frozenset({0})  # the other channel is untouched
     assert 1 not in gone.state.open and CancelTimer("reassembly:1:0") in gone.actions
+    assert gone.state.held_bytes == len(b"b")  # channel 1's fragment released
+    assert 1 not in gone.state.channels  # its history ends with it (decision 0074)
 
 
 def test_session_end_discards_everything() -> None:

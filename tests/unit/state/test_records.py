@@ -620,3 +620,27 @@ def test_an_outage_spends_no_retries_and_resumes_where_it_was() -> None:
     assert any(isinstance(a, StartTimer) and a.name == "ack:1:0" for a in resumed.actions)
     expired = TX.step(quiet, TimerFired("expire:1:0", 500_000), 500_000)
     assert frames(expired) or done(expired)  # the application's deadline still applies
+
+
+def test_a_new_channel_lifetime_numbers_its_records_from_zero() -> None:
+    # Spec 7.2, decision 0074: record IDs start at 0 on every channel; a number
+    # used again after its close starts again at 0.
+    state = send(b"a").state
+    state = TX.step(state, SendRecord(1, b"b"), 0).state
+    assert state.next_id[1] == 2
+    gone = TX.step(state, ChannelGone(1), 10).state
+    again = TX.step(gone, SendRecord(1, b"c"), 20)
+    assert frames(again)[0].body.record_id == 0  # type: ignore[union-attr]
+
+
+def test_parts_the_runtime_took_back_never_left() -> None:
+    # Decision 0074: told which parts were withdrawn from the queue, the sender
+    # knows exactly whether anything of the record may have reached the receiver.
+    step = send(b"z" * (3 * PART))
+    state = TX.step(step.state, FrameSent(frames(step)[0]), 0).state  # 0 on the air
+    all_back = TX.step(send(b"hi").state, ChannelGone(1, frozenset({(0, 0)})), 5)
+    assert done(all_back) == [RecordDone(1, 0, Outcome.REJECTED, 0x03)]
+    some_left = TX.step(state, ChannelGone(1, frozenset({(0, 1), (0, 2)})), 5)
+    assert done(some_left) == [RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN)]
+    with_modem = TX.step(send(b"hi").state, ChannelGone(1, frozenset()), 5)
+    assert done(with_modem) == [RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN)]

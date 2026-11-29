@@ -92,6 +92,11 @@ class TxQueue:
         if entry.flow not in rotation:
             rotation.append(entry.flow)
 
+    def replace_all(self, entries: list[Queued]) -> None:
+        """The queue becomes ``entries``, in their order (they come from it)."""
+        self._entries = list(entries)
+        self._forget_idle()
+
     def remove_where(self, drop: Callable[[Queued], bool]) -> None:
         self._entries = [e for e in self._entries if not drop(e)]
         self._forget_idle()

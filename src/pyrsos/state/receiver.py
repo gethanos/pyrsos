@@ -616,7 +616,8 @@ class RecordReceiver:
         for the application, whose bytes are released and whose application is told
         they are withdrawn; its late answer then finds nothing. A record the
         application already accepted stays ACCEPTED: a close never undoes an
-        acceptance (H02; decision 0072)."""
+        acceptance (H02; decision 0072). Then the channel's history is dropped
+        (decision 0074)."""
         records = state.records(number)
         closed = Final(Status.REJECTED, REJECT_CHANNEL_CLOSED)
         actions: list[Action] = []
@@ -634,4 +635,12 @@ class RecordReceiver:
                     CancelTimer(_app_timer(number, record_id)),
                     RecordWithdrawn(number, record_id),
                 ]
-        return Step(replace(state, open=state.open - {number}), tuple(actions))
+        # The channel's lifetime is over: a new channel on the number starts with
+        # fresh record IDs from 0 (spec 7.2) and no history of the old one (0074).
+        channels = MappingProxyType({k: v for k, v in state.channels.items() if k != number})
+        finals = MappingProxyType({k: v for k, v in state.finals.items() if k[0] != number})
+        changed = tuple(c for c in state.changed if c[0] != number)
+        state = replace(
+            state, channels=channels, finals=finals, changed=changed, open=state.open - {number}
+        )
+        return Step(state, tuple(actions))
