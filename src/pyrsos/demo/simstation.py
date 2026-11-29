@@ -238,7 +238,12 @@ def runtime_station(
         channel_sensing=adapter.capabilities.channel_sensing,
     )
     port = SimPort(adapter, controller)
-    halves = HalfHistory(adapter.clock.monotonic_ms, adapter.clock.utc_s, half_store)
+    # A simulated station without a store has no earlier life: its history in
+    # memory covers all of it. With a store it is a gateway that may have run
+    # before, and the store decides (decision 0080).
+    halves = HalfHistory(
+        adapter.clock.monotonic_ms, adapter.clock.utc_s, half_store, first_run=half_store is None
+    )
     rng = random.Random(f"{sim.seed}:{name}")
     runtime = StationRuntime(config, adapter.clock, sim, port, rng, halves)
     port.runtime = runtime

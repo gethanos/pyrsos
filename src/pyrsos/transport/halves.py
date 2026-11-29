@@ -60,7 +60,14 @@ class HalfHistory:
         utc_s: Callable[[], int | None],
         store: HalfStore | None = None,
         horizon_ms: int = HALF_REUSE_HORIZON_MS,
+        *,
+        first_run: bool = False,
     ) -> None:
+        """With no store, the history cannot outlive this run, so spec 4.2 applies:
+        no sessions until the horizon has passed since start, whether opened or
+        accepted (decision 0080). ``first_run`` is for a station that provably has
+        no earlier life, such as a simulated one, whose whole life this history
+        covers; nothing else may claim it."""
         self._mono = monotonic_ms
         self._utc = utc_s
         self._store = store
@@ -69,6 +76,8 @@ class HalfHistory:
         self.blocked_until_ms: int | None = None
         now = monotonic_ms()
         if store is None:
+            if not first_run:
+                self.blocked_until_ms = now + horizon_ms
             return
         try:
             loaded = store.load_halves(None)

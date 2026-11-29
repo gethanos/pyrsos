@@ -1053,6 +1053,22 @@ def test_what_counts_as_sent_when_a_job_ends() -> None:
     a.controller._watchdog(grant)  # cut before the adapter says anything
     a.port.on_event(JobEvent(a.port._job or 0, JobState.COMPLETED, a.runtime.now()))
     assert outcomes[-1] is False and not a.controller.radio.keyed
+    # The two orderings the reviewer asked for: the burst completed on the air
+    # before the cut stays sent; one that completes only after the cut does not.
+    assert a.port.transmit(b"\x01x", True) is None
+    job, grant = a.port._job or 0, a.port._grant
+    assert grant is not None
+    a.port.on_event(JobEvent(job, JobState.TX_COMPLETED, a.runtime.now()))
+    a.controller._watchdog(grant)
+    a.port.on_event(JobEvent(job, JobState.COMPLETED, a.runtime.now()))
+    assert outcomes[-1] is True
+    assert a.port.transmit(b"\x01x", True) is None
+    job, grant = a.port._job or 0, a.port._grant
+    assert grant is not None
+    a.controller._watchdog(grant)
+    a.port.on_event(JobEvent(job, JobState.TX_COMPLETED, a.runtime.now()))
+    a.port.on_event(JobEvent(job, JobState.COMPLETED, a.runtime.now()))
+    assert outcomes[-1] is False
 
 
 def test_nothing_is_keyed_before_the_adapter_is_ready() -> None:
@@ -1060,3 +1076,28 @@ def test_nothing_is_keyed_before_the_adapter_is_ready() -> None:
     # an assembled station is ready once its adapter has spoken.
     sim, a, b = pair()
     assert a.controller.adapter_down is None
+
+
+def test_without_a_lasting_history_no_session_is_opened_or_accepted() -> None:
+    # Finding 55, decision 0080, spec 4.2: a runtime built without a history it can
+    # keep across restarts waits out the horizon, as initiator and as responder.
+    import pytest
+
+    from pyrsos.transport.halves import HALF_REUSE_HORIZON_MS, HalfHistory
+    from pyrsos.transport.runtime import SessionsUnavailable, StationRuntime
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    bare = StationRuntime(a.runtime.cfg, a.runtime.clock, sim, a.port, a.runtime.rng)
+    assert bare.halves.blocked()  # the default history cannot outlive this run
+    with pytest.raises(SessionsUnavailable):
+        bare.connect(B, (IM.app,))
+    clock = b.runtime.clock
+    b.runtime.halves = HalfHistory(clock.monotonic_ms, clock.utc_s)  # no store
+    key = a.runtime.connect(B, (IM.app,))
+    sim.run(until_ms=sim.now_ms + 60_000)
+    assert a.runtime.sessions[key].state.phase is Phase.CLOSED  # refused, not accepted
+    assert all(s.state.phase is Phase.CLOSED for s in b.runtime.sessions.values())
+    first = HalfHistory(clock.monotonic_ms, clock.utc_s, first_run=True)
+    assert not first.blocked()  # only a station with no earlier life may skip it
+    assert b.runtime.halves.blocked_for_s() <= HALF_REUSE_HORIZON_MS // 1000
