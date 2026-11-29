@@ -542,3 +542,68 @@ def test_adapter_health_reaches_the_transmit_controller() -> None:
         HealthEvent(Health.DEGRADED, degraded=("mood",))
     with pytest.raises(ValueError):
         HealthEvent(Health.READY, degraded=("snr_reporting",))
+
+
+def _transmissions(station: RuntimeStation) -> list[tuple[str, bool, str]]:
+    """Records every frame the station hands to its radio: (type, robust, phase)."""
+    from pyrsos.codec import DecodeContext, decode_envelope
+    from pyrsos.codec.registry import FrameType
+
+    sent: list[tuple[str, bool, str]] = []
+    original = station.port.transmit
+    ctx = DecodeContext(256, 128)
+
+    def watched(frame: bytes, robust: bool) -> tuple[str, int | None] | None:
+        kind = FrameType(decode_envelope(frame, ctx).header.type).name
+        phases = {s.state.phase.value for s in station.runtime.sessions.values()}
+        sent.append((kind, robust, ",".join(sorted(phases))))
+        return original(frame, robust)
+
+    station.port.transmit = watched  # type: ignore[method-assign]
+    return sent
+
+
+SESSION_ONLY = {"RECORD_SINGLE", "RECORD_FRAGMENT", "RECORD_ACK", "DATAGRAM", "LINK_PROBE"}
+
+
+def test_a_recovering_session_sends_none_of_its_frames() -> None:
+    # Spec 8.3, decision 0071: in LINK_RECOVERY the initiator stops new records and
+    # datagrams and the responder sends no data; their frames wait, kept, and only
+    # RESUME and RESUME_ACK go out. After the resume the robust fallback ends with
+    # the peer's first answer, and the held data is delivered.
+    from pyrsos.transport.runtime import Answer
+
+    sim = Simulation(93)
+    a, b = runtime_station(sim, cfg(A)), runtime_station(sim, cfg(B))
+    for station in (a, b):
+        station.runtime.register_application(IM.app, lambda r: Answer(True))
+    a.runtime.start()
+    b.runtime.start()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    b_key = next(iter(b.runtime.sessions))
+    sent_a, sent_b = _transmissions(a), _transmissions(b)
+    cut = True
+    a.port.drop_rx = lambda f: cut  # the link is lost both ways
+    b.port.drop_rx = lambda f: cut
+    for _ in range(60):  # until A has started recovering
+        sim.run(until_ms=sim.now_ms + 5_000)
+        if a.runtime.sessions[key].state.phase.value == "link_recovery":
+            break
+    assert a.runtime.sessions[key].state.phase.value == "link_recovery"
+    a.runtime.send_record(key, 1, b"held at A " * 40)  # new data during recovery
+    a.runtime.send_datagram(key, 1, b"dgram")
+    b.runtime.send_record(b_key, 1, b"held at B")
+    sim.run(until_ms=sim.now_ms + 20_000)
+    during_a = [k for k, _, ph in sent_a if "link_recovery" in ph]
+    during_b = [k for k, _, ph in sent_b if "link_recovery" in ph]
+    assert "RESUME" in during_a and not SESSION_ONLY & set(during_a)
+    assert not SESSION_ONLY & set(during_b)  # the passive responder is silent
+    cut = False  # the link comes back
+    sim.run(until_ms=sim.now_ms + 120_000)
+    assert a.runtime.sessions[key].state.phase.value == "connected"
+    after = [(k, r) for k, r, ph in sent_a if "link_recovery" not in ph][-30:]
+    assert any(k.startswith("RECORD") for k, _ in after)  # the held data went
+    assert key not in a.runtime._robust_sessions  # answered: back to the link's mode
+    results = [r[2] for r in a.runtime.record_results if r[1] == key]
+    assert [getattr(r, "outcome", None) and r.outcome.value for r in results] == ["accepted"]
