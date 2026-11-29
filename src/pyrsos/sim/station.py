@@ -90,9 +90,7 @@ class SimAdapter:
 
     async def open(self, profile: ProfileRef) -> AdapterCapabilities:
         ok = profile in self.capabilities.profiles
-        self._emit(
-            HealthEvent(Health.READY) if ok else HealthEvent(Health.FAILED, ErrorCategory.CONFIG)
-        )
+        self._emit(self.assessment() if ok else HealthEvent(Health.FAILED, ErrorCategory.CONFIG))
         return self.capabilities
 
     async def close(self) -> None:
@@ -238,10 +236,15 @@ class SimAdapter:
             return
         before = self._arriving
         self._arriving += 1 if starts else -1
-        if before == 0 and self._arriving == 1:
-            self._emit(HealthEvent(Health.BUSY))
-        elif before == 1 and self._arriving == 0:
-            self._emit(HealthEvent(Health.READY))
+        if (before == 0) != (self._arriving == 0):  # the channel changed
+            self._emit(self.assessment())
+
+    def assessment(self) -> HealthEvent:
+        """The busy detector's assessment now, stamped with its time (spec 3.5
+        item 6): BUSY while a burst arrives, READY otherwise. It reports every
+        change, so the latest one holds until the next (decision 0078)."""
+        health = Health.BUSY if self._arriving else Health.READY
+        return HealthEvent(health, at_ms=self.clock.monotonic_ms())
 
     def _arrive(self, delivery: Delivery) -> None:
         if self.closed:

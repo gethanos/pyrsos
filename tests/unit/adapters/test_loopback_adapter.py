@@ -190,5 +190,8 @@ def test_open_and_close() -> None:
         return got
 
     got = asyncio.run(scenario())
-    assert got[:2] == [HealthEvent(Health.READY), HealthEvent(Health.FAILED, ErrorCategory.CONFIG)]
+    assert got[:2] == [
+        HealthEvent(Health.READY, at_ms=got[0].at_ms),
+        HealthEvent(Health.FAILED, ErrorCategory.CONFIG),
+    ]
     assert [e.data for e in got if isinstance(e, RxFrame)] == [b"\x01x"]

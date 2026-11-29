@@ -36,6 +36,7 @@ from pyrsos.link_api import (
     JobEvent,
     JobState,
     JobTracker,
+    Metrics,
     RxFrame,
     TxJob,
 )
@@ -43,6 +44,7 @@ from pyrsos.sim.runner import Simulation
 from pyrsos.sim.station import PTT_ON_MS, SimAdapter
 from pyrsos.transport.halves import HalfHistory, HalfStore
 from pyrsos.transport.runtime import RuntimeConfig, StationRuntime
+from pyrsos.transport.scheduler import Quality
 
 CHANNEL_PROFILE = 1
 DIAL_HZ = 14_100_000
@@ -77,10 +79,15 @@ class SimPort:
     # hears what the modem reports with each received frame: (SNR in dB, mode)
     on_link: Callable[[float | None, int], None] | None = None
     degraded: tuple[str, ...] = ()  # what the adapter last said is reduced (DEGRADED)
+    on_metrics: Callable[[Metrics], None] | None = None  # the adapter's Metrics reports
 
     def __post_init__(self) -> None:
         self.tracker = JobTracker(self.adapter.capabilities)
         self.adapter.listener = self.on_event
+
+    @property
+    def channel_sensing(self) -> bool:
+        return self.adapter.capabilities.channel_sensing
 
     def transmit(self, frame: bytes, robust: bool) -> tuple[str, int | None] | None:
         burst = 3 + 2 + len(frame)  # A.3: header, length, frame
@@ -103,6 +110,15 @@ class SimPort:
             self.violations.append(violation)
         return None
 
+    def _metrics(self, m: Metrics) -> None:
+        """An adapter's Metrics report (spec 11.6; decision 0078): its quality class
+        drives the scheduler, and the whole report goes to the gateway."""
+        assert self.runtime is not None
+        if m.quality is not None:
+            self.runtime.set_link_quality(Quality(m.quality))
+        if self.on_metrics is not None:
+            self.on_metrics(m)
+
     def _health(self, event: HealthEvent) -> None:
         """Adapter health (spec 3.5 item 6, 13.3; decision 0071). BUSY and READY are
         also the busy detector. DEGRADED keeps the station working and records what
@@ -111,13 +127,17 @@ class SimPort:
         and stop new ones until READY."""
         assert self.runtime is not None
         if event.health in (Health.BUSY, Health.READY):
+            assert event.at_ms is not None  # HealthEvent requires it
             self.degraded = ()
             self.controller.adapter_ready()
-            self.runtime.channel_busy(event.health is Health.BUSY)
+            self.controller.channel_assessed(event.health is Health.BUSY, event.at_ms)
+            self.runtime.channel_busy(event.health is Health.BUSY, event.at_ms)
         elif event.health is Health.DEGRADED:
             self.degraded = event.degraded
-        else:  # RESTARTING, FAILED
+        else:  # RESTARTING, FAILED: nothing it said about the channel holds now
             self.controller.adapter_fault(event.health.value)
+            self.controller.channel_assessed(None, None)
+            self.runtime.channel_unknown()
 
     def _true_time(self, station_ms: int) -> int:
         # The controller works in the station's clock; the scheduler in true time.
@@ -127,11 +147,13 @@ class SimPort:
         assert self.runtime is not None
         if isinstance(event, HealthEvent):
             self._health(event)
+        elif isinstance(event, Metrics):
+            self._metrics(event)
         elif isinstance(event, RxFrame):
             if self.drop_rx is None or not self.drop_rx(event.data):
                 if self.on_link is not None:
                     self.on_link(event.snr_db, event.mode)
-                self.runtime.receive(event.data, event.snr_db, event.mode)
+                self.runtime.receive(event.data, event.snr_db, event.mode, event.at_ms)
         elif isinstance(event, JobEvent) and event.job_id == self._job:
             violation = self.tracker.observe(event)
             if violation is not None:
@@ -179,10 +201,17 @@ def runtime_station(
         {CHANNEL_PROFILE: BAND_HZ},
         DutyCycle(sim_profile.MAX_BURST_MS + 1_000, duty_fraction),
     )
-    controller = SimTransmitController(adapter.clock, sim, radio or SimRadio(), policy)
+    controller = SimTransmitController(
+        adapter.clock,
+        sim,
+        radio or SimRadio(),
+        policy,
+        channel_sensing=adapter.capabilities.channel_sensing,
+    )
     port = SimPort(adapter, controller)
     halves = HalfHistory(adapter.clock.monotonic_ms, adapter.clock.utc_s, half_store)
     rng = random.Random(f"{sim.seed}:{name}")
     runtime = StationRuntime(config, adapter.clock, sim, port, rng, halves)
     port.runtime = runtime
+    port.on_event(adapter.assessment())  # the detector's first word (decision 0078)
     return RuntimeStation(runtime, adapter, controller, port)

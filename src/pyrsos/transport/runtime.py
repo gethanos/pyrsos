@@ -89,6 +89,7 @@ from pyrsos.state import (
     ChannelQuiet,
     Channels,
     ChannelsState,
+    ChannelUnknown,
     ChannelUp,
     Connect,
     DatagramConfig,
@@ -272,6 +273,11 @@ class RadioPort(Protocol):
 
     def transmit(self, frame: bytes, robust: bool) -> tuple[str, int | None] | None: ...
 
+    @property
+    def channel_sensing(self) -> bool:
+        """Whether the adapter declares a busy detector (spec 3.5 item 6)."""
+        ...
+
 
 class Priority(enum.IntEnum):
     """Spec 7.9 priority classes for application channels."""
@@ -362,7 +368,7 @@ class StationRuntime:
         self._result_listeners: list[Callable[[RecordResult], None]] = []
         self._note_listeners: list[Callable[[int | None, str], None]] = []
         self._station_listeners: list[Callable[[str, str, bool], None]] = []
-        self._rx_measure: tuple[float | None, int | None] | None = None
+        self._rx_measure: tuple[float | None, int | None, int | None] | None = None
         self._link_by_peer: dict[str, tuple[int, float | None, int | None]] = {}
         self._robust_sessions: set[int] = set()  # told to fall back to the robust mode
         # (peer, Request ID) -> reserved until; None while its session lives (0075)
@@ -387,7 +393,7 @@ class StationRuntime:
         self._in_flight: Frame | None = None  # handed to the radio, not yet completed
         self._retry_scheduled = False
         self._floor_until = 0  # station clock: the peer has the floor until then
-        self._access = ChannelAccess()
+        self._access = ChannelAccess(sensing=port.channel_sensing)
         self._access_state = AccessState()
         self._next_key = 1
         # spec 4.2: halves used within the horizon, kept across restarts when a
@@ -452,10 +458,20 @@ class StationRuntime:
 
     # ======================================================== receiving
 
-    def receive(self, data: bytes, snr_db: float | None = None, mode: int | None = None) -> None:
+    def receive(
+        self,
+        data: bytes,
+        snr_db: float | None = None,
+        mode: int | None = None,
+        at_ms: int | None = None,
+    ) -> None:
         """A frame from the modem (spec 5.4), with what the modem measured on it, if
-        anything. The measurement is kept for the station the frame came from."""
-        self._rx_measure = (snr_db, mode)
+        anything, and when it finished arriving (``at_ms``, the adapter's clock,
+        which the port maps to the station's; spec 3.6). The measurement is kept for
+        the station the frame came from, dated by its arrival, so a frame an
+        adapter delivers late never looks fresher than it is (decision 0078).
+        Protocol timers still run from now: they govern what happens next."""
+        self._rx_measure = (snr_db, mode, at_ms)
         try:
             self._receive(data)
         finally:
@@ -1200,9 +1216,15 @@ class StationRuntime:
                 (self.now(), f"channel busy: {FrameType(frame.header.type).name} not sent")
             )
 
-    def channel_busy(self, busy: bool) -> None:
-        """The port: the adapter's busy detector changed (spec 3.5 item 6)."""
-        self._post(("access",), ChannelBusy() if busy else ChannelQuiet())
+    def channel_busy(self, busy: bool, at_ms: int) -> None:
+        """The port: the adapter's busy detector assessed the channel at ``at_ms``
+        (spec 3.5 item 6, 3.6; decision 0078)."""
+        self._post(("access",), ChannelBusy(at_ms) if busy else ChannelQuiet(at_ms))
+        self._drain()
+
+    def channel_unknown(self) -> None:
+        """The port: the adapter was lost, so no assessment holds (decision 0078)."""
+        self._post(("access",), ChannelUnknown())
         self._drain()
 
     def _retry_at(self, at_ms: int) -> None:
@@ -1289,10 +1311,11 @@ class StationRuntime:
 
     def _heard(self, callsign: str, now: int, beacon_ttl_s: int | None = None) -> None:
         measure = self._rx_measure
+        arrived = now if measure is None or measure[2] is None else min(measure[2], now)
         if measure is not None and measure[0] is not None:
-            self._link_by_peer[callsign] = (now, measure[0], measure[1])
+            self._link_by_peer[callsign] = (arrived, measure[0], measure[1])
         before = self.presence.presence(callsign, now)
-        self.presence.heard(callsign, now, beacon_ttl_s)
+        self.presence.heard(callsign, arrived, beacon_ttl_s)
         self._station_changed(callsign, before)
 
     def _two_way(self, callsign: str, now: int) -> None:

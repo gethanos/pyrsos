@@ -78,13 +78,17 @@ def test_duty_validation() -> None:
 
 
 def setup(
-    *, fraction: float = 1.0, listen_ms: int = 0, last: int | None = None
+    *, fraction: float = 1.0, listen_ms: int = 0, quiet_since: int = -1_000_000
 ) -> tuple[Simulation, SimRadio, SimTransmitController]:
+    """A controller whose busy detector last reported the channel quiet at
+    ``quiet_since`` (decision 0078)."""
     sim = Simulation(1)
     radio = SimRadio()
     policy = TxPolicy(frozenset({1}), {1: BAND}, DutyCycle(10_000, fraction, 60_000), listen_ms)
     clock = sim.add_station("A").clock
-    return sim, radio, SimTransmitController(clock, sim, radio, policy, lambda: last)
+    ctl = SimTransmitController(clock, sim, radio, policy)
+    ctl.channel_assessed(False, quiet_since)
+    return sim, radio, ctl
 
 
 async def transmit(ctl: SimTransmitController, req: TxRequest = REQ) -> None:
@@ -153,15 +157,33 @@ def test_band_needs_a_configured_channel_profile() -> None:
     sim = Simulation(1)
     policy = TxPolicy(frozenset({7}), {}, DutyCycle(10_000, 1.0))
     ctl = SimTransmitController(sim.add_station("A").clock, sim, SimRadio(), policy)
+    ctl.channel_assessed(False, 0)
     assert denied(ctl, TxRequest(7, 14_100_000, (300, 2800), 1000)) == "band"
 
 
 def test_listen_period() -> None:
-    sim, _, ctl = setup(listen_ms=500, last=0)
+    sim, _, ctl = setup(listen_ms=500, quiet_since=0)
     sim.run(until_ms=400)
     assert denied(ctl) == "listen"
     sim.run(until_ms=500)
     asyncio.run(transmit(ctl))
+
+
+def test_the_controller_keys_only_on_a_quiet_assessment() -> None:
+    # Findings 30, 31, decision 0078: the busy detector applies the energy
+    # threshold; the controller refuses on busy or unknown, ignores a late
+    # assessment, and a controller declared without sensing keys on the rest.
+    sim, _, ctl = setup()
+    ctl.channel_assessed(True, 10)
+    assert denied(ctl) == "channel_busy"
+    ctl.channel_assessed(False, 5)  # made before the BUSY: late, ignored
+    assert denied(ctl) == "channel_busy"
+    ctl.channel_assessed(None, None)  # the adapter was lost
+    assert denied(ctl) == "channel_unknown"
+    fresh = SimTransmitController(ctl.clock, sim, SimRadio(), ctl.policy)
+    assert denied(fresh) == "channel_unknown"  # nothing assessed yet
+    blind = SimTransmitController(ctl.clock, sim, SimRadio(), ctl.policy, channel_sensing=False)
+    asyncio.run(transmit(blind))
 
 
 def test_duty_cycle_denies_and_says_when() -> None:
@@ -271,9 +293,9 @@ def failing_setup() -> tuple[FailingPtt, SimTransmitController]:
     sim = Simulation(1)
     radio = FailingPtt()
     policy = TxPolicy(frozenset({1}), {1: BAND}, DutyCycle(10_000, 1.0, 60_000), 0)
-    return radio, SimTransmitController(
-        sim.add_station("A").clock, sim, radio, policy, lambda: None
-    )
+    ctl = SimTransmitController(sim.add_station("A").clock, sim, radio, policy)
+    ctl.channel_assessed(False, -1_000_000)
+    return radio, ctl
 
 
 def test_a_failing_unkey_still_releases_and_inhibits() -> None:

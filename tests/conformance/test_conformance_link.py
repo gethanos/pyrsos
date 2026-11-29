@@ -42,6 +42,7 @@ class Station:
         policy = TxPolicy(frozenset({1}), {1: (14_000_000, 14_350_000)}, DutyCycle(10_000, 0.5))
         self.radio = SimRadio()
         self.controller = SimTransmitController(clock, sim, self.radio, policy)
+        self.controller.channel_assessed(False, 0)  # a quiet channel (decision 0078)
 
     async def send(self, frames: Sequence[bytes]) -> list[JobEvent]:
         """One burst under a grant; returns its job events, all checked by the tracker."""

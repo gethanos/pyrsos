@@ -96,13 +96,18 @@ class SimTransmitController:
         scheduler: Scheduler,
         radio: SimRadio,
         policy: TxPolicy,
-        last_activity_ms: Callable[[], int | None] = lambda: None,
+        channel_sensing: bool = True,
     ) -> None:
         self.clock = clock
         self.scheduler = scheduler
         self.radio = radio
         self.policy = policy
-        self.last_activity_ms = last_activity_ms  # when the channel was last heard busy
+        # The adapter's busy detector applies the energy threshold (spec 13.3); the
+        # controller keeps its last assessment, (busy, made at), and keys only on
+        # a QUIET one at least the listen period old. (None, None): unknown, as
+        # at start and after the adapter was lost (decision 0078).
+        self.channel_sensing = channel_sensing
+        self.channel: tuple[bool | None, int | None] = (None, None)
         self.inhibited: str | None = None  # reason, until recovered()
         # The adapter restarting or failed (spec 13.3): latched apart from the radio's
         # faults, so the adapter's READY never clears a radio fault (decision 0071).
@@ -118,6 +123,16 @@ class SimTransmitController:
             self.log.append((self._now(), f"denied {reason}"))
             raise TxDenied(reason)
         return SimGrant(self, req)
+
+    def channel_assessed(self, busy: bool | None, at_ms: int | None) -> None:
+        """The adapter's busy detector assessed the channel at ``at_ms``; None for
+        both when no assessment holds any more. An older one never replaces a
+        newer one."""
+        if busy is not None and at_ms is not None:
+            last = self.channel[1]
+            if last is not None and at_ms < last:
+                return
+        self.channel = (busy, at_ms)
 
     def adapter_fault(self, reason: str) -> None:
         """The adapter is restarting or failed: abort any transmission, release PTT,
@@ -155,9 +170,14 @@ class SimTransmitController:
         low, high = req.dial_hz + req.occupied_hz[0], req.dial_hz + req.occupied_hz[1]
         if edges is None or low < edges[0] or high > edges[1]:
             return "band"
-        last = self.last_activity_ms()
-        if last is not None and now - last < self.policy.listen_ms:
-            return "listen"
+        if self.channel_sensing:
+            busy, since = self.channel
+            if busy is None or since is None:
+                return "channel_unknown"  # unknown is never clear (spec 3.5 item 6)
+            if busy:
+                return "channel_busy"
+            if now - since < self.policy.listen_ms:
+                return "listen"
         if req.est_airtime_ms > self.policy.duty.max_keydown_ms:
             return "max_keydown"
         if not self.policy.duty.allows(now, req.est_airtime_ms):

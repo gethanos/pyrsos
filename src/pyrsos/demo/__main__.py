@@ -103,6 +103,7 @@ def build(
         events = EventBus(runtime.clock.utc_s, monotonic_ms=runtime.clock.monotonic_ms)
         events.attach(runtime, im)
         adapter_station.port.on_link = events.link_metrics
+        adapter_station.port.on_metrics = events.adapter_metrics
         config = GatewayConfig(
             call, RadioConfig("sim", "Pyrsos-SIM"), data / f"{call.lower()}.sqlite3"
         )

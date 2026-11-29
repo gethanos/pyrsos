@@ -7,6 +7,7 @@ from pyrsos.state.access import (
     ChannelAccess,
     ChannelBusy,
     ChannelQuiet,
+    ChannelUnknown,
     Sent,
     WantToSend,
 )
@@ -192,6 +193,7 @@ __all__ = [
     "ChannelAccess",
     "ChannelBusy",
     "ChannelQuiet",
+    "ChannelUnknown",
     "Sent",
     "WantToSend",
     "BeaconConfig",
