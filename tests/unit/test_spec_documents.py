@@ -56,6 +56,16 @@ def test_spec_revision_history_lists_current_revision(spec: str) -> None:
     assert spec.splitlines()[3].startswith("1.0 rev 12 ")
 
 
+def test_an_unreleased_revision_says_so(spec: str) -> None:
+    # Decision 0078: a revision is cut only at a release. Until then main carries
+    # one working revision, marked draft in the header and in its history row,
+    # and dated only when released; every revision below it carries a date.
+    header, rows = spec.splitlines()[3], table(spec, "16.4 Revision history")
+    draft = "(draft, unreleased)" in header
+    assert draft == (rows[0]["Date"] == "draft")
+    assert all(r["Date"] != "draft" for r in rows[1:])
+
+
 def test_frame_type_table_points_at_the_defining_sections(spec: str) -> None:
     for row in table(spec, "5.5 Frame types"):
         ref = row["Section"]

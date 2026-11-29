@@ -47,6 +47,13 @@ A test that proves a conformance catalogue ID carries
 `@pytest.mark.conformance("C01")`; the catalogue is
 `tests/conformance/catalogue.toml` (see `docs/decisions/0001-ci-gates.md`).
 
+## Specification revisions
+A revision is cut only at a release. Between releases `main` carries one working
+revision, marked `(draft, unreleased)` in the specification's header and `draft` in
+its history row, and every change goes into it. At a release the marker comes off
+and the date goes in; the next change opens the next revision as a draft
+(decision 0078).
+
 ## Style
 Conventional Commits (`feat(codec): ...`), `ruff`, `mypy --strict`,
 SPDX header in every file, spec section references next to every rule.
