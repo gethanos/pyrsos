@@ -11,8 +11,15 @@ from pyrsos.transport.scheduler import Lane, Quality, Queued, TxQueue
 PROBE = Frame(SessionHeader(FrameType.LINK_PROBE, 1, 0, False, True), LinkProbe(1, 0, 0))
 
 
-def entry(name: str, lane: Lane, flow: tuple[int | None, int] = (1, -1), size: int = 100) -> Queued:
-    return Queued(PROBE, name.encode().ljust(size, b"."), 1, lane, flow)
+def entry(
+    name: str,
+    lane: Lane,
+    flow: tuple[int | None, int] = (1, -1),
+    size: int = 100,
+    resend: bool = False,
+) -> Queued:
+    data = name.encode().ljust(size, b".")
+    return Queued(PROBE, data, 1, lane, flow, resend=resend)
 
 
 def drain(q: TxQueue, n: int | None = None) -> list[str]:
@@ -32,22 +39,22 @@ def test_lanes_are_served_in_order_and_fifo_within_control() -> None:
         entry("normal", Lane.NORMAL, (1, 2)),
         entry("ctl1", Lane.CONTROL),
         entry("interactive", Lane.INTERACTIVE, (1, 1)),
-        entry("resend", Lane.RETRANSMIT),
+        entry("resend", Lane.INTERACTIVE, (1, 1), resend=True),  # its channel's class
         entry("ctl2", Lane.CONTROL),
     ):
         q.push(e)
     assert drain(q) == ["ctl1", "ctl2", "resend", "interactive", "normal", "bulk"]
 
 
-def test_every_retransmission_overtakes_a_stream_of_new_data() -> None:
-    # The bound of decision 0044: with new data always waiting, each retransmission
-    # goes out at the next transmission opportunity, not only the first one.
+def test_every_retransmission_overtakes_new_data_of_its_class() -> None:
+    # Decisions 0044, 0077: with new data of the same class always waiting, each
+    # retransmission goes out at the next opportunity, not only the first one.
     q = TxQueue()
     for i in range(20):
         q.push(entry(f"new{i}", Lane.INTERACTIVE, (1, 1)))
     sent = drain(q, 3)
     for k in range(3):
-        q.push(entry(f"re{k}", Lane.RETRANSMIT))
+        q.push(entry(f"re{k}", Lane.INTERACTIVE, (1, 1), resend=True))
     q.push(entry("new-late", Lane.INTERACTIVE, (1, 1)))
     assert drain(q, 3) == ["re0", "re1", "re2"] and sent == ["new0", "new1", "new2"]
 
@@ -132,3 +139,24 @@ def test_a_lone_large_frame_is_still_sent() -> None:
     q.push(entry("huge", Lane.BULK, (1, 1), size=1_000))
     index = q.choose(lambda e: True)
     assert index is not None and q.take(index).flow == (1, 1) and len(q) == 0
+
+
+def test_a_bulk_retransmission_never_delays_interactive_data() -> None:
+    # Finding 79, decision 0077: retransmissions stay in their channel's class.
+    q = TxQueue()
+    for k in range(5):
+        q.push(entry(f"bulk-re{k}", Lane.BULK, (1, 3), resend=True))
+    q.push(entry("chat", Lane.INTERACTIVE, (1, 1)))
+    q.push(entry("chat-re", Lane.INTERACTIVE, (1, 1), resend=True))
+    assert drain(q, 2) == ["chat-re", "chat"]  # interactive first, its retry first
+
+
+def test_oversized_retransmissions_share_fairly_too() -> None:
+    # The reviewer's check: deficit round robin holds for retransmissions as well
+    # as new data, frames larger than the quantum included.
+    q = TxQueue(quantum=256)
+    for _ in range(200):
+        q.push(entry("big-re", Lane.NORMAL, (1, 1), size=600, resend=True))
+        q.push(entry("small-re", Lane.NORMAL, (1, 2), size=60, resend=True))
+    served = _bytes_served(q, 150)
+    assert abs(served[(1, 1)] - served[(1, 2)]) <= 600 + 60

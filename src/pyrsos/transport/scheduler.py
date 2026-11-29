@@ -1,17 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The station's transmit queue and its scheduler (spec 7.9; T4.8).
 
-Every frame waiting for the channel sits in one of five lanes, served in
-strict order: control (session, ACK, probe, recovery, discovery), then
-retransmissions of admitted records, then new data in the priority class
-of its channel's application: interactive, normal, bulk. Each lane is
-first in, first out per flow, so frames that depend on each other keep
-their order. Within a data class the flows (one per session and channel)
-share the channel by deficit round robin weighted by airtime, so one
-busy application cannot shut another out; a single mode for now makes
+Every frame waiting for the channel sits in one of four lanes, served in
+strict order: control (session, ACK, probe, recovery, discovery), then the
+priority class of its channel's application: interactive, normal, bulk. A
+retransmission stays in its channel's class and goes before new data there,
+so a lost fragment of a chat message still beats new chat messages, while a
+bulk transfer's retransmissions can never delay interactive traffic; the
+retry limits bound how much retransmission any record makes (decision 0077).
+Each lane is first in, first out per flow, so frames that depend on each
+other keep their order. Within a data class the flows (one per session and
+channel) share the channel by deficit round robin weighted by airtime, so
+one busy application cannot shut another out; a single mode for now makes
 airtime proportional to bytes. When link quality degrades, bulk pauses
-first, then normal; control, retransmissions and interactive traffic stay
-eligible (spec 7.9, 11.6).
+first, then normal; control and interactive traffic stay eligible (spec 7.9,
+11.6).
 """
 
 from __future__ import annotations
@@ -25,10 +28,9 @@ from pyrsos.codec import Frame
 
 class Lane(enum.IntEnum):
     CONTROL = 0
-    RETRANSMIT = 1
-    INTERACTIVE = 2
-    NORMAL = 3
-    BULK = 4
+    INTERACTIVE = 1
+    NORMAL = 2
+    BULK = 3
 
 
 class Quality(enum.Enum):
@@ -56,6 +58,7 @@ class Queued(NamedTuple):
     flow: Flow = (None, -1)
     robust: bool = True  # False: data, sent in the link's current data mode
     not_after_ms: int | None = None  # never sent at or after this time
+    resend: bool = False  # a retransmission: first within its class
 
 
 class TxQueue:
@@ -108,13 +111,15 @@ class TxQueue:
         for lane in Lane:
             if lane in PAUSED[self.quality]:
                 continue
-            heads = self._heads(lane, allowed)
-            if not heads:
+            if lane is Lane.CONTROL:
+                heads = self._heads(lane, allowed)
+                if heads:
+                    return min(heads.values())  # first in, first out
                 continue
-            if lane <= Lane.RETRANSMIT:
-                return min(heads.values())  # first in, first out
-            flow = self._drr_pick(lane, heads)
-            return heads[flow]
+            for resend in (True, False):  # retransmissions first within the class
+                heads = self._heads(lane, allowed, resend)
+                if heads:
+                    return heads[self._drr_pick(lane, heads)]
         return None
 
     def take(self, index: int) -> Queued:
@@ -123,7 +128,7 @@ class TxQueue:
         the lane earns a quantum per round, as deficit round robin does, so a frame
         larger than the quantum waits its fair number of rounds (decision 0077)."""
         entry = self._entries.pop(index)
-        if entry.lane > Lane.RETRANSMIT:
+        if entry.lane is not Lane.CONTROL:
             rotation = self._rotation.get(entry.lane, [])
             rounds = self._rounds(entry.flow, len(entry.data))
             for flow in rotation:
@@ -134,10 +139,15 @@ class TxQueue:
         self._forget_idle()
         return entry
 
-    def _heads(self, lane: Lane, allowed: Callable[[Queued], bool]) -> dict[Flow, int]:
-        """The first sendable frame of each flow in ``lane``, by index."""
+    def _heads(
+        self, lane: Lane, allowed: Callable[[Queued], bool], resend: bool | None = None
+    ) -> dict[Flow, int]:
+        """The first sendable frame of each flow in ``lane``, by index; with
+        ``resend``, only retransmissions (True) or only new data (False)."""
         heads: dict[Flow, int] = {}
         for i, e in enumerate(self._entries):
+            if resend is not None and e.resend is not resend:
+                continue
             if e.lane is lane and e.flow not in heads and allowed(e):
                 heads[e.flow] = i
         return heads

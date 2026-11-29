@@ -1052,16 +1052,14 @@ class StationRuntime:
             header = replace(header, sequence=session.next_sequence)
             session.next_sequence = (session.next_sequence + 1) % SEQUENCE_SPACE
         stamped = Frame(header, frame.body)
-        lane, flow = self._lane(stamped, session_key, resend)
+        lane, flow = self._lane(stamped, session_key)
         data = encode_frame(stamped)
-        self._tx.push(Queued(stamped, data, session_key, lane, flow, robust, not_after_ms))
+        self._tx.push(Queued(stamped, data, session_key, lane, flow, robust, not_after_ms, resend))
 
-    def _lane(self, frame: Frame, key: int | None, resend: bool) -> tuple[Lane, Flow]:
-        """Spec 7.9: control first, then retransmissions, then new data in the
-        class of its channel's application (decision 0044)."""
+    def _lane(self, frame: Frame, key: int | None) -> tuple[Lane, Flow]:
+        """Spec 7.9: control first, then data in the class of its channel's
+        application, retransmissions included (decisions 0044, 0077)."""
         body = frame.body
-        if resend:
-            return Lane.RETRANSMIT, (key, -1)
         if not isinstance(body, RecordSingle | RecordFragment | Datagram):
             return Lane.CONTROL, (key, -1)
         session = self.sessions.get(key) if key is not None else None
