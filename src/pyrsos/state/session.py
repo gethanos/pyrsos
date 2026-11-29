@@ -270,7 +270,9 @@ class SessionState:
     disconnect_reason: int = 0
     probes_unanswered: int = 0  # initiator, spec 8.2
     outstanding: bool = False  # records awaiting an answer
-    probe_reply: LinkProbeReply | None = None  # responder: the last reply, for a duplicate probe
+    # Replies to the peer's recent probes, newest last, for their duplicates (spec
+    # 8.1, 9.3): a duplicate of an older probe still gets its own reply (0076).
+    probe_replies: tuple[LinkProbeReply, ...] = ()
 
     @property
     def session_id(self) -> int | None:
@@ -502,27 +504,43 @@ class Initiator:
             return Step(replace(state, phase=Phase.QSY), (*stop, StartQsy()))
         if isinstance(event, LocalDisconnect):
             return self._disconnect(state, event.reason, responder=False)
+        if isinstance(event, DuplicateReceived):
+            return _duplicate_probe(state, event.frame, responder=False)
         if isinstance(event, FrameReceived) and _in_session(state, event.frame, True):
-            if _disconnect_received(state, event.frame):
-                return _ack_disconnect(state, event.frame, responder=False)
-            alive = self._alive(state, now_ms)
-            received = event.frame.body
+            frame = event.frame
+            if _disconnect_received(state, frame):
+                return _ack_disconnect(state, frame, responder=False)
+            received = frame.body
+            if isinstance(received, LinkProbeReply) and not _awaited(state, received):
+                # Spec 8.1: a reply to an unknown or expired probe changes nothing,
+                # not even the timers (decision 0076).
+                return Step(state)
+            alive = self._alive(state, now_ms, answers_probes=isinstance(received, LinkProbeReply))
             if isinstance(received, LinkProbe):  # the responder polls too (spec 8.1, 7.6)
-                reply = LinkProbeReply(
-                    received.probe_id, received.transition_id, 0, None, self.cfg.credit
-                )
+                state, reply = _answer_probe(alive.state, received, self.cfg.credit)
                 answer = _session(state, False, FrameType.LINK_PROBE_REPLY, reply)
-                return Step(alive.state, (*alive.actions, answer, Delivered(event.frame)))
-            return Step(alive.state, (*alive.actions, Delivered(event.frame)))
+                return Step(state, (*alive.actions, answer, Delivered(frame)))
+            return Step(alive.state, (*alive.actions, Delivered(frame)))
         return Step(state)
 
-    def _alive(self, state: SessionState, now_ms: int) -> Step[SessionState]:
-        """A valid frame from the responder: probes answered, timers restart (spec 8.2)."""
+    def _alive(
+        self, state: SessionState, now_ms: int, answers_probes: bool = True
+    ) -> Step[SessionState]:
+        """The link shows life (spec 8.2): a valid, non-duplicate frame from the
+        responder, a resume or a completed QSY. The silence timer is refreshed.
+        Only a reply to a probe still awaited answers the probes;
+        any other frame restarts the keepalive interval only when no probe is
+        waiting, so that three unanswered probes still mean the link is lost,
+        however much else arrives (decision 0076)."""
         t = self.cfg.timers
-        actions: list[Action] = [StartTimer("keepalive", now_ms + t.keepalive_ms)]
+        actions: list[Action] = []
         if state.outstanding:
             actions.append(StartTimer("silence", now_ms + t.traffic_silence_ms))
-        return Step(replace(state, probes_unanswered=0), tuple(actions))
+        if answers_probes:  # the awaited reply, or the link confirmed another way
+            state = replace(state, probes_unanswered=0)
+        if not state.probes_unanswered:
+            actions.append(StartTimer("keepalive", now_ms + t.keepalive_ms))
+        return Step(state, tuple(actions))
 
     def _qsy(self, state: SessionState, event: Event, now_ms: int) -> Step[SessionState]:
         if not isinstance(event, QsyEnded):
@@ -753,8 +771,7 @@ class Responder:
         actions: list[Action] = [StartTimer("silence", now_ms + self._silence_ms(state))]
         body = frame.body
         if isinstance(body, LinkProbe):
-            reply = LinkProbeReply(body.probe_id, body.transition_id, 0, None, self.cfg.credit)
-            state = replace(state, probe_reply=reply)
+            state, reply = _answer_probe(state, body, self.cfg.credit)
             actions.append(_session(state, True, FrameType.LINK_PROBE_REPLY, reply))
         actions.append(Delivered(frame))
         return Step(state, tuple(actions))
@@ -799,16 +816,7 @@ class Responder:
         return Step(state)
 
     def _duplicate(self, state: SessionState, frame: Frame) -> Step[SessionState]:
-        """Spec 9.3: a duplicate LINK_PROBE gets the cached reply."""
-        body, reply = frame.body, state.probe_reply
-        if (
-            _in_session(state, frame, False)
-            and isinstance(body, LinkProbe)
-            and reply is not None
-            and reply.probe_id == body.probe_id
-        ):
-            return Step(state, (_session(state, True, FrameType.LINK_PROBE_REPLY, reply),))
-        return Step(state)
+        return _duplicate_probe(state, frame, responder=True)
 
     def _resume_for_us(self, state: SessionState, frame: Frame) -> bool:
         body = frame.body
@@ -897,11 +905,45 @@ def _disconnecting(
     return Step(state)
 
 
+PROBE_REPLIES_KEPT = 8  # replies kept per session for duplicate probes
+
+
+def _answer_probe(
+    state: SessionState, probe: LinkProbe, credit: int
+) -> tuple[SessionState, LinkProbeReply]:
+    """The reply to the peer's probe, kept with the last few for their duplicates."""
+    reply = LinkProbeReply(probe.probe_id, probe.transition_id, 0, None, credit)
+    kept = tuple(r for r in state.probe_replies if r.probe_id != probe.probe_id)
+    return replace(state, probe_replies=(*kept, reply)[-PROBE_REPLIES_KEPT:]), reply
+
+
+def _duplicate_probe(state: SessionState, frame: Frame, responder: bool) -> Step[SessionState]:
+    """Spec 8.1, 9.3: a duplicate LINK_PROBE gets the reply its probe got, even an
+    older one; nothing else answers or moves a timer (decision 0076)."""
+    body = frame.body
+    if not (_in_session(state, frame, not responder) and isinstance(body, LinkProbe)):
+        return Step(state)
+    for reply in state.probe_replies:
+        if (reply.probe_id, reply.transition_id) == (body.probe_id, body.transition_id):
+            return Step(state, (_session(state, responder, FrameType.LINK_PROBE_REPLY, reply),))
+    return Step(state)
+
+
+def _awaited(state: SessionState, reply: LinkProbeReply) -> bool:
+    """Whether a reply answers one of the initiator's probes still unanswered: the
+    last ``probes_unanswered`` probe IDs, or the newest one (spec 8.1)."""
+    waiting = max(state.probes_unanswered, 1)
+    recent = {(state.probe_id - i) & 0xFFFF for i in range(waiting)}
+    return reply.probe_id in recent
+
+
 def _closed_session(state: SessionState, event: Event, responder: bool) -> Step[SessionState]:
-    """Spec 9.3: a duplicate DISCONNECT is acknowledged again after closing."""
+    """Spec 8.5, 9.3: a repeated DISCONNECT is acknowledged again after closing,
+    whether the anti-replay window saw it before (a link-layer repeat, delivered as
+    DuplicateReceived) or not (a new copy) (decision 0076)."""
     if (
         state.session_id is not None
-        and isinstance(event, FrameReceived)
+        and isinstance(event, FrameReceived | DuplicateReceived)
         and _in_session(state, event.frame, not responder)
         and _disconnect_received(state, event.frame)
     ):

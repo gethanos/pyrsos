@@ -110,7 +110,8 @@ def init_connected() -> SessionState:
     """Connected, with the first probe answered (the steady state)."""
     accept = disc(PEER, ME, FrameType.SESSION_ACCEPT, accept_body())
     state = INIT.step(request_sent(), accept, 100).state
-    return INIT.step(state, sess(FrameType.LINK_PROBE_REPLY, object(), True), 100).state
+    reply = LinkProbeReply(1, 0, 0, None, 64)  # answers the first probe (decision 0076)
+    return INIT.step(state, sess(FrameType.LINK_PROBE_REPLY, reply, True), 100).state
 
 
 def init_recovering() -> SessionState:
@@ -592,7 +593,8 @@ def test_initiator_declares_loss_after_three_unanswered_probes() -> None:
         state, now = step.state, now + 6_000
     step = INIT.step(state, TimerFired("keepalive", now), now)
     assert step.state.phase is Phase.LINK_RECOVERY and notes(step)[-1] == Notify("link_lost")
-    answered = INIT.step(state, sess(FrameType.LINK_PROBE_REPLY, object(), True), now)
+    reply = LinkProbeReply(state.probe_id, 0, 0, None, 64)
+    answered = INIT.step(state, sess(FrameType.LINK_PROBE_REPLY, reply, True), now)
     assert answered.state.probes_unanswered == 0
 
 
@@ -608,8 +610,9 @@ def test_records_outstanding_use_the_shorter_silence() -> None:
     on = INIT.step(init_connected(), RecordsOutstanding(True), 1_000)
     assert on.state.outstanding and on.actions == (StartTimer("silence", 121_000),)
     assert INIT.step(on.state, RecordsOutstanding(True), 2_000).actions == ()
-    reply = INIT.step(on.state, sess(FrameType.LINK_PROBE_REPLY, object(), True), 5_000)
-    assert StartTimer("silence", 125_000) in reply.actions
+    reply = LinkProbeReply(on.state.probe_id, 0, 0, None, 64)
+    answer = INIT.step(on.state, sess(FrameType.LINK_PROBE_REPLY, reply, True), 5_000)
+    assert StartTimer("silence", 125_000) in answer.actions
     lost = INIT.step(on.state, TimerFired("silence", 121_000), 121_000)
     assert lost.state.phase is Phase.LINK_RECOVERY
     off = INIT.step(on.state, RecordsOutstanding(False), 3_000)
@@ -674,3 +677,49 @@ def test_a_request_withdrawn_before_any_answer_closes_and_sends_nothing() -> Non
     assert CancelTimer("request") in step.actions
     late = INIT.step(step.state, disc(PEER, ME, FrameType.SESSION_ACCEPT, accept_body()), 2_000)
     assert late.state == step.state and late.actions == ()  # an answer now changes nothing
+
+
+# ------------------------------------------------------- decision 0076
+
+
+def test_an_older_probes_duplicate_still_gets_its_own_reply() -> None:
+    # Spec 8.1, 9.3: replies are kept per probe, not only the latest (finding 85).
+    from pyrsos.state import DuplicateReceived
+
+    state = resp_connected()  # answered probe 1
+    state = RESP.step(state, sess(FrameType.LINK_PROBE, LinkProbe(2, 0, 0), False), 30).state
+    old = DuplicateReceived(sess(FrameType.LINK_PROBE, LinkProbe(1, 0, 0), False).frame)
+    step = RESP.step(state, old, 40)
+    assert [f.body for f in sent(step)] == [LinkProbeReply(1, 0, 0, None, 64)]
+    assert not [a for a in step.actions if isinstance(a, StartTimer)]  # nothing moves
+    unknown = DuplicateReceived(sess(FrameType.LINK_PROBE, LinkProbe(9, 0, 0), False).frame)
+    assert RESP.step(state, unknown, 50).actions == ()
+
+
+def test_only_a_reply_to_an_awaited_probe_answers_it() -> None:
+    # Spec 8.1: a reply to an unknown or expired probe changes nothing; three
+    # unanswered probes still mean the link is lost (finding 86).
+    state, now = init_connected(), 300_100
+    state = INIT.step(state, TimerFired("keepalive", now), now).state  # probe 2 out
+    assert state.probes_unanswered == 1
+    stale = LinkProbeReply(1, 0, 0, None, 64)  # the reply to probe 1, delayed
+    late = INIT.step(state, sess(FrameType.LINK_PROBE_REPLY, stale, True), now + 100)
+    assert late.state == state and late.actions == ()
+    data = INIT.step(state, sess(FrameType.RECORD_SINGLE, object(), True), now + 200)
+    assert data.state.probes_unanswered == 1  # traffic does not answer a probe
+    assert not [a for a in data.actions if isinstance(a, StartTimer) and a.name == "keepalive"]
+    good = LinkProbeReply(state.probe_id, 0, 0, None, 64)
+    answered = INIT.step(state, sess(FrameType.LINK_PROBE_REPLY, good, True), now + 300)
+    assert answered.state.probes_unanswered == 0
+
+
+def test_a_disconnect_repeat_after_the_close_is_answered_again() -> None:
+    # Spec 8.5, 9.3: a link-layer repeat of DISCONNECT, which the anti-replay window
+    # reports as a duplicate, still gets DISCONNECT_ACK after the close (finding 87).
+    from pyrsos.state import DuplicateReceived
+
+    bye = sess(FrameType.DISCONNECT, Disconnect(1, ME), False)  # from the initiator
+    closed = RESP.step(resp_connected(), bye, 50)
+    assert closed.state.phase is Phase.CLOSED
+    again = RESP.step(closed.state, DuplicateReceived(bye.frame), 60)
+    assert [f.body for f in sent(again)] == [DisconnectAck(1)]
