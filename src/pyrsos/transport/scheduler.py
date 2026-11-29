@@ -24,6 +24,7 @@ from collections.abc import Callable, Iterator
 from typing import NamedTuple
 
 from pyrsos.codec import Frame
+from pyrsos.codec.frames import RecordSingle
 
 
 class Lane(enum.IntEnum):
@@ -34,17 +35,26 @@ class Lane(enum.IntEnum):
 
 
 class Quality(enum.Enum):
-    """Link quality as the link profile reports it (spec 11.6)."""
+    """Link quality as the link profile reports it, the five classes of spec 11.6,
+    with the values an adapter's Metrics uses."""
 
-    GOOD = "good"
+    GOOD = "good"  # every class
     FAIR = "fair"  # bulk pauses
-    POOR = "poor"  # normal pauses too
+    POOR = "poor"  # interactive and control only
+    VERY_POOR = "very_poor"  # control, and records that fit one frame under a size limit
+    LOST = "lost"  # control only; the runtime starts recovery (8.3)
 
+
+# Very poor: a record goes only if it fits one frame of at most this many bytes of
+# application data (local policy, spec 11.6; decision 0077).
+VERY_POOR_RECORD_LIMIT = 128
 
 PAUSED = {
     Quality.GOOD: frozenset(),
     Quality.FAIR: frozenset({Lane.BULK}),
     Quality.POOR: frozenset({Lane.BULK, Lane.NORMAL}),
+    Quality.VERY_POOR: frozenset(),  # by frame, below
+    Quality.LOST: frozenset({Lane.INTERACTIVE, Lane.NORMAL, Lane.BULK}),
 }
 
 Flow = tuple[int | None, int]  # (session key, channel); control frames use channel -1
@@ -64,10 +74,11 @@ class Queued(NamedTuple):
 class TxQueue:
     """Frames waiting for the channel, and the choice of the next one."""
 
-    def __init__(self, quantum: int = 256) -> None:
+    def __init__(self, quantum: int = 256, very_poor_limit: int = VERY_POOR_RECORD_LIMIT) -> None:
         if quantum <= 0:
             raise ValueError("the round-robin quantum must be positive")
         self.quantum = quantum  # at least one full frame per visit
+        self.very_poor_limit = very_poor_limit
         self.quality = Quality.GOOD
         self._entries: list[Queued] = []
         self._deficit: dict[Flow, int] = {}
@@ -108,19 +119,35 @@ class TxQueue:
 
     def choose(self, allowed: Callable[[Queued], bool]) -> int | None:
         """The index of the frame to send next, without taking it."""
+
+        def sendable(e: Queued) -> bool:
+            return self._quality_allows(e) and allowed(e)
+
         for lane in Lane:
-            if lane in PAUSED[self.quality]:
-                continue
             if lane is Lane.CONTROL:
-                heads = self._heads(lane, allowed)
+                heads = self._heads(lane, sendable)
                 if heads:
                     return min(heads.values())  # first in, first out
                 continue
             for resend in (True, False):  # retransmissions first within the class
-                heads = self._heads(lane, allowed, resend)
+                heads = self._heads(lane, sendable, resend)
                 if heads:
                     return heads[self._drr_pick(lane, heads)]
         return None
+
+    def _quality_allows(self, entry: Queued) -> bool:
+        """Whether the link quality lets ``entry`` go (spec 7.9, 11.6). Control
+        always may. The classes pause whole lanes (PAUSED); very poor lets only a
+        record that fits one frame with at most ``very_poor_limit`` bytes, so
+        fragments and datagrams wait (decision 0077)."""
+        if entry.lane is Lane.CONTROL:
+            return True
+        if entry.lane in PAUSED[self.quality]:
+            return False
+        if self.quality is not Quality.VERY_POOR:
+            return True
+        body = entry.frame.body
+        return isinstance(body, RecordSingle) and len(body.record) <= self.very_poor_limit
 
     def take(self, index: int) -> Queued:
         """Removes the chosen frame and charges its flow. If its deficit does not

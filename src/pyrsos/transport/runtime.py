@@ -108,6 +108,7 @@ from pyrsos.state import (
     IdentificationConfig,
     IdentificationState,
     Initiator,
+    LinkLost,
     LinkPaused,
     LinkResumed,
     LocalDisconnect,
@@ -1076,8 +1077,17 @@ class StationRuntime:
         return Lane(Lane.INTERACTIVE + klass - Priority.INTERACTIVE), (key, body.channel)
 
     def set_link_quality(self, quality: Quality) -> None:
-        """Spec 7.9, 11.6: when link quality degrades, bulk pauses first."""
+        """Spec 7.9, 11.6: as link quality degrades, bulk pauses first, then normal,
+        then all but small records, and on Lost all data waits while every connected
+        session enters recovery (8.3), as a lost link would make it (decision
+        0077). Control traffic always stays eligible."""
+        lost = quality is Quality.LOST and self._tx.quality is not Quality.LOST
         self._tx.quality = quality
+        if lost:
+            for session in list(self.sessions.values()):
+                if session.state.phase is Phase.CONNECTED:
+                    self._post(("session", session.key), LinkLost())
+            self._drain()
         self._pump()
 
     def _with_credit(self, frame: Frame) -> Frame:

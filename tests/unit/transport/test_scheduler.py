@@ -160,3 +160,43 @@ def test_oversized_retransmissions_share_fairly_too() -> None:
         q.push(entry("small-re", Lane.NORMAL, (1, 2), size=60, resend=True))
     served = _bytes_served(q, 150)
     assert abs(served[(1, 1)] - served[(1, 2)]) <= 600 + 60
+
+
+def test_all_five_quality_classes() -> None:
+    # Finding 39, spec 11.6: good all; fair no bulk; poor interactive and control;
+    # very poor control and small single-frame records; lost control only. Each
+    # change takes effect at once, both ways.
+    from pyrsos.codec.frames import Datagram, RecordFragment, RecordSingle
+
+    header = SessionHeader(FrameType.RECORD_SINGLE, 1, 0, False, False)
+
+    def data(name: str, lane: Lane, body: object) -> Queued:
+        return Queued(Frame(header, body), name.encode(), 1, lane, (1, int(lane)))  # type: ignore[arg-type]
+
+    def eligible(q: TxQueue) -> set[str]:
+        return {e.data.decode() for e in q._entries if q._quality_allows(e)}
+
+    q = TxQueue(very_poor_limit=10)
+    for e in (
+        Queued(PROBE, b"ctl", 1),
+        data("chat", Lane.INTERACTIVE, RecordSingle(1, 0, b"hi")),
+        data("mail", Lane.NORMAL, RecordSingle(2, 0, b"short")),
+        data("file", Lane.BULK, RecordFragment(3, 0, 0, 2, b"x" * 50)),
+        data("long", Lane.INTERACTIVE, RecordSingle(1, 1, b"y" * 50)),
+        data("dgram", Lane.INTERACTIVE, Datagram(1, b"d")),
+    ):
+        q.push(e)
+    expected = {
+        Quality.GOOD: {"ctl", "chat", "mail", "file", "long", "dgram"},
+        Quality.FAIR: {"ctl", "chat", "mail", "long", "dgram"},
+        Quality.POOR: {"ctl", "chat", "long", "dgram"},
+        Quality.VERY_POOR: {"ctl", "chat", "mail"},
+        Quality.LOST: {"ctl"},
+    }
+    for quality in (*Quality, Quality.GOOD):  # down through every class, and back
+        q.quality = quality
+        assert eligible(q) == expected[quality], quality
+    q.quality = Quality.LOST
+    first = q.choose(lambda e: True)
+    assert first is not None and q.take(first).data == b"ctl"
+    assert q.choose(lambda e: True) is None  # nothing else goes while lost
