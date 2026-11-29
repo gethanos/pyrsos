@@ -476,7 +476,7 @@ Split ranges mean both stations can open channels at once without glare.
 
 An unassigned status is a refusal. A CHANNEL\_OPEN\_REPLY with a nonzero status and parameter bytes is invalid and discarded. A CHANNEL\_OPEN for channel 0, 255 or a number outside the opener's range gets status 5. A record frame (RECORD\_SINGLE, RECORD\_FRAGMENT, RECORD\_CANCEL) on channel 0 or 255 that is otherwise valid is answered with ERROR 0x0003 (8.6); a malformed one is discarded like any other invalid frame (5.4). A DATAGRAM on channel 0 or 255 is discarded without ERROR.
 
-A duplicate CHANNEL\_OPEN for an open channel with the same profile resends the cached reply. Records in flight on a closing channel end as REJECTED (reason 0x03) at both ends. A station SHOULD NOT reuse a channel number it closed for a quarantine period (simulation default 600 s), so late frames of the old channel are never taken for the new one.
+A duplicate CHANNEL\_OPEN for an open channel with the same profile resends the cached reply; a duplicate of a refused one gets the same refusal for 120 s. When a channel closes, every record on it not yet decided ends. At the receiver, an incomplete record, or a complete one still waiting for the application, ends REJECTED (reason 0x03), and the application is told it was withdrawn; a record the application already accepted stays ACCEPTED, because a close never undoes an acceptance. At the sender, a record of which nothing reached the modem ends REJECTED 0x03; one with any part on the air, or with the modem and its outcome not yet known, ends with delivery unknown, because the receiver may have accepted it. Nothing more of a closed channel goes out: its record data, datagrams and acknowledgements still waiting are dropped, and a channel's OPEN or CLOSE still waiting once its exchange completed is dropped too. A new channel on a number starts with record IDs from 0 and no history of the old one. A station SHOULD NOT reuse a channel number it closed for a quarantine period (simulation default 600 s), so late frames of the old channel are never taken for the new one, and a station refuses a CHANNEL\_OPEN for a number it closed within that period.
 
 ### 7.2 Record data frames
 
@@ -522,7 +522,7 @@ Because a sender never has more than 256 records outstanding and uses consecutiv
 
 ### 7.3 Receiver rules
 
-- Hold at most a configured number of incomplete records per session (simulation default 8) and a fixed total reassembly budget per session (simulation default 256 KiB of fragment bytes). Incomplete records expire after a configured time without progress (simulation default 300 s).
+- Hold at most a configured number of incomplete records per session (simulation default 8) and a fixed total reassembly budget per session (simulation default 256 KiB of fragment bytes). Incomplete records expire after a configured time without progress (simulation default 300 s) and end REJECTED 0x84: the receiver stopped holding their fragments, which is a matter of its resources, not of the sender's deadline, so the sender may send them again.
 - An incomplete-record slot is taken when the first fragment of a new multi-fragment record is accepted, and freed when the record completes or ends otherwise; a RECORD\_SINGLE takes none. A complete record's bytes count against the reassembly budget until the application answers (7.5).
 - A new multi-fragment record that finds every slot taken is dropped without acknowledgement and without entering the record-ID window, so its retransmission is taken as new once a slot frees. It is not rejected.
 - Fragment custody is session-scoped and in memory. If the session ends, incomplete records are discarded and the sender retries in a new session. Only application acceptance (7.5) is durable.
@@ -639,10 +639,10 @@ An unassigned cause or status, or a transition ID that does not fit the cause, m
 
 **Initiator (LINK\_RECOVERY).**
 
-1. Stop new record and datagram transmission; keep all record state.
+1. Stop new record and datagram transmission; keep all record state. The record delivery timers (acknowledgement, final status, cancel, credit) stop too, so an outage spends no retries; each starts afresh on resume. A record's expiry is its application's deadline and keeps running.
 2. Ask the link profile to fall back to the robust mode in both directions.
 3. Send RESUME, then repeat with exponential backoff and jitter (simulation defaults: first gap 10 s, cap 60 s) within a recovery budget of at most 8 attempts and 180 s.
-4. On RESUME\_ACK status 0, or on any valid session frame from the responder: return to CONNECTED, resend LINK\_PROBE with POLL to collect RECORD\_ACK state, then resume sending only what is still missing.
+4. On RESUME\_ACK status 0, or on any valid session frame from the responder other than CALLSIGN\_ID and DISCONNECT: return to CONNECTED, resend LINK\_PROBE with POLL to collect RECORD\_ACK state, then resume sending only what is still missing.
 5. On status 1 or 2, or when the budget runs out: close the session and report unconfirmed records to their applications. The application decides whether to open a new session (Pyrsos-IM does, automatically, when configured).
 
 **Responder.**
@@ -652,7 +652,7 @@ An unassigned cause or status, or a transition ID that does not fit the cause, m
 - It closes when it has heard no valid initiator frame other than RESUME for the passive deadline: the initiator budget plus 2 x the relative timing bound (simulation default 184 s) after it first lost the link.
 - A station that receives RESUME for a Session ID it does not hold, for example after a restart, answers RESUME\_ACK status 1 so the initiator can start a new session at once instead of exhausting its budget.
 
-A one-sided loss resolves the same way: if only the responder thinks the link is gone, the next initiator frame returns it to CONNECTED; if only the initiator thinks so, the responder answers RESUME immediately.
+A one-sided loss resolves the same way: if only the responder thinks the link is gone, the next initiator frame returns it to CONNECTED; if only the initiator thinks so, the responder answers RESUME immediately. CALLSIGN\_ID never ends recovery on either side: it identifies a station, and a station sends a final one after its session has closed (8.4). A DISCONNECT received during recovery is answered and closes the session (8.5).
 
 ### 8.4 Station identification
 
@@ -825,7 +825,7 @@ Duplicate entries are retained for at least the retention period (open decision;
 | Sending | First fragment handed to the transport |
 | Delivered | Transport reports ACCEPTED |
 | Failed | REJECTED without bit 7 and with a reason other than 0x03, or the message's expiry passed |
-| Pending retry | REJECTED with bit 7 or with reason 0x03 (channel closed), or the session ended with delivery unknown |
+| Pending retry | REJECTED with bit 7 or with reason 0x03 (channel closed), or delivery unknown (the session or the channel ended first) |
 
 A record cut off by its channel closing (REJECTED 0x03, 7.1) was never judged by the receiving application, so the message is not Failed: the receiver's duplicate store makes a resend safe. A message in Pending retry is sent again, with the same UID, in the current or a later session, until it is Delivered or its expiry (simulation default 24 h) passes. The receiver's duplicate store guarantees it is shown at most once. Ordering for display uses the created time, then arrival order.
 
@@ -1098,7 +1098,7 @@ Before any RF trial each candidate link profile is also run through a Watterson-
 | S09 | Session | Session ID halves | Never zero; unique among open sessions; not reused within horizon |
 | S10 | Session | Channel accepted for some, rejected for others | Session up; only accepted channels usable |
 | H01 | Channels | Both stations open channels at once | No collision (split ranges) |
-| H02 | Channels | Close with records in flight | Records end REJECTED 0x03 |
+| H02 | Channels | Close with records in flight | Undecided records end REJECTED 0x03 at the receiver; accepted ones stay ACCEPTED; the sender reports REJECTED 0x03 if nothing went on the air, else delivery unknown |
 | R01 | Records | Single-frame record | RECORD\_SINGLE; ACCEPTED |
 | R02 | Records | 300-fragment record, out-of-order arrival | Correct reassembly |
 | R03 | Records | Partial ACKs across several frames | Sender accumulates; never clears a bit |
@@ -1272,7 +1272,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Revision | Date | Changes |
 | --- | --- | --- |
-| 1.0 rev 12 | 2026-11-29 | 3.5 defines `degraded`: valid bursts still, named reduced capabilities, `failed` otherwise; 13.3 says what each adapter health state does to transmission and keeps adapter and radio recovery apart (decision 0071). 13.2 states what is normative: the safety and security rules for a gateway that offers an API; the reference implementation's resource and event names are informative, and an implementation need not offer this API. Editorial; no byte on the air changed 6.3: a Request ID stays reserved toward its peer while its session lives and 240 s after it closes (decision 0075). |
+| 1.0 rev 12 | 2026-11-29 | 3.5 defines `degraded`: valid bursts still, named reduced capabilities, `failed` otherwise; 13.3 says what each adapter health state does to transmission and keeps adapter and radio recovery apart (decision 0071). 13.2 states what is normative: the safety and security rules for a gateway that offers an API; the reference implementation's resource and event names are informative, and an implementation need not offer this API. Editorial; no byte on the air changed 6.3: a Request ID stays reserved toward its peer while its session lives and 240 s after it closes (decision 0075). 7.1 says what a channel close does to undecided and accepted records at each end, and 7.3 why an expired incomplete record is 0x84; 8.3 stops the record delivery timers during recovery (decision 0072). 7.1 says what a channel close does to undecided and accepted records at each end, and 7.3 why an expired incomplete record is 0x84; 8.3 stops the record delivery timers during recovery (decision 0072). 8.3: CALLSIGN_ID never ends recovery, and DISCONNECT during recovery closes (decision 0073). 7.1: a closed channel sends nothing more and its number starts afresh; refusals are cached for duplicates; an OPEN in the quarantine is refused (decision 0074). |
 | 1.0 rev 11 | 2026-11-28 | Pyrsos-IM: a message whose record ended REJECTED 0x03 (channel closed) is Pending retry, not Failed (10.4, decision 0064). 13.2 lists the gateway event `message.received` with its payload (decision 0056). Editorial: enhancement proposals named in full (15.3, 16); the AGPL row states the source obligation exactly (15.3); M7 candidates (15.2); non-goals (1). No byte on the air changed |
 | 1.0 rev 10 | 2026-11-27 | Public interoperability freeze (decision 0047, section 1); clarifications from building and testing the reference implementation, no byte on the air changed (decision 0048): adapter channel assessment (3.5); Session ID halves kept across restarts (4.2); channel access cannot prevent collisions (6.2); refused channels carry no parameters (6.4, 7.1); ERROR 0x0003 only for otherwise valid record frames, datagrams on channel 0 or 255 discarded, channel numbers quarantined (7.1); record-ID window for records arriving out of order (7.2); incomplete-record slots and admission (7.3); when a change counts as reported, and what a LINK\_PROBE is answered with (7.4); retry limits per fragment, local failures counted apart, the ACK wait, cancel (7.6); credit as a snapshot, its computation and its scope (7.7); datagram loss (7.8); local cancel of an unanswered request (9.1); the delay assumption of invariant 1 (14.3); S07 outcome (14.4); a lost RATE\_CONFIRM (A.5) |
 | 1.0 rev 9 | 2026-11-24 | Antenna tuner support in the gateway (decision 0015), wire format unchanged: an operator tune request and its events (13.2); tuning carriers under the transmit controller, never during a session exchange or rendezvous (12.3, 13.3); tuning in the regulatory review (13.5); station observations keep their frequency and profiles (13.4); tuning during QSY and further station hardware added to 16.1 |

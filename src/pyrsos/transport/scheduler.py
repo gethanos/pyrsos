@@ -55,6 +55,7 @@ class Queued(NamedTuple):
     lane: Lane = Lane.CONTROL
     flow: Flow = (None, -1)
     robust: bool = True  # False: data, sent in the link's current data mode
+    not_after_ms: int | None = None  # never sent at or after this time
 
 
 class TxQueue:
@@ -91,13 +92,18 @@ class TxQueue:
         if entry.flow not in rotation:
             rotation.append(entry.flow)
 
+    def replace_all(self, entries: list[Queued]) -> None:
+        """The queue becomes ``entries``, in their order (they come from it)."""
+        self._entries = list(entries)
+        self._forget_idle()
+
     def remove_where(self, drop: Callable[[Queued], bool]) -> None:
         self._entries = [e for e in self._entries if not drop(e)]
         self._forget_idle()
 
     # ------------------------------------------------------------ choosing
 
-    def choose(self, allowed: Callable[[Frame], bool]) -> int | None:
+    def choose(self, allowed: Callable[[Queued], bool]) -> int | None:
         """The index of the frame to send next, without taking it."""
         for lane in Lane:
             if lane in PAUSED[self.quality]:
@@ -125,11 +131,11 @@ class TxQueue:
         self._forget_idle()
         return entry
 
-    def _heads(self, lane: Lane, allowed: Callable[[Frame], bool]) -> dict[Flow, int]:
+    def _heads(self, lane: Lane, allowed: Callable[[Queued], bool]) -> dict[Flow, int]:
         """The first sendable frame of each flow in ``lane``, by index."""
         heads: dict[Flow, int] = {}
         for i, e in enumerate(self._entries):
-            if e.lane is lane and e.flow not in heads and allowed(e.frame):
+            if e.lane is lane and e.flow not in heads and allowed(e):
                 heads[e.flow] = i
         return heads
 

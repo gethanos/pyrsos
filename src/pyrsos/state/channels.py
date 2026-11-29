@@ -52,6 +52,7 @@ CLOSE_RETRIES = 3  # spec 7.1 simulation default
 RETRY_WAIT_MS = RESPONSE_WAIT_MS  # as for every control frame (decision 0031)
 MAX_OPEN = 8  # channels open at once before "resource limit"
 REUSE_QUARANTINE_MS = 600_000  # a closed number is not opened again within this time
+REFUSAL_CACHE_MS = 120_000  # a refused OPEN's reply is resent to its duplicates this long
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +92,7 @@ class Channel:
     reason: int = 0  # close reason while CLOSING
     closed_by_us: bool = False
     closed_ms: int | None = None  # when it closed, for the reuse quarantine
+    refused: bool = False  # never opened: a refused OPEN, kept to answer its duplicates
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,9 +142,20 @@ class SessionEnding(Event):
 
 @dataclass(frozen=True, slots=True)
 class ChannelClosed(Action):
-    """Records in flight on this channel end REJECTED 0x03 (spec 7.1, H02)."""
+    """The channel's lifetime ended: its records and datagrams end (spec 7.1, H02),
+    and nothing of them still waiting for the channel may go out (decision 0074)."""
 
     number: int
+
+
+@dataclass(frozen=True, slots=True)
+class WithdrawControl(Action):
+    """A channel transaction is complete: copies of its OPEN or CLOSE still waiting
+    for the channel are obsolete and must not go out (decision 0074). The channel
+    machine decides when; the runtime removes them from its queue."""
+
+    number: int
+    frame_type: FrameType
 
 
 # -------------------------------------------------------------- the machine
@@ -246,14 +259,27 @@ class Channels:
                     return number
         return None
 
-    def _on_open(self, state: ChannelsState, body: ChannelOpen) -> Step[ChannelsState]:
+    def _on_open(self, state: ChannelsState, body: ChannelOpen, now_ms: int) -> Step[ChannelsState]:
+        """Spec 7.1, 9.3: a duplicate OPEN gets its transaction's cached reply, an
+        acceptance while the channel lives, a refusal for REFUSAL_CACHE_MS; a number
+        that closed less than REUSE_QUARANTINE_MS ago is not opened again, so no late
+        frame of its old lifetime can reach a new one (decision 0074)."""
         number, existing = body.channel, state.get(body.channel)
+        in_use = ChannelStatus.CHANNEL_NUMBER_IN_USE_OR_OUT_OF_RANGE
         if existing is not None and existing.phase is not ChannelPhase.CLOSED:
             if not existing.ours and existing.app == body.app and existing.reply is not None:
                 return Step(state, (self._send(existing.reply, FrameType.CHANNEL_OPEN_REPLY),))
-            return self._refuse(state, number, ChannelStatus.CHANNEL_NUMBER_IN_USE_OR_OUT_OF_RANGE)
+            return self._refuse(state, number, body.app, in_use, now_ms)
+        if existing is not None and existing.closed_ms is not None:
+            since = now_ms - existing.closed_ms
+            if existing.refused:
+                if existing.app == body.app and since < REFUSAL_CACHE_MS:
+                    assert existing.reply is not None
+                    return Step(state, (self._send(existing.reply, FrameType.CHANNEL_OPEN_REPLY),))
+            elif since < REUSE_QUARANTINE_MS:
+                return self._refuse(state, number, body.app, in_use, now_ms)
         if number not in _range(not self.config.responder):  # 0, 255 or this station's range
-            return self._refuse(state, number, ChannelStatus.CHANNEL_NUMBER_IN_USE_OR_OUT_OF_RANGE)
+            return self._refuse(state, number, body.app, in_use, now_ms)
         support = self._support(body.app)
         if support is None:
             versions = [s for s in self.config.apps if s.app.profile_id == body.app.profile_id]
@@ -262,11 +288,11 @@ class Channels:
                 if versions
                 else ChannelStatus.UNSUPPORTED_APPLICATION_PROFILE
             )
-            return self._refuse(state, number, status)
+            return self._refuse(state, number, body.app, status, now_ms)
         if not _understood(body.params, support):
-            return self._refuse(state, number, ChannelStatus.UNSUPPORTED_VERSION)
+            return self._refuse(state, number, body.app, ChannelStatus.UNSUPPORTED_VERSION, now_ms)
         if self._active(state) >= self.config.max_open:
-            return self._refuse(state, number, ChannelStatus.RESOURCE_LIMIT)
+            return self._refuse(state, number, body.app, ChannelStatus.RESOURCE_LIMIT, now_ms)
         reply = ChannelOpenReply(number, ChannelStatus.ACCEPTED, support.params)
         channel = Channel(
             number, body.app, ChannelPhase.OPEN, False, support.params, body.params, reply
@@ -274,10 +300,21 @@ class Channels:
         actions = (self._send(reply, FrameType.CHANNEL_OPEN_REPLY), Notify("channel_open", number))
         return Step(state._with(channel), actions)
 
-    def _refuse(self, state: ChannelsState, number: int, status: int) -> Step[ChannelsState]:
-        return Step(
-            state, (self._send(ChannelOpenReply(number, status, ()), FrameType.CHANNEL_OPEN_REPLY),)
-        )
+    def _refuse(
+        self, state: ChannelsState, number: int, app: ProfileRef, status: int, now_ms: int
+    ) -> Step[ChannelsState]:
+        """Answers an OPEN with a refusal, kept for its duplicates (spec 9.3), unless
+        the number belongs to a channel that is open or in quarantine: that record
+        stays as it is."""
+        reply = ChannelOpenReply(number, status, ())
+        existing = state.get(number)
+        keep = existing is not None and not existing.refused
+        if not keep:
+            refused = Channel(
+                number, app, ChannelPhase.CLOSED, False, reply=reply, closed_ms=now_ms, refused=True
+            )
+            state = state._with(refused)
+        return Step(state, (self._send(reply, FrameType.CHANNEL_OPEN_REPLY),))
 
     def _on_reply(
         self, state: ChannelsState, body: ChannelOpenReply, now_ms: int
@@ -286,11 +323,12 @@ class Channels:
         if channel is None or not channel.ours or channel.phase is not ChannelPhase.OPENING:
             return Step(state)
         cancel = CancelTimer(f"open:{channel.number}")
+        withdraw = WithdrawControl(channel.number, FrameType.CHANNEL_OPEN)
         if body.status != ChannelStatus.ACCEPTED:
             closed = replace(channel, phase=ChannelPhase.CLOSED, closed_ms=now_ms)
             return Step(
                 state._with(closed),
-                (cancel, Notify("channel_refused", channel.number, body.status)),
+                (cancel, withdraw, Notify("channel_refused", channel.number, body.status)),
             )
         opened = replace(channel, phase=ChannelPhase.OPEN, peer_params=body.params, attempts=0)
         support = self._support(channel.app)
@@ -299,8 +337,8 @@ class Channels:
             step = self._close(
                 state._with(opened), channel.number, ChannelCloseReason.APPLICATION_ERROR
             )
-            return Step(step.state, (cancel, *step.actions))
-        return Step(state._with(opened), (cancel, Notify("channel_open", channel.number)))
+            return Step(step.state, (cancel, withdraw, *step.actions))
+        return Step(state._with(opened), (cancel, withdraw, Notify("channel_open", channel.number)))
 
     # ---------------------------------------------------------------- close
 
@@ -331,7 +369,11 @@ class Channels:
             done = replace(channel, phase=ChannelPhase.CLOSED, closed_ms=now_ms)
             return Step(
                 state._with(done),
-                (CancelTimer(f"close:{channel.number}"), Notify("channel_closed", channel.number)),
+                (
+                    CancelTimer(f"close:{channel.number}"),
+                    WithdrawControl(channel.number, FrameType.CHANNEL_CLOSE),
+                    Notify("channel_closed", channel.number),
+                ),
             )
         answer = self._send(ChannelClose(channel.number, body.reason), FrameType.CHANNEL_CLOSE)
         if channel.phase is ChannelPhase.CLOSED:
@@ -376,7 +418,9 @@ class Channels:
         if kind == "open" and channel.phase is ChannelPhase.OPENING:
             if channel.attempts >= OPEN_RETRIES:
                 failed = replace(channel, phase=ChannelPhase.CLOSED, closed_ms=now_ms)
-                return Step(state._with(failed), (Notify("channel_refused", channel.number, None),))
+                withdraw = WithdrawControl(channel.number, FrameType.CHANNEL_OPEN)
+                notify = Notify("channel_refused", channel.number, None)
+                return Step(state._with(failed), (withdraw, notify))
             again = replace(channel, attempts=channel.attempts + 1)
             open_body = ChannelOpen(channel.number, channel.app, channel.own_params)
             return Step(
@@ -389,7 +433,8 @@ class Channels:
         if kind == "close" and channel.phase is ChannelPhase.CLOSING:
             if channel.attempts >= CLOSE_RETRIES:  # spec 7.1: bounded, then closed regardless
                 done = replace(channel, phase=ChannelPhase.CLOSED, closed_ms=now_ms)
-                return Step(state._with(done), (Notify("channel_closed", channel.number),))
+                withdraw = WithdrawControl(channel.number, FrameType.CHANNEL_CLOSE)
+                return Step(state._with(done), (withdraw, Notify("channel_closed", channel.number)))
             again = replace(channel, attempts=channel.attempts + 1)
             close_body = ChannelClose(channel.number, channel.reason)
             return Step(
@@ -414,7 +459,7 @@ class Channels:
             return Step(state)
         body = frame.body
         if isinstance(body, ChannelOpen):
-            return self._on_open(state, body)
+            return self._on_open(state, body, now_ms)
         if isinstance(body, ChannelOpenReply):
             return self._on_reply(state, body, now_ms)
         if isinstance(body, ChannelClose):

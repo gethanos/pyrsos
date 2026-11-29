@@ -48,10 +48,13 @@ from pyrsos.codec import (
 from pyrsos.codec.clock import Clock
 from pyrsos.codec.frames import (
     Beacon,
+    ChannelClose,
+    ChannelOpen,
     ChannelRequest,
     ChannelResult,
     Datagram,
     LinkProbeReply,
+    RecordAck,
     RecordFragment,
     RecordSingle,
     Resume,
@@ -104,6 +107,8 @@ from pyrsos.state import (
     IdentificationConfig,
     IdentificationState,
     Initiator,
+    LinkPaused,
+    LinkResumed,
     LocalDisconnect,
     Notify,
     Offence,
@@ -144,6 +149,7 @@ from pyrsos.state import (
     UnknownResume,
     UnknownResumeState,
     WantToSend,
+    WithdrawControl,
     WithdrawQueued,
 )
 from pyrsos.transport.antireplay import DiscoveryReplay, ReplayWindow, Verdict
@@ -713,14 +719,25 @@ class StationRuntime:
                 key = (owner, action.name)
                 self._timers[key] = self._timers.get(key, 0) + 1
             elif isinstance(action, SendFrame):
-                self._enqueue(owner, action.frame, isinstance(action, Resend), action.robust)
+                self._enqueue(
+                    owner,
+                    action.frame,
+                    isinstance(action, Resend),
+                    action.robust,
+                    action.not_after_ms,
+                )
             elif isinstance(action, Notify):
                 self._notify(owner, action)
             elif isinstance(action, ChannelClosed):
-                # Records in flight on the channel end REJECTED 0x03 (H02).
-                self._post(("records", owner[1]), ChannelGone(action.number))
+                # The channel's lifetime ended (spec 7.1, H02; decision 0074): its
+                # records, acknowledgements and datagrams still waiting go first, then
+                # its machines end, the sender told exactly which parts never left.
+                withdrawn = self._withdraw_channel(owner[1], action.number)
+                self._post(("records", owner[1]), ChannelGone(action.number, withdrawn))
                 self._post(("receiver", owner[1]), ChannelGone(action.number))
                 self._post(("datagrams", owner[1]), ChannelGone(action.number))
+            elif isinstance(action, WithdrawControl):
+                self._withdraw_control(owner[1], action.number, action.frame_type)
             elif isinstance(action, DatagramReceived):
                 self._deliver_datagram(owner[1], action)
             elif isinstance(action, DatagramRefused):
@@ -776,6 +793,49 @@ class StationRuntime:
             )
 
         self._tx.remove_where(lambda e: e.key == key and ours(e.frame))
+
+    def _withdraw_channel(self, key: int, number: int) -> frozenset[tuple[int, int]]:
+        """Takes back from the queue every frame of channel ``number`` that has no
+        meaning once it closed: record data, datagrams, and the channel's entries in
+        RECORD_ACKs (an ACK left with no entry goes; one with entries for other
+        channels keeps them). Frames of other channels stay. A frame already with the
+        modem is not in the queue and finishes. Returns the record parts taken back,
+        as (record ID, part index) (decision 0074)."""
+        withdrawn: set[tuple[int, int]] = set()
+        kept: list[Queued] = []
+        for entry in self._tx:
+            body = entry.frame.body
+            if entry.key != key:
+                kept.append(entry)
+            elif isinstance(body, RecordSingle | RecordFragment) and body.channel == number:
+                index = body.index if isinstance(body, RecordFragment) else 0
+                withdrawn.add((body.record_id, index))
+            elif isinstance(body, Datagram) and body.channel == number:
+                continue
+            elif isinstance(body, RecordAck) and any(e.channel == number for e in body.entries):
+                others = tuple(e for e in body.entries if e.channel != number)
+                if others:
+                    frame = Frame(entry.frame.header, replace(body, entries=others))
+                    kept.append(entry._replace(frame=frame, data=encode_frame(frame)))
+            else:
+                kept.append(entry)
+        self._tx.replace_all(kept)
+        return frozenset(withdrawn)
+
+    def _withdraw_control(self, key: int, number: int, frame_type: FrameType) -> None:
+        """A channel transaction completed: copies of its OPEN or CLOSE still waiting
+        are obsolete (decision 0074). Other channels' control frames stay."""
+
+        def obsolete(entry: Queued) -> bool:
+            body = entry.frame.body
+            return (
+                entry.key == key
+                and entry.frame.header.type == frame_type
+                and isinstance(body, ChannelOpen | ChannelClose)
+                and body.channel == number
+            )
+
+        self._tx.remove_where(obsolete)
 
     def _arm(self, owner: Any, name: str, delay_ms: int) -> None:
         """A timer owned by ``owner``: a later start or a cancel by the same owner
@@ -917,7 +977,14 @@ class StationRuntime:
             self._post(("ident", session.key), SessionUp(state.session_id, session.responder))
 
     def _phase_changed(self, session: Session, before: Phase) -> None:
-        if session.state.phase is not Phase.CLOSED or before is Phase.CLOSED:
+        phase = session.state.phase
+        if session.records is not None and phase is not before:
+            # Spec 8.3: an outage spends no record retries (decision 0072).
+            if phase is Phase.LINK_RECOVERY:
+                self._post(("records", session.key), LinkPaused())
+            elif before is Phase.LINK_RECOVERY and phase is Phase.CONNECTED:
+                self._post(("records", session.key), LinkResumed())
+        if phase is not Phase.CLOSED or before is Phase.CLOSED:
             return
         request = session.state.request
         if not session.responder and request is not None:
@@ -955,7 +1022,14 @@ class StationRuntime:
 
     # =========================================================== sending
 
-    def _enqueue(self, owner: Any, frame: Frame, resend: bool = False, robust: bool = True) -> None:
+    def _enqueue(
+        self,
+        owner: Any,
+        frame: Frame,
+        resend: bool = False,
+        robust: bool = True,
+        not_after_ms: int | None = None,
+    ) -> None:
         session_key = owner[1] if len(owner) > 1 else None
         frame = self._with_credit(frame)
         if self._still_queued(frame, session_key):
@@ -975,7 +1049,8 @@ class StationRuntime:
             session.next_sequence = (session.next_sequence + 1) % SEQUENCE_SPACE
         stamped = Frame(header, frame.body)
         lane, flow = self._lane(stamped, session_key, resend)
-        self._tx.push(Queued(stamped, encode_frame(stamped), session_key, lane, flow, robust))
+        data = encode_frame(stamped)
+        self._tx.push(Queued(stamped, data, session_key, lane, flow, robust, not_after_ms))
 
     def _lane(self, frame: Frame, key: int | None, resend: bool) -> tuple[Lane, Flow]:
         """Spec 7.9: control first, then retransmissions, then new data in the
@@ -1032,19 +1107,23 @@ class StationRuntime:
 
     def _next_allowed(self) -> int | None:
         now = self.now()
-        return self._tx.choose(
-            lambda f: (self._silence is None or self._silence.allows(f, now)) and self._eligible(f)
-        )
+        return self._tx.choose(lambda entry: self._sendable(entry, now))
 
-    def _eligible(self, frame: Frame) -> bool:
-        """Spec 8.3: while a session recovers, neither side sends its session
-        frames (records, acknowledgements, datagrams, probes); they wait, kept,
-        and only RESUME and RESUME_ACK, discovery frames, go out. A frame already
-        with the modem finishes, but nothing more is picked (decision 0071)."""
-        header = frame.header
-        if isinstance(header, DiscoveryHeader):
+    def _sendable(self, entry: Queued, now: int) -> bool:
+        """Whether a queued frame may go out now: not held by the start-up silence;
+        not past its deadline, so a record never reaches the radio after its expiry
+        however long it waited (its expiry timer then withdraws it; decision 0072);
+        and not a frame of a session that is recovering (spec 8.3; decision 0071),
+        whose own frames wait, kept, while only RESUME and RESUME_ACK go out. A
+        frame already with the modem finishes; nothing more is picked."""
+        frame = entry.frame
+        if self._silence is not None and not self._silence.allows(frame, now):
+            return False
+        if entry.not_after_ms is not None and now >= entry.not_after_ms:
+            return False
+        if isinstance(frame.header, DiscoveryHeader):
             return True
-        session = self._session_by_id(header.session_id)
+        session = self._session_by_id(frame.header.session_id)
         return session is None or session.state.phase not in HELD_PHASES
 
     def _floor_held(self) -> bool:

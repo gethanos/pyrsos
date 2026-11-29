@@ -323,6 +323,14 @@ def _in_session(state: SessionState, frame: Frame, from_responder: bool) -> bool
     )
 
 
+def _shows_live_session(frame: Frame) -> bool:
+    """Whether a session frame from the peer shows its session is still open, so
+    that it may end link recovery (spec 8.3 step 4, revision 12). CALLSIGN_ID does
+    not: it identifies a station, and a closing station sends a final one after its
+    session has ended (8.4). DISCONNECT is handled before this, as 8.5 says."""
+    return frame.header.type != FrameType.CALLSIGN_ID
+
+
 def _disconnect_received(state: SessionState, frame: Frame) -> bool:
     """A DISCONNECT whose callsign matches the stored peer (spec 8.5, L06)."""
     body = frame.body
@@ -566,9 +574,14 @@ class Initiator:
             if body.status is ResumeStatus.RESUMED:
                 return self._resumed(state, now_ms)
             return _close(state, kind="unconfirmed_records", reason=int(body.status))
-        if _in_session(state, event.frame, True):
+        frame = event.frame
+        if _in_session(state, frame, True):
+            if _disconnect_received(state, frame):  # 8.5 before 8.3: the peer is closing
+                return _ack_disconnect(state, frame, responder=False)
+            if not _shows_live_session(frame):
+                return Step(state)  # identification, not a live session (decision 0073)
             step = self._resumed(state, now_ms)
-            return Step(step.state, (*step.actions, Delivered(event.frame)))
+            return Step(step.state, (*step.actions, Delivered(frame)))
         return Step(state)
 
     def _resumed(self, state: SessionState, now_ms: int) -> Step[SessionState]:
@@ -824,8 +837,13 @@ class Responder:
             silence = StartTimer("silence", now_ms + self._silence_ms(new))
             actions = (CancelTimer("passive"), self._resume_ack(state), silence, Notify("resumed"))
             return Step(new, actions)
-        if _in_session(state, event.frame, False):
-            heard = self._heard(replace(state, phase=Phase.CONNECTED), event.frame, now_ms)
+        frame = event.frame
+        if _in_session(state, frame, False):
+            if _disconnect_received(state, frame):  # 8.5 before 8.3: the peer is closing
+                return _ack_disconnect(state, frame, responder=True)
+            if not _shows_live_session(frame):
+                return Step(state)  # identification, not a live session (decision 0073)
+            heard = self._heard(replace(state, phase=Phase.CONNECTED), frame, now_ms)
             return Step(heard.state, (CancelTimer("passive"), Notify("resumed"), *heard.actions))
         return Step(state)
 

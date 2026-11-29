@@ -195,6 +195,25 @@ def _timer(channel: int, record_id: int) -> str:
     return f"reassembly:{channel}:{record_id}"
 
 
+def _settled(records: ChannelRecords, finals: Mapping[int, Final]) -> ChannelRecords:
+    """``records`` with ``finals`` recorded, newest last. The finished cache keeps
+    the newest COMPLETED_CACHE entries; only final statuses (ACCEPTED, REJECTED) are
+    forgotten beyond it, never a record still with the application (RECEIVED),
+    whose answer or timeout must still find it and release its bytes. Those are
+    bounded by the reassembly budget (decision 0072)."""
+    finished = {**records.finished, **finals}
+    order = [r for r in records.order if r not in finals] + list(finals)
+    excess = len(order) - COMPLETED_CACHE
+    if excess > 0:
+        forgotten = {
+            r for r in [r for r in order if finished[r].status is not Status.RECEIVED][:excess]
+        }
+        for r in forgotten:
+            del finished[r]
+        order = [r for r in order if r not in forgotten]
+    return replace(records, finished=MappingProxyType(finished), order=tuple(order))
+
+
 def _app_timer(channel: int, record_id: int) -> str:
     return f"application:{channel}:{record_id}"
 
@@ -245,20 +264,10 @@ class RecordReceiver:
     def _finish(
         self, state: ReceiverState, channel: int, record_id: int, final: Final, freed: int
     ) -> ReceiverState:
-        """Moves a record to the finished cache, keeping the newest 256."""
+        """Ends a record's reassembly with ``final`` and releases ``freed`` bytes."""
         records = state.records(channel)
         partial = {k: v for k, v in records.partial.items() if k != record_id}
-        finished = {**records.finished, record_id: final}
-        order = (*[r for r in records.order if r != record_id], record_id)
-        while len(order) > COMPLETED_CACHE:
-            finished.pop(order[0], None)
-            order = order[1:]
-        records = replace(
-            records,
-            partial=MappingProxyType(partial),
-            finished=MappingProxyType(finished),
-            order=order,
-        )
+        records = _settled(replace(records, partial=MappingProxyType(partial)), {record_id: final})
         state = replace(self._put(state, channel, records), held_bytes=state.held_bytes - freed)
         return self._changed(state, channel, record_id)
 
@@ -540,9 +549,7 @@ class RecordReceiver:
             if event.accepted
             else Final(Status.REJECTED, event.reason if event.reason is not None else 0x10)
         )
-        records = state.records(channel)
-        finished = MappingProxyType({**records.finished, record_id: final})
-        state = self._put(state, channel, replace(records, finished=finished))
+        state = self._put(state, channel, _settled(state.records(channel), {record_id: final}))
         finals = MappingProxyType({**state.finals, (channel, record_id): now_ms})
         state = replace(state, held_bytes=state.held_bytes - current.size, finals=finals)
         state = self._changed(state, channel, record_id)
@@ -576,9 +583,9 @@ class RecordReceiver:
         else:
             final = records.finished[record_id]
             if final.status is Status.RECEIVED:  # with the application, not yet answered
-                records = state.records(channel)
-                finished = MappingProxyType({**records.finished, record_id: cancelled})
-                state = self._put(state, channel, replace(records, finished=finished))
+                state = self._put(
+                    state, channel, _settled(state.records(channel), {record_id: cancelled})
+                )
                 state = replace(state, held_bytes=state.held_bytes - final.size)
                 actions += [
                     CancelTimer(_app_timer(channel, record_id)),
@@ -598,15 +605,42 @@ class RecordReceiver:
             return Step(state)
         if now_ms - partial.touched_ms < self.config.expiry_ms:
             return Step(state)  # pragma: no cover - every progress restarts the timer
-        final = Final(Status.REJECTED, REJECT_RESOURCES)  # retryable: send it again later
+        # Spec 7.3: the receiver stopped holding fragments that made no progress;
+        # that is its resources, not the sender's deadline, so 0x84, retryable.
+        final = Final(Status.REJECTED, REJECT_RESOURCES)
         return Step(self._finish(state, channel, record_id, final, partial.size))
 
     def _channel_gone(self, state: ReceiverState, number: int) -> Step[ReceiverState]:
-        """Spec 7.1: records in flight on a closing channel end REJECTED 0x03 (H02)."""
+        """Spec 7.1 (revision 12): a closing channel ends every record not yet
+        decided as REJECTED 0x03: incomplete ones, and complete ones still waiting
+        for the application, whose bytes are released and whose application is told
+        they are withdrawn; its late answer then finds nothing. A record the
+        application already accepted stays ACCEPTED: a close never undoes an
+        acceptance (H02; decision 0072). Then the channel's history is dropped
+        (decision 0074)."""
         records = state.records(number)
+        closed = Final(Status.REJECTED, REJECT_CHANNEL_CLOSED)
         actions: list[Action] = []
         for record_id, partial in sorted(records.partial.items()):
-            final = Final(Status.REJECTED, REJECT_CHANNEL_CLOSED)
-            state = self._finish(state, number, record_id, final, partial.size)
+            state = self._finish(state, number, record_id, closed, partial.size)
             actions.append(CancelTimer(_timer(number, record_id)))
-        return Step(replace(state, open=state.open - {number}), tuple(actions))
+        records = state.records(number)
+        waiting = sorted(r for r, f in records.finished.items() if f.status is Status.RECEIVED)
+        if waiting:
+            freed = sum(records.finished[r].size for r in waiting)
+            state = self._put(state, number, _settled(records, dict.fromkeys(waiting, closed)))
+            state = replace(state, held_bytes=state.held_bytes - freed)
+            for record_id in waiting:
+                actions += [
+                    CancelTimer(_app_timer(number, record_id)),
+                    RecordWithdrawn(number, record_id),
+                ]
+        # The channel's lifetime is over: a new channel on the number starts with
+        # fresh record IDs from 0 (spec 7.2) and no history of the old one (0074).
+        channels = MappingProxyType({k: v for k, v in state.channels.items() if k != number})
+        finals = MappingProxyType({k: v for k, v in state.finals.items() if k[0] != number})
+        changed = tuple(c for c in state.changed if c[0] != number)
+        state = replace(
+            state, channels=channels, finals=finals, changed=changed, open=state.open - {number}
+        )
+        return Step(state, tuple(actions))

@@ -718,3 +718,178 @@ def test_a_request_id_stays_reserved_while_its_session_lives() -> None:
     assert drawn(a, rid, other) == other  # reserved after the close too
     sim.run(until_ms=sim.now_ms + REQUEST_ID_REUSE_MS)
     assert drawn(a, rid) == rid  # free at last
+
+
+def test_a_record_never_reaches_the_radio_after_its_expiry() -> None:
+    # Decision 0072: however long a record's frames wait in the queue (here behind
+    # a busy channel), none goes out at or after the record's expiry.
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    sent = _transmissions(a)
+    a.runtime.channel_busy(True)  # the channel stays busy past the deadline
+    a.runtime.send_record(key, 1, b"late " * 30, expires_in_ms=5_000)
+    deadline = a.runtime.now() + 5_000
+    sim.run(until_ms=sim.now_ms + 20_000)
+    a.runtime.channel_busy(False)
+    sim.run(until_ms=sim.now_ms + 20_000)
+    data = {"RECORD_SINGLE", "RECORD_FRAGMENT"}
+    assert not [k for k, _, _ in sent if k in data]  # none of its data went out
+    assert a.runtime.now() > deadline
+    results = [r[2] for r in a.runtime.record_results if r[1] == key]
+    assert results and results[0].outcome.value != "accepted"
+
+
+def test_the_queue_never_picks_a_frame_past_its_deadline() -> None:
+    # Decision 0072: the deadline is checked at the moment a frame would go to the
+    # radio, so even a pick at the very instant of expiry, before the expiry timer
+    # has withdrawn the record, cannot send it.
+    from pyrsos.transport.scheduler import Queued
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    sim.run(until_ms=sim.now_ms + 30_000)  # quiet: nothing else queued
+    now = a.runtime.now()
+    a.runtime.send_record(key, 1, b"x")
+    entry = next(e for e in a.runtime._tx._entries if e.key == key)
+    a.runtime._tx._entries[:] = [
+        e._replace(not_after_ms=now) if e is entry else e for e in a.runtime._tx._entries
+    ]
+    assert a.runtime._next_allowed() is None  # at its deadline: never picked
+    a.runtime._tx._entries[:] = [
+        e._replace(not_after_ms=now + 1) if e.key == key else e for e in a.runtime._tx._entries
+    ]
+    assert a.runtime._next_allowed() is not None  # before it: picked
+    assert isinstance(entry, Queued)
+
+
+def test_a_closing_peers_identification_does_not_end_recovery() -> None:
+    # Decision 0073, spec 8.3: B closes while the link is down and its final
+    # CALLSIGN_ID is the first frame A hears when the link returns. A must not
+    # resume on it; its RESUME then learns at once that the session is gone.
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    b_key = next(iter(b.runtime.sessions))
+    a.port.drop_rx = b.port.drop_rx = lambda f: True
+    for _ in range(60):
+        sim.run(until_ms=sim.now_ms + 5_000)
+        if a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY:
+            break
+    b.runtime.disconnect(b_key)
+    for _ in range(120):
+        sim.run(until_ms=sim.now_ms + 1_000)
+        if b.runtime.sessions[b_key].state.phase is Phase.CLOSED:
+            break
+    assert a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY
+    a.port.drop_rx = b.port.drop_rx = None  # back at once: B's last frames are heard
+    phases = []
+    for _ in range(60):
+        sim.run(until_ms=sim.now_ms + 1_000)
+        phases.append(a.runtime.sessions[key].state.phase)
+    assert Phase.CONNECTED not in phases  # never resumed on the identification
+    assert phases[-1] is Phase.CLOSED
+
+
+def test_a_disconnect_during_recovery_closes() -> None:
+    # Decision 0073, spec 8.5 before 8.3: a DISCONNECT heard while recovering is
+    # answered and closes the session, on either side.
+    from pyrsos.codec.registry import FrameType
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    b_key = next(iter(b.runtime.sessions))
+    a.port.drop_rx = lambda f: True  # only A loses the link
+    for _ in range(60):
+        sim.run(until_ms=sim.now_ms + 5_000)
+        if a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY:
+            break
+    assert a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY
+    a.port.drop_rx = None
+    b.runtime.disconnect(b_key)  # B, still connected, closes
+    since = sim.now_ms
+    sim.run(until_ms=sim.now_ms + 30_000)
+    assert a.runtime.sessions[key].state.phase is Phase.CLOSED
+    assert FrameType.DISCONNECT_ACK in sent_types(sim, A, since)
+
+
+def _two_channels() -> tuple[Simulation, RuntimeStation, RuntimeStation, int]:
+    from pyrsos.transport.runtime import Answer
+
+    files = ProfileRef(0x0100, 1)
+    apps = (IM, AppSupport(files))
+
+    def station_cfg(call: str) -> RuntimeConfig:
+        station = StationConfig(call, (SIM,), Capability.DATAGRAM, 100_000, 64)
+        return RuntimeConfig(station, apps, auto_accept=True)
+
+    sim = Simulation(35)
+    a = runtime_station(sim, station_cfg(A), duty_fraction=1.0)
+    b = runtime_station(sim, station_cfg(B), duty_fraction=1.0)
+    a.runtime.start()
+    b.runtime.start()
+    sim.run(until_ms=130_000)
+    key = a.runtime.connect(B, (IM.app, files))
+    sim.run(until_ms=sim.now_ms + 60_000)
+    for app in (IM.app, files):
+        b.runtime.register_application(app, lambda r: Answer(True))
+    assert a.runtime.sessions[key].channels.open_numbers() == [1, 2]  # type: ignore[union-attr]
+    return sim, a, b, key
+
+
+def _close(station: RuntimeStation, key: int, number: int) -> None:
+    from pyrsos.state import CloseChannel
+
+    station.runtime._post(("channels", key), CloseChannel(number))
+    station.runtime._drain()
+
+
+def test_closing_a_channel_takes_back_its_queued_frames_only() -> None:
+    # Decision 0074 (findings 59, 61, 63): record data, datagrams and the channel's
+    # ACK entries still queued go; channel 2's stay; an ACK keeps its other entries.
+    from pyrsos.codec import Frame
+    from pyrsos.codec.frames import AckReceived, RecordAck
+    from pyrsos.state import Outcome, RecordDone
+
+    sim, a, b, key = _two_channels()
+    a.runtime.channel_busy(True)  # everything waits in the queue
+    for number in (1, 2):
+        a.runtime.send_record(key, number, b"r" * 40)
+        a.runtime.send_datagram(key, number, b"d")
+    sid = a.runtime.sessions[key].session_id
+    assert sid is not None
+    header = SessionHeader(FrameType.RECORD_ACK, sid, 0, False, False)
+    mixed = Frame(header, RecordAck(64, (AckReceived(1, 7), AckReceived(2, 8))))
+    a.runtime._enqueue(("receiver", key), mixed)
+    _close(a, key, 1)
+    left = [e.frame.body for e in a.runtime._tx if e.key == key]
+    # Only the CLOSE itself is left for channel 1: it still has to go out.
+    ch1 = [type(x).__name__ for x in left if getattr(x, "channel", None) == 1]
+    assert ch1 == ["ChannelClose"]
+    assert {type(x).__name__ for x in left if getattr(x, "channel", None) == 2} >= {
+        "RecordSingle",
+        "Datagram",
+    }
+    (ack,) = [x for x in left if isinstance(x, RecordAck)]
+    assert ack.entries == (AckReceived(2, 8),)
+    done = [r[2] for r in a.runtime.record_results if r[1] == key]
+    assert done == [RecordDone(1, 0, Outcome.REJECTED, 0x03)]  # all taken back: never left
+
+
+def test_a_fragment_with_the_modem_at_the_close_is_delivery_unknown() -> None:
+    # The boundary the reviewer asked to test: a part handed to the modem, its
+    # outcome not known, when the channel closes. It may have left.
+    from pyrsos.state import Outcome, RecordDone
+
+    sim, a, b, key = _two_channels()
+    a.runtime.send_record(key, 1, b"q" * 40)
+    for _ in range(400):
+        sim.run(until_ms=sim.now_ms + 50)
+        if a.runtime._transmitting:
+            break
+    assert a.runtime._transmitting  # with the modem now
+    _close(a, key, 1)
+    done = [r[2] for r in a.runtime.record_results if r[1] == key]
+    assert done == [RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN)]

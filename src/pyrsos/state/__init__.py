@@ -35,6 +35,7 @@ from pyrsos.state.channels import (
     OpenChannel,
     SessionEnding,
     SetupChannels,
+    WithdrawControl,
 )
 from pyrsos.state.datagrams import (
     DatagramConfig,
@@ -83,6 +84,8 @@ from pyrsos.state.receiver import (
 from pyrsos.state.records import (
     CancelRecord,
     ChannelGone,
+    LinkPaused,
+    LinkResumed,
     Outcome,
     OutRecord,
     PollPeer,
@@ -131,6 +134,8 @@ __all__ = [
     "DatagramReceived",
     "DatagramConfig",
     "WithdrawQueued",
+    "LinkPaused",
+    "LinkResumed",
     "RecordWithdrawn",
     "CancelRecord",
     "PollPeer",
@@ -173,6 +178,7 @@ __all__ = [
     "AppSupport",
     "Channel",
     "ChannelClosed",
+    "WithdrawControl",
     "ChannelConfig",
     "ChannelPhase",
     "Channels",

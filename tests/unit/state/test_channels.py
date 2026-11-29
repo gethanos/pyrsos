@@ -35,6 +35,7 @@ from pyrsos.state import (
     StartBackoff,
     Step,
     TimerFired,
+    WithdrawControl,
 )
 
 SID = 0x3A7C51E2
@@ -119,11 +120,14 @@ def test_open_reply_accepted_or_refused() -> None:
     opening = INIT.step(ChannelsState(), OpenChannel(IM), 0).state
     ok = INIT.step(opening, from_peer(ChannelOpenReply(1, 0, (Tlv(0x10, b"\x02\x00"),)), False), 0)
     assert ok.state.get(1).phase is ChannelPhase.OPEN  # type: ignore[union-attr]
-    assert ok.actions == (CancelTimer("open:1"), Notify("channel_open", 1))
+    # Answered: the OPEN's copies still waiting are obsolete (decision 0074).
+    withdraw = WithdrawControl(1, FrameType.CHANNEL_OPEN)
+    assert ok.actions == (CancelTimer("open:1"), withdraw, Notify("channel_open", 1))
     no = INIT.step(opening, from_peer(ChannelOpenReply(1, 3, ()), False), 0)
     assert (
         no.state.get(1).phase is ChannelPhase.CLOSED
         and Notify("channel_refused", 1, 3) in no.actions
+        and WithdrawControl(1, FrameType.CHANNEL_OPEN) in no.actions
     )  # type: ignore[union-attr]
     # The next channel takes the next number, not the one just closed.
     assert sent(INIT.step(no.state, OpenChannel(IM), 0)) == [ChannelOpen(2, IM, (MAX_TEXT,))]
@@ -341,3 +345,64 @@ def test_session_ending_reports_each_channel_exactly_once() -> None:
     ending = INIT.step(closing.state, SessionEnding(), 0)
     reported = [a.number for a in ending.actions if isinstance(a, ChannelClosed)]
     assert reported == [1, 3]  # open and opening; channel 2 is not reported twice
+
+
+# ---------------------------------------------------------- decision 0074
+
+
+def test_an_incoming_open_respects_the_reuse_quarantine() -> None:
+    # The responder closed channel 7; an OPEN for 7 within 600 s is refused, so no
+    # late frame of the old lifetime can reach a new one; after it, it opens.
+    from pyrsos.codec.frames import ChannelClose, ChannelOpenReply
+    from pyrsos.codec.registry import ChannelStatus
+    from pyrsos.state.channels import REUSE_QUARANTINE_MS
+
+    state = opened(RESP, True)
+    closed = RESP.step(state, from_peer(ChannelClose(7, 0), True), 1_000).state
+    again = RESP.step(closed, from_peer(ChannelOpen(7, IM, ()), True), 2_000)
+    in_use = ChannelStatus.CHANNEL_NUMBER_IN_USE_OR_OUT_OF_RANGE
+    assert sent(again) == [ChannelOpenReply(7, in_use, ())]
+    assert again.state.get(7).phase is ChannelPhase.CLOSED  # type: ignore[union-attr]
+    later = RESP.step(closed, from_peer(ChannelOpen(7, IM, ()), True), 1_000 + REUSE_QUARANTINE_MS)
+    assert later.state.get(7).phase is ChannelPhase.OPEN  # type: ignore[union-attr]
+
+
+def test_a_refused_open_answers_its_duplicates_from_its_cache() -> None:
+    # Spec 9.3: a duplicate OPEN gets the reply its transaction got, even if the
+    # answer would now be different; after the cache, it is decided afresh.
+    from pyrsos.codec.frames import ChannelOpenReply
+    from pyrsos.codec.registry import ChannelStatus
+    from pyrsos.state.channels import REFUSAL_CACHE_MS
+
+    tight = Channels(ChannelConfig(True, SID, (IM_SUPPORT,), max_open=1))
+    state = opened(tight, True)  # channel 7 takes the only slot
+    refused = tight.step(state, from_peer(ChannelOpen(9, IM, ()), True), 1_000)
+    limit = ChannelOpenReply(9, ChannelStatus.RESOURCE_LIMIT, ())
+    assert sent(refused) == [limit]
+    from pyrsos.codec.frames import ChannelClose
+
+    freed = tight.step(refused.state, from_peer(ChannelClose(7, 0), True), 1_500).state
+    duplicate = tight.step(freed, from_peer(ChannelOpen(9, IM, ()), True), 2_000)
+    assert sent(duplicate) == [limit]  # the transaction's answer, not a new one
+    fresh = tight.step(freed, from_peer(ChannelOpen(9, IM, ()), True), 1_000 + REFUSAL_CACHE_MS)
+    assert fresh.state.get(9).phase is ChannelPhase.OPEN  # type: ignore[union-attr]
+
+
+def test_completed_transactions_withdraw_their_waiting_copies() -> None:
+    # Our CLOSE answered by the peer's: its retries still queued are obsolete. An
+    # OPEN that runs out of retries likewise.
+    from pyrsos.codec.frames import ChannelClose
+
+    state = INIT.step(ChannelsState(), OpenChannel(IM), 0).state
+    state = INIT.step(state, from_peer(ChannelOpenReply(1, 0, ()), False), 0).state
+    closing = INIT.step(state, CloseChannel(1), 10).state
+    answered = INIT.step(closing, from_peer(ChannelClose(1, 0), False), 20)
+    assert WithdrawControl(1, FrameType.CHANNEL_CLOSE) in answered.actions
+    opening = INIT.step(ChannelsState(), OpenChannel(IM), 0).state
+    for n in range(10):
+        step = INIT.step(opening, TimerFired("open:1", 1_000 * (n + 1)), 1_000 * (n + 1))
+        opening = step.state
+        if WithdrawControl(1, FrameType.CHANNEL_OPEN) in step.actions:
+            break
+    else:
+        raise AssertionError("an OPEN out of retries withdrew nothing")

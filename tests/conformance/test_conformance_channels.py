@@ -77,10 +77,19 @@ def test_H02_closing_a_channel_with_records_in_flight_ends_them() -> None:
     assert by_peer.state.get(1).phase is ChannelPhase.CLOSED  # type: ignore[union-attr]
     ending = INIT.step(a.state, SessionEnding(), 0)
     assert ending.actions[-1] == ChannelClosed(1)  # the session ending
-    # The sender's records on the channel end REJECTED 0x03 (decision 0033).
+    # The sender's records on the channel end (spec 7.1, revision 12; decision
+    # 0072): REJECTED 0x03 when nothing of the record was handed out, delivery
+    # unknown when a part is handed out and its outcome is not known: it may be
+    # with the modem, and the receiver may already have accepted it.
     tx = RecordSender(SenderConfig(SID, False, 256, 4096, 64))
     in_flight = tx.step(tx.initial(), SendRecord(1, b"in flight"), 0).state
     gone = tx.step(in_flight, ChannelGone(1), 1)
+    assert [a for a in gone.actions if isinstance(a, RecordDone)] == [
+        RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN)
+    ]
+    starved = RecordSender(SenderConfig(SID, False, 256, 4096, 0))  # no credit yet
+    waiting = starved.step(starved.initial(), SendRecord(1, b"waiting"), 0).state
+    gone = starved.step(waiting, ChannelGone(1), 1)
     assert [a for a in gone.actions if isinstance(a, RecordDone)] == [
         RecordDone(1, 0, Outcome.REJECTED, 0x03)
     ]

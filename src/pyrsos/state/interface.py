@@ -20,6 +20,9 @@ class SendFrame(Action):
     frame: Frame
     robust: bool = True  # must use the link profile's robust mode
     priority: int = 0  # 0 control, 1 interactive, 2 normal, 3 bulk
+    # The frame must not reach the radio at or after this time (a record's expiry):
+    # however long it waits in the queue, it never goes out late (decision 0072).
+    not_after_ms: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
