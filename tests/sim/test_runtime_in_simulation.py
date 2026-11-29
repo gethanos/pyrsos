@@ -718,3 +718,47 @@ def test_a_request_id_stays_reserved_while_its_session_lives() -> None:
     assert drawn(a, rid, other) == other  # reserved after the close too
     sim.run(until_ms=sim.now_ms + REQUEST_ID_REUSE_MS)
     assert drawn(a, rid) == rid  # free at last
+
+
+def test_a_record_never_reaches_the_radio_after_its_expiry() -> None:
+    # Decision 0072: however long a record's frames wait in the queue (here behind
+    # a busy channel), none goes out at or after the record's expiry.
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    sent = _transmissions(a)
+    a.runtime.channel_busy(True)  # the channel stays busy past the deadline
+    a.runtime.send_record(key, 1, b"late " * 30, expires_in_ms=5_000)
+    deadline = a.runtime.now() + 5_000
+    sim.run(until_ms=sim.now_ms + 20_000)
+    a.runtime.channel_busy(False)
+    sim.run(until_ms=sim.now_ms + 20_000)
+    data = {"RECORD_SINGLE", "RECORD_FRAGMENT"}
+    assert not [k for k, _, _ in sent if k in data]  # none of its data went out
+    assert a.runtime.now() > deadline
+    results = [r[2] for r in a.runtime.record_results if r[1] == key]
+    assert results and results[0].outcome.value != "accepted"
+
+
+def test_the_queue_never_picks_a_frame_past_its_deadline() -> None:
+    # Decision 0072: the deadline is checked at the moment a frame would go to the
+    # radio, so even a pick at the very instant of expiry, before the expiry timer
+    # has withdrawn the record, cannot send it.
+    from pyrsos.transport.scheduler import Queued
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    sim.run(until_ms=sim.now_ms + 30_000)  # quiet: nothing else queued
+    now = a.runtime.now()
+    a.runtime.send_record(key, 1, b"x")
+    entry = next(e for e in a.runtime._tx._entries if e.key == key)
+    a.runtime._tx._entries[:] = [
+        e._replace(not_after_ms=now) if e is entry else e for e in a.runtime._tx._entries
+    ]
+    assert a.runtime._next_allowed() is None  # at its deadline: never picked
+    a.runtime._tx._entries[:] = [
+        e._replace(not_after_ms=now + 1) if e.key == key else e for e in a.runtime._tx._entries
+    ]
+    assert a.runtime._next_allowed() is not None  # before it: picked
+    assert isinstance(entry, Queued)

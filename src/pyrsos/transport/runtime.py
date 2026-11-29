@@ -104,6 +104,8 @@ from pyrsos.state import (
     IdentificationConfig,
     IdentificationState,
     Initiator,
+    LinkPaused,
+    LinkResumed,
     LocalDisconnect,
     Notify,
     Offence,
@@ -713,7 +715,13 @@ class StationRuntime:
                 key = (owner, action.name)
                 self._timers[key] = self._timers.get(key, 0) + 1
             elif isinstance(action, SendFrame):
-                self._enqueue(owner, action.frame, isinstance(action, Resend), action.robust)
+                self._enqueue(
+                    owner,
+                    action.frame,
+                    isinstance(action, Resend),
+                    action.robust,
+                    action.not_after_ms,
+                )
             elif isinstance(action, Notify):
                 self._notify(owner, action)
             elif isinstance(action, ChannelClosed):
@@ -917,7 +925,14 @@ class StationRuntime:
             self._post(("ident", session.key), SessionUp(state.session_id, session.responder))
 
     def _phase_changed(self, session: Session, before: Phase) -> None:
-        if session.state.phase is not Phase.CLOSED or before is Phase.CLOSED:
+        phase = session.state.phase
+        if session.records is not None and phase is not before:
+            # Spec 8.3: an outage spends no record retries (decision 0072).
+            if phase is Phase.LINK_RECOVERY:
+                self._post(("records", session.key), LinkPaused())
+            elif before is Phase.LINK_RECOVERY and phase is Phase.CONNECTED:
+                self._post(("records", session.key), LinkResumed())
+        if phase is not Phase.CLOSED or before is Phase.CLOSED:
             return
         request = session.state.request
         if not session.responder and request is not None:
@@ -955,7 +970,14 @@ class StationRuntime:
 
     # =========================================================== sending
 
-    def _enqueue(self, owner: Any, frame: Frame, resend: bool = False, robust: bool = True) -> None:
+    def _enqueue(
+        self,
+        owner: Any,
+        frame: Frame,
+        resend: bool = False,
+        robust: bool = True,
+        not_after_ms: int | None = None,
+    ) -> None:
         session_key = owner[1] if len(owner) > 1 else None
         frame = self._with_credit(frame)
         if self._still_queued(frame, session_key):
@@ -975,7 +997,8 @@ class StationRuntime:
             session.next_sequence = (session.next_sequence + 1) % SEQUENCE_SPACE
         stamped = Frame(header, frame.body)
         lane, flow = self._lane(stamped, session_key, resend)
-        self._tx.push(Queued(stamped, encode_frame(stamped), session_key, lane, flow, robust))
+        data = encode_frame(stamped)
+        self._tx.push(Queued(stamped, data, session_key, lane, flow, robust, not_after_ms))
 
     def _lane(self, frame: Frame, key: int | None, resend: bool) -> tuple[Lane, Flow]:
         """Spec 7.9: control first, then retransmissions, then new data in the
@@ -1032,19 +1055,23 @@ class StationRuntime:
 
     def _next_allowed(self) -> int | None:
         now = self.now()
-        return self._tx.choose(
-            lambda f: (self._silence is None or self._silence.allows(f, now)) and self._eligible(f)
-        )
+        return self._tx.choose(lambda entry: self._sendable(entry, now))
 
-    def _eligible(self, frame: Frame) -> bool:
-        """Spec 8.3: while a session recovers, neither side sends its session
-        frames (records, acknowledgements, datagrams, probes); they wait, kept,
-        and only RESUME and RESUME_ACK, discovery frames, go out. A frame already
-        with the modem finishes, but nothing more is picked (decision 0071)."""
-        header = frame.header
-        if isinstance(header, DiscoveryHeader):
+    def _sendable(self, entry: Queued, now: int) -> bool:
+        """Whether a queued frame may go out now: not held by the start-up silence;
+        not past its deadline, so a record never reaches the radio after its expiry
+        however long it waited (its expiry timer then withdraws it; decision 0072);
+        and not a frame of a session that is recovering (spec 8.3; decision 0071),
+        whose own frames wait, kept, while only RESUME and RESUME_ACK go out. A
+        frame already with the modem finishes; nothing more is picked."""
+        frame = entry.frame
+        if self._silence is not None and not self._silence.allows(frame, now):
+            return False
+        if entry.not_after_ms is not None and now >= entry.not_after_ms:
+            return False
+        if isinstance(frame.header, DiscoveryHeader):
             return True
-        session = self._session_by_id(header.session_id)
+        session = self._session_by_id(frame.header.session_id)
         return session is None or session.state.phase not in HELD_PHASES
 
     def _floor_held(self) -> bool:

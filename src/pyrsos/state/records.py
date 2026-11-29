@@ -123,10 +123,20 @@ class OutRecord:
     polls: int = 0  # LINK_PROBE polls for the final status after RECEIVED
     cancelling: bool = False  # RECORD_CANCEL sent; waiting for the final answer
     cancels: int = 0  # RECORD_CANCEL frames sent
+    expires_at_ms: int | None = None  # the application's deadline, if any
 
     @property
     def single(self) -> bool:
         return len(self.parts) == 1
+
+    @property
+    def may_have_left(self) -> bool:
+        """True if any part went on the air, or is handed out and its outcome not
+        known yet: the sender cannot tell a part still waiting in the runtime's
+        queue from one already with the modem, so it counts both, and such a
+        record may have reached the receiver. A part reported not sent no longer
+        counts (decision 0072)."""
+        return bool(self.on_air or self.queued)
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +150,7 @@ class SenderState:
     credit_seq: int | None = None  # sequence of the frame the credit came from
     credit_polls: int = 0  # LINK_PROBE polls while the credit is 0 (spec 7.7)
     since_poll: int = 0  # new parts handed out since the last polled one
+    paused: bool = False  # the session is recovering: delivery timers wait (spec 8.3)
 
     def outstanding(self, channel: int) -> int:
         return sum(1 for (ch, _) in self.records if ch == channel)
@@ -184,6 +195,20 @@ class RecordDone(Action):
 
 
 @dataclass(frozen=True, slots=True)
+class LinkPaused(Event):
+    """The session entered link recovery (spec 8.3): record state is kept, and the
+    delivery timers (acknowledgement, final status, cancel, credit) stop, so an
+    outage spends no retries. Expiry is the application's deadline and keeps
+    running (decision 0072)."""
+
+
+@dataclass(frozen=True, slots=True)
+class LinkResumed(Event):
+    """The session is connected again: the delivery timers start afresh, from the
+    record state the resume probe brings back (spec 8.3 step 4)."""
+
+
+@dataclass(frozen=True, slots=True)
 class WithdrawQueued(Action):
     """Remove the record's frames still waiting in the transmit queue: it is
     cancelled, and they would only waste airtime (decision 0042)."""
@@ -222,6 +247,10 @@ def _named(kind: str, record: OutRecord) -> str:
     return f"{kind}:{record.channel}:{record.record_id}"
 
 
+def _delivery_timer(name: str) -> bool:
+    return name == "credit" or name.startswith(("ack:", "final:", "cancel:"))
+
+
 @dataclass(frozen=True, slots=True)
 class RecordSender:
     config: SenderConfig
@@ -230,6 +259,12 @@ class RecordSender:
         return SenderState(credit=self.config.initial_credit)
 
     def step(self, state: SenderState, event: Event, now_ms: int) -> Step[SenderState]:
+        if isinstance(event, LinkPaused):
+            return self._pause(state)
+        if isinstance(event, LinkResumed):
+            return self._resume(state, now_ms)
+        if state.paused and isinstance(event, TimerFired) and _delivery_timer(event.name):
+            return Step(state)  # cancelled when the link paused; a late firing waits too
         if isinstance(event, SendRecord):
             return self._new(state, event, now_ms)
         if isinstance(event, FrameSent) and event.frame is not None:
@@ -254,7 +289,7 @@ class RecordSender:
         if isinstance(event, TimerFired) and event.name.startswith("cancel:"):
             return self._cancel_due(state, event.name, now_ms)
         if isinstance(event, ChannelGone):
-            return self._end(state, lambda r: r.channel == event.number, Outcome.REJECTED, 0x03)
+            return self._channel_gone(state, event.number)
         if isinstance(event, SessionEnding):
             return self._end(state, lambda r: True, None, None)
         return Step(state)
@@ -282,7 +317,8 @@ class RecordSender:
                 record.channel, record.record_id, index, count, record.parts[index]
             )
         header = SessionHeader(ftype, cfg.session_id, 0, cfg.responder, poll)
-        return SendFrame(Frame(header, body), robust=False)  # data: the link's data mode
+        # Data goes in the link's data mode, and never after the record's expiry.
+        return SendFrame(Frame(header, body), robust=False, not_after_ms=record.expires_at_ms)
 
     @staticmethod
     def _with(state: SenderState, record: OutRecord) -> SenderState:
@@ -312,10 +348,21 @@ class RecordSender:
             return Step(state, (RecordRefused(event.channel, "size"),))
         if state.outstanding(event.channel) >= MAX_OUTSTANDING:
             return Step(state, (RecordRefused(event.channel, "outstanding"),))
+        if event.expires_at_ms is not None and event.expires_at_ms <= now_ms:
+            # Already past its deadline: refused before it is numbered or queued, so
+            # no frame of it can reach the radio (decision 0072).
+            return Step(state, (RecordRefused(event.channel, "expired"),))
         record_id = state.next_id.get(event.channel, 0)
         parts = self.split(event.data)
         zeros = (0,) * len(parts)
-        record = OutRecord(event.channel, record_id, parts, tries=zeros, failures=zeros)
+        record = OutRecord(
+            event.channel,
+            record_id,
+            parts,
+            tries=zeros,
+            failures=zeros,
+            expires_at_ms=event.expires_at_ms,
+        )
         next_ids = MappingProxyType({**state.next_id, event.channel: (record_id + 1) & 0xFFFF})
         step = self._send_new(replace(self._with(state, record), next_id=next_ids), now_ms)
         if event.expires_at_ms is None:
@@ -453,6 +500,7 @@ class RecordSender:
                     record, i, poll=_polled(n, len(indexes), self.config.frames_per_burst)
                 ).frame,
                 robust=False,
+                not_after_ms=record.expires_at_ms,
             )
             for n, i in enumerate(indexes)
         ]
@@ -460,7 +508,7 @@ class RecordSender:
 
     @staticmethod
     def _exhausted(record: OutRecord) -> Outcome:
-        return Outcome.DELIVERY_UNKNOWN if record.on_air else Outcome.NOT_SENT
+        return Outcome.DELIVERY_UNKNOWN if record.may_have_left else Outcome.NOT_SENT
 
     # --------------------------------------------------------- acknowledgement
 
@@ -615,11 +663,63 @@ class RecordSender:
     def _finish(
         self, state: SenderState, record: OutRecord, outcome: Outcome, reason: int | None
     ) -> Step[SenderState]:
+        """Ends a record: its timers stop, and every frame of it still waiting for
+        the channel is withdrawn, so nothing of a finished record reaches the radio
+        whatever ended it (decision 0072). A frame already with the modem finishes;
+        its outcome then finds no record and changes nothing."""
         done = RecordDone(record.channel, record.record_id, outcome, reason)
         timers = tuple(
             CancelTimer(_named(kind, record)) for kind in ("ack", "final", "cancel", "expire")
         )
-        return Step(self._without(state, record), (*timers, done))
+        withdraw = (WithdrawQueued(record.channel, record.record_id),) if record.queued else ()
+        return Step(self._without(state, record), (*timers, *withdraw, done))
+
+    def _channel_gone(self, state: SenderState, number: int) -> Step[SenderState]:
+        """The channel closed (spec 7.1, revision 12): a record of which nothing
+        reached the modem ends REJECTED 0x03; one with any part on the air, or with
+        the modem and its outcome not yet known, ends DELIVERY_UNKNOWN, because the
+        receiver may already have accepted it, and an acceptance is never undone by
+        a close (decision 0072)."""
+        actions: list[Action] = []
+        for key in sorted(state.records):
+            record = state.records[key]
+            if record.channel != number:
+                continue
+            if record.may_have_left:
+                step = self._finish(state, record, Outcome.DELIVERY_UNKNOWN, None)
+            else:
+                step = self._finish(state, record, Outcome.REJECTED, 0x03)
+            state, actions = step.state, [*actions, *step.actions]
+        return Step(state, tuple(actions))
+
+    def _pause(self, state: SenderState) -> Step[SenderState]:
+        if state.paused:
+            return Step(state)
+        names = [
+            n
+            for r in state.records.values()
+            for n in (_named("ack", r), _named("final", r), _named("cancel", r))
+        ]
+        return Step(replace(state, paused=True), tuple(CancelTimer(n) for n in [*names, "credit"]))
+
+    def _resume(self, state: SenderState, now_ms: int) -> Step[SenderState]:
+        """Each record's delivery timer starts afresh, with the retries and polls it
+        had already spent and nothing more."""
+        if not state.paused:
+            return Step(state)
+        state = replace(state, paused=False)
+        wait = state.rtt.timeout_ms()
+        timers: list[Action] = []
+        for record in state.records.values():
+            if record.cancelling:
+                timers.append(StartTimer(_named("cancel", record), now_ms + wait))
+            elif record.received:
+                timers.append(StartTimer(_named("final", record), now_ms + wait))
+            elif record.on_air - record.held:
+                timers.append(StartTimer(_named("ack", record), now_ms + wait))
+        if self._waiting_for_credit(state):
+            timers.append(StartTimer("credit", now_ms + wait))
+        return Step(state, tuple(timers))
 
     def _final_due(self, state: SenderState, name: str, now_ms: int) -> Step[SenderState]:
         """RECEIVED, and no final status yet: poll with a LINK_PROBE, each wait

@@ -18,7 +18,7 @@ def entry(name: str, lane: Lane, flow: tuple[int | None, int] = (1, -1), size: i
 def drain(q: TxQueue, n: int | None = None) -> list[str]:
     out = []
     while len(q) and (n is None or len(out) < n):
-        index = q.choose(lambda f: True)
+        index = q.choose(lambda e: True)
         if index is None:  # what is left is paused
             break
         out.append(q.take(index).data.split(b".")[0].decode())
@@ -74,7 +74,7 @@ def test_degraded_quality_pauses_bulk_then_normal() -> None:
     for e in (entry("bulk", Lane.BULK, (1, 3)), entry("normal", Lane.NORMAL, (1, 2))):
         q.push(e)
     q.quality = Quality.POOR
-    assert q.choose(lambda f: True) is None  # both paused
+    assert q.choose(lambda e: True) is None  # both paused
     q.push(entry("interactive", Lane.INTERACTIVE, (1, 1)))
     q.push(entry("ctl", Lane.CONTROL))
     assert drain(q) == ["ctl", "interactive"]  # control and interactive stay eligible
@@ -89,12 +89,12 @@ def test_frames_not_yet_allowed_wait_and_removal_keeps_the_rotation_right() -> N
     q.push(entry("held", Lane.CONTROL))
     q.push(entry("data", Lane.NORMAL, (1, 2)))
     q.push(entry("other", Lane.NORMAL, (2, 2)))
-    first = q.choose(lambda f: False)
+    first = q.choose(lambda e: False)
     assert first is None
     q.remove_where(lambda e: e.flow == (1, 2))
     assert drain(q) == ["held", "other"]
     q.push(entry("again", Lane.NORMAL, (1, 2)))
     q.clear()
-    assert len(q) == 0 and q.choose(lambda f: True) is None
+    assert len(q) == 0 and q.choose(lambda e: True) is None
     with pytest.raises(ValueError):
         TxQueue(quantum=0)

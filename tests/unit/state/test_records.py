@@ -245,13 +245,15 @@ def test_never_on_the_air_ends_as_not_sent() -> None:
 def test_channel_closed_and_session_end() -> None:
     a = send(b"one")
     b = send(b"two", on_air(a.state, frames(a)).state, channel=2)
-    gone = TX.step(b.state, ChannelGone(1), 5)
-    assert done(gone) == [RecordDone(1, 0, Outcome.REJECTED, 0x03)]
+    gone = TX.step(b.state, ChannelGone(1), 5)  # record 1:0 went on the air (0072)
+    assert done(gone) == [RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN)]
     assert (2, 0) in gone.state.records
+    other = TX.step(b.state, ChannelGone(2), 5)  # 2:0 handed out, outcome unknown
+    assert done(other) == [RecordDone(2, 0, Outcome.DELIVERY_UNKNOWN)]
     ending = TX.step(b.state, SessionEnding(), 6)
     assert done(ending) == [
         RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN),
-        RecordDone(2, 0, Outcome.NOT_SENT),
+        RecordDone(2, 0, Outcome.DELIVERY_UNKNOWN),  # handed out, outcome unknown (0072)
     ]
 
 
@@ -485,12 +487,22 @@ def test_expiry_cancels_the_record() -> None:
 
 def test_a_close_racing_an_ack_ends_the_record_exactly_once() -> None:
     # The channel closes while the ACCEPTED is on its way: the record ends once,
-    # REJECTED 0x03, and the late ACK finds nothing (decision 0041).
+    # DELIVERY_UNKNOWN because it went on the air and the receiver may have
+    # accepted it (decision 0072, refining 0041), and the late ACK finds nothing.
     step = send(b"hi")
     state = on_air(step.state, frames(step)).state
     closed = TX.step(state, ChannelGone(1), 500)
     late = TX.step(closed.state, ack(AckAccepted(1, 0)), 600)
-    assert done(closed) == [RecordDone(1, 0, Outcome.REJECTED, 0x03)] and done(late) == []
+    assert done(closed) == [RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN)] and done(late) == []
+    # Handed to the modem, outcome not known when the channel closes: unknown.
+    with_modem = TX.step(send(b"hi").state, ChannelGone(1), 500)
+    assert done(with_modem) == [RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN)]
+    # Nothing handed out yet (no credit): it never left.
+    starved = RecordSender(SenderConfig(SID, False, 256, 4096, initial_credit=0))
+    waiting = starved.step(starved.initial(), SendRecord(1, b"hi"), 400).state
+    assert not waiting.records[(1, 0)].may_have_left
+    never = starved.step(waiting, ChannelGone(1), 500)
+    assert done(never) == [RecordDone(1, 0, Outcome.REJECTED, 0x03)]
     acked = TX.step(state, ack(AckAccepted(1, 0)), 500)
     then_closed = TX.step(acked.state, ChannelGone(1), 600)
     assert done(acked) == [RecordDone(1, 0, Outcome.ACCEPTED)] and done(then_closed) == []
@@ -547,3 +559,64 @@ def test_a_fragment_not_sent_during_a_cancel_is_let_go() -> None:
         cancelling = after.state
     record = cancelling.records[(1, 0)]
     assert record.cancelling and not record.queued
+
+
+# ---------------------------------------------------------- decision 0072
+
+
+def test_a_finished_record_leaves_nothing_queued() -> None:
+    # Whatever ends a record (final ACK, local failures), every frame of it still
+    # waiting for the channel is withdrawn; other records keep theirs.
+    from pyrsos.state import WithdrawQueued
+    from pyrsos.state.session import FrameNotSent
+
+    step = send(b"z" * (3 * PART))
+    fs = frames(step)
+    state = TX.step(step.state, FrameSent(fs[0]), 0).state  # 1 and 2 still queued
+    accepted = TX.step(state, ack(AckAccepted(1, 0)), 100)
+    assert WithdrawQueued(1, 0) in accepted.actions
+    assert done(accepted) == [RecordDone(1, 0, Outcome.ACCEPTED)]
+    failing = state
+    for n in range(20):  # fragment 1 never goes on the air, until the record gives up
+        step_n = TX.step(failing, FrameNotSent(fs[1]), 200 + n)
+        failing = step_n.state
+        if done(step_n):
+            assert WithdrawQueued(1, 0) in step_n.actions  # fragment 2 is withdrawn too
+            break
+    else:
+        raise AssertionError("the record never ended")
+
+
+def test_a_record_past_its_deadline_is_refused_before_numbering() -> None:
+    from pyrsos.state import RecordRefused, SendRecord
+
+    for expiry in (999, 1_000):  # in the past, and exactly now
+        step = TX.step(TX.initial(), SendRecord(1, b"late", expires_at_ms=expiry), 1_000)
+        assert step.actions == (RecordRefused(1, "expired"),)
+        assert not step.state.records and 1 not in step.state.next_id
+    fine = TX.step(TX.initial(), SendRecord(1, b"ok", expires_at_ms=1_001), 1_000)
+    assert frames(fine)
+
+
+def test_an_outage_spends_no_retries_and_resumes_where_it_was() -> None:
+    # Spec 8.3: while the link is recovering, the delivery timers stop; expiry does
+    # not. On resume each timer starts afresh with the tries already spent.
+    from pyrsos.state import LinkPaused, LinkResumed
+
+    step = TX.step(TX.initial(), SendRecord(1, b"z" * (2 * PART), expires_at_ms=500_000), 0)
+    state = on_air(step.state, frames(step)).state
+    tries_before = state.records[(1, 0)].tries
+    paused = TX.step(state, LinkPaused(), 1_000)
+    assert CancelTimer("ack:1:0") in paused.actions and paused.state.paused
+    assert CancelTimer("expire:1:0") not in paused.actions
+    quiet = paused.state
+    for t in range(2_000, 180_000, 5_000):  # many ACK timeouts' worth of outage
+        later = TX.step(quiet, TimerFired("ack:1:0", t), t)
+        assert later.actions == () and frames(later) == []
+        quiet = later.state
+    assert quiet.records[(1, 0)].tries == tries_before  # nothing spent
+    resumed = TX.step(quiet, LinkResumed(), 180_000)
+    assert not resumed.state.paused
+    assert any(isinstance(a, StartTimer) and a.name == "ack:1:0" for a in resumed.actions)
+    expired = TX.step(quiet, TimerFired("expire:1:0", 500_000), 500_000)
+    assert frames(expired) or done(expired)  # the application's deadline still applies
