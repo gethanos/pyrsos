@@ -39,3 +39,5 @@
 7. **Pruning by stored time only.** *Replaced in 0053: halves leave the store only when their horizon passes in a running gateway.* At start-up the store drops halves older than the newest
    stored one by more than the horizon. It compares stored times with each other, never with
    the clock, so a wrong clock cannot make it drop a half too early.
+
+*Corrected in 0070: a release command or read-back that raises leaves the gateway inhibited, never released.*

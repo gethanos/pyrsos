@@ -2,6 +2,7 @@
 """Duty cycle and the simulated transmit controller: spec 13.3, Guide 4 (T2.6)."""
 
 import asyncio
+from dataclasses import dataclass
 
 import pytest
 
@@ -244,3 +245,82 @@ def test_emergency_stop_and_unhealthy_radio() -> None:
     radio.healthy, radio.keyed = True, True  # keyed by something else
     assert denied(ctl) == "busy"
     assert not ctl.recovered()
+
+
+@dataclass
+class FailingPtt(SimRadio):
+    """PTT commands that raise, as a serial link failing mid-transmission does
+    (decision 0071)."""
+
+    unkey_raises: bool = False
+    hard_raises: bool = False
+    readback_raises: bool = False
+
+    def unkey(self) -> None:
+        if self.unkey_raises:
+            raise OSError("unkey: broken pipe")
+        super().unkey()
+
+    def hard_release(self) -> None:
+        if self.hard_raises:
+            raise OSError("RTS line: device gone")
+        super().hard_release()
+
+
+def failing_setup() -> tuple[FailingPtt, SimTransmitController]:
+    sim = Simulation(1)
+    radio = FailingPtt()
+    policy = TxPolicy(frozenset({1}), {1: BAND}, DutyCycle(10_000, 1.0, 60_000), 0)
+    return radio, SimTransmitController(
+        sim.add_station("A").clock, sim, radio, policy, lambda: None
+    )
+
+
+def test_a_failing_unkey_still_releases_and_inhibits() -> None:
+    radio, ctl = failing_setup()
+    radio.unkey_raises = True
+    asyncio.run(transmit(ctl))
+    assert not radio.keyed  # the direct path released it
+    assert ctl.inhibited == "ptt_unverified" and denied(ctl) == "inhibited"
+    assert any("unkey failed" in what for _, what in ctl.log)
+
+
+def test_a_release_that_raises_never_clears_the_inhibit() -> None:
+    radio, ctl = failing_setup()
+    radio.unkey_raises = radio.hard_raises = True
+
+    async def keyed_then_fault() -> None:
+        async with await ctl.request(REQ):
+            ctl.radio_fault()  # the hard release raises inside
+
+    asyncio.run(keyed_then_fault())
+    assert ctl.inhibited is not None and denied(ctl) == "inhibited"
+    assert radio.keyed  # really still keyed: and nothing pretends otherwise
+    assert not ctl.recovered()
+    radio.hard_raises = False
+    radio.hard_release()
+    radio.healthy = True
+    assert ctl.recovered()  # only once the radio reads back released and healthy
+
+
+def test_adapter_failure_aborts_and_ready_restores_only_its_own_latch() -> None:
+    # Spec 13.3, decision 0071: RESTARTING or FAILED aborts the transmission and
+    # stops new ones until READY; READY never clears a radio fault.
+    _, radio, ctl = setup()
+
+    async def failing_mid_burst() -> None:
+        async with await ctl.request(REQ):
+            ctl.adapter_fault("failed")
+            assert not radio.keyed  # released at once
+
+    asyncio.run(failing_mid_burst())
+    assert denied(ctl) == "adapter_unavailable"
+    ctl.adapter_ready()
+    asyncio.run(transmit(ctl))  # working again
+    ctl.radio_fault()
+    ctl.adapter_fault("restarting")
+    ctl.adapter_ready()
+    assert denied(ctl) == "inhibited"  # the radio fault is still there
+    radio.healthy = True
+    assert ctl.recovered()
+    asyncio.run(transmit(ctl))

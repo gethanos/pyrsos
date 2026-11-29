@@ -199,3 +199,47 @@ def test_a_repeated_session_request_returns_the_session_it_opened(api: Api) -> N
     assert api.gw.runtime.sessions[key].state.phase.value == "closed"
     third = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B})
     assert third.status_code == 201 and third.json()["id"] != key  # closed: a new one
+
+
+def test_a_retry_gets_its_message_even_at_the_limits(tmp_path: Path) -> None:
+    # Decision 0071: the key is looked up before the rate limit and the queue
+    # cap, so a client repeating a submission it already made gets that message
+    # back, not 429; only a new submission meets the limits.
+    api = Api(tmp_path, ApiConfig(submissions_per_minute=2, max_queued=2))
+    body = {"to": B, "text": "first"}
+    first = api.http.post("/api/v1/messages", headers=api.h("user", "k1"), json=body)
+    assert first.status_code == 202
+    api.http.post("/api/v1/messages", headers=api.h("user", "k2"), json={"to": B, "text": "2"})
+    new = api.http.post(
+        "/api/v1/messages", headers=api.h("user", "k3"), json={"to": B, "text": "3"}
+    )
+    assert new.status_code == 429  # both limits reached for new messages
+    again = api.http.post("/api/v1/messages", headers=api.h("user", "k1"), json=body)
+    assert again.status_code == 200 and again.json()["uid"] == first.json()["uid"]
+    other = api.http.post(
+        "/api/v1/messages", headers=api.h("user", "k1"), json={"to": B, "text": "x"}
+    )
+    assert other.status_code == 409  # the same key for a different message
+    api.store.close()
+
+
+def test_a_large_body_is_refused_before_parsing_and_authentication(api: Api) -> None:
+    from pyrsos.gateway.api.app import MAX_BODY
+
+    big = b'{"to": "QD1ABC", "text": "' + b"x" * MAX_BODY + b'"}'
+    for headers in ({}, api.h("user", "k1")):  # without a token too: refused first
+        r = api.http.post(
+            "/api/v1/messages", content=big, headers={**headers, "Content-Type": "application/json"}
+        )
+        assert r.status_code == 413
+
+    def chunks():  # type: ignore[no-untyped-def]
+        for _ in range(MAX_BODY // 1024 + 2):  # no Content-Length: counted as it arrives
+            yield b"x" * 1024
+
+    streamed = api.http.post("/api/v1/messages", content=chunks(), headers=api.h("user", "k2"))
+    assert streamed.status_code == 413
+    long_text = {"to": B, "text": "x" * 4097}  # within the body limit, over the field's
+    r = api.http.post("/api/v1/messages", headers=api.h("user", "k3"), json=long_text)
+    assert r.status_code == 422
+    assert api.http.get("/api/v1/status", headers=api.h("viewer")).status_code == 200

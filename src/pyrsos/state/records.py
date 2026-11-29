@@ -409,6 +409,10 @@ class RecordSender:
         record = state.records.get((channel, record_id))
         if record is None:
             return Step(state)
+        if record.cancelling:
+            # Spec 7.6: a record being cancelled sends no more fragments; one that
+            # was with the modem when the cancel came is simply let go (decision 0071).
+            return Step(self._with(state, replace(record, queued=record.queued - {index})))
         if index in record.held or record.received:
             # Nothing to send again, but it no longer waits in the queue: if it was
             # the last one there, the record's round is complete (decision 0045).

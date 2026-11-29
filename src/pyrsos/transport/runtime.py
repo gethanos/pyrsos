@@ -120,6 +120,7 @@ from pyrsos.state import (
     RecordRefused,
     RecordSender,
     RecordWithdrawn,
+    RequestRobustMode,
     Resend,
     Responder,
     SendDatagram,
@@ -162,6 +163,10 @@ TURNAROUND_GUARD_MS = 300
 # RECORD_ACK and a LINK_PROBE_REPLY (spec 7.4, 8.1). Receiving one is two-way
 # contact (decision 0069).
 ANSWERS = frozenset({FrameType.RECORD_ACK, FrameType.LINK_PROBE_REPLY})
+
+# Phases in which a session's own frames wait (spec 8.3; decision 0071). QSY will
+# use the same rule when it is built (M6).
+HELD_PHASES = frozenset({Phase.LINK_RECOVERY})
 
 
 class SessionsUnavailable(Exception):
@@ -346,6 +351,7 @@ class StationRuntime:
         self._station_listeners: list[Callable[[str, str, bool], None]] = []
         self._rx_measure: tuple[float | None, int | None] | None = None
         self._link_by_peer: dict[str, tuple[int, float | None, int | None]] = {}
+        self._robust_sessions: set[int] = set()  # told to fall back to the robust mode
         self._datagram_handlers: dict[ProfileRef, Callable[[ReceivedDatagram], None]] = {}
         self.received_datagrams: list[tuple[int, int, Any]] = []  # (time, key, DatagramReceived)
         self.presence = PresenceTable()
@@ -526,7 +532,14 @@ class StationRuntime:
         if target is not None and target.responder and target.state.phase is not Phase.CLOSED:
             self._post(("session", target.key), FrameReceived(frame))
             return
-        held = [s.session_id for s in self.sessions.values() if s.session_id is not None]
+        # Only sessions still open stop the unknown-session answer: a closed one
+        # lingering to answer duplicate DISCONNECTs is not held (spec 8.3, 8.5;
+        # decision 0071), so its peer learns at once that it is gone.
+        held = [
+            s.session_id
+            for s in self.sessions.values()
+            if s.session_id is not None and s.state.phase is not Phase.CLOSED
+        ]
         step = UnknownResume(self.callsign).handle(self._unknown, frame, now, held)
         self._unknown = step.state
         self._execute(("station",), step.actions)
@@ -557,6 +570,9 @@ class StationRuntime:
             # hear it. That is two-way contact, renewed for as long as it lasts
             # (decision 0069); hearing any other frame is not.
             self._two_way(session.peer, now)
+            # Answered in the robust mode after a recovery: the link is back, and
+            # data returns to the link's own mode (decision 0071).
+            self._robust_sessions.discard(session.key)
         # The record receiver goes first: spec 5.3 asks an answer to a POLL to
         # start with any due RECORD_ACK, so its ACK is queued before the session
         # machine's LINK_PROBE_REPLY (decision 0044).
@@ -662,6 +678,8 @@ class StationRuntime:
         for action in actions:
             if isinstance(action, StartTimer):
                 self._arm(owner, action.name, action.at_ms - self.now())
+            elif isinstance(action, RequestRobustMode) and owner[0] == "session":
+                self._robust_sessions.add(owner[1])
             elif isinstance(action, StartBackoff):
                 self._arm(
                     owner, action.name, action.base_ms + self.rng.randint(0, action.jitter_ms)
@@ -983,7 +1001,20 @@ class StationRuntime:
 
     def _next_allowed(self) -> int | None:
         now = self.now()
-        return self._tx.choose(lambda f: self._silence is None or self._silence.allows(f, now))
+        return self._tx.choose(
+            lambda f: (self._silence is None or self._silence.allows(f, now)) and self._eligible(f)
+        )
+
+    def _eligible(self, frame: Frame) -> bool:
+        """Spec 8.3: while a session recovers, neither side sends its session
+        frames (records, acknowledgements, datagrams, probes); they wait, kept,
+        and only RESUME and RESUME_ACK, discovery frames, go out. A frame already
+        with the modem finishes, but nothing more is picked (decision 0071)."""
+        header = frame.header
+        if isinstance(header, DiscoveryHeader):
+            return True
+        session = self._session_by_id(header.session_id)
+        return session is None or session.state.phase not in HELD_PHASES
 
     def _floor_held(self) -> bool:
         """True while the peer has the floor; a retry is scheduled for its end."""
@@ -1000,9 +1031,11 @@ class StationRuntime:
             return
         if self._floor_held():
             return
-        if self._next_allowed() is None:  # only discovery frames, held by the silence
-            assert self._silence is not None
-            self._retry_at(self.scheduler.now_ms + (self._silence.until_ms - self.now()))
+        if self._next_allowed() is None:
+            # Held: by the start-up silence (retry when it ends), or by a session's
+            # recovery (its next phase change pumps again).
+            if self._silence is not None and self._silence.until_ms > self.now():
+                self._retry_at(self.scheduler.now_ms + (self._silence.until_ms - self.now()))
             return
         phase = self._access_state.phase
         if phase is Access.CLEAR:
@@ -1018,7 +1051,10 @@ class StationRuntime:
         entry = self._tx[index]
         frame, data = entry.frame, entry.data
         self._post(("access",), Sent())  # this attempt ends channel access
-        refused = self.port.transmit(data, robust=entry.robust)
+        # A session told to fall back to the robust mode (spec 8.3 step 2) sends
+        # everything robust until the peer answers it again (decision 0071).
+        robust = entry.robust or entry.key in self._robust_sessions
+        refused = self.port.transmit(data, robust=robust)
         if refused is not None:
             reason, at = refused
             self.log.append((self.now(), f"radio refused: {reason}"))

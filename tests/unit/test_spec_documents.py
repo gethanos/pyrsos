@@ -52,8 +52,8 @@ def test_documents_carry_spdx_header(path: Path) -> None:
 
 def test_spec_revision_history_lists_current_revision(spec: str) -> None:
     rows = table(spec, "16.4 Revision history")
-    assert rows[0]["Revision"] == "1.0 rev 11"
-    assert spec.splitlines()[3].startswith("1.0 rev 11 ")
+    assert rows[0]["Revision"] == "1.0 rev 12"
+    assert spec.splitlines()[3].startswith("1.0 rev 12 ")
 
 
 def test_frame_type_table_points_at_the_defining_sections(spec: str) -> None:

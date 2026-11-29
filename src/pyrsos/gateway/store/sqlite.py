@@ -229,6 +229,14 @@ class Store:
         return cur.rowcount
 
     @_serialized
+    def outbox_by_key(self, client: int, key: str) -> int | None:
+        """The outbox entry a client's idempotency key already named, or None."""
+        row = self.db.execute(
+            "SELECT outbox FROM api_idempotency WHERE client = ? AND key = ?", (client, key)
+        ).fetchone()
+        return None if row is None else int(row[0])
+
+    @_serialized
     def outbox_add_once(
         self, client: int, key: str, peer: str, message: Message, expires_utc_s: int | None
     ) -> tuple[int, bool]:

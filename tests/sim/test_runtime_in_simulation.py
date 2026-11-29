@@ -517,3 +517,172 @@ def test_only_answers_renew_two_way_contact() -> None:
     a.runtime.send_record(key, 1, b"from A")
     sim.run(until_ms=sim.now_ms + 60_000)
     assert a.runtime.presence.last_exchanged(B) > set_up  # B's RECORD_ACK answered
+
+
+def test_adapter_health_reaches_the_transmit_controller() -> None:
+    # Decision 0071: the station's port passes RESTARTING and FAILED on as an
+    # adapter fault, READY clears it, DEGRADED keeps working and names what is
+    # reduced, and only the defined capabilities can be named.
+    import pytest
+
+    from pyrsos.link_api import Health, HealthEvent
+
+    sim = Simulation(92)
+    a = runtime_station(sim, cfg(A))
+    a.runtime.start()
+    port = a.port
+    port.on_event(HealthEvent(Health.DEGRADED, degraded=("snr_reporting", "busy_detection")))
+    assert port.degraded == ("snr_reporting", "busy_detection")
+    assert port.controller.adapter_down is None  # still transmitting
+    port.on_event(HealthEvent(Health.FAILED))
+    assert port.controller.adapter_down == "failed"
+    port.on_event(HealthEvent(Health.READY))
+    assert port.controller.adapter_down is None and port.degraded == ()
+    with pytest.raises(ValueError):
+        HealthEvent(Health.DEGRADED, degraded=("mood",))
+    with pytest.raises(ValueError):
+        HealthEvent(Health.READY, degraded=("snr_reporting",))
+
+
+def _transmissions(station: RuntimeStation) -> list[tuple[str, bool, str]]:
+    """Records every frame the station hands to its radio: (type, robust, phase)."""
+    from pyrsos.codec import DecodeContext, decode_envelope
+    from pyrsos.codec.registry import FrameType
+
+    sent: list[tuple[str, bool, str]] = []
+    original = station.port.transmit
+    ctx = DecodeContext(256, 128)
+
+    def watched(frame: bytes, robust: bool) -> tuple[str, int | None] | None:
+        kind = FrameType(decode_envelope(frame, ctx).header.type).name
+        phases = {s.state.phase.value for s in station.runtime.sessions.values()}
+        sent.append((kind, robust, ",".join(sorted(phases))))
+        return original(frame, robust)
+
+    station.port.transmit = watched  # type: ignore[method-assign]
+    return sent
+
+
+SESSION_ONLY = {"RECORD_SINGLE", "RECORD_FRAGMENT", "RECORD_ACK", "DATAGRAM", "LINK_PROBE"}
+
+
+def test_a_recovering_session_sends_none_of_its_frames() -> None:
+    # Spec 8.3, decision 0071: in LINK_RECOVERY the initiator stops new records and
+    # datagrams and the responder sends no data; their frames wait, kept, and only
+    # RESUME and RESUME_ACK go out. After the resume the robust fallback ends with
+    # the peer's first answer, and the held data is delivered.
+    from pyrsos.transport.runtime import Answer
+
+    sim = Simulation(93)
+    a, b = runtime_station(sim, cfg(A)), runtime_station(sim, cfg(B))
+    for station in (a, b):
+        station.runtime.register_application(IM.app, lambda r: Answer(True))
+    a.runtime.start()
+    b.runtime.start()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    b_key = next(iter(b.runtime.sessions))
+    sent_a, sent_b = _transmissions(a), _transmissions(b)
+    cut = True
+    a.port.drop_rx = lambda f: cut  # the link is lost both ways
+    b.port.drop_rx = lambda f: cut
+    for _ in range(60):  # until A has started recovering
+        sim.run(until_ms=sim.now_ms + 5_000)
+        if a.runtime.sessions[key].state.phase.value == "link_recovery":
+            break
+    assert a.runtime.sessions[key].state.phase.value == "link_recovery"
+    a.runtime.send_record(key, 1, b"held at A " * 40)  # new data during recovery
+    a.runtime.send_datagram(key, 1, b"dgram")
+    b.runtime.send_record(b_key, 1, b"held at B")
+    sim.run(until_ms=sim.now_ms + 20_000)
+    during_a = [k for k, _, ph in sent_a if "link_recovery" in ph]
+    during_b = [k for k, _, ph in sent_b if "link_recovery" in ph]
+    assert "RESUME" in during_a and not SESSION_ONLY & set(during_a)
+    assert not SESSION_ONLY & set(during_b)  # the passive responder is silent
+    cut = False  # the link comes back
+    sim.run(until_ms=sim.now_ms + 120_000)
+    assert a.runtime.sessions[key].state.phase.value == "connected"
+    after = [(k, r) for k, r, ph in sent_a if "link_recovery" not in ph][-30:]
+    assert any(k.startswith("RECORD") for k, _ in after)  # the held data went
+    assert key not in a.runtime._robust_sessions  # answered: back to the link's mode
+    results = [r[2] for r in a.runtime.record_results if r[1] == key]
+    assert [getattr(r, "outcome", None) and r.outcome.value for r in results] == ["accepted"]
+
+
+def test_close_works_in_every_phase() -> None:
+    # Decision 0071: Close on a pending call declines it; on an answered but
+    # unconfirmed session it starts the DISCONNECT exchange; in recovery it
+    # abandons recovery; repeated, it changes nothing.
+    sim, a, b = pair(b_auto=False)
+    sim.run(until_ms=130_000)
+    key = a.runtime.connect(B, (IM.app,))
+    sim.run(until_ms=sim.now_ms + 10_000)
+    (pending,) = b.runtime.sessions.values()
+    assert pending.state.phase is Phase.REQUEST_RECEIVED
+    b.runtime.disconnect(pending.key)
+    assert pending.state.phase is Phase.CLOSED
+    sim.run(until_ms=sim.now_ms + 30_000)
+    assert a.runtime.sessions[key].state.phase is Phase.CLOSED  # declined, and told
+    assert "rejected" in kinds(a)
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    b.port.drop_rx = lambda f: (
+        b.runtime.sessions
+        and all(  # type: ignore[assignment]
+            s.state.phase is Phase.ACCEPTED for s in b.runtime.sessions.values()
+        )
+    )
+    a.runtime.connect(B, (IM.app,))
+    for _ in range(40):
+        sim.run(until_ms=sim.now_ms + 500)
+        if any(s.state.phase is Phase.ACCEPTED for s in b.runtime.sessions.values()):
+            break
+    (accepted,) = b.runtime.sessions.values()
+    assert accepted.state.phase is Phase.ACCEPTED
+    b.runtime.disconnect(accepted.key)
+    assert accepted.state.phase is Phase.DISCONNECTING
+    b.runtime.disconnect(accepted.key)  # again: nothing more happens
+    assert accepted.state.phase is Phase.DISCONNECTING
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    a.port.drop_rx = b.port.drop_rx = lambda f: True
+    for _ in range(60):
+        sim.run(until_ms=sim.now_ms + 5_000)
+        if a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY:
+            break
+    a.runtime.disconnect(key)
+    assert a.runtime.sessions[key].state.phase is Phase.CLOSED
+
+
+def test_a_closed_session_answers_resume_at_once() -> None:
+    # Decision 0071, spec 8.3: a station that no longer holds a session answers
+    # RESUME with status 1, also while the closed session lingers to answer
+    # duplicate DISCONNECTs; the peer then closes at once.
+    from pyrsos.codec.registry import FrameType
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    b_key = next(iter(b.runtime.sessions))
+    a.port.drop_rx = b.port.drop_rx = lambda f: True  # the link is lost
+    for _ in range(60):
+        sim.run(until_ms=sim.now_ms + 5_000)
+        if a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY:
+            break
+    assert a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY
+    b.runtime.disconnect(b_key)  # B's operator closes; A cannot hear it
+    for _ in range(120):
+        sim.run(until_ms=sim.now_ms + 1_000)
+        if b.runtime.sessions[b_key].state.phase is Phase.CLOSED:
+            break
+    assert b.runtime.sessions[b_key].state.phase is Phase.CLOSED  # and lingering
+    assert a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY  # still trying
+    sim.run(until_ms=sim.now_ms + 15_000)  # B's last frames go out unheard
+    back = sim.now_ms
+    a.port.drop_rx = b.port.drop_rx = None  # the link returns within the linger
+    sim.run(until_ms=sim.now_ms + 40_000)
+    assert FrameType.RESUME_ACK in sent_types(sim, B, back)
+    assert a.runtime.sessions[key].state.phase is Phase.CLOSED

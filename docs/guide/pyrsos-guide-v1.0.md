@@ -3,13 +3,13 @@
 
 2026-11-17 · SV1TEU (Athanasios Antonios Georgalas)
 
-This guide turns the Pyrsos Protocol Specification v1.0 (rev 3, `docs/spec/pyrsos-spec-v1.0.md`) into a build plan: the stack, the interfaces in code, the tests, and a numbered task list that we work through one task per session. The specification decides what goes on the wire; this guide decides how the reference implementation is built.
+This guide turns the Pyrsos Protocol Specification v1.0 (`docs/spec/pyrsos-spec-v1.0.md`; its first line names the current revision) into a build plan: the stack, the interfaces in code, the tests, and a numbered task list that we work through one task per session. The specification decides what goes on the wire; this guide decides how the reference implementation is built.
 
 ## 1. How to use these documents
 
 | Document | Role | Changes through |
 | --- | --- | --- |
-| Pyrsos Protocol Specification v1.0 (`docs/spec/pyrsos-spec-v1.0.md`) | Normative: wire format, procedures, conformance | HEP process (spec 15.3) |
+| Pyrsos Protocol Specification v1.0 (`docs/spec/pyrsos-spec-v1.0.md`) | Normative: wire format, procedures, conformance | Enhancement proposals (spec 15.3, `docs/proposals/`) |
 | This Implementation Guide (`docs/guide/pyrsos-guide-v1.0.md`) | Normative for the reference implementation only: stack, interfaces, layout, tasks | Normal pull requests |
 | `vectors/pyrsos-v1-vectors.json` and `generate_vectors.py` | Normative test data; the file wins over any excerpt | Same change as the spec rule it tests |
 
@@ -823,6 +823,8 @@ radio, in this order, before M6:
 
 - **Station setup** (section 4.1): radio profiles, device discovery, audio pairing and the
   setup wizard.
+- **Message history:** a retention period for inbox, outbox and idempotency keys, and
+  paginated message lists in the API, before the gateway runs continuously (decision 0071).
 - **T5.8** Real transmit controller with Hamlib rigctld and serial PTT; layered PTT release (section 4), duty-cycle accounting, health monitoring during transmission; built-in tuner control with tuning carriers under the controller (spec 13.3). Done when: a hardware-in-the-loop test with a dummy load, including process kill and USB unplug while keyed, and a tune request that keys only under a grant and stops at its limit.
 
 ### M6 onward

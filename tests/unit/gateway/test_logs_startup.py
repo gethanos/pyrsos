@@ -4,7 +4,7 @@
 import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -246,3 +246,80 @@ def test_the_api_tls_pair_is_loaded_before_anything_opens(tmp_path: Path) -> Non
     )
     assert good.inhibited is None
     good.store.close()
+
+
+# ------------------------------------------- hardware that fails (decision 0070)
+
+
+@dataclass
+class FailingRadio:
+    """A radio whose commands and read-backs can each raise, as a serial link
+    that drops in the middle of start-up does."""
+
+    keyed_now: bool = True
+    unkey_fails: bool = False
+    hard_fails: bool = False
+    hard_works: bool = True
+    readback_fails: bool = False
+    health_fails: bool = False
+    calls: list[str] = field(default_factory=list)
+
+    @property
+    def keyed(self) -> bool:
+        self.calls.append("read")
+        if self.readback_fails:
+            raise OSError("read-back: device not responding")
+        return self.keyed_now
+
+    @property
+    def healthy(self) -> bool:
+        if self.health_fails:
+            raise OSError("CAT: timeout")
+        return True
+
+    def unkey(self) -> None:
+        self.calls.append("unkey")
+        if self.unkey_fails:
+            raise OSError("unkey: broken pipe")
+        self.keyed_now = False
+
+    def hard_release(self) -> None:
+        self.calls.append("hard")
+        if self.hard_fails:
+            raise OSError("RTS line: device gone")
+        if self.hard_works:
+            self.keyed_now = False
+
+
+def test_a_failing_release_command_still_tries_the_direct_path() -> None:
+    radio = FailingRadio(unkey_fails=True)
+    assert release_ptt(radio) is None and radio.calls == ["unkey", "hard", "read"]
+    assert not radio.keyed_now  # released, and read back as released
+
+
+def test_ptt_is_never_released_by_default() -> None:
+    # Every way the hardware can fail ends in a fault, never in None.
+    assert release_ptt(FailingRadio(unkey_fails=True, hard_fails=True)) == "ptt_stuck"
+    assert release_ptt(FailingRadio(readback_fails=True)) == "ptt_unverified"
+    unreadable = FailingRadio(readback_fails=True)
+    release_ptt(unreadable)
+    assert unreadable.calls == ["unkey", "read", "hard", "read"]  # the direct path was tried
+    assert release_ptt(FailingRadio(unkey_fails=True, hard_fails=True, readback_fails=True)) == (
+        "ptt_unverified"
+    )
+    assert release_ptt(FailingRadio(unkey_fails=True, hard_works=False)) == "ptt_stuck"
+
+
+def test_start_up_survives_failing_hardware_inhibited(tmp_path: Path) -> None:
+    cases = [
+        (FailingRadio(unkey_fails=True, hard_fails=True, readback_fails=True), "ptt_unverified"),
+        (FailingRadio(unkey_fails=True, hard_fails=True), "ptt_stuck"),
+        (FailingRadio(health_fails=True), "radio_check"),
+    ]
+    for radio, why in cases:
+        started = start(station_file(tmp_path), lambda c, r=radio: r, Clock(), to_stderr=False)
+        assert started.inhibited == why and "radio" in started.faults.active
+        started.store.close()
+    log = (tmp_path / "gw.log").read_text()
+    assert "PTT release cannot be verified; transmission inhibited" in log
+    assert "PTT release command failed" in log and "direct PTT release failed" in log

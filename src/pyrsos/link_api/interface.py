@@ -100,10 +100,24 @@ class RxFailure:
     at_ms: int
 
 
+# What a DEGRADED adapter may name as reduced (spec 3.5 item 6, decision 0071).
+DEGRADABLE = frozenset({"snr_reporting", "busy_detection", "rate_control", "timing_accuracy"})
+
+
 @dataclass(frozen=True, slots=True)
 class HealthEvent:
     health: Health
     error: ErrorCategory | None = None
+    # DEGRADED: which capabilities are reduced, each from DEGRADABLE. The adapter
+    # still transmits and receives valid bursts; one that cannot reports FAILED.
+    degraded: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        unknown = set(self.degraded) - DEGRADABLE
+        if unknown:
+            raise ValueError(f"unknown degraded capabilities: {sorted(unknown)}")
+        if self.degraded and self.health is not Health.DEGRADED:
+            raise ValueError("only a DEGRADED event names reduced capabilities")
 
 
 @dataclass(frozen=True, slots=True)
