@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import random
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
@@ -99,7 +98,10 @@ def build(
             sim, station_config(call), half_store=store, utc_base_s=utc_base
         )
         runtime = adapter_station.runtime
-        im = ImService(runtime, store, randbits=random.Random(f"{seed}:{call}").getrandbits)
+        # Message UIDs come from the secure generator (spec 10.2), never from the
+        # seed: the stores outlive a run, and a seeded sequence would hand a new
+        # message the UID of one an earlier run already sent (decision 0082).
+        im = ImService(runtime, store)
         events = EventBus(runtime.clock.utc_s, monotonic_ms=runtime.clock.monotonic_ms)
         events.attach(runtime, im)
         adapter_station.port.on_link = events.link_metrics

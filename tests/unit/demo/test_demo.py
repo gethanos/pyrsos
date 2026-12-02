@@ -155,3 +155,20 @@ def test_the_demo_reports_link_metrics(tmp_path: Path) -> None:
     assert metrics and set(metrics[0].data) == {"snr_db", "mode", "quality"}
     for s in (a, b):
         s.store.close()
+
+
+def test_a_reopened_demo_never_reuses_a_message_uid(tmp_path: Path) -> None:
+    # Decision 0082: with the same seed and the same stores, a second run used to
+    # draw the same UIDs again, and its first message collided with the first one
+    # of the earlier run (a 500 on send). UIDs now come from the secure generator.
+    _, first = build(tmp_path, seed=1, loss=0.0)
+    before = first[0].im.outbox.submit("DEMO2", "first run")
+    for s in first:
+        s.store.close()
+    _, second = build(tmp_path, seed=1, loss=0.0)
+    http = TestClient(create_app(second[0].gateway))
+    headers = {"Authorization": f"Bearer {second[0].token}", "Idempotency-Key": "again"}
+    sent = http.post("/api/v1/messages", headers=headers, json={"to": "DEMO2", "text": "second"})
+    assert sent.status_code == 202 and int(sent.json()["uid"], 16) != before
+    for s in second:
+        s.store.close()
