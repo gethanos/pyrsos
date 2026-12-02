@@ -823,8 +823,13 @@ radio, in this order, before M6:
 
 - **Station setup** (section 4.1): radio profiles, device discovery, audio pairing and the
   setup wizard.
-- **Message history:** a retention period for inbox, outbox and idempotency keys, and
-  paginated message lists in the API, before the gateway runs continuously (decision 0071).
+- **Message history:** a retention period for inbox, outbox and history, chosen after field use;
+  pagination is done (decision 0081). The received-UID record keeps its own lifetime: deleting a
+  message from the history must never delete its UID.
+- **Web interface tests in CI:** the interface's JavaScript, its message paging included, has no
+  automated test that CI runs (the browser test skips without Playwright).
+- **Store errors in the API:** a store failure should reach a client as a clear, stated error,
+  not a bare 500.
 - **T5.8** Real transmit controller with Hamlib rigctld and serial PTT; layered PTT release (section 4), duty-cycle accounting, health monitoring during transmission; built-in tuner control with tuning carriers under the controller (spec 13.3). Done when: a hardware-in-the-loop test with a dummy load, including process kill and USB unplug while keyed, and a tune request that keys only under a grant and stops at its limit.
 
 ### M6 onward
