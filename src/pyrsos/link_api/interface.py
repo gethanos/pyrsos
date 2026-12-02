@@ -2,6 +2,7 @@
 """Modem adapter contract (Guide 6.4, spec 3.5, 3.6, 11.6)."""
 
 import enum
+import math
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Protocol, TypeAlias
@@ -174,6 +175,32 @@ class Metrics:
     bandwidth_hz: int | None = None  # of the current mode
     frame_error_rate: float | None = None  # estimated, 0 to 1
     link_retransmissions: int | None = None  # by the modem's own link ARQ
+
+    def __post_init__(self) -> None:
+        """A report that cannot be true is refused where the adapter makes it, as
+        HealthEvent and AdapterCapabilities are, not later where it is used
+        (decision 0083)."""
+        problems = []
+        measured = (self.snr_db, self.goodput_bps, self.frame_error_rate)
+        if any(v is not None and not math.isfinite(v) for v in measured):
+            problems.append("a value that is not a finite number")
+        if self.quality is not None and self.quality not in QUALITIES:
+            problems.append(f"quality {self.quality!r}")
+        if self.frame_error_rate is not None and not 0 <= self.frame_error_rate <= 1:
+            problems.append(f"frame error rate {self.frame_error_rate}")
+        counts = (self.decode_ok, self.decode_fail, self.link_retransmissions or 0)
+        if min(counts) < 0:
+            problems.append("a negative count")
+        if self.bandwidth_hz is not None and self.bandwidth_hz <= 0:
+            problems.append(f"bandwidth {self.bandwidth_hz} Hz")
+        if self.goodput_bps is not None and self.goodput_bps < 0:
+            problems.append(f"goodput {self.goodput_bps}")
+        if problems:
+            raise ValueError("adapter metrics: " + "; ".join(problems))
+
+
+# The link-quality classes of spec 11.6, as an adapter reports them.
+QUALITIES = frozenset({"good", "fair", "poor", "very_poor", "lost"})
 
 
 AdapterEvent: TypeAlias = JobEvent | RxFrame | RxFailure | HealthEvent | Metrics
