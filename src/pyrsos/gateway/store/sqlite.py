@@ -25,6 +25,9 @@ from pyrsos.transport.halves import StoreUnavailable, UsedHalf
 BUSY_TIMEOUT_MS = 5_000
 
 
+_PAGE_TOP = 2**63 - 1  # above every SQLite row ID: the first page
+
+
 class StoreError(Exception):
     """The store cannot be opened or its schema is newer than this gateway."""
 
@@ -158,6 +161,22 @@ class Store:
         ).fetchall()
         return [(p, Message(_unsigned(u), c, t), a) for p, u, c, t, a in rows]
 
+    @_serialized
+    def inbox_page(
+        self, before: int | None, limit: int
+    ) -> list[tuple[int, str, Message, int | None]]:
+        """Up to ``limit`` stored messages older than ``before`` (all if None), newest
+        first by their store ID. IDs only grow: SQLite gives a new row the largest ID
+        plus one, and nothing deletes the newest row, so a page boundary never moves
+        and a message arriving while a client pages is newer than every page it
+        walks (decision 0081)."""
+        rows = self.db.execute(
+            "SELECT id, peer, uid, created, text, arrived FROM im_inbox"
+            " WHERE id < ? ORDER BY id DESC LIMIT ?",
+            (_PAGE_TOP if before is None else before, limit),
+        ).fetchall()
+        return [(i, p, Message(_unsigned(u), c, t), a) for i, p, u, c, t, a in rows]
+
     # ----------------------------------------------------- Pyrsos-IM outbox
 
     @_serialized
@@ -193,6 +212,15 @@ class Store:
         rows = self.db.execute(
             f"SELECT {self._COLUMNS} FROM im_outbox"
             " WHERE state IN ('queued', 'sending', 'pending_retry') ORDER BY id"
+        ).fetchall()
+        return [self._entry(r) for r in rows]
+
+    @_serialized
+    def outbox_page(self, before: int | None, limit: int) -> list[OutboxEntry]:
+        """As inbox_page, for the outbox (decision 0081)."""
+        rows = self.db.execute(
+            f"SELECT {self._COLUMNS} FROM im_outbox WHERE id < ? ORDER BY id DESC LIMIT ?",
+            (_PAGE_TOP if before is None else before, limit),
         ).fetchall()
         return [self._entry(r) for r in rows]
 

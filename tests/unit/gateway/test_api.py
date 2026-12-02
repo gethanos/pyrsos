@@ -243,3 +243,71 @@ def test_a_large_body_is_refused_before_parsing_and_authentication(api: Api) -> 
     r = api.http.post("/api/v1/messages", headers=api.h("user", "k3"), json=long_text)
     assert r.status_code == 422
     assert api.http.get("/api/v1/status", headers=api.h("viewer")).status_code == 200
+
+
+# ------------------------------------------------------- decision 0081
+
+
+def test_a_lone_surrogate_is_refused_not_a_server_error(api: Api) -> None:
+    # JSON can carry an unpaired UTF-16 half, which UTF-8 cannot: 422, not 500.
+    body = b'{"to": "QD1ABC", "text": "a\\ud800b"}'
+    r = api.http.post(
+        "/api/v1/messages",
+        content=body,
+        headers={**api.h("user", "k1"), "Content-Type": "application/json"},
+    )
+    assert r.status_code == 422
+
+
+def test_message_lists_come_in_pages(tmp_path: Path) -> None:
+    # The contract: newest first by store ID, `*_before` strictly older, a bounded
+    # page, the lists in their usual fields with `next` beside them, null at the
+    # end, and nothing stored changes.
+    from typing import Any
+
+    from pyrsos.apps.im import Message
+
+    api = Api(tmp_path, ApiConfig(submissions_per_minute=100, max_queued=100))
+    for n in range(7):
+        api.store.commit_if_new(B, Message(1_000 + n, 100 + n, f"in {n}"), 200 + n)
+        api.http.post(
+            "/api/v1/messages", headers=api.h("user", f"o{n}"), json={"to": B, "text": f"out {n}"}
+        )
+    user = api.h("user")
+
+    def page(**q: int) -> dict[str, Any]:
+        query = "&".join(f"{k}={v}" for k, v in q.items())
+        return api.http.get(f"/api/v1/messages?{query}", headers=user).json()
+
+    first = page(limit=3)
+    assert [m["text"] for m in first["inbox"]] == ["in 4", "in 5", "in 6"]
+    assert len(first["outbox"]) == 3 and first["next"]["inbox"] is not None
+    seen = [m["id"] for m in first["inbox"]]
+    cursor = first["next"]["inbox"]
+    # The cursor is the last ID of the page: the next page starts strictly below it.
+    assert cursor == min(seen)
+    arrived = 0
+    while cursor is not None:
+        api.store.commit_if_new(B, Message(5_000 + cursor, 999, "new"), 999)  # arrives meanwhile
+        arrived += 1
+        nxt = page(limit=3, inbox_before=cursor)
+        seen += [m["id"] for m in nxt["inbox"]]
+        cursor = nxt["next"]["inbox"]
+    original = [i for i in seen if i <= 7]
+    assert sorted(original) == list(range(1, 8)) and len(original) == len(set(original))
+    assert all(i <= 7 for i in seen)  # new arrivals never appear in older pages
+    assert arrived == 2 and len(api.store.inbox()) == 7 + arrived  # nothing deleted
+    full = api.http.get("/api/v1/messages", headers=user).json()
+    assert full["next"] == {"inbox": None, "outbox": None}  # within one default page
+    assert api.http.get("/api/v1/messages?limit=1001", headers=user).status_code == 422
+    api.store.close()
+
+
+def test_a_resume_that_cannot_be_honoured_is_answered_with_resync(api: Api) -> None:
+    # A malformed "since" or "run" is not silently treated as a fresh start.
+    token = api.tokens["user"]
+    for first in ({"since": "12"}, {"since": True}, {"since": -1}, {"since": 3, "run": 7}):
+        with api.http.websocket_connect("/api/v1/events") as ws:
+            ws.send_json({"token": token, **first})
+            assert ws.receive_json()["type"] == "hello"
+            assert ws.receive_json()["type"] == "resync", first

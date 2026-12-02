@@ -171,9 +171,28 @@ async function loadMessages() {
     renderPeers();
     return;
   }
-  const result = await api("GET", "/api/v1/messages");
-  state.outbox = result.data.outbox;
-  state.inbox = result.data.inbox;
+  // The API returns a page of each list at a time (decision 0081); the interface
+  // walks them all and sorts what it shows itself.
+  const inbox = [], outbox = [];
+  let next = { inbox: null, outbox: null }, first = true;
+  while (first || next.inbox !== null || next.outbox !== null) {
+    const query = [];
+    if (next.inbox !== null) query.push("inbox_before=" + next.inbox);
+    if (next.outbox !== null) query.push("outbox_before=" + next.outbox);
+    const result = await api("GET", "/api/v1/messages" + (query.length ? "?" + query.join("&") : ""));
+    // A list whose pages ended was not asked for again: its answer is its first
+    // page again, so it is ignored and stays ended.
+    const more = { inbox: first || next.inbox !== null, outbox: first || next.outbox !== null };
+    if (more.inbox) inbox.push(...result.data.inbox);
+    if (more.outbox) outbox.push(...result.data.outbox);
+    next = {
+      inbox: more.inbox ? result.data.next.inbox : null,
+      outbox: more.outbox ? result.data.next.outbox : null,
+    };
+    first = false;
+  }
+  state.outbox = outbox.sort((x, y) => x.id - y.id);
+  state.inbox = inbox.sort((x, y) => x.created - y.created || x.id - y.id);
   renderPeers();
   renderThread();
 }
