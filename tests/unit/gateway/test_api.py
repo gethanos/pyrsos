@@ -311,3 +311,14 @@ def test_a_resume_that_cannot_be_honoured_is_answered_with_resync(api: Api) -> N
             ws.send_json({"token": token, **first})
             assert ws.receive_json()["type"] == "hello"
             assert ws.receive_json()["type"] == "resync", first
+
+
+def test_a_cursor_beyond_any_store_id_is_refused(api: Api) -> None:
+    # Decision 0083: SQLite cannot hold an ID above 2**63 - 1; asking for one is a
+    # bad request, not a server error.
+    user = api.h("user")
+    for name in ("inbox_before", "outbox_before"):
+        too_big = api.http.get(f"/api/v1/messages?{name}={2**63}", headers=user)
+        assert too_big.status_code == 422
+        largest = api.http.get(f"/api/v1/messages?{name}={2**63 - 1}", headers=user)
+        assert largest.status_code == 200

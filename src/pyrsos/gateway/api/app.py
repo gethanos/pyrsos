@@ -110,6 +110,7 @@ SECURITY_HEADERS = {
 
 PAGE_DEFAULT = 200  # messages per page of each list (decision 0081)
 PAGE_MAX = 1_000
+CURSOR_MAX = 2**63 - 1  # the largest store ID SQLite can hold (decision 0083)
 MAX_BODY = 65_536  # bytes of any request body; a message is at most 4,096 (decision 0071)
 
 
@@ -309,8 +310,8 @@ def create_app(gw: Gateway) -> FastAPI:
     async def messages(
         c: User,
         limit: Annotated[int, Query(ge=1, le=PAGE_MAX)] = PAGE_DEFAULT,
-        inbox_before: Annotated[int | None, Query(ge=1)] = None,
-        outbox_before: Annotated[int | None, Query(ge=1)] = None,
+        inbox_before: Annotated[int | None, Query(ge=1, le=CURSOR_MAX)] = None,
+        outbox_before: Annotated[int | None, Query(ge=1, le=CURSOR_MAX)] = None,
     ) -> dict[str, Any]:
         """One page of each list (decision 0081): the newest ``limit`` messages by
         store ID, or those older than ``inbox_before`` / ``outbox_before``. ``next``

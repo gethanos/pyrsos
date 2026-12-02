@@ -305,3 +305,35 @@ def test_a_channel_assessment_carries_its_time() -> None:
         HealthEvent(Health.READY)
     assert HealthEvent(Health.BUSY, at_ms=5).at_ms == 5
     assert HealthEvent(Health.FAILED).at_ms is None  # no assessment, no time
+
+
+def test_impossible_metrics_are_refused() -> None:
+    # Decision 0083: refused where the adapter makes the report, not where a
+    # station uses it; valid boundary values pass.
+    import pytest
+
+    from pyrsos.link_api import Metrics
+
+    assert Metrics(0, quality="very_poor", frame_error_rate=1.0, bandwidth_hz=1).quality
+    for bad in (
+        {"quality": "excellent"},
+        {"frame_error_rate": 1.5},
+        {"frame_error_rate": -0.1},
+        {"decode_ok": -1},
+        {"link_retransmissions": -2},
+        {"bandwidth_hz": 0},
+        {"goodput_bps": -5.0},
+        {"snr_db": float("nan")},
+        {"snr_db": float("inf")},
+        {"goodput_bps": float("inf")},
+        {"frame_error_rate": float("nan")},
+    ):
+        with pytest.raises(ValueError, match="adapter metrics"):
+            Metrics(0, **bad)  # type: ignore[arg-type]
+
+
+def test_the_contract_and_the_scheduler_know_the_same_quality_classes() -> None:
+    from pyrsos.link_api.interface import QUALITIES
+    from pyrsos.transport.scheduler import Quality
+
+    assert {q.value for q in Quality} == QUALITIES
