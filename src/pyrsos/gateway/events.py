@@ -235,15 +235,20 @@ class EventBus:
         snr = None if snr_db is None else round(snr_db, 1)
         self.publish("link.metrics", {"snr_db": snr, "mode": mode, "quality": quality, **report})
 
-    def adapter_metrics(self, m: Metrics) -> None:
+    def adapter_metrics(self, m: Metrics, age_ms: int) -> None:
         """An adapter's Metrics report (spec 11.6), published as link.metrics with
-        every field it carries and whether it was measured or estimated."""
+        every field it carries, its age in milliseconds, and whether it was measured
+        or estimated (decision 0081)."""
         self.link_metrics(
             m.snr_db,
             m.mode,
             m.quality,
+            age_ms=age_ms,
             goodput_bps=m.goodput_bps,
             decode_ok=m.decode_ok,
             decode_fail=m.decode_fail,
+            bandwidth_hz=m.bandwidth_hz,
+            frame_error_rate=m.frame_error_rate,
+            link_retransmissions=m.link_retransmissions,
             measured=m.measured,
         )

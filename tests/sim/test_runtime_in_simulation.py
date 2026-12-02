@@ -967,11 +967,33 @@ def test_adapter_metrics_drive_quality_and_reach_the_gateway() -> None:
 
     sim, a, b = pair()
     sim.run(until_ms=130_000)
-    seen: list[Metrics] = []
-    a.port.on_metrics = seen.append
-    report = Metrics(a.runtime.now(), -12.0, 5, 2, 1, 300.0, "poor", measured=False)
+    seen: list[tuple[Metrics, int]] = []
+    a.port.on_metrics = lambda m, age: seen.append((m, age))
+    measured_at = a.adapter.clock.monotonic_ms() - 1_500  # reported 1.5 s late
+    report = Metrics(measured_at, -12.0, 5, 2, 1, 300.0, "poor", False, 2_400, 0.08, 3)
     a.port.on_event(report)
-    assert a.runtime._tx.quality is Quality.POOR and seen == [report]
+    assert a.runtime._tx.quality is Quality.POOR and seen == [(report, 1_500)]
+
+
+def test_link_metrics_events_carry_every_field_and_the_age() -> None:
+    # Spec 11.6, decision 0081: bandwidth, frame error estimate, link
+    # retransmissions and the measurement's age reach the event stream.
+    from pyrsos.gateway.events import EventBus
+    from pyrsos.link_api import Metrics
+
+    bus = EventBus()
+    got: list[dict[str, object]] = []
+    real = bus.publish
+
+    def keep(kind: str, data: dict[str, object]) -> object:
+        got.append(data)
+        return real(kind, data)
+
+    bus.publish = keep  # type: ignore[method-assign, assignment]
+    bus.adapter_metrics(Metrics(0, -3.0, 9, 1, 4, 900.0, "good", True, 2_400, 0.02, 1), 250)
+    (data,) = got
+    assert data["age_ms"] == 250 and data["bandwidth_hz"] == 2_400
+    assert data["frame_error_rate"] == 0.02 and data["link_retransmissions"] == 1
 
 
 def test_repeated_lost_assessments_do_not_restart_recovery() -> None:

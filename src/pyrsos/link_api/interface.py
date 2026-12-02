@@ -159,6 +159,10 @@ class HealthEvent:
 
 @dataclass(frozen=True, slots=True)
 class Metrics:
+    """What an adapter reports about the link (spec 11.6), each field where
+    available. ``at_ms`` is when it was measured, in the adapter's clock, from
+    which its age is known (decision 0081)."""
+
     at_ms: int
     snr_db: float | None = None
     decode_ok: int = 0
@@ -167,6 +171,9 @@ class Metrics:
     goodput_bps: float | None = None
     quality: str | None = None  # "good" | "fair" | "poor" | "very_poor" | "lost"
     measured: bool = True
+    bandwidth_hz: int | None = None  # of the current mode
+    frame_error_rate: float | None = None  # estimated, 0 to 1
+    link_retransmissions: int | None = None  # by the modem's own link ARQ
 
 
 AdapterEvent: TypeAlias = JobEvent | RxFrame | RxFailure | HealthEvent | Metrics
