@@ -512,3 +512,36 @@ fn callsign_ordering() {
         assert_eq!(got, lower);
     }
 }
+
+#[test]
+fn profile_0_is_never_encoded_but_still_decoded() {
+    // Spec 5.8 reserves profile ID 0x0000 as invalid (decision 0081): a station
+    // cannot encode it; a received one still decodes, so the session layer can
+    // refuse it (decision 0009).
+    let v = vectors();
+    let mut checked = false;
+    for vec in v["frames_valid"].as_array().unwrap() {
+        let data = hex(vec["frame_hex"].as_str().unwrap());
+        let mut frame = decode(&data, &CTX).unwrap();
+        let Body::SessionAccept { link, .. } = &mut frame.body else {
+            continue;
+        };
+        let id = link.id.to_be_bytes();
+        link.id = 0;
+        assert!(encode(&frame, &CTX).is_err(), "profile 0 was encoded");
+        let at = data.windows(2).position(|w| w == id).unwrap();
+        let mut zeroed = data.clone();
+        zeroed[at] = 0;
+        zeroed[at + 1] = 0;
+        let crc_at = zeroed.len() - 4; // the frame's CRC covers the change
+        let crc = pyrsos_codec::crc32c::crc32c(&zeroed[..crc_at]);
+        zeroed[crc_at..].copy_from_slice(&crc.to_be_bytes());
+        if let Ok(decoded) = decode(&zeroed, &CTX) {
+            if let Body::SessionAccept { link, .. } = decoded.body {
+                assert_eq!(link.id, 0);
+                checked = true;
+            }
+        }
+    }
+    assert!(checked, "no SESSION_ACCEPT vector decoded with profile 0");
+}

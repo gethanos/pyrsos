@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Discovery frame bodies: round trip and robustness (T1.4; full fuzzing in T1.8)."""
 
+import dataclasses
+
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -38,7 +41,7 @@ u8, u16, u32 = st.integers(0, 0xFF), st.integers(0, 0xFFFF), st.integers(0, 0xFF
 nonzero16 = st.integers(1, 0xFFFF)
 caps = u16.map(Capability)
 callsign = st.sampled_from(["SV1TEU", "QD1ABC", "SV1TEU/P", "DL/SV1TEU", "QK1A", "VK2/QG4XY/MM"])
-refs = st.builds(ProfileRef, u16, u8)
+refs = st.builds(ProfileRef, nonzero16, u8)  # 0x0000 is never sent (spec 5.8; 0081)
 value = st.binary(max_size=12)
 
 letters_r, letters_x = "ABCDEFGHIJKLMNOPQR", "ABCDEFGHIJKLMNOPQRSTUVWX"
@@ -166,4 +169,20 @@ def test_arbitrary_payloads_never_raise_anything_but_decode_error(
         frame = decode_frame(data, BIG)
     except DecodeError:
         return
+    if _carries_profile_0(frame):
+        # Received, it decodes, so the session layer can refuse it; a station never
+        # sends it (spec 5.8, decision 0081).
+        with pytest.raises(ValueError, match="0x0000"):
+            encode_frame(frame)
+        return
     assert encode_frame(frame) == data
+
+
+def _carries_profile_0(item: object) -> bool:
+    if isinstance(item, ProfileRef):
+        return item.profile_id == 0
+    if isinstance(item, tuple | list):
+        return any(_carries_profile_0(x) for x in item)
+    if dataclasses.is_dataclass(item) and not isinstance(item, type):
+        return any(_carries_profile_0(getattr(item, f.name)) for f in dataclasses.fields(item))
+    return False

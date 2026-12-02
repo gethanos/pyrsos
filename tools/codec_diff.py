@@ -56,9 +56,15 @@ def mutations(seed: int, count: int) -> list[bytes]:
 
 def python_verdict(frame: bytes) -> str:
     try:
-        return "OK " + encode_frame(decode_frame(frame, CTX)).hex().upper()
+        decoded = decode_frame(frame, CTX)
     except DecodeError as e:
         return "ERR discard" if e.action.name != "ERROR" else f"ERR error:{e.error_code:#06x}"
+    try:
+        return "OK " + encode_frame(decoded).hex().upper()
+    except ValueError:
+        # Decodes, but a station must never send it, such as profile ID 0x0000
+        # (spec 5.8, decision 0081): both codecs must agree on that too.
+        return "OK not-sendable"
 
 
 def rust_verdicts(frames: list[bytes]) -> list[str]:

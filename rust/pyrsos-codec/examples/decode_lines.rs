@@ -30,7 +30,9 @@ fn main() {
                 writeln!(
                     out,
                     "OK {}",
-                    again.unwrap_or_else(|e| format!("encode-failed:{}", e.0))
+                    // Decodes, but a station must never send it, such as profile
+                    // 0x0000 (spec 5.8, decision 0081); the reason follows.
+                    again.unwrap_or_else(|e| format!("not-sendable {}", e.0))
                 )
                 .unwrap();
             }

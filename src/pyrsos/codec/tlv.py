@@ -158,9 +158,12 @@ def decode_profile_refs(view: memoryview) -> tuple[ProfileRef, ...]:
 
 
 def encode_profile_ref(ref: ProfileRef) -> bytes:
-    """Profile ID (2) and version (1); raises ValueError outside 16 and 8 bits."""
-    if not 0 <= ref.profile_id <= 0xFFFF:
-        raise ValueError(f"profile ID {ref.profile_id} outside 16 bits (spec 5.8)")
+    """Profile ID (2) and version (1); raises ValueError outside 16 and 8 bits, and
+    for ID 0x0000, which spec 5.8 reserves as invalid: a station never sends it.
+    Decoding still accepts it, so the session layer can refuse it (decisions 0009,
+    0081)."""
+    if not 1 <= ref.profile_id <= 0xFFFF:
+        raise ValueError(f"profile ID {ref.profile_id} is 0x0000 or outside 16 bits (spec 5.8)")
     if not 0 <= ref.version <= 0xFF:
         raise ValueError(f"profile version {ref.version} outside 8 bits (spec 5.8)")
     return ref.profile_id.to_bytes(2, "big") + bytes([ref.version])
