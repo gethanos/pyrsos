@@ -5,7 +5,9 @@ Each body is a frozen dataclass named after its frame type, with fields in spec
 order. ``decode_frame`` runs the envelope checks (``decode_envelope``, steps 1-6)
 and then parses the payload with exact length checks (step 8); ``encode_frame``
 is its inverse, and ``encode_frame(decode_frame(x)) == x`` for every frame the
-decoder accepts.
+decoder accepts, except one carrying profile ID 0x0000: spec 5.8 reserves it as
+invalid, so it decodes (the session layer refuses it, decision 0009) but never
+encodes (decision 0081).
 
 Discovery bodies arrived with T1.4 (decision 0009), session bodies with T1.5
 (decision 0010). A decoder never needs session or station state; the transport
