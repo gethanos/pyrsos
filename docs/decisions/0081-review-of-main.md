@@ -24,6 +24,8 @@
    0009): no station supports it, so a request offering it is rejected with reason 2.
    The differential check of the two codecs re-encodes what it decodes, and reports such a
    frame as not sendable on both sides.
+   The fuzz and property tests that re-encode what they decode share one round-trip check,
+   which expects exactly this; the nightly's fuzzing found the one that had been missed.
 4. **Link metrics carry what spec 11.6 lists.** Bandwidth, the frame error estimate and the link
    retransmission count join the adapter's Metrics, and `link.metrics` carries each report's age
    in milliseconds, from two times in the adapter's own clock.

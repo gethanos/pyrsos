@@ -25,7 +25,7 @@ from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
-from hypothesis import HealthCheck, event, given, settings
+from hypothesis import HealthCheck, event, example, given, settings
 from hypothesis import strategies as st
 from hypothesis.control import currently_in_test_context
 
@@ -41,8 +41,8 @@ from pyrsos.codec import (
     decode_frame,
     encode_body,
     encode_envelope,
-    encode_frame,
 )
+from pyrsos.codec.crc32c import crc32c
 from pyrsos.codec.registry import Envelope, FrameType
 from pyrsos.codec.tlv import (
     decode_beacon_tlvs,
@@ -53,6 +53,7 @@ from pyrsos.codec.tlv import (
     split_tlvs,
 )
 from tests.golden import ctx_sim, frame, vectors
+from tests.roundtrip import assert_round_trip
 
 FUZZ_EXAMPLES = int(os.environ.get("PYRSOS_FUZZ_EXAMPLES", "1000"))
 fuzz = settings(
@@ -71,6 +72,23 @@ ALLOC_PER_BYTE = 128
 
 CTX = ctx_sim()
 VALID = [frame(v) for v in vectors()["frames_valid"]]
+
+
+def _with_profile_0() -> bytes:
+    """A valid frame from the vectors whose Pyrsos-SIM profile reference is turned
+    into 0x0000, CRC fixed: it decodes but must never encode (decision 0081). The
+    nightly found one by chance; this keeps every run checking it."""
+    for data in VALID:
+        at = data.find(bytes.fromhex("800101"))  # profile 0x8001, version 1
+        if at > 0:
+            b = bytearray(data)
+            b[at : at + 2] = b"\x00\x00"
+            b[-4:] = crc32c(bytes(b[:-4])).to_bytes(4, "big")
+            return bytes(b)
+    raise AssertionError("no vector names profile 0x8001")
+
+
+WITH_PROFILE_0 = _with_profile_0()
 DISCOVERY_TYPES = sorted(t for t in FrameType if t.envelope is Envelope.DISCOVERY)
 SESSION_TYPES = sorted(t for t in FrameType if t.envelope is Envelope.SESSION)
 
@@ -177,10 +195,11 @@ def test_fuzz_decode_envelope(data: bytes) -> None:
 
 @fuzz
 @given(st.one_of(damaged_vectors(), discovery_frames()))
+@example(WITH_PROFILE_0)
 def test_fuzz_decode_frame_discovery(data: bytes) -> None:
     decoded = bounded(decode_frame, data, CTX)
     if decoded is not None:
-        assert encode_frame(decoded) == data
+        assert_round_trip(decoded, data)
 
 
 @fuzz
@@ -188,7 +207,7 @@ def test_fuzz_decode_frame_discovery(data: bytes) -> None:
 def test_fuzz_decode_frame_session(data: bytes) -> None:
     decoded = bounded(decode_frame, data, CTX)
     if decoded is not None:
-        assert encode_frame(decoded) == data
+        assert_round_trip(decoded, data)
 
 
 @fuzz
