@@ -853,9 +853,16 @@ fn bad<T>(why: impl Into<String>) -> Result<T, EncodeError> {
     Err(EncodeError(why.into()))
 }
 
-fn put_profile(out: &mut Vec<u8>, p: &ProfileRef) {
+/// Profile ID (2) and version (1). ID 0x0000 is reserved as invalid (spec 5.8):
+/// a station never sends it, though decoding still accepts it so the session
+/// layer can refuse it (decisions 0009, 0081).
+fn put_profile(out: &mut Vec<u8>, p: &ProfileRef) -> Result<(), EncodeError> {
+    if p.id == 0 {
+        return bad("profile ID 0x0000 is reserved as invalid (spec 5.8)");
+    }
     out.extend_from_slice(&p.id.to_be_bytes());
     out.push(p.version);
+    Ok(())
 }
 
 fn put_tlvs(out: &mut Vec<u8>, tlvs: &[Tlv]) -> Result<(), EncodeError> {
@@ -954,10 +961,12 @@ fn encode_body(out: &mut Vec<u8>, body: &Body) -> Result<(), EncodeError> {
             out.extend_from_slice(&max_record.to_be_bytes());
             out.extend_from_slice(&credit.to_be_bytes());
             out.push(link_offers.len() as u8);
-            link_offers.iter().for_each(|p| put_profile(out, p));
+            for p in link_offers {
+                put_profile(out, p)?;
+            }
             out.push(channels.len() as u8);
             for c in channels {
-                put_profile(out, &c.app);
+                put_profile(out, &c.app)?;
                 let mut params = Vec::new();
                 put_tlvs(&mut params, &c.params)?;
                 out.push(params.len() as u8);
@@ -980,7 +989,7 @@ fn encode_body(out: &mut Vec<u8>, body: &Body) -> Result<(), EncodeError> {
             out.extend_from_slice(&capabilities.to_be_bytes());
             out.extend_from_slice(&max_record.to_be_bytes());
             out.extend_from_slice(&credit.to_be_bytes());
-            put_profile(out, link);
+            put_profile(out, link)?;
             out.push(channels.len() as u8);
             for c in channels {
                 out.push(c.status);
@@ -1065,7 +1074,7 @@ fn encode_body(out: &mut Vec<u8>, body: &Body) -> Result<(), EncodeError> {
             params,
         } => {
             out.push(*channel);
-            put_profile(out, app);
+            put_profile(out, app)?;
             put_tlvs(out, params)?;
         }
         Body::ChannelOpenReply {

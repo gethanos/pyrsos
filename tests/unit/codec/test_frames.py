@@ -392,10 +392,22 @@ def test_accept_leaves_the_initiator_checks_to_the_initiator() -> None:
         request_id=0,
         session_id=0,
         capabilities=Capability(0xFFFF),
-        link=ProfileRef(0, 0),
+        link=ProfileRef(0xFFFF, 0),
         channels=(ChannelResult(0, ()),) * 12,
     )
     assert roundtrip(odd) == odd
+
+
+def test_profile_0_is_never_sent_but_still_decoded() -> None:
+    # Spec 5.8 reserves 0x0000 as invalid (decision 0081). A station cannot encode
+    # it; a received one still decodes, so the session layer can refuse it.
+    with pytest.raises(ValueError, match="0x0000"):
+        frame_of(dataclasses.replace(ACCEPT, link=ProfileRef(0, 1)))
+    payload = bytearray(payload_of(ACCEPT))
+    at = payload.find(bytes.fromhex("8001"))  # the accepted link profile, Pyrsos-SIM
+    payload[at : at + 2] = b"\x00\x00"
+    data = encode_envelope(header(FrameType.SESSION_ACCEPT), bytes(payload))
+    assert decode_frame(data, CTX).body.link.profile_id == 0  # type: ignore[union-attr]
 
 
 def test_accept_channel_results() -> None:

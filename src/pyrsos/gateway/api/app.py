@@ -24,7 +24,9 @@ from dataclasses import dataclass, field
 from importlib import resources
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, WebSocket
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, WebSocket
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from pyrsos.apps.im.outbox import OutboxEntry
@@ -76,6 +78,7 @@ def _uid(uid: int) -> str:
 
 def _outbound(e: OutboxEntry) -> dict[str, Any]:
     return {
+        "id": e.id,
         "uid": _uid(e.message.uid),
         "to": e.peer,
         "text": e.message.text,
@@ -105,6 +108,8 @@ SECURITY_HEADERS = {
 }
 
 
+PAGE_DEFAULT = 200  # messages per page of each list (decision 0081)
+PAGE_MAX = 1_000
 MAX_BODY = 65_536  # bytes of any request body; a message is at most 4,096 (decision 0071)
 
 
@@ -158,6 +163,14 @@ def _ui_file(name: str) -> bytes:
 def create_app(gw: Gateway) -> FastAPI:
     app = FastAPI(title="Pyrsos gateway", version=gw.version, docs_url=None, redoc_url=None)
     app.add_middleware(BodyLimit)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+        """422 with what was wrong and where, never echoing the input: an input that
+        cannot be valid, such as a lone UTF-16 surrogate, cannot be encoded back
+        either, and the error itself would become a 500 (decision 0081)."""
+        detail = [{k: e[k] for k in ("type", "loc", "msg") if k in e} for e in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": detail})
 
     @app.middleware("http")
     async def security_headers(
@@ -293,19 +306,40 @@ def create_app(gw: Gateway) -> FastAPI:
         gw.runtime.disconnect(key)
 
     @app.get("/api/v1/messages")
-    async def messages(c: User) -> dict[str, Any]:
+    async def messages(
+        c: User,
+        limit: Annotated[int, Query(ge=1, le=PAGE_MAX)] = PAGE_DEFAULT,
+        inbox_before: Annotated[int | None, Query(ge=1)] = None,
+        outbox_before: Annotated[int | None, Query(ge=1)] = None,
+    ) -> dict[str, Any]:
+        """One page of each list (decision 0081): the newest ``limit`` messages by
+        store ID, or those older than ``inbox_before`` / ``outbox_before``. ``next``
+        gives the cursor for the following page of each, null at the end of its
+        history. Pages follow arrival order (the ID); within a page the lists keep
+        their usual order, and the display order (created time, spec 10.4) is the
+        client's to apply. Paging never changes what is stored."""
+        inbox = gw.store.inbox_page(inbox_before, limit + 1)
+        outbox = gw.store.outbox_page(outbox_before, limit + 1)
+        more_in, more_out = len(inbox) > limit, len(outbox) > limit
+        inbox, outbox = inbox[:limit], outbox[:limit]
+        inbox.sort(key=lambda r: (r[2].created, r[0]))
         return {
-            "outbox": [_outbound(e) for e in gw.store.outbox_all()],
+            "outbox": [_outbound(e) for e in sorted(outbox, key=lambda e: e.id)],
             "inbox": [
                 {
+                    "id": i,
                     "uid": _uid(m.uid),
                     "from": peer,
                     "text": m.text,
                     "created": m.created,
                     "arrived": arrived,
                 }
-                for peer, m, arrived in gw.store.inbox()
+                for i, peer, m, arrived in inbox
             ],
+            "next": {
+                "inbox": min(r[0] for r in inbox) if more_in else None,
+                "outbox": min(e.id for e in outbox) if more_out else None,
+            },
         }
 
     @app.post("/api/v1/messages", status_code=202)
@@ -379,8 +413,17 @@ def create_app(gw: Gateway) -> FastAPI:
             base = bus.seq  # every later event reaches this subscription's queue
             await ws.send_json({"type": "hello", "run": bus.run, "seq": base, "role": client.role})
             since, run = first.get("since"), first.get("run")
-            if isinstance(since, int) and not isinstance(since, bool):
-                missed = bus.since(since, client, run if isinstance(run, str) else None)
+            if since is not None or run is not None:
+                # A resume asked for. One it cannot honour, because what it names is
+                # gone or malformed, is answered with resync, never silently treated
+                # as a fresh start (decision 0081).
+                valid = (
+                    isinstance(since, int)
+                    and not isinstance(since, bool)
+                    and since >= 0
+                    and (run is None or isinstance(run, str))
+                )
+                missed = bus.since(since, client, run) if valid else None
                 if missed is None:
                     await ws.send_json({"type": "resync", "seq": base})
                 else:

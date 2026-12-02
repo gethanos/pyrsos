@@ -79,7 +79,8 @@ class SimPort:
     # hears what the modem reports with each received frame: (SNR in dB, mode)
     on_link: Callable[[float | None, int], None] | None = None
     degraded: tuple[str, ...] = ()  # what the adapter last said is reduced (DEGRADED)
-    on_metrics: Callable[[Metrics], None] | None = None  # the adapter's Metrics reports
+    # The adapter's Metrics reports, with their age in milliseconds.
+    on_metrics: Callable[[Metrics, int], None] | None = None
     _left: bool = False  # the current job's burst completed on the air
 
     def __post_init__(self) -> None:
@@ -131,7 +132,9 @@ class SimPort:
         if m.quality is not None:
             self.runtime.set_link_quality(Quality(m.quality))
         if self.on_metrics is not None:
-            self.on_metrics(m)
+            # Both times are the adapter's clock, so the age is exact (decision 0081).
+            age = max(0, self.adapter.clock.monotonic_ms() - m.at_ms)
+            self.on_metrics(m, age)
 
     def _health(self, event: HealthEvent) -> None:
         """Adapter health (spec 3.5 item 6, 13.3; decision 0071). BUSY and READY are
