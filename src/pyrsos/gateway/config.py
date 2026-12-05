@@ -12,13 +12,13 @@ store, and every problem is reported at once, not only the first.
 
     [radio]
     kind = "rigctld"                       # or "sim"
-    model = "Icom IC-7300"
-    ptt = "cat"                            # cat, rts, dtr, vox
+    model = "icom-ic7300"                  # a radio profile (radio/profiles/)
+    ptt = "rts"                            # cat, rts, dtr, vox; the profile's when left out
     serial = { id = "/dev/serial/by-id/usb-Silicon_Labs_CP2102_IC-7300-if00", name = "IC-7300" }
 
     [audio]
-    input = { id = "usb-0000:00:14.0-2", name = "USB Audio CODEC" }
-    output = { id = "usb-0000:00:14.0-2", name = "USB Audio CODEC" }
+    input = { id = "usb-1-2.2", name = "CODEC" }
+    output = { id = "usb-1-2.2", name = "CODEC" }
 
     [tuner]
     kind = "none"                          # none, builtin, external
@@ -46,6 +46,12 @@ store, and every problem is reported at once, not only the first.
     submissions_per_minute = 20
     max_queued = 100
 
+A radio without a profile is written with ``hamlib_model``, its Hamlib model
+number, in place of ``model``, and its PTT method stated (decision 0084).
+``radio.serial_speed`` sets the CAT rate; left out, it is the profile's, or
+Hamlib's default for the model. The
+duty-cycle fraction is the profile's unless ``[limits]`` sets one.
+
 Relative paths are taken from the directory of the station file. On Windows, a path
 that starts with / but names no drive is taken on the station file's drive, as
 Windows itself reads it; forward slashes work on every platform.
@@ -62,6 +68,13 @@ from typing import Any
 
 from pyrsos.codec.callsign import is_canonical
 from pyrsos.gateway.devices import DeviceRef
+from pyrsos.gateway.radio.profiles import (
+    PTT_METHODS,
+    SERIAL_SPEEDS,
+    ProfileError,
+    RadioProfile,
+    load_profiles,
+)
 
 
 class ConfigError(Exception):
@@ -76,9 +89,12 @@ class ConfigError(Exception):
 @dataclass(frozen=True, slots=True)
 class RadioConfig:
     kind: str  # "rigctld" or "sim"
-    model: str | None = None
+    model: str | None = None  # a radio profile ID for rigctld; free text for sim
     ptt: str = "cat"
     serial: DeviceRef | None = None
+    hamlib_model: int | None = None  # the profile's, or the file's for a radio without one
+    profile: RadioProfile | None = None
+    serial_speed: int | None = None  # the file's, else the profile's; None: Hamlib's default
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,7 +150,7 @@ class GatewayConfig:
 # section -> allowed keys; every other section or key is an error
 _KEYS: dict[str, set[str]] = {
     "station": {"callsign"},
-    "radio": {"kind", "model", "ptt", "serial"},
+    "radio": {"kind", "model", "hamlib_model", "ptt", "serial", "serial_speed"},
     "audio": {"input", "output"},
     "tuner": {"kind", "tune_on_new_frequency"},
     "limits": {"duty_fraction", "max_key_down_s"},
@@ -144,6 +160,7 @@ _KEYS: dict[str, set[str]] = {
     "api": {"listen", "port", "tls_cert", "tls_key", "submissions_per_minute", "max_queued"},
 }
 _REQUIRED = {"station", "radio", "store"}
+PTT = set(PTT_METHODS)
 
 
 class _Reader:
@@ -211,9 +228,13 @@ class _Reader:
         return DeviceRef(value["id"], value.get("name"))
 
 
-def load_config(path: str | Path) -> GatewayConfig:
+def load_config(
+    path: str | Path, profiles: Mapping[str, RadioProfile] | None = None
+) -> GatewayConfig:
     """Reads and checks the whole station file; raises ConfigError listing every
-    problem. Nothing is opened: no device, no store, no log file."""
+    problem. Nothing is opened: no device, no store, no log file. ``profiles``
+    are the radio profiles to resolve ``radio.model`` against, by default the
+    ones shipped with the gateway."""
     source = Path(path)
     try:
         data = tomllib.loads(source.read_text(encoding="utf-8"))
@@ -233,17 +254,7 @@ def load_config(path: str | Path) -> GatewayConfig:
     callsign: str = r.get("station", "callsign", str, "", required=True)
     if callsign and not is_canonical(callsign):
         r.problems.append(f"station.callsign {callsign!r} is not a valid wire callsign (spec 4.1)")
-    kind = r.choice("radio", "kind", {"rigctld", "sim"}, "rigctld")
-    radio = RadioConfig(
-        kind,
-        r.get("radio", "model", str),
-        r.choice("radio", "ptt", {"cat", "rts", "dtr", "vox"}, "cat"),
-        r.device("radio", "serial"),
-    )
-    if kind == "rigctld" and radio.serial is None:
-        r.problems.append("radio.serial is required for a rigctld radio")
-    if kind == "rigctld" and radio.model is None:
-        r.problems.append("radio.model is required for a rigctld radio")
+    radio = _radio(r, profiles)
     audio = AudioConfig(r.device("audio", "input"), r.device("audio", "output"))
     tuner = TunerConfig(
         r.choice("tuner", "kind", {"none", "builtin", "external"}, "none"),
@@ -257,10 +268,10 @@ def load_config(path: str | Path) -> GatewayConfig:
             "tuner control is not available yet (station setup, T5.8): "
             'use tuner.kind = "none" and tuner.tune_on_new_frequency = false'
         )
-    limits = LimitsConfig(
-        r.number("limits", "duty_fraction", float, 0.01, 1.0, 0.5),
-        r.number("limits", "max_key_down_s", int, 1, 600, 30),
-    )
+    duty = r.number("limits", "duty_fraction", float, 0.01, 1.0, 0.5)
+    if "duty_fraction" not in r.section("limits") and radio.profile is not None:
+        duty = radio.profile.duty_fraction  # spec 13.3: the fraction per radio profile
+    limits = LimitsConfig(duty, r.number("limits", "max_key_down_s", int, 1, 600, 30))
     store_path = r.path("store", "path", required=True)
     log = LogConfig(
         r.path("log", "path"),
@@ -288,6 +299,57 @@ def load_config(path: str | Path) -> GatewayConfig:
     return GatewayConfig(
         callsign, radio, store_path, audio, tuner, limits, log, max_text, api, source
     )
+
+
+def _radio(r: _Reader, profiles: Mapping[str, RadioProfile] | None) -> RadioConfig:
+    """The [radio] section. A rigctld radio names a profile in ``model``, or, for a
+    radio without one, its Hamlib model in ``hamlib_model`` (decision 0084)."""
+    kind = r.choice("radio", "kind", {"rigctld", "sim"}, "rigctld")
+    model: str | None = r.get("radio", "model", str)
+    hamlib: int | None = r.get("radio", "hamlib_model", int)
+    serial = r.device("radio", "serial")
+    table = r.section("radio")
+    if kind != "rigctld":
+        if hamlib is not None:
+            r.problems.append("radio.hamlib_model is only for a rigctld radio")
+        return RadioConfig(kind, model, r.choice("radio", "ptt", PTT, "cat"), serial)
+    if serial is None:
+        r.problems.append("radio.serial is required for a rigctld radio")
+    if hamlib is not None and not 1 <= hamlib <= 999_999:
+        r.problems.append(f"radio.hamlib_model must be a Hamlib model number, not {hamlib}")
+    if model is not None and hamlib is not None:
+        r.problems.append(
+            "radio.model and radio.hamlib_model: write one, a profile or a Hamlib model"
+        )
+    if model is None and hamlib is None:
+        r.problems.append(
+            "radio.model is required for a rigctld radio: a radio profile, "
+            "or radio.hamlib_model for a radio without one"
+        )
+    profile = None
+    if model is not None:
+        if profiles is None:
+            try:
+                profiles = load_profiles()
+            except ProfileError as e:
+                r.problems.append(f"the radio profiles cannot be read: {e}")
+                profiles = {}
+        profile = profiles.get(model)
+        if profile is None and profiles:
+            r.problems.append(
+                f"radio.model {model!r} is not a radio profile ({', '.join(sorted(profiles))}); "
+                "for another radio write radio.hamlib_model and radio.ptt instead"
+            )
+    if profile is None and hamlib is not None and "ptt" not in table:
+        r.problems.append("radio.ptt is required for a radio without a profile")
+    ptt = r.choice("radio", "ptt", PTT, "cat" if profile is None else profile.ptt)
+    speed: int | None = r.get("radio", "serial_speed", int)
+    if speed is not None and speed not in SERIAL_SPEEDS:
+        r.problems.append(f"radio.serial_speed must be one of {list(SERIAL_SPEEDS)}, not {speed}")
+    if profile is not None:
+        hamlib = profile.hamlib_model
+        speed = profile.serial_speed if speed is None else speed
+    return RadioConfig(kind, model, ptt, serial, hamlib, profile, speed)
 
 
 def _loopback(host: str) -> bool:
