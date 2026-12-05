@@ -7,14 +7,13 @@ selectable, with or without a Pyrsos profile, and nothing falls back to a list
 kept in Pyrsos, which would go stale. When ``rigctl`` is missing or fails, the
 error says so and how to install Hamlib.
 
-``rigctl -l`` prints fixed-width columns that a long name can overflow, and the
-order of its last two columns differs between Hamlib releases: 4.5 prints the
-status before the macro name; 4.6 prints the macro name first, in a column
-narrower than most macro names, so the two often run together
-(``RIG_MODEL_G90Stable``). Each line is read by its shape: the model number,
-the names, the backend version, then the status and the macro name in either
-order, apart or run together. A line that does not have that shape is counted,
-not guessed at.
+``rigctl -l`` prints fixed-width columns that a long name can overflow: the
+model number, the manufacturer, the model name, the backend version, the status
+and the macro name. Hamlib 4.5, 4.6 and its development branch all print the
+status before the macro name. Some models have no model name, only a
+manufacturer (FLRig, Thetis), and some backend versions have more than one dot
+(``20231002.0.0``). A line of another shape is counted and left out, never
+guessed at, so a change of layout shows as lines left out.
 """
 
 from __future__ import annotations
@@ -33,10 +32,8 @@ INSTALL = (
 )
 STATUSES = frozenset({"Alpha", "Untested", "Beta", "Stable", "Buggy", "Unknown"})
 _LINE = re.compile(
-    r"^\s*(?P<number>\d+)\s\s(?P<names>.*?)(?P<version>\d{8}\.\w+)\s+(?P<tail>.+?)\s*$"
-)
-_JOINED = re.compile(
-    r"^(?P<macro>RIG_MODEL_\w+?|\(null\))(?P<status>" + "|".join(sorted(STATUSES)) + r")$"
+    r"^\s*(?P<number>\d+)\s\s(?P<names>.*?)(?P<version>\d{8}(?:\.\w+)+)"
+    r"\s+(?P<status>\S+)\s+(?P<macro>\S+)\s*$"
 )
 _MFG_WIDTH = 23  # printf("%6d  %-23s%-24s...")
 _VERSION = re.compile(r"Hamlib\s+(\S+)")
@@ -58,7 +55,7 @@ class HamlibModel:
 
     @property
     def label(self) -> str:
-        return f"{self.manufacturer} {self.name}"
+        return f"{self.manufacturer} {self.name}" if self.name else self.manufacturer
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,16 +91,7 @@ class SerialCaps:
 
 def parse_model_line(line: str) -> HamlibModel | None:
     match = _LINE.match(line)
-    if match is None:
-        return None
-    tail = match["tail"].split()
-    if len(tail) == 2 and tail[0] in STATUSES:  # Hamlib 4.5
-        status, macro = tail
-    elif len(tail) == 2 and tail[1] in STATUSES:  # 4.6, a short macro name
-        macro, status = tail
-    elif len(tail) == 1 and (joined := _JOINED.match(tail[0])) is not None:  # 4.6
-        macro, status = joined["macro"], joined["status"]
-    else:
+    if match is None or match["status"] not in STATUSES:
         return None
     names = match["names"]
     if len(names) > _MFG_WIDTH and names[_MFG_WIDTH - 1] == " ":
@@ -111,14 +99,15 @@ def parse_model_line(line: str) -> HamlibModel | None:
     else:  # a manufacturer that overflowed its column: split at the first wide gap
         manufacturer, _, name = names.partition("  ")
     manufacturer, name = manufacturer.strip(), name.strip()
-    if not manufacturer or not name:
+    if not manufacturer:
         return None
+    macro = match["macro"]
     return HamlibModel(
         int(match["number"]),
         manufacturer,
-        name,
+        name,  # empty for a model Hamlib names by its manufacturer only
         match["version"],
-        status,
+        match["status"],
         None if macro == "(null)" else macro,
     )
 

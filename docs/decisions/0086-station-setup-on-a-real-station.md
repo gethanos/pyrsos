@@ -32,6 +32,13 @@ Hamlib 4.6.2, at 1 W.
    port shares one hub, so such a pairing says little.
 6. **The antenna question.** An operator without an antenna or a dummy load who knowingly accepts
    a key-up of a moment could not answer the question truthfully.
+7. **Three model lines left out.** Hamlib 4.6.2 lists FLRig and Thetis with a manufacturer and
+   no model name, and the Philips/Simoco PRM8060 with a backend version of two dots
+   (`20231002.0.0`); the parser refused all three. The station's output also showed the status
+   before the macro name. The Hamlib source explains it: the list is built with the macro name
+   and the status passed in swapped positions and printed swapped back, in 4.6.2, 4.6.5 and the
+   development branch, so every release prints the status first and the two never run together.
+   0085, point 3, said 4.6 prints the macro name first; that was wrong.
 
 ## Decisions
 
@@ -47,8 +54,15 @@ Hamlib 4.6.2, at 1 W.
 5. **For T5.8.** Every opening of the port can key some interfaces for a moment, so the gateway
    opens it once for its run: the connection manager checks the radio over the open connection
    and restarts `rigctld` only after a failure, never on a schedule.
-6. **The profile stays unverified.** The test confirmed the Hamlib model, the CAT rate and the
+6. **The model list is read in the one layout every release prints:** the status before the
+   macro name. A model may have no model name, and its label is then its manufacturer; a
+   backend version may have more than one dot. The reading of the macro name first, apart or run
+   together, is removed: no release prints it, and such a line is now counted and left out like
+   any other line of another shape.
+7. **The profile stays unverified.** The test confirmed the Hamlib model, the CAT rate and the
    PTT readback, not the turnaround or the duty-cycle fraction, which need transmitting (T5.8).
-7. **Evidence.** The description `None` shown as none; the hub note shown for a card paired by a
-   shared hub and not for one on the radio's own USB device; the new antenna question with no
-   default and `--yes` unable to answer it; the G90 checklist line.
+8. **Evidence.** The three lines of Hamlib 4.6.2 read as printed on the station; a line with
+   the macro name first counted and left out; the description `None` shown as none; the hub
+   note shown for a card paired by a shared hub and not for one on the radio's own USB device;
+   the new antenna question with no default and `--yes` unable to answer it; the G90 checklist
+   line.

@@ -23,10 +23,10 @@ from tests.hamlib import needs_hamlib
 DATA = Path(__file__).parent / "data"
 
 
-def later(number: int, mfg: str, model: str, version: str, macro: str, status: str) -> str:
-    """A line as Hamlib 4.6 prints it (tests/rigctl_parse.c): the macro name in a
-    12-character column before the status, so a longer name runs into it."""
-    return f"{number:6d}  {mfg:<23}{model:<24}{version:<16}{macro:<12}{status}"
+def line(number: int, mfg: str, model: str, version: str, status: str, macro: str) -> str:
+    """A line as rigctl -l prints it (tests/rigctl_parse.c): the status before the
+    macro name, in every release."""
+    return f"{number:6d}  {mfg:<23}{model:<24}{version:<16}{status:<12}{macro}"
 
 
 def test_hamlib_4_5_lists_status_before_the_macro_name() -> None:
@@ -42,23 +42,25 @@ def test_hamlib_4_5_lists_status_before_the_macro_name() -> None:
     assert len(found.models) == 12
 
 
-def test_hamlib_4_6_runs_the_macro_name_into_the_status() -> None:
-    line = later(3088, "Xiegu", "G90", "20251102.7", "RIG_MODEL_G90", "Stable")
-    assert line.endswith("RIG_MODEL_G90Stable")
-    assert parse_model_line(line) == HamlibModel(
-        3088, "Xiegu", "G90", "20251102.7", "Stable", "RIG_MODEL_G90"
+def test_hamlib_4_6_lines_with_no_model_name_or_a_longer_version() -> None:
+    # Lines rigctl -l of Hamlib 4.6.2 printed on a station; all three were left out
+    # before: FLRig and Thetis have no model name, the PRM8060 a version with two dots.
+    found = parse_model_list((DATA / "rigctl-l-4.6.2.txt").read_text(encoding="utf-8"))
+    assert found.unread == ()
+    assert found.find(4) == HamlibModel(4, "FLRig", "", "20250107.0", "Stable", "RIG_MODEL_FLRIG")
+    flrig = found.find(4)
+    assert flrig is not None and flrig.label == "FLRig"
+    thetis = found.find(2054)
+    assert thetis is not None and (thetis.label, thetis.macro) == ("Thetis", "RIG_MODEL_THETIS")
+    assert found.find(28001) == HamlibModel(
+        28001, "Philips/Simoco", "PRM8060", "20231002.0.0", "Stable", "RIG_MODEL_PRM8060"
     )
-    short = later(1, "Hamlib", "Dummy", "20251102.0", "(null)", "Beta")
-    assert parse_model_line(short) == HamlibModel(1, "Hamlib", "Dummy", "20251102.0", "Beta", None)
-    spaced = later(2, "Hamlib", "NET", "20251102.0", "RIG_MODEL_A", "Alpha")
-    assert parse_model_line(spaced) == HamlibModel(
-        2, "Hamlib", "NET", "20251102.0", "Alpha", "RIG_MODEL_A"
-    )
+    assert [m.number for m in found.search("flrig")] == [4]
 
 
 def test_a_long_name_that_overflows_its_column_is_still_read() -> None:
     name = "A model name longer than its column"
-    model = parse_model_line(later(9001, "Maker", name, "20250101.1", "RIG_MODEL_X", "Beta"))
+    model = parse_model_line(line(9001, "Maker", name, "20250101.1", "Beta", "RIG_MODEL_X"))
     assert model is not None and (model.name, model.version) == (name, "20250101.1")
     maker = "A manufacturer too long for it"
     model = parse_model_line(
@@ -68,12 +70,17 @@ def test_a_long_name_that_overflows_its_column_is_still_read() -> None:
 
 
 def test_lines_of_another_shape_are_counted_not_guessed() -> None:
+    # The macro name before the status, as no release prints it: counted, not read.
+    swapped = (
+        f"{3078:6d}  {'Icom':<23}{'IC-7610':<24}{'20251102.1':<16}{'RIG_MODEL_IC7610':<12}Stable"
+    )
     text = "\n".join(
         [
             " Rig #  Mfg                    Model                   Version",
-            later(3073, "Icom", "IC-7300", "20251102.1", "RIG_MODEL_IC7300", "Stable"),
+            line(3073, "Icom", "IC-7300", "20251102.1", "Stable", "RIG_MODEL_IC7300"),
             "Do not use Misc as mfg_name",
             "  3074  Icom  IC-7300  not-a-version  Stable  RIG_MODEL_X",
+            swapped,
             "",
         ]
     )
@@ -82,6 +89,7 @@ def test_lines_of_another_shape_are_counted_not_guessed() -> None:
     assert found.unread == (
         "Do not use Misc as mfg_name",
         "  3074  Icom  IC-7300  not-a-version  Stable  RIG_MODEL_X",
+        swapped,
     )
 
 
@@ -140,7 +148,7 @@ def test_the_commands_hamlib_is_asked() -> None:
         if args[1] == "--version":
             return "rigctl Hamlib 4.6.5 2025-10-08T00:00:00Z SHA=abc123\n"
         if args[1] == "-l":
-            return later(3088, "Xiegu", "G90", "20251102.7", "RIG_MODEL_G90", "Stable") + "\n"
+            return line(3088, "Xiegu", "G90", "20251102.7", "Stable", "RIG_MODEL_G90") + "\n"
         return "Port type:\tRS-232\nSerial speed: 19200..19200 baud, 8N1, ctrl=NONE\n"
 
     hamlib = Hamlib(answer)
