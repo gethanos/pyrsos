@@ -1,0 +1,54 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+# 0086 Station setup on a real station
+
+- Task: station setup (Guide 4.1, after the first public release)
+- Status: accepted
+- Wire impact: none
+
+## Context
+
+The setup wizard of 0085 was run on a station: a Xiegu G90 reached through a CAT cable with a
+WCH CH340 serial chip on the COMM port, a separate C-Media USB sound card, a Raspberry Pi and
+Hamlib 4.6.2, at 1 W.
+
+## Findings
+
+1. **The wizard worked through.** It read 310 models from Hamlib 4.6.2, leaving out 3 lines it
+   could not read; it found the cable and paired the sound card; the search found the G90 and
+   its profile; the connection test read the frequency, the mode and PTT released; the station
+   file was written and read back.
+2. **The cable keys the radio on RTS.** With the port held open for some seconds: RTS high keyed
+   the G90 for the whole time, whatever DTR did; RTS low transmitted nothing, whatever DTR did.
+   DTR has no effect on this cable.
+3. **Holding the lines low works, and leaves a moment at port open.** With RTS set low, opening
+   the port at most clicked the radio's transmit relay, without its transmit indicator; whether
+   it clicked varied from one opening to the next. That is the moment between the port opening,
+   which raises the lines, and the line being set low (0085, points 5 and 11). The same short
+   key-up happens on this station when other software opens the port through Hamlib.
+4. **The description "None".** Hamlib answers `None` for a radio that gives no description, and
+   the wizard showed it as one.
+5. **Pairing by a shared hub.** The sound card was paired because it shares a USB hub with the
+   cable. It was the right card here, but on some computers, a Raspberry Pi among them, every USB
+   port shares one hub, so such a pairing says little.
+6. **The antenna question.** An operator without an antenna or a dummy load who knowingly accepts
+   a key-up of a moment could not answer the question truthfully.
+
+## Decisions
+
+1. **The G90 profile** asks the operator to choose the PTT method `rts` when the CAT cable keys
+   the radio on RTS, because a hardware line drops by itself when the gateway stops (Guide 4,
+   release path 3). The default stays `cat`, since other cables have no PTT line.
+2. **The connection test** treats Hamlib's `None` as no description.
+3. **The wizard** says when a sound card was paired only by a shared hub, and asks the operator
+   to check it. A card on the radio's own USB device needs no such note.
+4. **The antenna question** becomes "Is an antenna or a dummy load connected, or do you accept a
+   key-up of a moment without one". It still needs a typed answer with no default, and the
+   wizard still asks for an antenna or a dummy load first.
+5. **For T5.8.** Every opening of the port can key some interfaces for a moment, so the gateway
+   opens it once for its run: the connection manager checks the radio over the open connection
+   and restarts `rigctld` only after a failure, never on a schedule.
+6. **The profile stays unverified.** The test confirmed the Hamlib model, the CAT rate and the
+   PTT readback, not the turnaround or the duty-cycle fraction, which need transmitting (T5.8).
+7. **Evidence.** The description `None` shown as none; the hub note shown for a card paired by a
+   shared hub and not for one on the radio's own USB device; the new antenna question with no
+   default and `--yes` unable to answer it; the G90 checklist line.
