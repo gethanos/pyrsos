@@ -67,6 +67,9 @@ review and testing over the first public test release, 0.1.0, with nothing chang
   every night on 500,000 altered frames; every decoder is fuzzed every night; every session
   and record scenario passes thousands of simulated runs; the whole two-gateway path passes
   200.
+- **In progress on `main`:** station setup for real radios: profiles for common Icom, Yaesu,
+  Kenwood, Xiegu and Elecraft radios, and finding a radio's USB serial ports and sound card on
+  Linux. Nothing transmits yet.
 - **Not yet:** real radios and real modems, crowded bands with many stations, and moving off
   the calling frequency. Those are the next milestones, in the
   [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).

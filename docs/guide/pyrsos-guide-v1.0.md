@@ -125,7 +125,7 @@ Radio configuration belongs to the gateway, never to an application. Application
 
 | Part | Responsibility |
 | --- | --- |
-| Radio profiles | Data files shipped with the gateway, not a specification registry, because radios do not affect interoperability. Each profile is a thin layer over Hamlib: Hamlib model, USB identifiers for detection, recommended PTT method, audio device hints, turnaround and AGC allowances, duty-cycle fraction, level settings, a per-model menu checklist, and who verified it on real hardware |
+| Radio profiles | Data files shipped with the gateway, not a specification registry, because radios do not affect interoperability. Each profile is a thin layer over Hamlib: Hamlib model, USB identifiers for detection, recommended PTT method, the CAT rate to set on the radio, audio device hints, turnaround and AGC allowances, duty-cycle fraction, level settings, a per-model menu checklist, and who verified it on real hardware |
 | Device discovery | Lists serial and audio devices by stable identity (`/dev/serial/by-id`, USB vendor, product and serial number), never by names like `/dev/ttyUSB0`; pairs a radio's USB sound card with its serial port through their position in the USB tree. Detection only suggests a model: the gateway connects, the radio identifies itself through Hamlib, and the operator confirms. Where the platform can renumber a device (Windows after a USB reset or re-plug), the station file keeps each device's name next to its identifier; if the identifier is gone, the device with that exact name is used only when exactly one has it, never a guess between two |
 | Station configuration | One declarative file owned by the gateway: radio, PTT method, audio devices, levels and limits. Applications hold no CAT or audio settings |
 | Antenna tuner | Chosen once in the station file: none, built into the radio (tuned through Hamlib over the `rigctld` link), or external. An operator request or the optional "tune before first transmission on a new frequency" setting starts it; every tuning carrier goes through the transmit controller (spec 13.2, 13.3) |
@@ -683,6 +683,7 @@ What M5 built around the runtime, each part with the decision that records it:
 | Module | What it does | Decisions |
 | --- | --- | --- |
 | `gateway/config.py`, `devices.py` | The station file: one TOML file read and checked in full before anything opens; devices found again by identifier, or by a name only one device has | 0052 |
+| `gateway/radio/` | Station setup: radio profiles shipped as data files, each held to its Hamlib model; Linux discovery of USB serial ports and sound cards by stable identity, paired by their place in the USB tree, with the profiles each radio's USB identity suggests | 0084 |
 | `gateway/startup.py`, `logs.py`, `clock.py` | Start-up in order: file, logs, store, radio, PTT released and verified, radio check, then the runtime; logs name version and commit; the real clocks | 0052, 0055 |
 | `gateway/store/` | SQLite in WAL mode with full sync; numbered migrations; one transaction per received message and its duplicate entry; the outbox; Session ID halves held for a full horizon of running time; every call under one lock | 0050, 0053, 0057 |
 | `apps/im/` | Pyrsos-IM codec, inbox and outbox: the UID stored before any send, states as spec 10.4, one conditional update per change | 0049, 0051, 0064 |
@@ -822,7 +823,10 @@ The first public test release is simulation only. The next tasks put the gateway
 radio, in this order, before M6:
 
 - **Station setup** (section 4.1): radio profiles, device discovery, audio pairing and the
-  setup wizard.
+  setup wizard. Profiles for 23 common radios, Linux discovery and pairing, the station file
+  naming a profile, and the operator endpoints are done (decision 0084). Next: the
+  `rigctld` connection manager with the connection test, and the setup command that writes
+  the first station file; the PTT test and level calibration come with T5.8.
 - **Message history:** a retention period for inbox, outbox and history, chosen after field use;
   pagination is done (decision 0081). The received-UID record keeps its own lifetime: deleting a
   message from the history must never delete its UID.
