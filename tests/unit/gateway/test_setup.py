@@ -110,8 +110,7 @@ def found() -> Discovery:
 
 
 LOAD_QUESTION = (
-    "Is an antenna or a dummy load connected, or do you accept a key-up of a moment"
-    " without one (y/n)"
+    "Is an antenna or a dummy load connected, or do you accept a short key-up without one (y/n)"
 )
 
 

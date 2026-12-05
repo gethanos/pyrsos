@@ -16,7 +16,7 @@ written here, on the station, before the gateway runs. The wizard:
    hardware, and the operator decides;
 4. asks for the PTT method, the CAT rate and the sound card, each defaulting to
    the profile's or to what discovery found;
-5. warns that opening the serial port can key some interfaces for a moment, and,
+5. warns that opening the serial port can key some interfaces briefly, and,
    for a model with hardware handshake whose USB identity does not name the radio,
    that an interface keying on RTS would transmit while the port is open; the
    operator must type the confirmations, and declining leaves the port closed;
@@ -29,7 +29,7 @@ for scripted installs, and stops where a value has no default, as the safety
 confirmations have none (``--load-connected`` states the antenna or load).
 
 The connection test sends no PTT command. Opening the serial port can still key
-some interfaces for a moment, as step 5 says. The PTT test and level calibration
+some interfaces briefly, as step 5 says. The PTT test and level calibration
 come with the transmit controller (T5.8).
 """
 
@@ -457,13 +457,14 @@ class Wizard:
         ui.say("")
         ui.say("Before the connection test:")
         ui.say(
-            "  Opening the serial port can key some interfaces for a moment, before Hamlib"
-            " holds the lines low; no software setting can prevent that."
+            "  Opening the serial port can key some interfaces before Hamlib holds the lines"
+            " low, which it does about 50 ms after opening; on some stations the radio then"
+            " transmits for up to about a second. No setting here can prevent that."
         )
         ui.say(
             "  Connect an antenna or a dummy load, so that a key-up never goes into an open"
             " antenna socket. That protects the radio; it does not prevent the key-up. Without"
-            " one, go on only if you accept that the radio may key for a moment."
+            " one, go on only if you accept a short key-up."
         )
         if c.caps.hardware_handshake and not c.own_usb:
             ui.say(
@@ -485,8 +486,7 @@ class Wizard:
             return True
         return yes_no(
             ui,
-            "Is an antenna or a dummy load connected, or do you accept a key-up of a moment"
-            " without one",
+            "Is an antenna or a dummy load connected, or do you accept a short key-up without one",
             None,
         )
 

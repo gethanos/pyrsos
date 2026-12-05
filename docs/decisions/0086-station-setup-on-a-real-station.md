@@ -72,3 +72,5 @@ Hamlib 4.6.2, at 1 W.
    note shown for a card paired by a shared hub and not for one on the radio's own USB device;
    the new antenna question with no default and `--yes` unable to answer it; the G90 checklist
    line.
+
+*Corrected after measuring the port opened through rigctld: finding 3 holds for a port opened directly. Hamlib sets `rts_state` and `dtr_state` only after a pause of 50 ms that follows opening and setting up the port (`serial_open` in 4.6.2 and the development branch); on this station a trace showed one opening and RTS cleared 54.5 ms after it, and the G90 then transmitted for about a second. The wizard and TESTING.md say a short key-up of up to about a second.*
