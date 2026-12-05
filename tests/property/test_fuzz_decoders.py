@@ -53,7 +53,7 @@ from pyrsos.codec.tlv import (
     split_tlvs,
 )
 from tests.golden import ctx_sim, frame, vectors
-from tests.roundtrip import assert_round_trip
+from tests.roundtrip import assert_round_trip, carries_profile_0
 
 FUZZ_EXAMPLES = int(os.environ.get("PYRSOS_FUZZ_EXAMPLES", "1000"))
 fuzz = settings(
@@ -212,11 +212,19 @@ def test_fuzz_decode_frame_session(data: bytes) -> None:
 
 @fuzz
 @given(st.sampled_from(sorted(FrameType)), st.binary(max_size=2048))
+# A channel opened for application profile 0x0000: it decodes but never encodes
+# (decision 0081), and the body-level round trip once failed on it.
+@example(FrameType.CHANNEL_OPEN, b"\x00\x00\x00\x00")
 def test_fuzz_decode_body(ftype: FrameType, payload: bytes) -> None:
     # Without the envelope's size limit, so linear allocation is tested on
     # payloads up to 2 KiB for every frame type.
     body = bounded(lambda d: decode_body(ftype, memoryview(d)), payload)
-    if body is not None:
+    if body is None:
+        return
+    if carries_profile_0(body):
+        with pytest.raises(ValueError, match="0x0000"):
+            encode_body(ftype, body)
+    else:
         assert encode_body(ftype, body) == payload
 
 
