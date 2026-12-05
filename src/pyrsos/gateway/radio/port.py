@@ -161,14 +161,27 @@ class SerialPort:
 
 
 class _Pipe:
-    """One direction of the relay: what could not be written yet waits here."""
+    """One direction of the relay: what could not be written yet waits here.
 
-    def __init__(self, loop: asyncio.AbstractEventLoop, fd: int) -> None:
+    A write that fails for any reason other than "try again later" goes to
+    ``on_error`` once; the pipe then drops what was pending and stops writing.
+    """
+
+    def __init__(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        fd: int,
+        on_error: Callable[[OSError], None],
+    ) -> None:
         self.loop = loop
         self.fd = fd
+        self.on_error = on_error
         self.pending = b""
+        self.failed = False
 
     def send(self, data: bytes) -> None:
+        if self.failed:
+            return
         if self.pending:
             self.pending += data
             return
@@ -176,6 +189,9 @@ class _Pipe:
             written = os.write(self.fd, data)
         except BlockingIOError:
             written = 0
+        except OSError as e:
+            self._fail(e)
+            return
         if written < len(data):
             self.pending = data[written:]
             self.loop.add_writer(self.fd, self._flush)
@@ -185,9 +201,20 @@ class _Pipe:
             written = os.write(self.fd, self.pending)
         except BlockingIOError:
             return
+        except OSError as e:
+            self._fail(e)
+            return
         self.pending = self.pending[written:]
         if not self.pending:
             self.loop.remove_writer(self.fd)
+
+    def _fail(self, error: OSError) -> None:
+        if self.failed:
+            return
+        self.failed = True
+        self.pending = b""
+        self.loop.remove_writer(self.fd)
+        self.on_error(error)
 
     def close(self) -> None:
         self.loop.remove_writer(self.fd)
@@ -221,8 +248,10 @@ class Relay:
         tty.setraw(slave)
         os.set_blocking(master, False)
         self._loop, self._master, self._slave = loop, master, slave
-        self._to_radio = _Pipe(loop, fd)
-        self._to_hamlib = _Pipe(loop, master)
+        self._to_radio = _Pipe(loop, fd, lambda e: self._lose(f"the radio's port failed: {e}"))
+        self._to_hamlib = _Pipe(
+            loop, master, lambda e: self._lose(f"the relay to rigctld failed: {e}")
+        )
         loop.add_reader(fd, self._from_radio)
         loop.add_reader(master, self._from_hamlib)
         self.path = os.ttyname(slave)
@@ -249,10 +278,7 @@ class Relay:
         except (BlockingIOError, OSError):
             return  # nothing to read; the relay's own far end keeps the terminal open
         if data:
-            try:
-                self._to_radio.send(data)
-            except OSError as e:
-                self._lose(f"the radio's port failed: {e}")
+            self._to_radio.send(data)
 
     def _lose(self, reason: str) -> None:
         if self.lost is not None:
