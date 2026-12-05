@@ -1,29 +1,26 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The radio through Hamlib's ``rigctld`` (Guide 4.1; decision 0085).
+"""The radio through Hamlib's ``rigctld`` (Guide 4.1; decisions 0085 and 0087).
 
 - ``command`` builds the ``rigctld`` command line for a station's radio.
 - ``RigctldClient`` speaks rigctld's extended protocol over TCP, every read
   bounded by a timeout, because some commands never answer.
 - ``RigctldProcess`` starts one ``rigctld`` on the loopback address and waits
   until it answers.
+- ``OwnedRadio`` opens the radio's serial port as the gateway owns it, relays
+  it to a pseudo-terminal and starts ``rigctld`` on that terminal.
 - ``RadioLink`` is the connection manager: it keeps ``rigctld`` running,
   checks the radio at an interval and restarts it after a failure, with a
   growing pause, and reports every change of health.
 - ``check_connection`` is the setup wizard's connection test. It sends only
   read commands: none that keys the radio or changes a setting.
 
-**Serial lines.** Linux raises RTS and DTR when a serial port opens. Hamlib
-drops the PTT line itself and leaves the other lines to its ``rts_state`` and
-``dtr_state`` settings, so the command holds every line that is not the PTT line
-low: an interface that keys the radio on RTS (a Digirig, say) would otherwise
-transmit as soon as the port opens. RTS is left alone where the model uses
-hardware handshake, because there it is a flow-control line and Hamlib refuses to
-set it.
-
-Hamlib can lower the lines only after the port is open, so an interface keyed by
-RTS or DTR can still key the radio for a moment each time rigctld opens the port.
-No setting here prevents that; the setup wizard warns the operator before its
-connection test (decision 0085).
+**The port and its lines belong to the gateway** (``port.py``). ``rigctld``
+opens only the pseudo-terminal the relay offers, so its own opening, its pause
+before setting the lines and its clearing of ``HUPCL`` touch nothing real, and
+the command sets no lines. PTT on RTS or DTR is keyed by the gateway on the real
+port; ``rigctld`` is still told PTT by CAT (``-P RIG``) for every method except
+VOX, because the backend's own reading of the radio's transmit state is then
+the PTT readback, while with ``-P NONE`` Hamlib answers only from its cache.
 
 rigctld listens on 127.0.0.1 only. No command here keys the radio; the transmit
 controller that does comes with T5.8.
@@ -38,9 +35,16 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from pyrsos.gateway.radio.hamlib import INSTALL, RIGCTLD
+from pyrsos.gateway.radio.port import Lines, PortError, Relay, SerialPort
 
 LOOPBACK = "127.0.0.1"
-PTT_TYPES = {"cat": "RIG", "rts": "RTS", "dtr": "DTR", "vox": "NONE"}
+# Hamlib's backends wait about a second per try and retry three times, so rigctld
+# can take about four seconds to report a radio that does not answer; the client
+# waits longer than that before it gives up on an answer.
+COMMAND_TIMEOUT_S = 10.0
+# rigctld's PTT type per station PTT method: lines are keyed by the gateway, and
+# PTT by CAT gives rigctld the backend's own readback of the transmit state.
+PTT_TYPES = {"cat": "RIG", "rts": "RIG", "dtr": "RIG", "vox": "NONE"}
 
 
 class RigctldError(Exception):
@@ -55,16 +59,16 @@ class RigctldError(Exception):
 @dataclass(frozen=True, slots=True)
 class RigctldSettings:
     hamlib_model: int
-    device: str  # the serial device rigctld opens
-    ptt: str  # cat, rts, dtr or vox
+    device: str  # what rigctld opens: the relay's pseudo-terminal, for a serial model
+    ptt: str  # the station's PTT method: cat, rts, dtr or vox
     serial_speed: int | None = None  # None: Hamlib's default for the model
-    hardware_handshake: bool = False  # from the model's capabilities
     port: int = 4532
     serial: bool = True  # False for a model Hamlib does not reach over a serial port
 
 
 def command(settings: RigctldSettings, program: str = RIGCTLD) -> list[str]:
-    """The rigctld command line for these settings."""
+    """The rigctld command line for these settings. No lines are set: the
+    pseudo-terminal has none, and the real port's belong to the gateway."""
     args = [
         program,
         "-m",
@@ -78,15 +82,8 @@ def command(settings: RigctldSettings, program: str = RIGCTLD) -> list[str]:
         "-t",
         str(settings.port),
     ]
-    if not settings.serial:
-        return args  # no serial port: no rate and no lines to set
-    if settings.serial_speed is not None:
+    if settings.serial and settings.serial_speed is not None:
         args += ["-s", str(settings.serial_speed)]
-    # Every line that is not the PTT line stays low (see the module docstring).
-    if settings.ptt != "dtr":
-        args += ["-C", "dtr_state=OFF"]
-    if settings.ptt != "rts" and not settings.hardware_handshake:
-        args += ["-C", "rts_state=OFF"]
     return args
 
 
@@ -112,10 +109,13 @@ class RigctldClient:
         self.closed = False
 
     @classmethod
-    async def connect(cls, port: int, timeout_s: float = 3.0) -> RigctldClient:
+    async def connect(
+        cls, port: int, timeout_s: float = COMMAND_TIMEOUT_S, connect_timeout_s: float = 1.0
+    ) -> RigctldClient:
+        """A connection to rigctld; ``timeout_s`` bounds each command's answer."""
         try:
             reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(LOOPBACK, port), timeout_s
+                asyncio.open_connection(LOOPBACK, port), connect_timeout_s
             )
         except (OSError, TimeoutError) as e:
             raise RigctldError(f"rigctld on port {port} does not accept connections: {e}") from e
@@ -204,7 +204,7 @@ class RigctldProcess:
             if not self.running:
                 raise RigctldError(f"rigctld stopped: {await self._last_words()}")
             try:
-                return await RigctldClient.connect(self.settings.port, 1.0)
+                return await RigctldClient.connect(self.settings.port, connect_timeout_s=1.0)
             except RigctldError:
                 await asyncio.sleep(0.1)
         await self.stop()
@@ -231,6 +231,78 @@ class RigctldProcess:
         except TimeoutError:
             process.kill()
             await process.wait()
+
+
+@dataclass(frozen=True, slots=True)
+class RadioSettings:
+    """The station's radio as the gateway reaches it."""
+
+    hamlib_model: int
+    device: str  # the radio's serial port, as the station file names it
+    ptt: str  # cat, rts, dtr or vox
+    serial_speed: int | None  # the CAT rate; required for a serial model
+    hardware_handshake: bool = False  # from the model's capabilities
+    serial: bool = True  # False for a model Hamlib does not reach over a serial port
+
+
+class OwnedRadio:
+    """The radio's port owned by the gateway, relayed to ``rigctld`` (decision 0087).
+
+    ``start`` opens the port with its lines low and ``HUPCL`` set, starts the
+    relay and then ``rigctld`` on the relay's pseudo-terminal; ``stop`` undoes it
+    in the opposite order, and closing the port lowers its lines. A model that is
+    not reached over a serial port gets ``rigctld`` alone."""
+
+    def __init__(
+        self,
+        settings: RadioSettings,
+        on_lost: Callable[[str], None] | None = None,
+        lines: Lines | None = None,
+        program: str = RIGCTLD,
+    ) -> None:
+        self.settings = settings
+        self.on_lost = on_lost
+        self._lines = lines
+        self._program = program
+        self.port: SerialPort | None = None
+        self.relay: Relay | None = None
+        self.process: RigctldProcess | None = None
+
+    async def start(self) -> RigctldClient:
+        s = self.settings
+        device = s.device
+        try:
+            if s.serial:
+                if s.serial_speed is None:
+                    raise RigctldError("the CAT rate is needed to open the radio's port")
+                self.port = SerialPort(device, s.serial_speed, s.hardware_handshake, self._lines)
+                self.port.open()
+                self.relay = Relay(self.port, self.on_lost)
+                device = self.relay.start()
+            self.process = RigctldProcess(
+                RigctldSettings(
+                    s.hamlib_model, device, s.ptt, s.serial_speed, free_port(), s.serial
+                ),
+                program=self._program,
+            )
+            return await self.process.start()
+        except PortError as e:
+            await self.stop()
+            raise RigctldError(str(e)) from None
+        except RigctldError:
+            await self.stop()
+            raise
+
+    async def stop(self) -> None:
+        process, self.process = self.process, None
+        if process is not None:
+            await process.stop()
+        relay, self.relay = self.relay, None
+        if relay is not None:
+            relay.stop()
+        port, self.port = self.port, None
+        if port is not None:
+            port.close()
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,11 +420,13 @@ __all__ = [
     "LOOPBACK",
     "PTT_TYPES",
     "ConnectionReport",
+    "OwnedRadio",
     "RadioLink",
     "RigctldClient",
     "RigctldError",
     "RigctldProcess",
     "RigctldSettings",
+    "RadioSettings",
     "check_connection",
     "command",
     "free_port",

@@ -40,7 +40,7 @@ import asyncio
 import json
 import sys
 from collections.abc import Callable, Coroutine, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -48,6 +48,7 @@ from pyrsos.codec.callsign import is_canonical
 from pyrsos.gateway.config import ConfigError, load_config
 from pyrsos.gateway.radio.discovery import Discovery, RadioCandidate, SoundCard, discover
 from pyrsos.gateway.radio.hamlib import Hamlib, HamlibError, HamlibModel, ModelList, SerialCaps
+from pyrsos.gateway.radio.port import Lines, PortError
 from pyrsos.gateway.radio.profiles import (
     PTT_METHODS,
     SERIAL_SPEEDS,
@@ -56,11 +57,10 @@ from pyrsos.gateway.radio.profiles import (
 )
 from pyrsos.gateway.radio.rigctld import (
     ConnectionReport,
+    OwnedRadio,
+    RadioSettings,
     RigctldError,
-    RigctldProcess,
-    RigctldSettings,
     check_connection,
-    free_port,
 )
 
 
@@ -172,21 +172,32 @@ def station_toml(c: Choices, store: str) -> str:
     return "\n".join(lines)
 
 
-Tester = Callable[[RigctldSettings], Coroutine[Any, Any, ConnectionReport]]
+Tester = Callable[[RadioSettings], Coroutine[Any, Any, ConnectionReport]]
 
 
-async def connection_test(settings: RigctldSettings) -> ConnectionReport:
-    """Starts rigctld for the radio, runs the connection test and stops it."""
-    process = RigctldProcess(settings)
+async def connection_test(settings: RadioSettings, lines: Lines | None = None) -> ConnectionReport:
+    """Opens the radio's port as the gateway owns it, relays it to rigctld, runs
+    the connection test and closes everything again (decision 0087). With PTT
+    on a line, the line must also read low on the port."""
+    radio = OwnedRadio(settings, lines=lines)
     try:
-        client = await process.start()
+        client = await radio.start()
     except RigctldError as e:
         return ConnectionReport(False, None, None, None, None, None, (str(e),))
     try:
-        return await check_connection(client)
+        report = await check_connection(client)
+        if settings.ptt in ("rts", "dtr") and radio.port is not None:
+            try:
+                rts, dtr = radio.port.read_lines()
+            except PortError as e:
+                return replace(report, ok=False, problems=(*report.problems, str(e)))
+            if (rts, dtr)[0 if settings.ptt == "rts" else 1]:
+                problem = f"the {settings.ptt.upper()} line reads high on the port"
+                return replace(report, ok=False, problems=(*report.problems, problem))
+        return report
     finally:
         await client.close()
-        await process.stop()
+        await radio.stop()
 
 
 @dataclass
@@ -426,13 +437,12 @@ class Wizard:
             if not yes_no(ui, "Write the station file without a connection test", False):
                 raise SetupError("stopped before the connection test; nothing was written")
             return
-        settings = RigctldSettings(
+        settings = RadioSettings(
             c.hamlib_model,
             c.device,
             c.ptt,
             c.serial_speed,
             c.caps.hardware_handshake,
-            free_port(),
             c.caps.serial,
         )
         ui.say("Connection test (read commands only; no command keys the radio)...")
@@ -457,9 +467,9 @@ class Wizard:
         ui.say("")
         ui.say("Before the connection test:")
         ui.say(
-            "  Opening the serial port can key some interfaces before Hamlib holds the lines"
-            " low, which it does about 50 ms after opening; on some stations the radio then"
-            " transmits for up to about a second. No setting here can prevent that."
+            "  Opening the serial port raises its RTS and DTR lines until the gateway lowers"
+            " them, at once; on some stations even that moment clicks the transmit relay or"
+            " keys the radio briefly. No setting here can prevent that."
         )
         ui.say(
             "  Connect an antenna or a dummy load, so that a key-up never goes into an open"

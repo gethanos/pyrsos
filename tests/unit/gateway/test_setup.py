@@ -4,6 +4,8 @@ its questions; Hamlib, discovery and the connection test are replaced, so these
 tests need no radio and no Hamlib."""
 
 import argparse
+import asyncio
+import sys
 import tomllib
 from collections.abc import Sequence
 from pathlib import Path
@@ -20,16 +22,18 @@ from pyrsos.gateway.radio.discovery import (
 )
 from pyrsos.gateway.radio.hamlib import INSTALL, Hamlib, HamlibError
 from pyrsos.gateway.radio.profiles import load_profiles, parse_profile
-from pyrsos.gateway.radio.rigctld import ConnectionReport, RigctldSettings
+from pyrsos.gateway.radio.rigctld import ConnectionReport, RadioSettings
 from pyrsos.gateway.setup import (
     Choices,
     SetupError,
     Terminal,
     Wizard,
+    connection_test,
     main,
     parse_args,
     station_toml,
 )
+from tests.hamlib import needs_hamlib
 
 
 def hamlib45(number: int, mfg: str, model: str, version: str, status: str, macro: str) -> str:
@@ -138,9 +142,9 @@ class Tester:
 
     def __init__(self, report: ConnectionReport | None = None) -> None:
         self.report = report or ConnectionReport(True, 7074000, "PKTUSB", 3000, False, None, ())
-        self.settings: list[RigctldSettings] = []
+        self.settings: list[RadioSettings] = []
 
-    async def __call__(self, settings: RigctldSettings) -> ConnectionReport:
+    async def __call__(self, settings: RadioSettings) -> ConnectionReport:
         self.settings.append(settings)
         return self.report
 
@@ -470,3 +474,42 @@ def test_a_card_on_the_radios_own_usb_device_needs_no_hub_note(tmp_path: Path) -
         del CAPS["3085"]
     assert c.audio == card
     assert not any("shares a USB hub" in line for line in op.said)
+
+
+# ------------------------------------------- the connection test on the owned port
+
+linux = pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only")
+
+
+@linux
+@needs_hamlib
+def test_the_connection_test_runs_through_the_gateways_port() -> None:
+    from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines
+
+    with KenwoodRadio() as radio:
+        lines = RecordedLines()
+        settings = RadioSettings(TS480, radio.path, "rts", 38400)
+        report = asyncio.run(connection_test(settings, lines))
+        assert report.ok and report.frequency_hz == 14_074_000, report.problems
+        assert lines.log == ["lower"]  # lowered at opening, never raised
+        assert "TX" not in radio.heard
+
+
+@linux
+@needs_hamlib
+def test_a_ptt_line_that_reads_high_fails_the_connection_test() -> None:
+    from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines
+
+    class StuckHigh(RecordedLines):
+        def lower(self, fd: int) -> None:
+            self.log.append("lower")  # the driver ignores it: RTS stays high
+
+    with KenwoodRadio() as radio:
+        report = asyncio.run(
+            connection_test(RadioSettings(TS480, radio.path, "rts", 38400), StuckHigh())
+        )
+        assert not report.ok and "the RTS line reads high on the port" in report.problems
+        cat = asyncio.run(
+            connection_test(RadioSettings(TS480, radio.path, "cat", 38400), StuckHigh())
+        )
+        assert cat.ok  # with PTT by CAT the lines are not the PTT

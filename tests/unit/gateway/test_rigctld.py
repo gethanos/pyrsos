@@ -12,7 +12,9 @@ import pytest
 
 from pyrsos.gateway.radio.hamlib import INSTALL
 from pyrsos.gateway.radio.rigctld import (
+    OwnedRadio,
     RadioLink,
+    RadioSettings,
     RigctldClient,
     RigctldError,
     RigctldProcess,
@@ -31,48 +33,36 @@ def args_of(**kw: Any) -> list[str]:
 
 
 def test_the_command_line() -> None:
-    assert args_of(ptt="rts") == [
+    assert args_of(ptt="rts", serial_speed=19200) == [
         "rigctld",
         "-m",
         "3073",
         "-r",
         DEV,
         "-P",
-        "RTS",
+        "RIG",
         "-T",
         "127.0.0.1",
         "-t",
         "4600",
-        "-C",
-        "dtr_state=OFF",
+        "-s",
+        "19200",
     ]
 
 
-def test_every_line_that_is_not_the_ptt_line_is_held_low() -> None:
-    # Linux raises RTS and DTR on open; an interface keyed by RTS would transmit.
-    cat = args_of(hamlib_model=3088, ptt="cat", serial_speed=19200)
-    assert cat[-6:] == ["-s", "19200", "-C", "dtr_state=OFF", "-C", "rts_state=OFF"]
-    assert "-P" in cat and cat[cat.index("-P") + 1] == "RIG"
-    dtr = args_of(ptt="dtr")
-    assert dtr[-2:] == ["-C", "rts_state=OFF"] and "dtr_state=OFF" not in dtr
+def test_no_lines_are_set_and_line_ptt_reads_back_by_cat() -> None:
+    # The port's lines belong to the gateway (decision 0087): rigctld sets none,
+    # and is told PTT by CAT so its readback asks the radio, for every method but VOX.
+    for ptt in ("cat", "rts", "dtr"):
+        args = args_of(ptt=ptt)
+        assert args[args.index("-P") + 1] == "RIG" and "-C" not in args
     vox = args_of(ptt="vox")
-    assert vox[vox.index("-P") + 1] == "NONE" and vox[-4:] == [
-        "-C",
-        "dtr_state=OFF",
-        "-C",
-        "rts_state=OFF",
-    ]
-
-
-def test_rts_is_left_to_hardware_handshake() -> None:
-    # Hamlib refuses rts_state where RTS is a flow-control line (FT-991, TS-590).
-    args = args_of(hamlib_model=1035, ptt="cat", serial_speed=38400, hardware_handshake=True)
-    assert "rts_state=OFF" not in args and args[-2:] == ["-C", "dtr_state=OFF"]
+    assert vox[vox.index("-P") + 1] == "NONE" and "-C" not in vox
 
 
 def test_a_model_without_a_serial_port_gets_no_serial_settings() -> None:
     args = args_of(hamlib_model=1, ptt="cat", serial_speed=19200, serial=False)
-    assert "-C" not in args and "-s" not in args
+    assert "-s" not in args
 
 
 # ------------------------------------------------------------ a scripted server
@@ -149,10 +139,38 @@ def test_a_command_that_never_answers_closes_the_client() -> None:
     run(go)
 
 
+def test_a_slow_answer_is_waited_for() -> None:
+    # rigctld can take about four seconds to report a radio that does not answer
+    # (Hamlib's one-second tries and three retries); the client must not give up
+    # first and leave the connection out of step.
+    async def go() -> None:
+        async def slow(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            try:
+                while await reader.readline():
+                    await asyncio.sleep(1.5)
+                    writer.write(b"get_info:\nInfo: late\nRPRT 0\n")
+                    await writer.drain()
+            finally:
+                # Python 3.12's wait_closed() waits for every connection to close.
+                writer.close()
+
+        srv = await asyncio.start_server(slow, "127.0.0.1", 0)
+        try:
+            client = await RigctldClient.connect(srv.sockets[0].getsockname()[1])
+            assert await client.command("get_info") == {"Info": "late"}
+            assert not client.closed
+            await client.close()
+        finally:
+            srv.close()
+            await srv.wait_closed()
+
+    run(go)
+
+
 def test_nothing_listening_is_an_error() -> None:
     async def go() -> None:
         with pytest.raises(RigctldError, match="does not accept connections"):
-            await RigctldClient.connect(free_port(), timeout_s=0.5)
+            await RigctldClient.connect(free_port(), connect_timeout_s=0.5)
 
     run(go)
 
@@ -285,3 +303,76 @@ def test_the_link_restarts_rigctld_and_reports_health_once_per_change() -> None:
     run(go)
     assert [h for h, _ in changes[:3]] == [True, False, True]
     assert changes[1][1] is not None
+
+
+# ------------------------------------------- the owned port with the real rigctld
+
+linux_and_hamlib = pytest.mark.skipif(
+    sys.platform != "linux", reason="the port owner is Linux only"
+)
+
+
+@linux_and_hamlib
+@needs_hamlib
+def test_rigctld_reaches_a_radio_through_the_owned_port() -> None:
+    # Hamlib's real rigctld talks to an emulated Kenwood TS-480 through the
+    # gateway's port owner and relay; the port's lines are the gateway's.
+    from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines
+
+    lines = RecordedLines()
+
+    async def go(radio: KenwoodRadio) -> None:
+        owned = OwnedRadio(RadioSettings(TS480, radio.path, "cat", 38400), lines=lines)
+        client = await owned.start()
+        try:
+            report = await check_connection(client)
+            assert report.ok and report.frequency_hz == 14_074_000 and report.mode == "USB"
+            await client.command("set_ptt", "1")  # CAT PTT goes through Hamlib
+            assert radio.transmitting
+            assert (await client.command("get_ptt"))["PTT"] == "1"
+            await client.command("set_ptt", "0")
+            assert not radio.transmitting
+        finally:
+            await client.close()
+            await owned.stop()
+        assert owned.port is None and owned.relay is None and owned.process is None
+
+    with KenwoodRadio() as radio:
+        run(lambda: go(radio))
+        assert {"ID", "FA"} <= set(radio.heard)
+    assert lines.log[0] == "lower"  # the gateway lowered the lines before anything
+
+
+@linux_and_hamlib
+@needs_hamlib
+def test_with_line_ptt_rigctld_reads_the_radio_and_never_keys_it() -> None:
+    from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines
+
+    async def go(radio: KenwoodRadio) -> None:
+        owned = OwnedRadio(RadioSettings(TS480, radio.path, "rts", 38400), lines=RecordedLines())
+        client = await owned.start()
+        try:
+            assert (await check_connection(client)).ok
+            radio.transmitting = True  # as when the gateway keys RTS (T5.8)
+            await asyncio.sleep(1.0)  # past Hamlib's cache of the PTT state
+            assert (await client.command("get_ptt"))["PTT"] == "1"  # read from the radio
+        finally:
+            await client.close()
+            await owned.stop()
+
+    with KenwoodRadio() as radio:
+        run(lambda: go(radio))
+        assert "TX" not in radio.heard  # Hamlib never keyed it
+
+
+@linux_and_hamlib
+def test_a_port_that_cannot_be_opened_stops_before_rigctld() -> None:
+    owned = OwnedRadio(RadioSettings(TS480_MODEL, "/dev/pyrsos-no-such-port", "cat", 19200))
+    with pytest.raises(RigctldError, match="cannot be opened"):
+        run(owned.start)
+    assert owned.process is None and owned.port is None
+    with pytest.raises(RigctldError, match="CAT rate is needed"):
+        run(OwnedRadio(RadioSettings(TS480_MODEL, "/dev/ttyUSB0", "cat", None)).start)
+
+
+TS480_MODEL = 2028
