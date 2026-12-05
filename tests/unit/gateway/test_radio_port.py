@@ -14,6 +14,8 @@ from typing import Any
 
 import pytest
 
+from tests.radio_emulator import RecordedLines
+
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only")
 
 if sys.platform == "linux":
@@ -27,25 +29,6 @@ if sys.platform == "linux":
         SerialPort,
         hupcl_on,
     )
-
-
-class RecordedLines:
-    """RTS and DTR as a list of what was done, in order."""
-
-    def __init__(self, log: list[str]) -> None:
-        self.log = log
-        self.state = (True, True)  # the kernel raises both when a port opens
-
-    def lower(self, fd: int) -> None:
-        self.log.append("lower")
-        self.state = (False, False)
-
-    def set(self, fd: int, rts: bool | None = None, dtr: bool | None = None) -> None:
-        self.log.append(f"set rts={rts} dtr={dtr}")
-        self.state = (self.state[0] if rts is None else rts, self.state[1] if dtr is None else dtr)
-
-    def read(self, fd: int) -> tuple[bool, bool]:
-        return self.state
 
 
 @pytest.fixture
