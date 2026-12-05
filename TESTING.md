@@ -46,9 +46,20 @@ Each takes a few minutes. Note what you expected and what happened; both matter.
 
 ## Station setup with your radio (on `main`, Linux)
 
-The setup wizard is on `main`, not in the 0.1.1 release. It only reads from the radio: it never
-keys it or changes a setting. It needs Hamlib (Arch `sudo pacman -S hamlib`, Debian and Ubuntu
-`sudo apt install libhamlib-utils`, Fedora `sudo dnf install hamlib`).
+The setup wizard is on `main`, not in the 0.1.1 release. Its connection test sends only read
+commands: none keys the radio or changes a setting. It needs Hamlib (Arch
+`sudo pacman -S hamlib`, Debian and Ubuntu `sudo apt install libhamlib-utils`, Fedora
+`sudo dnf install hamlib`).
+
+**Before the test, connect an antenna or a dummy load.** Opening a serial port raises its RTS
+and DTR lines until Hamlib lowers them, so an interface that keys the transmitter on one of
+those lines can key the radio for a moment; no software setting can prevent that. An antenna
+or a dummy load protects the radio from a key-up into an open socket; it does not prevent the
+key-up. The wizard asks you to confirm this before it opens the port. If your radio uses
+hardware handshake and its USB identity does not name it, the wizard also asks whether it is
+connected through an interface that keys the transmitter on RTS. That includes the Yaesu radios
+on their own USB, whose bridge chip interfaces use too. With such an interface the radio would
+transmit for as long as the port is open, so answer no and do not run the test.
 
 Connect the radio by USB, or through its interface, switch it on, and from the repository run:
 

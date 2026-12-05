@@ -9,8 +9,8 @@
 - ``RadioLink`` is the connection manager: it keeps ``rigctld`` running,
   checks the radio at an interval and restarts it after a failure, with a
   growing pause, and reports every change of health.
-- ``check_connection`` is the setup wizard's connection test. It only reads:
-  it never keys the radio or changes a setting.
+- ``check_connection`` is the setup wizard's connection test. It sends only
+  read commands: none that keys the radio or changes a setting.
 
 **Serial lines.** Linux raises RTS and DTR when a serial port opens. Hamlib
 drops the PTT line itself and leaves the other lines to its ``rts_state`` and
@@ -20,7 +20,12 @@ transmit as soon as the port opens. RTS is left alone where the model uses
 hardware handshake, because there it is a flow-control line and Hamlib refuses to
 set it.
 
-rigctld listens on 127.0.0.1 only. Nothing here keys the radio; the transmit
+Hamlib can lower the lines only after the port is open, so an interface keyed by
+RTS or DTR can still key the radio for a moment each time rigctld opens the port.
+No setting here prevents that; the setup wizard warns the operator before its
+connection test (decision 0085).
+
+rigctld listens on 127.0.0.1 only. No command here keys the radio; the transmit
 controller that does comes with T5.8.
 """
 
@@ -240,7 +245,7 @@ class ConnectionReport:
 
 
 async def check_connection(client: RigctldClient) -> ConnectionReport:
-    """The setup wizard's connection test. It only reads: the frequency, which
+    """The setup wizard's connection test, read commands only: the frequency, which
     must answer, the mode, the PTT state, which must read released when the
     radio reports it, and the radio's own description where it gives one."""
     problems: list[str] = []

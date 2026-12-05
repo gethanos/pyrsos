@@ -16,12 +16,17 @@ written here, on the station, before the gateway runs. The wizard:
    hardware, and the operator decides;
 4. asks for the PTT method, the CAT rate and the sound card, each defaulting to
    the profile's or to what discovery found;
-5. runs the connection test, which only reads from the radio;
+5. warns that opening the serial port can key some interfaces for a moment, and,
+   for a model with hardware handshake whose USB identity does not name the radio,
+   that an interface keying on RTS would transmit while the port is open; the
+   operator must type the confirmations, and declining leaves the port closed;
+   then runs the connection test, which sends only read commands;
 6. shows the radio's checklist, writes the file and reads it back exactly as the
    gateway will.
 
 Every suggestion is confirmed by the operator; ``--yes`` accepts each default,
-for scripted installs, and stops where a value has no default. Nothing is
+for scripted installs, and stops where a value has no default, as the safety
+confirmations have none (``--load-connected`` states the antenna or load). Nothing is
 keyed: the PTT test and level calibration come with the transmit controller
 (T5.8).
 """
@@ -101,9 +106,12 @@ def choose(ui: Ui, question: str, options: Sequence[str], default: int = 1) -> i
         ui.say(f"  Answer with a number from 1 to {len(options)}.")
 
 
-def yes_no(ui: Ui, question: str, default: bool) -> bool:
+def yes_no(ui: Ui, question: str, default: bool | None) -> bool:
+    """A yes or no; with ``default`` None the operator must type the answer,
+    and ``--yes`` cannot give it."""
+    shown = None if default is None else ("y" if default else "n")
     while True:
-        answer = ui.ask(f"{question} (y/n)", "y" if default else "n").lower()
+        answer = ui.ask(f"{question} (y/n)", shown).lower()
         if answer in ("y", "yes"):
             return True
         if answer in ("n", "no"):
@@ -122,6 +130,7 @@ class Choices:
     audio: SoundCard | None = None
     checklist: list[str] = field(default_factory=list)
     caps: SerialCaps = field(default_factory=lambda: SerialCaps(True))
+    own_usb: bool = False  # the USB identity names the radio: its own port, not an interface
 
 
 def station_toml(c: Choices, store: str) -> str:
@@ -320,6 +329,12 @@ class Wizard:
                     f"({profile.name}): update Hamlib"
                 )
             c.profile, c.hamlib_model = profile, profile.hamlib_model
+            c.own_usb = (
+                candidate is not None
+                and profile.id in candidate.models
+                and profile.usb is not None
+                and profile.usb.names_radio
+            )
             c.checklist = list(profile.checklist)
         else:
             assert model is not None
@@ -398,6 +413,11 @@ class Wizard:
         if args.no_test:
             ui.say("Connection test skipped (--no-test).")
             return
+        if not self._safe_to_open(c, args):
+            ui.say("Connection test not run: the serial port was not opened.")
+            if not yes_no(ui, "Write the station file without a connection test", False):
+                raise SetupError("stopped before the connection test; nothing was written")
+            return
         settings = RigctldSettings(
             c.hamlib_model,
             c.device,
@@ -407,7 +427,7 @@ class Wizard:
             free_port(),
             c.caps.serial,
         )
-        ui.say("Connection test (reads only; nothing is transmitted)...")
+        ui.say("Connection test (read commands only; no command keys the radio)...")
         report = asyncio.run(self.tester(settings))
         if report.ok:
             mode = f", {report.mode}" if report.mode else ""
@@ -421,6 +441,40 @@ class Wizard:
         ui.say(f"  Check that the radio is on, the cable and {c.device}{rate}, and the model.")
         if not yes_no(ui, "The connection test failed. Write the station file anyway", False):
             raise SetupError("stopped after the connection test failed; nothing was written")
+
+    def _safe_to_open(self, c: Choices, args: argparse.Namespace) -> bool:
+        """The confirmations asked before anything opens the serial port; False
+        when the operator declines one, and then the port stays closed."""
+        ui = self.ui
+        ui.say("")
+        ui.say("Before the connection test:")
+        ui.say(
+            "  Opening the serial port can key some interfaces for a moment, before Hamlib"
+            " holds the lines low; no software setting can prevent that."
+        )
+        ui.say(
+            "  Connect an antenna or a dummy load, so that a key-up never goes into an open"
+            " antenna socket. That protects the radio; it does not prevent the key-up."
+        )
+        if c.caps.hardware_handshake and not c.own_usb:
+            ui.say(
+                "  This model uses hardware handshake: RTS is a flow-control line and stays"
+                " high while the port is open, and Hamlib cannot hold it low."
+            )
+            ui.say(
+                "  Pyrsos cannot tell from the USB identity that this is the radio's own port"
+                " (a generic bridge chip, a port given by hand or a model found by search), so"
+                " it may be an interface. An interface that keys the transmitter on RTS would"
+                " transmit for as long as the port is open."
+            )
+            if not yes_no(
+                ui, "Is this interface one that does not key the transmitter on RTS", None
+            ):
+                return False
+        if args.load_connected:
+            ui.say("  Antenna or dummy load: connected (--load-connected).")
+            return True
+        return yes_no(ui, "Is an antenna or a dummy load connected", None)
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
@@ -439,6 +493,14 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--serial-speed", type=int, choices=SERIAL_SPEEDS)
     p.add_argument("--store", default="gateway.sqlite3", help="relative to the station file")
     p.add_argument("--no-test", action="store_true", help="skip the connection test")
+    p.add_argument(
+        "--load-connected",
+        action="store_true",
+        help=(
+            "for --yes: you state that an antenna or a dummy load is connected to the radio;"
+            " checking that it is stays your responsibility"
+        ),
+    )
     return p.parse_args(list(argv))
 
 

@@ -46,6 +46,12 @@ from typing import Any
 PTT_METHODS = ("cat", "rts", "dtr", "vox")
 SERIAL_SPEEDS = (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200)
 
+# Makers of USB serial bridge chips used in radios and interfaces alike: their
+# vendor ID alone says nothing about which device the chip is in.
+GENERIC_BRIDGE_VENDORS = frozenset(
+    {"10c4", "1a86", "0403", "067b"}
+)  # Silicon Labs, WCH, FTDI, Prolific
+
 _ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 _HEX4 = re.compile(r"^[0-9a-f]{4}$")
 _TOP = {
@@ -82,6 +88,14 @@ class UsbMatch:
     vendor: str  # four lowercase hex digits
     product: str
     serial_prefix: str | None = None
+
+    @property
+    def names_radio(self) -> bool:
+        """True when a match identifies the radio itself: by the model in its USB
+        serial number string, or by a vendor that is not a maker of generic bridge
+        chips. A match by a bridge chip alone (Yaesu's CP2105) does not, because an
+        interface built on the same chip matches it too (decision 0085)."""
+        return self.serial_prefix is not None or self.vendor not in GENERIC_BRIDGE_VENDORS
 
     def matches(self, vendor: str, product: str, serial: str | None) -> bool:
         if (vendor, product) != (self.vendor, self.product):
@@ -255,6 +269,7 @@ def suggest(
 
 
 __all__ = [
+    "GENERIC_BRIDGE_VENDORS",
     "PTT_METHODS",
     "SERIAL_SPEEDS",
     "ProfileError",

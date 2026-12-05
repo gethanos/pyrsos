@@ -836,7 +836,7 @@ radio, in this order, before M6:
   automated test that CI runs (the browser test skips without Playwright).
 - **Store errors in the API:** a store failure should reach a client as a clear, stated error,
   not a bare 500.
-- **T5.8** Real transmit controller with Hamlib rigctld and serial PTT; layered PTT release (section 4), duty-cycle accounting, health monitoring during transmission; built-in tuner control with tuning carriers under the controller (spec 13.3). Done when: a hardware-in-the-loop test with a dummy load, including process kill and USB unplug while keyed, and a tune request that keys only under a grant and stops at its limit.
+- **T5.8** Real transmit controller with Hamlib rigctld and serial PTT; layered PTT release (section 4), duty-cycle accounting, health monitoring during transmission; built-in tuner control with tuning carriers under the controller (spec 13.3). At start-up, a hardware-handshake model whose USB identity does not name the radio does not open its port until the station file states that its interface does not key on RTS (decision 0085). Done when: a hardware-in-the-loop test with a dummy load, including process kill and USB unplug while keyed, and a tune request that keys only under a grant and stops at its limit.
 
 ### M6 onward
 

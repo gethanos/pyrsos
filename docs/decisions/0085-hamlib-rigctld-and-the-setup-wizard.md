@@ -29,7 +29,9 @@
    therefore started with every line that is not the PTT line set off, so an interface that keys
    the radio on RTS does not transmit when the port opens. RTS is left alone where the model
    uses hardware handshake, because there it is flow control and Hamlib refuses to set it, and a
-   model without a serial port gets no serial settings. This carries out 0084, point 10.
+   model without a serial port gets no serial settings. This carries out 0084, point 10, as far
+   as software can: Hamlib lowers the lines only after the port is open, so an interface keyed by
+   RTS or DTR can still key the radio for a moment each time the port opens (point 11).
 6. **rigctld listens on 127.0.0.1 only.** The client uses the extended protocol, in which every
    answer ends with `RPRT n`, and bounds every read by a timeout, because some commands never
    answer; a timeout closes the connection, since later answers would be out of step.
@@ -37,9 +39,10 @@
    check that the radio answers, and after a failure stops `rigctld` and starts it again after a
    pause that doubles up to a limit. It reports each change of health once. Feeding that health
    to the transmit controller and to the `radio.*` events comes with T5.8.
-8. **The connection test only reads.** The frequency must answer and PTT must read released
-   where the radio reports it; the mode and the radio's own description are shown where given.
-   It never keys the radio or changes a setting, and a test holds it to read commands.
+8. **The connection test sends read commands only.** The frequency must answer and PTT must read
+   released where the radio reports it; the mode and the radio's own description are shown where
+   given. It sends no command that keys the radio or changes a setting, and a test holds it to
+   read commands. What opening the port itself can do is point 11.
 9. **The setup wizard** (`python -m pyrsos.gateway.setup`) writes the first station file, before
    the gateway runs (0084, point 9). Every suggestion is confirmed by the operator: the radio
    found on USB, its CAT port, the model, the profile, the PTT method, the CAT rate and the sound
@@ -52,7 +55,26 @@
 10. **CI requires Hamlib.** The tests job installs it and sets `PYRSOS_REQUIRE_HAMLIB`, so the
     tests against a real `rigctld` with Hamlib's dummy radio fail there instead of skipping when
     Hamlib is missing; elsewhere they skip.
-11. **Evidence.** Model lists in the 4.5 layout (all 283 models of Hamlib 4.5.5 read) and the 4.6
+11. **Confirmations before the serial port opens.** Before the connection test the wizard says
+    that opening the port can key some interfaces for a moment and that no software setting can
+    prevent it, and asks for an antenna or a dummy load to be connected: that protects the radio
+    from a key-up into an open socket, and the wizard says it does not prevent the key-up. For a
+    model with hardware handshake whose USB identity does not name the radio, it also says that
+    an interface keying on RTS would transmit for as long as the port is open, and asks whether
+    the interface keys on RTS. Both answers must be typed: they have no
+    default, so `--yes` cannot give them (`--load-connected` states the antenna or load for
+    scripted installs). Declining either leaves the port closed: rigctld is not started, and the
+    file is written only if the operator then says so. A USB identity names the radio only when
+    the chosen profile matched it by the model in the USB serial number string or by a vendor
+    that is not a maker of generic bridge chips (Silicon Labs, WCH, FTDI, Prolific). A match by a
+    bridge chip alone does not count, because an interface built on the same chip matches too:
+    so the hardware-handshake Yaesu radios on their CP2105 are always asked, and so is a port
+    given by hand or a model found by search.
+12. **For T5.8.** The gateway's own start-up opens the same port and must not rely on the wizard
+    having been run, so T5.8 carries the same rule into it: a hardware-handshake model whose USB
+    identity does not name the radio does not start `rigctld` until the station file states that
+    its interface does not key on RTS.
+13. **Evidence.** Model lists in the 4.5 layout (all 283 models of Hamlib 4.5.5 read) and the 4.6
     layout, overflowing names and lines of other shapes; capability dumps in both formats;
     command lines for every PTT method, for hardware handshake and for a model without a serial
     port; the client against a scripted server (answers, refusals, a command that never answers);
@@ -60,4 +82,7 @@
     real `rigctld` started, tested, killed and restarted by the connection manager; wizard runs
     for a radio through an interface (Xiegu G90), a radio found on USB (Icom IC-7300), a radio
     without a profile, a declined profile, a failed test, an existing file, a missing Hamlib, a
-    profile the installed Hamlib does not know, and a scripted install.
+    profile the installed Hamlib does not know, and a scripted install; the confirmations before
+    the port opens: declined (rigctld never started), typed only (an empty or unclear answer asks
+    again, `--yes` cannot answer), the interface question asked for a hardware-handshake model
+    given by hand or matched by a bridge chip, and not for one whose USB identity names it.

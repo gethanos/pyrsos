@@ -19,7 +19,7 @@ from pyrsos.gateway.radio.discovery import (
     UsbDevice,
 )
 from pyrsos.gateway.radio.hamlib import INSTALL, Hamlib, HamlibError
-from pyrsos.gateway.radio.profiles import load_profiles
+from pyrsos.gateway.radio.profiles import load_profiles, parse_profile
 from pyrsos.gateway.radio.rigctld import ConnectionReport, RigctldSettings
 from pyrsos.gateway.setup import (
     Choices,
@@ -151,7 +151,7 @@ def args(*extra: str) -> argparse.Namespace:
 def test_the_g90_through_its_interface(tmp_path: Path) -> None:
     # A radio without USB: the interface pairs, the model is searched and its
     # profile offered; the profile's CAT rate is not repeated in the file.
-    op = Operator(["2", "g90", "1", "y", "", "", "y", "sv1teu"])
+    op = Operator(["2", "g90", "1", "y", "", "", "y", "sv1teu", "y"])
     tester = Tester()
     path = tmp_path / "station.toml"
     c = wizard(op, tester).run(path, args())
@@ -174,7 +174,7 @@ def test_the_g90_through_its_interface(tmp_path: Path) -> None:
 
 
 def test_an_ic7300_found_on_usb(tmp_path: Path) -> None:
-    op = Operator(["1", "1", "", "", "", "SV1TEU"])
+    op = Operator(["1", "1", "", "", "", "SV1TEU", "y"])
     path = tmp_path / "station.toml"
     c = wizard(op).run(path, args())
     config = load_config(path)
@@ -189,7 +189,7 @@ def test_an_ic7300_found_on_usb(tmp_path: Path) -> None:
 
 
 def test_a_radio_without_a_profile(tmp_path: Path) -> None:
-    op = Operator(["2", "example r-1", "1", "dtr", "4800", "n", "SV1TEU"])
+    op = Operator(["2", "example r-1", "1", "dtr", "4800", "n", "SV1TEU", "y"])
     path = tmp_path / "station.toml"
     c = wizard(op).run(path, args())
     config = load_config(path)
@@ -200,7 +200,7 @@ def test_a_radio_without_a_profile(tmp_path: Path) -> None:
 
 
 def test_a_declined_profile_leaves_the_hamlib_model(tmp_path: Path) -> None:
-    op = Operator(["1", "2", "ic7300", "1", "n", "cat", "", "", "SV1TEU"])
+    op = Operator(["1", "2", "ic7300", "1", "n", "cat", "", "", "SV1TEU", "y"])
     path = tmp_path / "station.toml"
     wizard(op).run(path, args())
     config = load_config(path)
@@ -209,7 +209,7 @@ def test_a_declined_profile_leaves_the_hamlib_model(tmp_path: Path) -> None:
 
 def test_hardware_handshake_reaches_the_connection_test(tmp_path: Path) -> None:
     tester = Tester()
-    op = Operator(["", "", "SV1TEU"])
+    op = Operator(["", "", "SV1TEU", "y", "y"])
     wizard(op, tester).run(
         tmp_path / "station.toml", args("--serial", "/dev/ttyUSB3", "--model", "yaesu-ft991a")
     )
@@ -223,9 +223,9 @@ def test_a_failed_connection_test_writes_nothing_unless_the_operator_says_so(
     failing = Tester(ConnectionReport(False, None, None, None, None, None, ("no answer",)))
     path = tmp_path / "station.toml"
     with pytest.raises(SetupError, match="nothing was written"):
-        wizard(Operator(["1", "1", "", "", "", "SV1TEU", "n"]), failing).run(path, args())
+        wizard(Operator(["1", "1", "", "", "", "SV1TEU", "y", "n"]), failing).run(path, args())
     assert not path.exists()
-    op = Operator(["1", "1", "", "", "", "SV1TEU", "y"])
+    op = Operator(["1", "1", "", "", "", "SV1TEU", "y", "y"])
     wizard(op, failing).run(path, args())
     assert path.exists() and "  no answer" in op.said
     assert any("CAT rate is 115200 bps" in line for line in op.said)
@@ -237,7 +237,7 @@ def test_an_existing_file_is_kept_without_force(tmp_path: Path) -> None:
     with pytest.raises(SetupError, match="--force"):
         wizard(Operator([])).run(path, args())
     assert path.read_text(encoding="utf-8") == "mine"
-    wizard(Operator(["1", "1", "", "", "", "SV1TEU"])).run(path, args("--force"))
+    wizard(Operator(["1", "1", "", "", "", "SV1TEU", "y"])).run(path, args("--force"))
     assert load_config(path).radio.model == "icom-ic7300"
 
 
@@ -260,6 +260,7 @@ def test_scripted_install_with_yes(tmp_path: Path, capsys: pytest.CaptureFixture
     argv = [
         str(path),
         "--yes",
+        "--load-connected",
         "--serial",
         "/dev/ttyUSB0",
         "--model",
@@ -319,3 +320,117 @@ def test_strings_are_written_so_they_read_back() -> None:
     data = tomllib.loads(station_toml(c, "data/gw.sqlite3"))
     assert data["radio"]["serial"] == {"id": '/dev/serial/by-id/odd "name" \\ x', "name": "ΣΥ-1"}
     assert data["store"]["path"] == "data/gw.sqlite3"
+
+
+# ------------------------------------------------- before the serial port opens
+
+
+def test_declining_the_antenna_question_leaves_the_port_closed(tmp_path: Path) -> None:
+    tester = Tester()
+    path = tmp_path / "station.toml"
+    op = Operator(["1", "1", "", "", "", "SV1TEU", "n", "n"])
+    with pytest.raises(SetupError, match="before the connection test; nothing was written"):
+        wizard(op, tester).run(path, args())
+    assert tester.settings == [] and not path.exists()  # rigctld never started
+    assert any("it does not prevent the key-up" in line for line in op.said)
+    op = Operator(["1", "1", "", "", "", "SV1TEU", "n", "y"])
+    wizard(op, tester).run(path, args())
+    assert tester.settings == [] and path.exists()
+
+
+def test_the_safety_answers_must_be_typed(tmp_path: Path) -> None:
+    # No default: an empty or unclear answer asks again; only "y" opens the port.
+    tester = Tester()
+    op = Operator(["1", "1", "", "", "", "SV1TEU", "", "maybe", "y"])
+    wizard(op, tester).run(tmp_path / "s.toml", args())
+    question = "Is an antenna or a dummy load connected (y/n)"
+    assert op.asked.count(question) == 3 and len(tester.settings) == 1
+
+
+def test_hardware_handshake_through_an_interface_needs_its_own_confirmation(
+    tmp_path: Path,
+) -> None:
+    # FT-991A typed by hand: not recognized by its own USB identity.
+    tester = Tester()
+    op = Operator(["", "", "SV1TEU", "n", "n"])
+    with pytest.raises(SetupError, match="before the connection test"):
+        wizard(op, tester).run(
+            tmp_path / "s.toml", args("--serial", "/dev/ttyUSB3", "--model", "yaesu-ft991a")
+        )
+    assert tester.settings == []
+    assert any("would transmit for as long as the port is open" in line for line in op.said)
+    assert op.asked[-2] == "Is this interface one that does not key the transmitter on RTS (y/n)"
+
+
+def test_a_yaesu_on_a_generic_bridge_chip_is_asked_about_an_interface(tmp_path: Path) -> None:
+    # Its CP2105 matches the profile, but an interface built on the chip would too.
+    yaesu = UsbDevice("1-4", "10c4", "ea70", "01A2B3C4", "Silicon Labs", "CP2105")
+    enhanced = SerialPort(
+        "/dev/serial/by-id/usb-cp2105-if00", "01A2B3C4", "/dev/ttyUSB2", yaesu, 0, True
+    )
+    standard = SerialPort(
+        "/dev/serial/by-id/usb-cp2105-if01", "01A2B3C4", "/dev/ttyUSB3", yaesu, 1, True
+    )
+    suggested = ("yaesu-ft710", "yaesu-ft991a")
+    radio = RadioCandidate(yaesu, (enhanced, standard), None, suggested)
+    tester = Tester()
+    op = Operator(["1", "1", "2", "", "", "SV1TEU", "y", "y"])
+    w = Wizard(
+        op, hamlib(), load_profiles(), lambda: Discovery((enhanced, standard), (), (radio,)), tester
+    )
+    w.run(tmp_path / "s.toml", args())
+    (s,) = tester.settings
+    assert (s.hamlib_model, s.device, s.hardware_handshake) == (1035, enhanced.id, True)
+    assert "Is this interface one that does not key the transmitter on RTS (y/n)" in op.asked
+
+
+def test_a_radio_named_by_its_own_usb_identity_is_not_asked_about_an_interface(
+    tmp_path: Path,
+) -> None:
+    # A made-up radio with its own vendor ID and hardware handshake: no shipped
+    # profile has both, so the profile and Hamlib's answers are written here.
+    profile = parse_profile(
+        "example-r9",
+        {
+            "name": "Example R-9",
+            "hamlib_model": 9998,
+            "ptt": "cat",
+            "turnaround_ms": 300,
+            "duty_fraction": 0.5,
+            "verified_by": [],
+            "usb": {"vendor": "abcd", "product": "0001"},
+        },
+    )
+    models = MODELS + "\n" + hamlib45(9998, "Example", "R-9", "20230101.1", "Beta", "RIG_MODEL_R9")
+    CAPS["9998"] = "Port type:\tRS-232\nSerial speed: 4800..38400 bauds, 8N2 CTS/RTS\n"
+    device = UsbDevice("1-5", "abcd", "0001", None, "Example", "R-9")
+    port = SerialPort("/dev/serial/by-id/usb-r9-if00", "R-9", "/dev/ttyACM0", device, 0, True)
+    radio = RadioCandidate(device, (port,), None, ("example-r9",))
+    tester = Tester()
+    op = Operator(["1", "1", "", "", "SV1TEU", "y"])
+    w = Wizard(
+        op,
+        hamlib(models),
+        {"example-r9": profile},
+        lambda: Discovery((port,), (), (radio,)),
+        tester,
+    )
+    try:
+        w.run(tmp_path / "s.toml", args())
+    finally:
+        del CAPS["9998"]
+    (s,) = tester.settings
+    assert s.hardware_handshake
+    assert not any("interface one that does not key" in q for q in op.asked)
+
+
+def test_yes_without_load_connected_stops_before_the_port_opens(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ui = Terminal(yes=True)
+    tester = Tester()
+    argv = [str(tmp_path / "s.toml"), "--yes", "--serial", "/dev/ttyUSB0", "--model", "xiegu-g90"]
+    argv += ["--callsign", "SV1TEU"]
+    assert main(argv, ui, Wizard(ui, hamlib(), load_profiles(), found, tester)) == 1
+    assert "Is an antenna or a dummy load connected (y/n): no default" in capsys.readouterr().err
+    assert tester.settings == []

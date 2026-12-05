@@ -203,6 +203,16 @@ def test_suggestions_put_a_serial_number_match_first() -> None:
     assert suggest(profiles, "0c26", "0036", None) == ()
 
 
+def test_only_a_match_that_names_the_radio_counts_as_its_own_usb() -> None:
+    profiles = load_profiles()
+    named = {key for key, p in profiles.items() if p.usb is not None and p.usb.names_radio}
+    # The IC-7300 by its serial number string, the IC-705 by Icom's own vendor ID;
+    # the Yaesu radios match only Silicon Labs' CP2105, which interfaces use too.
+    assert named == {"icom-ic7300", "icom-ic705"}
+    assert not UsbMatch("10c4", "ea70").names_radio
+    assert UsbMatch("10c4", "ea60", "R-1").names_radio
+
+
 def test_the_shipped_profiles_recognize_their_radios() -> None:
     profiles = load_profiles().values()
     assert suggest(profiles, "10c4", "ea60", "IC-7300 02038316") == ("icom-ic7300",)
