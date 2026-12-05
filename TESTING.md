@@ -52,9 +52,9 @@ commands: none keys the radio or changes a setting. It needs Hamlib (Arch
 `sudo dnf install hamlib`).
 
 **Before the test, connect an antenna or a dummy load.** Opening a serial port raises its RTS
-and DTR lines until Hamlib lowers them, about 50 ms later, so an interface that keys the
-transmitter on one of those lines can key the radio; on some stations it then transmits for up
-to about a second. No software setting can prevent that. An antenna
+and DTR lines until the gateway lowers them, which it does at once; on some stations even that
+moment clicks the transmit relay or keys the radio briefly. No software setting can prevent
+that. An antenna
 or a dummy load protects the radio from a key-up into an open socket; it does not prevent the
 key-up. The wizard asks you to confirm this before it opens the port; without an antenna or a
 dummy load, go on only if you accept a short key-up. If your radio uses
