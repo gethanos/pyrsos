@@ -102,13 +102,19 @@ class RigctldClient:
     ``RPRT n``, and n is 0 or a negative Hamlib error number."""
 
     def __init__(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, timeout_s: float
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        timeout_s: float,
+        port: int | None = None,
     ) -> None:
         self._reader = reader
         self._writer = writer
         self._timeout_s = timeout_s
         self._lock = asyncio.Lock()
         self.closed = False
+        self.port = port  # rigctld's, so a closed connection can be replaced
+        self.timeout_s = timeout_s
 
     @classmethod
     async def connect(
@@ -121,7 +127,7 @@ class RigctldClient:
             )
         except (OSError, TimeoutError) as e:
             raise RigctldError(f"rigctld on port {port} does not accept connections: {e}") from e
-        return cls(reader, writer, timeout_s)
+        return cls(reader, writer, timeout_s, port)
 
     async def command(self, name: str, *args: str) -> dict[str, str]:
         """Sends ``\\name args`` and returns the answer's ``Key: value`` lines.

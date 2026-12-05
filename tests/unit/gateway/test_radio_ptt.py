@@ -7,6 +7,7 @@ against an emulated Kenwood TS-480 through the gateway's port; the readback
 rules are also checked against a scripted client."""
 
 import asyncio
+import contextlib
 import sys
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -27,6 +28,9 @@ class ScriptedClient:
         self.answers = answers
         self.sent: list[tuple[str, ...]] = []
         self.times: list[float] = []
+        self.closed = False
+        self.port: int | None = None
+        self.timeout_s = 10.0
 
     async def command(self, name: str, *args: str) -> dict[str, str]:
         self.sent.append((name, *args))
@@ -99,6 +103,173 @@ def test_a_failed_direct_release_by_cat_is_kept() -> None:
         ptt.release()
         await asyncio.sleep(0.05)
         assert ptt.release_error is not None and "did not answer" in ptt.release_error
+
+    run(go)
+
+
+# ------------------------------- PTT by CAT after its connection closed (0088)
+
+
+class StandIn:
+    """rigctld on the loopback address, for the real client: answers ``set_ptt`` and
+    ``get_ptt`` for one radio, the key command after ``key_delay_s``, and records
+    (connection, command). Like rigctld it reaches the radio one command at a time,
+    so a command already sent completes, in order, even if its client has gone."""
+
+    def __init__(self, key_delay_s: float = 0.0) -> None:
+        self.key_delay_s = key_delay_s
+        self.ptt = 0
+        self.heard: list[tuple[int, str]] = []
+        self._connections = 0
+        self._radio = asyncio.Lock()
+        self.server: asyncio.Server | None = None
+
+    async def start(self) -> int:
+        self.server = await asyncio.start_server(self._serve, "127.0.0.1", 0)
+        return int(self.server.sockets[0].getsockname()[1])
+
+    async def stop(self) -> None:
+        if self.server is not None:
+            self.server.close()
+            await self.server.wait_closed()
+
+    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        connection = self._connections
+        self._connections += 1
+        try:
+            while line := await reader.readline():
+                command = line.decode().strip().removeprefix("+\\")
+                self.heard.append((connection, command))
+                name, *args = command.split()
+                async with self._radio:
+                    if name == "set_ptt":
+                        if args == ["1"]:
+                            await asyncio.sleep(self.key_delay_s)
+                        self.ptt = int(args[0])
+                        answer = "set_ptt: " + args[0] + "\nRPRT 0\n"
+                    else:
+                        answer = f"get_ptt:\nPTT: {self.ptt}\nRPRT 0\n"
+                with contextlib.suppress(ConnectionError):
+                    writer.write(answer.encode())
+                    await writer.drain()
+        except ConnectionError:
+            pass
+        finally:
+            writer.close()
+
+
+async def until(check: Callable[[], bool], timeout_s: float = 3.0) -> None:
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout_s
+    while not check() and loop.time() < end:
+        await asyncio.sleep(0.02)
+    assert check()
+
+
+def test_the_cat_release_after_a_cancelled_key_reaches_rigctld_again() -> None:
+    # The key command is cancelled while out: its connection closes, because its
+    # answer would be read as the next command's. The direct release must still
+    # reach rigctld, on a new connection, and leave the radio unkeyed.
+    from pyrsos.gateway.radio.rigctld import RigctldClient
+
+    async def go() -> None:
+        rig = StandIn(key_delay_s=0.3)
+        client = await RigctldClient.connect(await rig.start())
+        try:
+            ptt = RadioPtt(client, "cat")
+            keying = asyncio.ensure_future(ptt.key())
+            await asyncio.sleep(0.05)
+            keying.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await keying
+            assert client.closed
+            ptt.release()
+            await until(lambda: (1, "set_ptt 0") in rig.heard)  # a new connection
+            await until(lambda: rig.ptt == 0 and len(rig.heard) == 2)
+            assert rig.heard == [(0, "set_ptt 1"), (1, "set_ptt 0")]
+            await asyncio.sleep(0.05)
+            assert ptt.release_error is None and not ptt.client.closed
+            assert rig.ptt == 0  # the key sent before landed first, then the release
+        finally:
+            await ptt.client.close()
+            await rig.stop()
+
+    run(go)
+
+
+def test_the_controller_releases_cat_ptt_after_a_cancelled_key() -> None:
+    from pyrsos.gateway.clock import SystemClock
+    from pyrsos.gateway.radio.rigctld import RigctldClient
+    from pyrsos.gateway.txcontrol import DutyCycle, LoopScheduler, TxController, TxPolicy, TxRequest
+
+    async def go() -> None:
+        rig = StandIn(key_delay_s=0.3)
+        client = await RigctldClient.connect(await rig.start())
+        ptt = RadioPtt(client, "cat", settle_s=0.05, confirm_s=0.1, poll_s=0.05)
+        try:
+            ptt.healthy = True
+            clock = SystemClock()
+            scheduler = LoopScheduler(clock)
+            policy = TxPolicy(
+                frozenset({1}), {1: (14_000_000, 14_350_000)}, DutyCycle(10_000, 1.0), 0
+            )
+            ctl = TxController(clock, scheduler, ptt, policy, spawn=scheduler.spawn)
+            ctl.adapter_ready()
+            ctl.channel_assessed(False, -1_000_000)
+            grant = await ctl.request(TxRequest(1, 14_100_000, (300, 2800), 2_000))
+            entering = asyncio.ensure_future(grant.__aenter__())
+            await asyncio.sleep(0.05)
+            entering.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await entering
+            assert ctl.inhibited == "ptt_unverified"
+            await until(lambda: rig.ptt == 0 and (1, "set_ptt 0") in rig.heard)
+            assert await ctl.recovered()  # read back over the new connection
+        finally:
+            await ptt.client.close()
+            await rig.stop()
+
+    run(go)
+
+
+def test_unkey_and_readback_reconnect_but_keying_never_does() -> None:
+    from pyrsos.gateway.radio.rigctld import RigctldClient
+
+    async def go() -> None:
+        rig = StandIn()
+        client = await RigctldClient.connect(await rig.start())
+        ptt = RadioPtt(client, "cat", settle_s=0.0, confirm_s=0.0)
+        try:
+            await client.close()  # as after a timeout
+            with pytest.raises(RigctldError, match="closed"):
+                await ptt.key()  # a closed connection never leads to a transmission
+            assert rig.heard == []
+            await ptt.unkey()
+            assert rig.heard == [(1, "set_ptt 0")]
+            await ptt.client.close()
+            assert await ptt.released()
+            assert rig.heard[-1] == (2, "get_ptt")
+        finally:
+            await ptt.client.close()
+            await rig.stop()
+
+    run(go)
+
+
+def test_a_cat_release_with_rigctld_gone_is_recorded() -> None:
+    # Nothing in the gateway can unkey a radio keyed by CAT when rigctld itself does
+    # not answer: the failure is recorded, and the radio's time-out timer remains.
+    from pyrsos.gateway.radio.rigctld import RigctldClient
+
+    async def go() -> None:
+        rig = StandIn()
+        client = await RigctldClient.connect(await rig.start())
+        ptt = RadioPtt(client, "cat")
+        await client.close()
+        await rig.stop()
+        ptt.release()
+        await until(lambda: ptt.release_error is not None)
+        assert "does not accept connections" in str(ptt.release_error)
 
     run(go)
 

@@ -48,7 +48,12 @@ after it has released.
    readbacks never run at once and the first one's result decides first.
 3. **Keying a real radio.** PTT on RTS or DTR is keyed on the gateway's port; PTT by CAT through
    `rigctld`. The direct release is the line going low, at once, or for PTT by CAT the unkey
-   command started at once. VOX is refused: the gateway can neither key nor verify it.
+   command started at once. A command that times out or is cancelled closes its connection to
+   `rigctld`, so the unkey, the direct release and the readback open a new connection to the
+   same `rigctld` when theirs is closed; keying never does, so a closed connection never leads to
+   a transmission. If `rigctld` itself does not answer, the release by CAT fails and is recorded,
+   and the radio's time-out timer is what remains. VOX is refused: the gateway can neither key
+   nor verify it.
 4. **The readback.** Hamlib's general cache is switched off when the radio is opened. After an
    unkey, PTT is not read during a settling period of one second: a read then could give a stale
    keyed state and raise a false fault. It is then read every 250 ms across a confirmation window
@@ -83,7 +88,10 @@ after it has released.
    hangs past the watchdog and then keys the radio, released and inhibited; a key command that
    fails; a readback that fails; no grant while a readback runs, nor while a key command cut by
    the watchdog is still out; recovery refused while either runs; a cancelled key, unkey and
-   readback; a cancelled `rigctld` command; the event-loop scheduler. Hamlib's real `rigctld`
+   readback; a cancelled `rigctld` command; the event-loop scheduler. Against a stand-in for
+   `rigctld` with the real client: a key by CAT cancelled while out, then the direct release
+   reaching `rigctld` on a new connection, alone and through the controller; unkey and readback
+   reconnecting while keying does not; a release with `rigctld` gone, recorded. Hamlib's real `rigctld`
    against the emulated radio: its cache off; CAT and line PTT keyed, released and read back;
    a radio that stays keyed found despite the caches, and a released one found released; a line
    that stays high; a radio that transmits with its line low; the controller ending a

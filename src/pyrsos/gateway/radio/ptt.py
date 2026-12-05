@@ -7,6 +7,14 @@ release is the line going low, at once; for PTT by CAT it is the unkey
 command, started at once, and the radio's own time-out timer stays the last
 release path (Guide 4).
 
+A command that times out or is cancelled closes its connection to
+``rigctld``, because its answer could still arrive and be read as the next
+command's. The unkey, the direct release and the readback then open a new
+connection to the same ``rigctld`` and go on with it; keying never does, so a
+closed connection never leads to a transmission. If ``rigctld`` itself does
+not answer, the release fails and is recorded, and the radio's time-out timer
+is what remains.
+
 The readback asks the radio, through ``rigctld``. Hamlib answers PTT from
 caches: its general one, switched off when the radio is opened, and caches in
 some backends that ignore that setting (the Kenwood backend answered from its
@@ -76,18 +84,27 @@ class RadioPtt:
         else:
             self.port.set_lines(dtr=on)
 
+    async def _connection(self) -> RigctldClient:
+        """The connection to rigctld for releasing and reading back: a closed one is
+        replaced by a new connection to the same rigctld."""
+        if self.client.closed:
+            if self.client.port is None:
+                raise RigctldError("the rigctld connection is closed")
+            self.client = await RigctldClient.connect(self.client.port, self.client.timeout_s)
+        return self.client
+
     async def key(self) -> None:
         self.keyed = True  # before the command: it may key the radio and then fail
         if self.ptt in LINE_PTT:
             self._set_line(True)
         else:
-            await self.client.command("set_ptt", "1")
+            await self.client.command("set_ptt", "1")  # never on a new connection
 
     async def unkey(self) -> None:
         if self.ptt in LINE_PTT:
             self._set_line(False)
         else:
-            await self.client.command("set_ptt", "0")
+            await (await self._connection()).command("set_ptt", "0")
 
     def release(self) -> None:
         if self.ptt in LINE_PTT:
@@ -100,9 +117,11 @@ class RadioPtt:
 
     async def _release_by_cat(self) -> None:
         try:
-            await self.client.command("set_ptt", "0")
+            await (await self._connection()).command("set_ptt", "0")
         except RigctldError as e:
             self.release_error = str(e)
+        else:
+            self.release_error = None
 
     def _line_high(self) -> bool:
         if self.ptt not in LINE_PTT:
@@ -118,7 +137,8 @@ class RadioPtt:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.confirm_s
         while True:
-            if self._line_high() or _transmitting(await self.client.command("get_ptt")):
+            answer = await (await self._connection()).command("get_ptt")
+            if self._line_high() or _transmitting(answer):
                 return False
             if loop.time() >= deadline:
                 break
