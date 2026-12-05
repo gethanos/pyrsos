@@ -99,7 +99,9 @@ async def server(script: Script):  # type: ignore[no-untyped-def]
         await srv.wait_closed()
 
 
-def radio(freq: str | None = "7074000", ptt: str | None = "0", info: bool = True) -> Script:
+def radio(
+    freq: str | None = "7074000", ptt: str | None = "0", info: str | None = "Example R-1"
+) -> Script:
     def answer(line: str) -> list[str] | None:
         name = line.removeprefix("+\\").split()[0]
         if name == "get_freq":
@@ -109,7 +111,7 @@ def radio(freq: str | None = "7074000", ptt: str | None = "0", info: bool = True
         if name == "get_ptt":
             return ["get_ptt:", f"PTT: {ptt}", "RPRT 0"] if ptt is not None else ["RPRT -11"]
         if name == "get_info":
-            return ["get_info:", "Info: Example R-1", "RPRT 0"] if info else ["RPRT -4"]
+            return ["get_info:", f"Info: {info}", "RPRT 0"] if info is not None else ["RPRT -4"]
         if name == "silent":
             return None
         return ["RPRT -1"]
@@ -181,9 +183,12 @@ def test_the_connection_test_fails_on_keyed_or_unreadable_ptt_or_no_frequency() 
                 report = await check_connection(await RigctldClient.connect(port))
                 assert not report.ok
                 assert any(expected in p for p in report.problems), report.problems
-        async with server(radio(info=False)) as port:
+        async with server(radio(info=None)) as port:
             report = await check_connection(await RigctldClient.connect(port))
             assert report.ok and report.info is None  # the description is optional
+        async with server(radio(info="None")) as port:  # Hamlib's word for no description
+            report = await check_connection(await RigctldClient.connect(port))
+            assert report.ok and report.info is None
 
     run(go)
 

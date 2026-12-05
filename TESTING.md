@@ -55,7 +55,8 @@ commands: none keys the radio or changes a setting. It needs Hamlib (Arch
 and DTR lines until Hamlib lowers them, so an interface that keys the transmitter on one of
 those lines can key the radio for a moment; no software setting can prevent that. An antenna
 or a dummy load protects the radio from a key-up into an open socket; it does not prevent the
-key-up. The wizard asks you to confirm this before it opens the port. If your radio uses
+key-up. The wizard asks you to confirm this before it opens the port; without an antenna or a
+dummy load, go on only if you accept a key-up of a moment. If your radio uses
 hardware handshake and its USB identity does not name it, the wizard also asks whether it is
 connected through an interface that keys the transmitter on RTS. That includes the Yaesu radios
 on their own USB, whose bridge chip interfaces use too. With such an interface the radio would

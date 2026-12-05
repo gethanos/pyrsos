@@ -111,7 +111,7 @@ Most field failures of HF data systems come from the station, not the protocol: 
 
 1. **Transmit controller watchdog.** Ends every transmission at its planned airtime or the maximum key-down, whichever comes first, and verifies PTT off through readback.
 2. **Emergency release.** On any adapter, `rigctld` or USB fault, the controller drops PTT by the most direct path it has: an unkey command, or dropping the serial RTS/DTR line.
-3. **Fail-safe PTT line.** PTT on a serial RTS/DTR line drops by itself when the gateway process dies, because the operating system closes the port; PTT keyed by a CAT command does not. Station setup (4.1) therefore prefers a hardware PTT line where the station has one, and says so where it has not.
+3. **Fail-safe PTT line.** PTT on a serial RTS/DTR line drops by itself when the gateway process dies, because the operating system closes the port and, with the port's `hupcl` setting on (the Linux default), drops the line; PTT keyed by a CAT command does not. Station setup (4.1) therefore prefers a hardware PTT line where the station has one, and says so where it has not.
 4. **The radio's own transmit time-out timer.** The last line of defence, independent of any software; the setup checklist asks the operator to enable it.
 5. **Start-up verification.** After any restart the gateway confirms the radio is unkeyed before it enables transmission.
 
@@ -836,7 +836,7 @@ radio, in this order, before M6:
   automated test that CI runs (the browser test skips without Playwright).
 - **Store errors in the API:** a store failure should reach a client as a clear, stated error,
   not a bare 500.
-- **T5.8** Real transmit controller with Hamlib rigctld and serial PTT; layered PTT release (section 4), duty-cycle accounting, health monitoring during transmission; built-in tuner control with tuning carriers under the controller (spec 13.3). At start-up, a hardware-handshake model whose USB identity does not name the radio does not open its port until the station file states that its interface does not key on RTS (decision 0085). Done when: a hardware-in-the-loop test with a dummy load, including process kill and USB unplug while keyed, and a tune request that keys only under a grant and stops at its limit.
+- **T5.8** Real transmit controller with Hamlib rigctld and serial PTT; layered PTT release (section 4), duty-cycle accounting, health monitoring during transmission; built-in tuner control with tuning carriers under the controller (spec 13.3). At start-up, a hardware-handshake model whose USB identity does not name the radio does not open its port until the station file states that its interface does not key on RTS (decision 0085). The port is opened at start and again only to recover from a failure, never on a schedule, because every opening can key some interfaces for a moment; before keying through a serial line, the gateway makes sure the port's `hupcl` setting is on, so that the line drops when the port closes (decision 0086). Done when: a hardware-in-the-loop test with a dummy load, including process kill and USB unplug while keyed, and a tune request that keys only under a grant and stops at its limit.
 
 ### M6 onward
 

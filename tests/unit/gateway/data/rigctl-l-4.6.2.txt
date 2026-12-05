@@ -1,0 +1,4 @@
+ Rig #  Mfg                    Model                   Version         Status      Macro
+     4  FLRig                                          20250107.0      Stable      RIG_MODEL_FLRIG
+  2054  Thetis                                         20231222.0      Stable      RIG_MODEL_THETIS
+ 28001  Philips/Simoco         PRM8060                 20231002.0.0    Stable      RIG_MODEL_PRM8060

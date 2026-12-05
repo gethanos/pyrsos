@@ -88,3 +88,5 @@
     the port opens: declined (rigctld never started), typed only (an empty or unclear answer asks
     again, `--yes` cannot answer), the interface question asked for a hardware-handshake model
     given by hand or matched by a bridge chip, and not for one whose USB identity names it.
+
+*Corrected in 0086: the antenna question also accepts an operator who knowingly goes on without antenna or load, and the gateway reopens the port only to recover from a failure. Point 3 is wrong about Hamlib 4.6: every release prints the status before the macro name, and the reading of the macro name first is removed.*
