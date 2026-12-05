@@ -28,7 +28,8 @@ fault and an emergency stop all take one path: transmission inhibited first,
 the grant ended with its key-down time counted, and PTT released by the most
 direct path the radio offers (Guide 4, PTT release paths). The inhibit holds
 until ``recovered()``, with nothing in flight, finds the radio healthy and PTT
-read back released.
+read back released, and no fault has taken the fault path while that readback
+ran: a readback begun before a fault says nothing about the radio after it.
 
 It reads time from the injected clock, schedules the watchdog on an injected
 scheduler and runs the work of a synchronous event (the watchdog, a fault)
@@ -167,6 +168,7 @@ class TxController:
         self.log: list[tuple[int, str]] = []  # (time, what happened), for tests and captures
         self._grant: Grant | None = None  # the grant holding the radio
         self._in_flight = 0  # radio operations sent and not yet returned
+        self._faults = 0  # times the fault path has run
 
     # -------------------------------------------------------------- contract
 
@@ -331,6 +333,7 @@ class TxController:
         (decision 0071)."""
         now = self._now()
         self.inhibited = reason
+        self._faults += 1
         self.log.append((now, f"inhibited {reason}"))
         grant, self._grant = self._grant, None
         if grant is not None:
@@ -346,14 +349,15 @@ class TxController:
     async def recovered(self) -> bool:
         """Re-enables transmission only when the radio is healthy and reads back
         unkeyed, with no grant holding the radio and nothing in flight: what those
-        still do decides first."""
+        still do decides first. A fault during the readback keeps the inhibit."""
         if self._grant is not None or self._in_flight:
             return False
+        faults = self._faults
         try:
             safe = self.radio.healthy and await self._radio_op("PTT read-back", self.radio.released)
         except Exception:
             return False  # cannot verify: stays inhibited
-        if not safe:
+        if not safe or self._faults != faults:
             return False
         self.inhibited = None
         self.log.append((self._now(), "recovered"))

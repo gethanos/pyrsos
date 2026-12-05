@@ -638,6 +638,29 @@ def test_recovery_waits_for_a_readback_still_in_progress() -> None:
     asyncio.run(go())
 
 
+def test_a_fault_during_the_recovery_readback_keeps_the_inhibit() -> None:
+    # Recovery's readback began before the fault; its "released" says nothing about
+    # the radio after it, so it must not clear the newer fault's inhibit.
+    async def go() -> None:
+        radio = SlowRadio()
+        ctl = loop_controller(radio)
+        await ctl.emergency_stop()
+        for fault in ("radio_fault", "emergency_stop"):
+            radio.readback_gate.clear()
+            recovering = asyncio.ensure_future(ctl.recovered())
+            await asyncio.sleep(0.05)
+            if fault == "radio_fault":
+                ctl.radio_fault()  # during the recovery's readback
+            else:
+                await ctl.emergency_stop()
+            radio.readback_gate.set()
+            assert not await recovering  # the readback said released, but too early
+            assert ctl.inhibited == fault
+        assert await ctl.recovered()  # a readback begun after the faults decides
+
+    asyncio.run(go())
+
+
 def test_the_loop_scheduler_runs_actions_at_their_time_and_keeps_tasks() -> None:
     from pyrsos.gateway.clock import SystemClock
     from pyrsos.gateway.txcontrol import LoopScheduler

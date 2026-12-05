@@ -48,7 +48,9 @@ after it has released.
    its answer is due closes the connection, as a timeout does, because that answer would be read
    as the next command's. Recovery
    is also refused while a transmission or another readback is still in progress, so two
-   readbacks never run at once and the first one's result decides first.
+   readbacks never run at once and the first one's result decides first. A fault that arrives
+   while recovery's readback runs keeps the inhibit, whatever that readback then says, because
+   it began before the fault.
 3. **Keying a real radio.** PTT on RTS or DTR is keyed on the gateway's port; PTT by CAT through
    `rigctld`. The direct release is the line going low, at once, or for PTT by CAT the unkey
    command started at once. A command that times out or is cancelled closes its connection to
@@ -90,12 +92,13 @@ after it has released.
 9. **Evidence.** The controller's rules over the simulated radio, unchanged; a key command that
    hangs past the watchdog and then keys the radio, released and inhibited; a key command that
    fails; a readback that fails; no grant while a readback runs, nor while a key command cut by
-   the watchdog is still out; recovery refused while either runs; a cancelled key, unkey and
-   readback; a cancelled `rigctld` command; the event-loop scheduler. Against a stand-in for
-   `rigctld` with the real client: a key by CAT cancelled while out, then the direct release
-   reaching `rigctld` on a new connection, alone and through the controller; unkey and readback
-   reconnecting while keying does not; a release with `rigctld` gone, recorded. Hamlib's real `rigctld`
-   against the emulated radio: its cache off; CAT and line PTT keyed, released and read back;
+   the watchdog is still out; recovery refused while either runs; a fault during recovery's
+   readback keeping the inhibit; a cancelled key, unkey and readback; a cancelled `rigctld`
+   command; the event-loop scheduler. Against a stand-in for `rigctld` with the real client: a
+   key by CAT cancelled while out, then the direct release reaching `rigctld` on a new
+   connection, alone and through the controller; unkey and readback reconnecting while keying
+   does not; a release with `rigctld` gone, recorded. Hamlib's real `rigctld` against the
+   emulated radio: its cache off; CAT and line PTT keyed, released and read back;
    a radio that stays keyed found despite the caches, and a released one found released; a line
    that stays high; a radio that transmits with its line low; the controller ending a
    transmission at its airtime and inhibiting a radio that stays keyed until it reads back
