@@ -104,8 +104,12 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ matrix.python }}
+      - name: Hamlib, for the rigctld tests (decision 0085)
+        run: sudo apt-get update && sudo apt-get install -y libhamlib-utils
       - run: uv sync
       - name: "5 pytest"
+        env:
+          PYRSOS_REQUIRE_HAMLIB: "1"
         run: >-
           uv run pytest
           --cov --cov-report=term --cov-report=json:coverage.json
@@ -183,7 +187,7 @@ jobs:
         run: |
           uv venv /tmp/gw
           uv pip install --python /tmp/gw/bin/python ".[gateway]"
-          /tmp/gw/bin/python -c "import pyrsos.gateway.api.app, pyrsos.gateway.startup, pyrsos.demo.__main__, uvicorn, websockets; print('ok')"
+          /tmp/gw/bin/python -c "import pyrsos.gateway.api.app, pyrsos.gateway.startup, pyrsos.gateway.setup, pyrsos.demo.__main__, uvicorn, websockets; print('ok')"
           /tmp/gw/bin/python -c "from pyrsos.gateway.radio.profiles import load_profiles; assert load_profiles(), 'no radio profiles in the package'"
 
   demo:

@@ -1,0 +1,212 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The installed Hamlib: its version, its model list and a model's serial
+settings (Guide 4.1; decision 0085).
+
+The installed ``rigctl`` is the only source of models: every model it lists is
+selectable, with or without a Pyrsos profile, and nothing falls back to a list
+kept in Pyrsos, which would go stale. When ``rigctl`` is missing or fails, the
+error says so and how to install Hamlib.
+
+``rigctl -l`` prints fixed-width columns that a long name can overflow, and the
+order of its last two columns differs between Hamlib releases: 4.5 prints the
+status before the macro name; 4.6 prints the macro name first, in a column
+narrower than most macro names, so the two often run together
+(``RIG_MODEL_G90Stable``). Each line is read by its shape: the model number,
+the names, the backend version, then the status and the macro name in either
+order, apart or run together. A line that does not have that shape is counted,
+not guessed at.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+
+RIGCTL = "rigctl"
+RIGCTLD = "rigctld"
+INSTALL = (
+    "install Hamlib, which provides rigctl and rigctld "
+    "(Arch: pacman -S hamlib; Debian and Ubuntu: apt install libhamlib-utils; "
+    "Fedora: dnf install hamlib)"
+)
+STATUSES = frozenset({"Alpha", "Untested", "Beta", "Stable", "Buggy", "Unknown"})
+_LINE = re.compile(
+    r"^\s*(?P<number>\d+)\s\s(?P<names>.*?)(?P<version>\d{8}\.\w+)\s+(?P<tail>.+?)\s*$"
+)
+_JOINED = re.compile(
+    r"^(?P<macro>RIG_MODEL_\w+?|\(null\))(?P<status>" + "|".join(sorted(STATUSES)) + r")$"
+)
+_MFG_WIDTH = 23  # printf("%6d  %-23s%-24s...")
+_VERSION = re.compile(r"Hamlib\s+(\S+)")
+_SPEED = re.compile(r"^Serial speed:\s*(\d+)\.\.(\d+)(.*)$", re.MULTILINE)
+
+
+class HamlibError(Exception):
+    """Hamlib is missing, failed, or printed something that cannot be read."""
+
+
+@dataclass(frozen=True, slots=True)
+class HamlibModel:
+    number: int
+    manufacturer: str
+    name: str
+    version: str  # the backend's version
+    status: str  # Alpha, Beta, Stable, ...
+    macro: str | None  # RIG_MODEL_..., None where Hamlib prints "(null)"
+
+    @property
+    def label(self) -> str:
+        return f"{self.manufacturer} {self.name}"
+
+
+@dataclass(frozen=True, slots=True)
+class ModelList:
+    models: tuple[HamlibModel, ...]
+    unread: tuple[str, ...]  # lines that did not have the shape of a model line
+
+    def find(self, number: int) -> HamlibModel | None:
+        return next((m for m in self.models if m.number == number), None)
+
+    def search(self, text: str) -> tuple[HamlibModel, ...]:
+        """Models whose manufacturer and name contain every word of ``text``,
+        ignoring case and the hyphens and spaces in model names."""
+
+        def squash(s: str) -> str:
+            return re.sub(r"[\s\-_/]", "", s.lower())
+
+        words = [squash(w) for w in text.split() if squash(w)]
+        return tuple(
+            m for m in self.models if all(w in squash(f"{m.manufacturer} {m.name}") for w in words)
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class SerialCaps:
+    """What Hamlib's capability dump says about a model's serial port."""
+
+    serial: bool  # False for a model that is not reached over a serial port
+    rate_min: int | None = None
+    rate_max: int | None = None  # the rate Hamlib opens the port at unless told
+    hardware_handshake: bool = False  # RTS is then a flow-control line
+
+
+def parse_model_line(line: str) -> HamlibModel | None:
+    match = _LINE.match(line)
+    if match is None:
+        return None
+    tail = match["tail"].split()
+    if len(tail) == 2 and tail[0] in STATUSES:  # Hamlib 4.5
+        status, macro = tail
+    elif len(tail) == 2 and tail[1] in STATUSES:  # 4.6, a short macro name
+        macro, status = tail
+    elif len(tail) == 1 and (joined := _JOINED.match(tail[0])) is not None:  # 4.6
+        macro, status = joined["macro"], joined["status"]
+    else:
+        return None
+    names = match["names"]
+    if len(names) > _MFG_WIDTH and names[_MFG_WIDTH - 1] == " ":
+        manufacturer, name = names[:_MFG_WIDTH], names[_MFG_WIDTH:]
+    else:  # a manufacturer that overflowed its column: split at the first wide gap
+        manufacturer, _, name = names.partition("  ")
+    manufacturer, name = manufacturer.strip(), name.strip()
+    if not manufacturer or not name:
+        return None
+    return HamlibModel(
+        int(match["number"]),
+        manufacturer,
+        name,
+        match["version"],
+        status,
+        None if macro == "(null)" else macro,
+    )
+
+
+def parse_model_list(text: str) -> ModelList:
+    models: list[HamlibModel] = []
+    unread: list[str] = []
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("Rig #"):
+            continue
+        model = parse_model_line(line)
+        if model is None:
+            unread.append(line)
+        else:
+            models.append(model)
+    return ModelList(tuple(models), tuple(unread))
+
+
+def parse_caps(text: str) -> SerialCaps:
+    """Reads ``rigctl -m N -u``. Hamlib 4.5 writes ``8N2 CTS/RTS`` after the rates
+    and later releases ``8N2, ctrl=CTS/RTS``; both name hardware handshake so."""
+    port = re.search(r"^Port type:\s*(.+)$", text, re.MULTILINE)
+    if port is None:
+        raise HamlibError("the capability dump names no port type")
+    if port.group(1).strip() != "RS-232":
+        return SerialCaps(False)
+    speed = _SPEED.search(text)
+    if speed is None:
+        raise HamlibError("the capability dump of a serial model names no serial speed")
+    return SerialCaps(True, int(speed.group(1)), int(speed.group(2)), "CTS/RTS" in speed.group(3))
+
+
+Runner = Callable[[Sequence[str]], str]
+
+
+def run(args: Sequence[str], timeout_s: float = 20.0) -> str:
+    """Runs a Hamlib command and returns its standard output, or HamlibError."""
+    try:
+        done = subprocess.run(
+            list(args), capture_output=True, text=True, timeout=timeout_s, check=False
+        )
+    except FileNotFoundError:
+        raise HamlibError(f"{args[0]} was not found: {INSTALL}") from None
+    except subprocess.TimeoutExpired:
+        raise HamlibError(f"{' '.join(args)} did not finish in {timeout_s:g} s") from None
+    except OSError as e:
+        raise HamlibError(f"{args[0]} cannot be run: {e}") from None
+    if done.returncode != 0:
+        detail = (done.stderr or done.stdout).strip().splitlines()
+        reason = detail[0] if detail else f"exit status {done.returncode}"
+        raise HamlibError(f"{' '.join(args)} failed: {reason}")
+    return done.stdout
+
+
+class Hamlib:
+    """The installed Hamlib, through ``rigctl``."""
+
+    def __init__(self, runner: Runner = run) -> None:
+        self._run = runner
+
+    def version(self) -> str:
+        match = _VERSION.search(self._run([RIGCTL, "--version"]))
+        if match is None:
+            raise HamlibError("rigctl --version names no Hamlib version")
+        return match.group(1)
+
+    def models(self) -> ModelList:
+        found = parse_model_list(self._run([RIGCTL, "-l"]))
+        if not found.models:
+            raise HamlibError("rigctl -l listed no model that can be read")
+        return found
+
+    def caps(self, number: int) -> SerialCaps:
+        return parse_caps(self._run([RIGCTL, "-m", str(number), "-u"]))
+
+
+__all__ = [
+    "INSTALL",
+    "RIGCTL",
+    "RIGCTLD",
+    "Hamlib",
+    "HamlibError",
+    "HamlibModel",
+    "ModelList",
+    "Runner",
+    "SerialCaps",
+    "parse_caps",
+    "parse_model_line",
+    "parse_model_list",
+    "run",
+]

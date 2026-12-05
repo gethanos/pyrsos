@@ -683,7 +683,7 @@ What M5 built around the runtime, each part with the decision that records it:
 | Module | What it does | Decisions |
 | --- | --- | --- |
 | `gateway/config.py`, `devices.py` | The station file: one TOML file read and checked in full before anything opens; devices found again by identifier, or by a name only one device has | 0052 |
-| `gateway/radio/` | Station setup: radio profiles shipped as data files, each held to its Hamlib model; Linux discovery of USB serial ports and sound cards by stable identity, paired by their place in the USB tree, with the profiles each radio's USB identity suggests | 0084 |
+| `gateway/radio/`, `gateway/setup.py` | Station setup: radio profiles shipped as data files, each held to its Hamlib model; Linux discovery of USB serial ports and sound cards by stable identity, paired by their place in the USB tree, with the profiles each radio's USB identity suggests; the installed Hamlib's models; `rigctld` with the serial lines held low, its client, the connection manager and the read-only connection test; the setup wizard | 0084, 0085 |
 | `gateway/startup.py`, `logs.py`, `clock.py` | Start-up in order: file, logs, store, radio, PTT released and verified, radio check, then the runtime; logs name version and commit; the real clocks | 0052, 0055 |
 | `gateway/store/` | SQLite in WAL mode with full sync; numbered migrations; one transaction per received message and its duplicate entry; the outbox; Session ID halves held for a full horizon of running time; every call under one lock | 0050, 0053, 0057 |
 | `apps/im/` | Pyrsos-IM codec, inbox and outbox: the UID stored before any send, states as spec 10.4, one conditional update per change | 0049, 0051, 0064 |
@@ -824,9 +824,11 @@ radio, in this order, before M6:
 
 - **Station setup** (section 4.1): radio profiles, device discovery, audio pairing and the
   setup wizard. Profiles for 23 common radios, Linux discovery and pairing, the station file
-  naming a profile, and the operator endpoints are done (decision 0084). Next: the
-  `rigctld` connection manager with the connection test, and the setup command that writes
-  the first station file; the PTT test and level calibration come with T5.8.
+  naming a profile and the operator endpoints are done (decision 0084), and so are the model
+  list from the installed Hamlib, the `rigctld` connection manager, the connection test and the
+  setup wizard that writes the first station file (decision 0085). The PTT test and level
+  calibration come with T5.8, which also connects the connection manager to the transmit
+  controller and the radio events.
 - **Message history:** a retention period for inbox, outbox and history, chosen after field use;
   pagination is done (decision 0081). The received-UID record keeps its own lifetime: deleting a
   message from the history must never delete its UID.
@@ -834,7 +836,7 @@ radio, in this order, before M6:
   automated test that CI runs (the browser test skips without Playwright).
 - **Store errors in the API:** a store failure should reach a client as a clear, stated error,
   not a bare 500.
-- **T5.8** Real transmit controller with Hamlib rigctld and serial PTT; layered PTT release (section 4), duty-cycle accounting, health monitoring during transmission; built-in tuner control with tuning carriers under the controller (spec 13.3). Done when: a hardware-in-the-loop test with a dummy load, including process kill and USB unplug while keyed, and a tune request that keys only under a grant and stops at its limit.
+- **T5.8** Real transmit controller with Hamlib rigctld and serial PTT; layered PTT release (section 4), duty-cycle accounting, health monitoring during transmission; built-in tuner control with tuning carriers under the controller (spec 13.3). At start-up, a hardware-handshake model whose USB identity does not name the radio does not open its port until the station file states that its interface does not key on RTS (decision 0085). Done when: a hardware-in-the-loop test with a dummy load, including process kill and USB unplug while keyed, and a tune request that keys only under a grant and stops at its limit.
 
 ### M6 onward
 

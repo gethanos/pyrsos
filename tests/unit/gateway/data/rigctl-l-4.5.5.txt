@@ -1,0 +1,13 @@
+ Rig #  Mfg                    Model                   Version         Status      Macro
+     1  Hamlib                 Dummy                   20221128.0      Stable      RIG_MODEL_DUMMY
+     2  Hamlib                 NET rigctl              20230328.0      Stable      RIG_MODEL_NETRIGCTL
+     4  FLRig                  FLRig                   20221109.0      Stable      RIG_MODEL_FLRIG
+     5  TRXManager             TRXManager 5.7.630+     20210613.0      Stable      RIG_MODEL_TRXMANAGER_RIG
+     6  Hamlib                 Dummy No VFO            20220510.0      Stable      RIG_MODEL_DUMMY_NOVFO
+  1035  Yaesu                  FT-991                  20230328.15     Stable      RIG_MODEL_FT991
+  1049  Yaesu                  FT-710                  20230328.3      Stable      RIG_MODEL_FT710
+  2034  Kenwood                TM-D710(G)              20230318.6      Stable      (null)
+  2045  Elecraft               KX3                     20230318.18     Stable      RIG_MODEL_KX3
+  3073  Icom                   IC-7300                 20230109.10     Stable      RIG_MODEL_IC7300
+  3088  Xiegu                  G90                     20230109.4      Stable      RIG_MODEL_G90
+ 32003  Barrett                4050                    20220113.0f     Stable      RIG_MODEL_BARRETT_4050
