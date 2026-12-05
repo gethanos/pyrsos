@@ -90,3 +90,5 @@
     given by hand or matched by a bridge chip, and not for one whose USB identity names it.
 
 *Corrected in 0086: the antenna question also accepts an operator who knowingly goes on without antenna or load, and the gateway reopens the port only to recover from a failure. Point 3 is wrong about Hamlib 4.6: every release prints the status before the macro name, and the reading of the macro name first is removed.*
+
+*Changed in 0087: the gateway owns the radio's serial port and relays it to rigctld through a pseudo-terminal; rigctld sets no lines (point 5) and is told PTT by CAT except for VOX, and commands wait up to ten seconds.*

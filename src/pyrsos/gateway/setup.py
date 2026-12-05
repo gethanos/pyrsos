@@ -467,9 +467,9 @@ class Wizard:
         ui.say("")
         ui.say("Before the connection test:")
         ui.say(
-            "  Opening the serial port can key some interfaces before Hamlib holds the lines"
-            " low, which it does about 50 ms after opening; on some stations the radio then"
-            " transmits for up to about a second. No setting here can prevent that."
+            "  Opening the serial port raises its RTS and DTR lines until the gateway lowers"
+            " them, at once; on some stations even that moment clicks the transmit relay or"
+            " keys the radio briefly. No setting here can prevent that."
         )
         ui.say(
             "  Connect an antenna or a dummy load, so that a key-up never goes into an open"
