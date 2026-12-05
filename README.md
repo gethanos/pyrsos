@@ -89,9 +89,9 @@ signed off under the Developer Certificate of Origin; there is no CLA. See
 [CONTRIBUTING.md](CONTRIBUTING.md), and report security problems privately as
 [SECURITY.md](SECURITY.md) describes.
 
-The reference implementation is developed with AI assistance: Claude prepares proposed patch
-series and their tests; the project maintainer makes the technical decisions, reviews, approves
-and merges every change, and the CI gates check every change before it is merged.
+The reference implementation is developed with AI assistance; the project maintainer makes the
+technical decisions, reviews, approves and merges every change, and the CI gates check every
+change before it is merged.
 
 ## Open by design
 
