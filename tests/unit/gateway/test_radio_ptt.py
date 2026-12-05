@@ -398,9 +398,9 @@ async def settled(ctl: Any, timeout_s: float = 5.0) -> None:
     """Until the controller's readback after the last transmission is done."""
     loop = asyncio.get_running_loop()
     end = loop.time() + timeout_s
-    while ctl._active is not None and loop.time() < end:
+    while ctl._grant is not None and loop.time() < end:
         await asyncio.sleep(0.05)
-    assert ctl._active is None
+    assert ctl._grant is None
 
 
 @needs_hamlib

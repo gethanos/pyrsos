@@ -169,7 +169,7 @@ def check_invariants(w: World) -> None:
         # and not past its estimate. The check may land in the middle of a normal
         # transmission, a beacon or a probe, which is not "left keyed" (0075).
         ctl = st.controller
-        grant = ctl._active
+        grant = ctl._grant
         inside = (
             grant is not None
             and grant.keyed_at is not None

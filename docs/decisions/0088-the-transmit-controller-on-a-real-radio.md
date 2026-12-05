@@ -33,7 +33,10 @@ after it has released.
    unkey, a direct release started at once, and a readback). The radio's commands and readback
    are async. The simulated radio never waits, so the simulator still runs the controller
    exactly. Start-up releases and verifies PTT through the same interface.
-2. **A radio that takes time.** The watchdog is armed before the radio is keyed, so a key command
+2. **A radio that takes time.** The controller's lifecycle is written down in its module: a
+   grant's phases (ready, keying, keyed, unkeying, verifying, ended), the radio operations in
+   flight (every key, unkey and readback, counted until it returns, whatever grant it was for),
+   and one fault path. The watchdog is armed before the radio is keyed, so a key command
    that hangs is still cut at the limit. A grant stays active until PTT reads back released, so
    nothing else keys meanwhile. A key command that fails, or one that finishes after its grant
    ended, counts as a fault: PTT released by the direct path, transmission inhibited until

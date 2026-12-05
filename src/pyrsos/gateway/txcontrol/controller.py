@@ -3,31 +3,46 @@
 
 The one path to PTT (Guide 6.6), the same for a simulated and a real radio:
 only the radio under it changes. ``request`` checks, in order: emergency stop
-and inhibit, radio health, another transmission still keyed, operator
-authorization of the channel profile, band edges of the occupied passband,
-the listen period, the key-down limit and the duty cycle; any failure raises
-``TxDenied`` and keys nothing. A grant arms a watchdog for the planned airtime
-or the key-down limit, whichever is shorter, before it keys the radio, and on
-exit unkeys, verifies PTT off by reading it back from the radio and records the
-key-down time for the duty cycle, even when the body raised.
+and inhibit, radio health, another transmission or radio operation still in
+progress, operator authorization of the channel profile, band edges of the
+occupied passband, the listen period, the key-down limit and the duty cycle;
+any failure raises ``TxDenied`` and keys nothing.
 
-A radio that stays keyed after an unkey, a key or unkey command that fails, a
-readback that cannot be made, or a radio fault during a transmission makes the
-controller drop PTT by the most direct path and inhibit transmission until
-``recovered()`` reads the radio back unkeyed and healthy (Guide 4, PTT release
-paths). It reads time from the injected clock, schedules the watchdog on an
-injected scheduler and runs the work of a synchronous event (the watchdog, a
-fault) through an injected ``spawn``. The simulated radio never waits, so in
-the simulator ``run_now`` completes that work at once and the simulator runs
-the controller exactly; on a real radio ``LoopScheduler`` runs it on the event
-loop.
+**A grant's life** (``Phase``): ``READY`` when given; ``KEYING`` while its key
+command is out, with the watchdog already armed for the planned airtime or the
+key-down limit, whichever is shorter; ``KEYED``; ``UNKEYING`` while its unkey
+command is out, at its end or when the watchdog or an adapter fault cuts it;
+``VERIFYING`` while PTT is read back from the radio; ``ENDED`` once PTT reads
+back released, or when a fault drops it. Its key-down time counts for the duty
+cycle from keying to unkeying. The grant holds the radio from ``KEYING`` until
+it ends, so nothing else keys meanwhile.
+
+**Radio operations in flight.** Every key, unkey and readback is counted from
+the moment it is sent until it returns, whatever grant it was for: a command
+cut off by the watchdog or a fault may still act on the radio. While one is in
+flight no grant is given and recovery is refused.
+
+**Faults.** A radio operation that fails or is cancelled, a key command that
+returns after its grant ended, a readback that finds PTT still keyed, a radio
+fault and an emergency stop all take one path: transmission inhibited first,
+the grant ended with its key-down time counted, and PTT released by the most
+direct path the radio offers (Guide 4, PTT release paths). The inhibit holds
+until ``recovered()``, with nothing in flight, finds the radio healthy and PTT
+read back released.
+
+It reads time from the injected clock, schedules the watchdog on an injected
+scheduler and runs the work of a synchronous event (the watchdog, a fault)
+through an injected ``spawn``. The simulated radio never waits, so in the
+simulator ``run_now`` completes that work at once and the simulator runs the
+controller exactly; on a real radio ``LoopScheduler`` runs it on the event loop.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import TYPE_CHECKING, Any, Protocol
 
 from pyrsos.codec.clock import Clock
@@ -83,16 +98,27 @@ class TxPolicy:
     listen_ms: int = 0  # minimum quiet time before keying
 
 
+class Phase(Enum):
+    """A grant's life; see the module's description."""
+
+    READY = "ready"
+    KEYING = "keying"
+    KEYED = "keyed"
+    UNKEYING = "unkeying"
+    VERIFYING = "verifying"
+    ENDED = "ended"
+
+
 @dataclass(slots=True)
 class Grant:
     """One authorized transmission; keys on entry, always unkeys on exit."""
 
     controller: TxController
     request: TxRequest
+    phase: Phase = Phase.READY
     keyed_at: int | None = None
-    ended_at: int | None = None
+    ended_at: int | None = None  # key-down counted from keyed_at to here
     cut_by_watchdog: bool = False
-    ending: bool = False  # an unkey for it has started
 
     async def __aenter__(self) -> Grant:
         await self.controller._key(self)
@@ -103,6 +129,7 @@ class Grant:
 
     @property
     def keyed(self) -> bool:
+        """Its key-down time is running."""
         return self.keyed_at is not None and self.ended_at is None
 
 
@@ -138,9 +165,8 @@ class TxController:
         # (finding 44; decision 0079).
         self.adapter_down: str | None = "not_ready"
         self.log: list[tuple[int, str]] = []  # (time, what happened), for tests and captures
-        self._active: Grant | None = None
-        self._readbacks = 0  # readbacks of PTT in progress
-        self._keys_pending = 0  # key commands sent and not yet returned
+        self._grant: Grant | None = None  # the grant holding the radio
+        self._in_flight = 0  # radio operations sent and not yet returned
 
     # -------------------------------------------------------------- contract
 
@@ -166,8 +192,8 @@ class TxController:
         and refuse new ones until the adapter reports READY (spec 13.3)."""
         self.adapter_down = reason
         self.log.append((self._now(), f"adapter {reason}"))
-        if self._active is not None:
-            self.spawn(self._unkey(self._active, f"adapter {reason}"))
+        if self._grant is not None:
+            self.spawn(self._unkey(self._grant, f"adapter {reason}"))
 
     def adapter_ready(self) -> None:
         """The adapter reports READY again. Clears only the adapter's own latch; a
@@ -189,8 +215,8 @@ class TxController:
             return "adapter_unavailable"
         if not self.radio.healthy:
             return "radio_unhealthy"
-        if self._active is not None or self._keys_pending or self.radio.keyed:
-            return "busy"  # a key command still out may yet key the radio
+        if self._grant is not None or self._in_flight or self.radio.keyed:
+            return "busy"  # a command still in flight may yet act on the radio
         if req.channel_profile not in self.policy.authorized:
             return "not_authorized"
         edges = self.policy.bands_hz.get(req.channel_profile)
@@ -217,82 +243,82 @@ class TxController:
 
     # ------------------------------------------------------------------- PTT
 
+    async def _radio_op[T](self, what: str, operation: Callable[[], Awaitable[T]]) -> T:
+        """Runs one radio operation, counted as in flight until it returns. If it
+        fails or is cancelled the radio's state is unknown: the fault path runs,
+        and the failure or cancellation goes on to the caller."""
+        self._in_flight += 1
+        try:
+            return await operation()
+        except BaseException as e:
+            if isinstance(e, Exception):
+                self.log.append((self._now(), f"{what} failed: {e}"))
+            else:
+                self.log.append((self._now(), f"{what} cancelled"))
+            self._drop("ptt_unverified")
+            raise
+        finally:
+            self._in_flight -= 1
+
     async def _key(self, grant: Grant) -> None:
         reason = self._refusal(grant.request)  # time may have passed since request()
         if reason is not None:
             raise TxDenied(reason)
         now = self._now()
         grant.keyed_at = now
-        self._active = grant
+        grant.phase = Phase.KEYING
+        self._grant = grant
         # The watchdog is armed before the radio is keyed, so a key command that
         # hangs is still cut at the limit.
         limit = min(grant.request.est_airtime_ms, self.policy.duty.max_keydown_ms)
         self.scheduler.schedule(now + limit, lambda: self._watchdog(grant))
-        self._keys_pending += 1
         try:
-            await self.radio.key()
-        except Exception as e:  # the radio may be keyed or not: release, inhibited
-            self.log.append((self._now(), f"key failed: {e}"))
-            self._drop("ptt_unverified")
+            await self._radio_op("key", self.radio.key)
+        except Exception as e:  # released and inhibited: refuse the grant
             raise TxDenied("radio_unhealthy") from e
-        except BaseException:  # cancelled: the radio may be keyed or not
-            self.log.append((self._now(), "key cancelled"))
-            self._drop("ptt_unverified")
-            raise
-        finally:
-            self._keys_pending -= 1
-        if not grant.keyed:
-            # The grant ended (the watchdog, a fault) while the key command was still
-            # running: the radio may have keyed after the unkey. Release, inhibited.
+        if grant.phase is not Phase.KEYING:
+            # Cut (the watchdog, a fault) while the key command was out: it may have
+            # keyed the radio after the unkey.
             self.log.append((self._now(), "keyed after the grant ended"))
             self._drop("ptt_unverified")
             raise TxDenied("key_timeout")
+        grant.phase = Phase.KEYED
         self.log.append((now, "keyed"))
 
     def _watchdog(self, grant: Grant) -> None:
-        if grant.keyed and not grant.ending:
+        if grant.phase in (Phase.KEYING, Phase.KEYED):
             grant.cut_by_watchdog = True
             self.spawn(self._unkey(grant, "watchdog"))
             if self.on_cut is not None:
                 self.on_cut()  # the adapter should stop the job too (decision 0079)
 
     async def _unkey(self, grant: Grant, why: str) -> None:
-        if not grant.keyed or grant.ending:
-            return
-        grant.ending = True
+        if grant.phase not in (Phase.KEYING, Phase.KEYED):
+            return  # not keyed, or its end has already begun
+        grant.phase = Phase.UNKEYING
         try:
-            await self.radio.unkey()
-        except Exception as e:  # the command failed: the strongest release, inhibited
-            self.log.append((self._now(), f"unkey failed: {e}"))
-            self._drop("ptt_unverified")
-            return
-        except BaseException:  # cancelled: the unkey may not have reached the radio
-            self.log.append((self._now(), "unkey cancelled"))
-            self._drop("ptt_unverified")
-            raise
-        if grant.ended_at is not None:
-            return  # dropped while the command ran; the drop has counted it
+            await self._radio_op("unkey", self.radio.unkey)
+        except Exception:
+            return  # released and inhibited; the exit itself goes on
+        if grant.phase is not Phase.UNKEYING:
+            return  # a fault ended it while the command was out
         assert grant.keyed_at is not None
         now = self._now()
         grant.ended_at = now
         self.policy.duty.record(grant.keyed_at, now)
         self.log.append((now, f"unkeyed {why}"))
-        # The grant stays active until PTT reads back released: nothing else keys
-        # while the readback is still being made.
+        grant.phase = Phase.VERIFYING  # still holding the radio
         try:
-            released = await self._read_back()
-        except Exception as e:
-            self.log.append((self._now(), f"PTT read-back failed: {e}"))
-            self._drop("ptt_unverified")
-            return
-        except BaseException:  # cancelled before PTT was verified
-            self.log.append((self._now(), "PTT read-back cancelled"))
-            self._drop("ptt_unverified")
-            raise
-        if self._active is grant:
-            self._active = None
-        if not released:  # readback: PTT did not drop
+            released = await self._radio_op("PTT read-back", self.radio.released)
+        except Exception:
+            return  # released and inhibited
+        if grant.phase is not Phase.VERIFYING:
+            return  # a fault ended it during the readback
+        if not released:  # PTT did not drop
             self._drop("ptt_stuck")
+            return
+        grant.phase = Phase.ENDED
+        self._grant = None
 
     def radio_fault(self) -> None:
         """The radio or its control link failed (spec 13.3): stop at once. The
@@ -300,35 +326,31 @@ class TxController:
         self._drop("radio_fault")
 
     def _drop(self, reason: str) -> None:
-        """Stops transmitting at once. The inhibit is latched first, so no failure
-        of the release itself can leave the controller able to key (decision 0071)."""
+        """The fault path: stops transmitting at once. The inhibit is latched first,
+        so no failure of the release itself can leave the controller able to key
+        (decision 0071)."""
         now = self._now()
         self.inhibited = reason
         self.log.append((now, f"inhibited {reason}"))
-        grant, self._active = self._active, None
-        if grant is not None and grant.keyed_at is not None and grant.ended_at is None:
-            grant.ended_at = now
-            self.policy.duty.record(grant.keyed_at, now)
+        grant, self._grant = self._grant, None
+        if grant is not None:
+            if grant.keyed_at is not None and grant.ended_at is None:
+                grant.ended_at = now
+                self.policy.duty.record(grant.keyed_at, now)
+            grant.phase = Phase.ENDED
         try:
             self.radio.release()
         except Exception as e:  # stays inhibited; recovery must verify PTT
             self.log.append((now, f"direct PTT release failed: {e}"))
 
-    async def _read_back(self) -> bool:
-        self._readbacks += 1
-        try:
-            return await self.radio.released()
-        finally:
-            self._readbacks -= 1
-
     async def recovered(self) -> bool:
         """Re-enables transmission only when the radio is healthy and reads back
-        unkeyed. Refused while a transmission, another readback or a key command
-        is still in progress: what they do decides first."""
-        if self._active is not None or self._readbacks or self._keys_pending:
+        unkeyed, with no grant holding the radio and nothing in flight: what those
+        still do decides first."""
+        if self._grant is not None or self._in_flight:
             return False
         try:
-            safe = self.radio.healthy and await self._read_back()
+            safe = self.radio.healthy and await self._radio_op("PTT read-back", self.radio.released)
         except Exception:
             return False  # cannot verify: stays inhibited
         if not safe:

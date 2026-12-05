@@ -129,7 +129,7 @@ def test_unkeys_even_when_the_body_raises() -> None:
 
     with pytest.raises(RuntimeError):
         asyncio.run(failing())
-    assert not radio.keyed and ctl._active is None
+    assert not radio.keyed and ctl._grant is None
 
 
 def test_watchdog_ends_a_transmission_at_its_planned_airtime() -> None:
@@ -468,7 +468,7 @@ def test_nothing_keys_while_an_earlier_key_command_is_still_out() -> None:
         grant = await ctl.request(req)
         entering = asyncio.ensure_future(grant.__aenter__())
         await asyncio.sleep(0.3)  # the watchdog fired; its readback said released
-        assert grant.cut_by_watchdog and ctl._active is None and not radio.keyed
+        assert grant.cut_by_watchdog and ctl._grant is None and not radio.keyed
         assert ctl.inhibited is None
         with pytest.raises(TxDenied) as e:
             await ctl.request(req)  # the gap: before the original key returns
@@ -501,8 +501,8 @@ def test_a_cancelled_key_command_drops_and_inhibits() -> None:
         entering.cancel()
         with pytest.raises(asyncio.CancelledError):
             await entering
-        assert ctl.inhibited == "ptt_unverified" and ctl._keys_pending == 0
-        assert ctl._active is None and not radio.keyed
+        assert ctl.inhibited == "ptt_unverified" and ctl._in_flight == 0
+        assert ctl._grant is None and not radio.keyed
         assert any("key cancelled" in what for _, what in ctl.log)
         assert await ctl.recovered()
         radio.key_gate.set()
@@ -529,8 +529,8 @@ def test_a_cancelled_unkey_drops_and_inhibits() -> None:
         with pytest.raises(asyncio.CancelledError):
             await ending
         assert not radio.keyed  # released by the direct path
-        assert ctl.inhibited == "ptt_unverified" and ctl._active is None
-        assert ctl._readbacks == 0
+        assert ctl.inhibited == "ptt_unverified" and ctl._grant is None
+        assert ctl._in_flight == 0
         assert any("unkey cancelled" in what for _, what in ctl.log)
         radio.unkey_gate.set()
         assert await ctl.recovered()
@@ -554,8 +554,8 @@ def test_a_cancelled_readback_drops_and_inhibits() -> None:
         ending.cancel()
         with pytest.raises(asyncio.CancelledError):
             await ending
-        assert ctl.inhibited == "ptt_unverified" and ctl._active is None
-        assert ctl._readbacks == 0 and not radio.keyed
+        assert ctl.inhibited == "ptt_unverified" and ctl._grant is None
+        assert ctl._in_flight == 0 and not radio.keyed
         assert any("read-back cancelled" in what for _, what in ctl.log)
         radio.readback_gate.set()
         assert await ctl.recovered()

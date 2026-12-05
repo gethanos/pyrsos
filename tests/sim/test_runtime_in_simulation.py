@@ -1042,7 +1042,7 @@ def test_a_refused_submission_releases_its_grant() -> None:
 
     a.adapter.submit = full  # type: ignore[method-assign]
     assert a.port.transmit(b"\x01x", True) == ("adapter_refused", None)
-    assert not a.controller.radio.keyed and a.controller._active is None
+    assert not a.controller.radio.keyed and a.controller._grant is None
     a.adapter.submit = real  # type: ignore[method-assign]
     assert a.port.transmit(b"\x01x", True) is None  # the next one goes
 
