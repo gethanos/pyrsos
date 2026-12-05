@@ -7,7 +7,7 @@
 
 ## Context
 
-The specification and the Implementation Guide were drafted as Claude Docs.
+The specification and the Implementation Guide were drafted as online documents.
 T0.3 exports both to Markdown. From now on two copies would exist, so one must
 be authoritative, and the machine-readable files that repeat spec values
 (registries, conformance catalogue) need a way to stay in step with the text.

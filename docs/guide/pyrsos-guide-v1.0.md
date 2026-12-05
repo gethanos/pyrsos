@@ -22,7 +22,7 @@ The Markdown files in the repository are the authoritative copies of both docume
 ### 1.1 How we build together
 
 - **Repository.** `github.com/gethanos/pyrsos`, public from the first test release; default branch `main`, protected; every change through a pull request with green CI.
-- **One task per session.** Each working session names one task ID from section 8 (for example `T1.3`). Development uses AI-assisted implementation: Claude prepares the proposed patch series (`git format-patch`) with its tests and a short summary; the project maintainer makes the technical decisions, reviews, approves, signs off (DCO) and merges each change, and the CI gates check every change before it is merged.
+- **One task per session.** Each working session names one task ID from section 8 (for example `T1.3`). Development is AI-assisted: each proposed patch series (`git format-patch`) is prepared with its tests and a short summary; the project maintainer makes the technical decisions, reviews, approves, signs off (DCO) and merges each change, and the CI gates check every change before it is merged.
 - **Definition of done** for every task: code, type-checked, tests for every rule touched (with conformance IDs), vectors pass, CI green, docs updated if an interface changed.
 - **Spec questions found while coding** are never resolved silently in code. The decision is recorded in a short note in `docs/decisions/` within the same patch, and the specification is updated to match. A note is a record: a later change adds a correction marker, it never rewrites the note.
 - **Order is fixed by section 8.** Later tasks may not start before the gate of the milestone they depend on is green.

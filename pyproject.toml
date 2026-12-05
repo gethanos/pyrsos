@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 [project]
 name = "pyrsos"
-version = "0.1.0"
+version = "0.1.1"
 description = "Pyrsos reference implementation: open data transport for amateur HF radio"
 readme = "README.md"
 requires-python = ">=3.12"

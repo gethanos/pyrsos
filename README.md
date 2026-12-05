@@ -57,12 +57,16 @@ things to try and how to report what you find.
 
 ## Where it stands
 
+The latest release is [0.1.1](docs/releases/v0.1.1.md), still for simulation only: fixes from
+review and testing over the first public test release, 0.1.0, with nothing changed on the air.
+
 - **Works, in simulation:** the protocol's transport (sessions, reliable records, datagrams,
   flow control, recovery), Pyrsos-IM messaging between two gateways with a web interface and
   an API, and restarts on both sides without losing or duplicating a message.
-- **Verified:** two independent codecs (Python and Rust) agree on every golden vector; every
-  session and record scenario passes thousands of simulated runs; the whole two-gateway path
-  passes 200.
+- **Verified:** two independent codecs (Python and Rust) agree on every golden vector, and
+  every night on 500,000 altered frames; every decoder is fuzzed every night; every session
+  and record scenario passes thousands of simulated runs; the whole two-gateway path passes
+  200.
 - **Not yet:** real radios and real modems, crowded bands with many stations, and moving off
   the calling frequency. Those are the next milestones, in the
   [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).
@@ -89,9 +93,9 @@ signed off under the Developer Certificate of Origin; there is no CLA. See
 [CONTRIBUTING.md](CONTRIBUTING.md), and report security problems privately as
 [SECURITY.md](SECURITY.md) describes.
 
-The reference implementation is developed with AI assistance: Claude prepares proposed patch
-series and their tests; the project maintainer makes the technical decisions, reviews, approves
-and merges every change, and the CI gates check every change before it is merged.
+The reference implementation is developed with AI assistance; the project maintainer makes the
+technical decisions, reviews, approves and merges every change, and the CI gates check every
+change before it is merged.
 
 ## Open by design
 
