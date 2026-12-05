@@ -109,6 +109,12 @@ def found() -> Discovery:
     )
 
 
+LOAD_QUESTION = (
+    "Is an antenna or a dummy load connected, or do you accept a key-up of a moment"
+    " without one (y/n)"
+)
+
+
 class Operator:
     """Answers questions from a script, in order; an empty answer takes the default."""
 
@@ -170,6 +176,9 @@ def test_the_g90_through_its_interface(tmp_path: Path) -> None:
         False,
     )
     assert any("AUX LINE IN" in line for line in c.checklist)
+    assert any("PTT method rts" in line for line in c.checklist)
+    # The interface's card shares a hub with its serial port: the wizard says so.
+    assert any("shares a USB hub" in line for line in op.said)
     assert any("not yet verified on real hardware" in q for q in op.asked)
 
 
@@ -343,7 +352,7 @@ def test_the_safety_answers_must_be_typed(tmp_path: Path) -> None:
     tester = Tester()
     op = Operator(["1", "1", "", "", "", "SV1TEU", "", "maybe", "y"])
     wizard(op, tester).run(tmp_path / "s.toml", args())
-    question = "Is an antenna or a dummy load connected (y/n)"
+    question = LOAD_QUESTION
     assert op.asked.count(question) == 3 and len(tester.settings) == 1
 
 
@@ -432,5 +441,33 @@ def test_yes_without_load_connected_stops_before_the_port_opens(
     argv = [str(tmp_path / "s.toml"), "--yes", "--serial", "/dev/ttyUSB0", "--model", "xiegu-g90"]
     argv += ["--callsign", "SV1TEU"]
     assert main(argv, ui, Wizard(ui, hamlib(), load_profiles(), found, tester)) == 1
-    assert "Is an antenna or a dummy load connected (y/n): no default" in capsys.readouterr().err
+    assert f"{LOAD_QUESTION}: no default" in capsys.readouterr().err
     assert tester.settings == []
+
+
+def test_a_card_on_the_radios_own_usb_device_needs_no_hub_note(tmp_path: Path) -> None:
+    radio_usb = UsbDevice("1-6", "0c26", "0036", "12001234", "Icom Inc.", "IC-705")
+    port = SerialPort(
+        "/dev/serial/by-id/usb-ic705-if00", "12001234", "/dev/ttyACM0", radio_usb, 0, True
+    )
+    card = SoundCard("usb-1-6", "IC705", 3, radio_usb, True, True)
+    radio = RadioCandidate(radio_usb, (port,), card, ("icom-ic705",))
+    op = Operator(["1", "1", "", "", "y", "SV1TEU", "y"])
+    w = Wizard(
+        op,
+        hamlib(
+            MODELS
+            + "\n"
+            + hamlib45(3085, "Icom", "IC-705", "20230109.1", "Stable", "RIG_MODEL_IC705")
+        ),
+        load_profiles(),
+        lambda: Discovery((port,), (card,), (radio,)),
+        Tester(),
+    )
+    CAPS["3085"] = "Port type:\tRS-232\nSerial speed: 4800..115200 bauds, 8N1 \n"
+    try:
+        c = w.run(tmp_path / "s.toml", args())
+    finally:
+        del CAPS["3085"]
+    assert c.audio == card
+    assert not any("shares a USB hub" in line for line in op.said)

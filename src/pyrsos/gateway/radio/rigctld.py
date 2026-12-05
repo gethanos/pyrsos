@@ -270,7 +270,9 @@ async def check_connection(client: RigctldClient) -> ConnectionReport:
             problems.append("PTT reads keyed: release it on the radio before going on")
     if not client.closed:
         with contextlib.suppress(RigctldError, KeyError):
-            info = (await client.command("get_info"))["Info"] or None
+            text = (await client.command("get_info"))["Info"]
+            # Hamlib answers "None" for a radio that gives no description.
+            info = text if text not in ("", "None") else None
     return ConnectionReport(
         frequency is not None and keyed is False and not problems,
         frequency,

@@ -394,6 +394,12 @@ class Wizard:
     def _audio(self, c: Choices, candidate: RadioCandidate | None) -> None:
         if candidate is not None and candidate.audio is not None:
             card = candidate.audio
+            if card.usb.path != candidate.usb.path:
+                self.ui.say(
+                    "  The card was paired because it shares a USB hub with the radio's serial"
+                    " port. On some computers, a Raspberry Pi among them, every USB port shares"
+                    " one hub: check that this is the radio's sound card."
+                )
             if yes_no(self.ui, f"Use the sound card paired with it, {card.name} ({card.id})", True):
                 c.audio = card
                 return
@@ -456,7 +462,8 @@ class Wizard:
         )
         ui.say(
             "  Connect an antenna or a dummy load, so that a key-up never goes into an open"
-            " antenna socket. That protects the radio; it does not prevent the key-up."
+            " antenna socket. That protects the radio; it does not prevent the key-up. Without"
+            " one, go on only if you accept that the radio may key for a moment."
         )
         if c.caps.hardware_handshake and not c.own_usb:
             ui.say(
@@ -476,7 +483,12 @@ class Wizard:
         if args.load_connected:
             ui.say("  Antenna or dummy load: connected (--load-connected).")
             return True
-        return yes_no(ui, "Is an antenna or a dummy load connected", None)
+        return yes_no(
+            ui,
+            "Is an antenna or a dummy load connected, or do you accept a key-up of a moment"
+            " without one",
+            None,
+        )
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
