@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Radio profile (Guide 4.1; decision 0084). Not yet verified on real hardware:
+# turnaround_ms and duty_fraction are conservative defaults until measured.
+name = "Xiegu G90"
+hamlib_model = 3088  # RIG_MODEL_G90
+ptt = "cat"
+serial_speed = 19200
+turnaround_ms = 300
+duty_fraction = 0.3
+verified_by = []
+checklist = [
+    "CAT runs at 19200 bps over the COMM port, through the Xiegu cable or an interface (DE-19, Digirig)",
+    "The radio has no USB sound card: connect an external interface (for example a Digirig or the maker's own) and choose its sound card",
+    "System menu: AUX LINE IN, so the radio takes audio from the ACC port, and set its input level",
+    "System menu: AUX AFOUT VOLUM sets the audio level towards the computer",
+    "Enable the radio's transmit time-out timer if it has one: the last PTT release path that needs no software",
+]

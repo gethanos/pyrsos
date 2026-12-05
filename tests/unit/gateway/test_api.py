@@ -3,6 +3,7 @@
 decision 0054; T5.5)."""
 
 import random
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,13 @@ from pyrsos.gateway.api.app import Gateway, create_app
 from pyrsos.gateway.api.auth import Client, new_token, token_hash
 from pyrsos.gateway.config import ApiConfig, GatewayConfig, RadioConfig
 from pyrsos.gateway.im import ImService
+from pyrsos.gateway.radio.discovery import (
+    Discovery,
+    RadioCandidate,
+    SerialPort,
+    SoundCard,
+    UsbDevice,
+)
 from pyrsos.gateway.store import Store
 from pyrsos.gateway.tokens import main as tokens
 from pyrsos.sim import Simulation
@@ -23,6 +31,8 @@ from tests.sim_runtime import runtime_station
 ROUTES = [
     ("GET", "/api/v1/status"),
     ("GET", "/api/v1/radio"),
+    ("GET", "/api/v1/radio/profiles"),
+    ("GET", "/api/v1/radio/devices"),
     ("GET", "/api/v1/stations"),
     ("GET", "/api/v1/sessions"),
     ("POST", "/api/v1/sessions"),
@@ -97,6 +107,9 @@ def test_state_endpoints(api: Api) -> None:
     assert api.http.get("/api/v1/radio", headers=viewer).json() == {
         "kind": "sim",
         "model": None,
+        "name": None,
+        "hamlib_model": None,
+        "verified": None,
         "transmit": "ptt_stuck",
     }
     assert api.http.get("/api/v1/stations", headers=viewer).json() == []
@@ -322,3 +335,52 @@ def test_a_cursor_beyond_any_store_id_is_refused(api: Api) -> None:
         assert too_big.status_code == 422
         largest = api.http.get(f"/api/v1/messages?{name}={2**63 - 1}", headers=user)
         assert largest.status_code == 200
+
+
+def test_station_setup_is_for_the_operator(api: Api) -> None:
+    # Guide 4.1: discovered devices and radio profiles are operator-only.
+    for path in ("/api/v1/radio/profiles", "/api/v1/radio/devices"):
+        for role in ("viewer", "user"):
+            assert api.http.get(path, headers=api.h(role)).status_code == 403, (path, role)
+    profiles = api.http.get("/api/v1/radio/profiles", headers=api.h("operator")).json()
+    g90 = next(p for p in profiles if p["id"] == "xiegu-g90")
+    assert (g90["name"], g90["hamlib_model"], g90["ptt"], g90["serial_speed"]) == (
+        "Xiegu G90",
+        3088,
+        "cat",
+        19200,
+    )
+    assert g90["verified_by"] == [] and g90["usb"] is None
+    assert [p["name"] for p in profiles] == sorted(p["name"] for p in profiles)
+
+
+def test_the_devices_found_with_their_suggested_models(api: Api) -> None:
+    hub = UsbDevice("1-2.1", "10c4", "ea60", "IC-7300 02038316", "Silicon Labs", "CP2102")
+    port = SerialPort(
+        "/dev/serial/by-id/usb-IC-7300-if00", "IC-7300 02038316", "/dev/ttyUSB0", hub, 0, True
+    )
+    codec = UsbDevice("1-2.2", "08bb", "2901", None, None, "USB Audio CODEC")
+    card = SoundCard("usb-1-2.2", "CODEC", 1, codec, True, True)
+    api.gw.find_devices = lambda: Discovery(
+        (port,), (card,), (RadioCandidate(hub, (port,), card, ("icom-ic7300",)),)
+    )
+    body = api.http.get("/api/v1/radio/devices", headers=api.h("operator")).json()
+    assert body["supported"] == (sys.platform == "linux")
+    assert body["radios"] == [
+        {
+            "usb_path": "1-2.1",
+            "serial": ["/dev/serial/by-id/usb-IC-7300-if00"],
+            "audio": "usb-1-2.2",
+            "models": ["icom-ic7300"],
+        }
+    ]
+    assert body["serial"][0]["stable"] and body["serial"][0]["usb"] == "10c4:ea60"
+    assert body["audio"][0] == {
+        "id": "usb-1-2.2",
+        "name": "CODEC",
+        "number": 1,
+        "capture": True,
+        "playback": True,
+        "usb": "08bb:2901",
+        "product": "USB Audio CODEC",
+    }

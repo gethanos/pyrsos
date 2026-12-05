@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Radio profile (Guide 4.1; decision 0084). Not yet verified on real hardware:
+# turnaround_ms and duty_fraction are conservative defaults until measured.
+name = "Icom IC-7100"
+hamlib_model = 3070  # RIG_MODEL_IC7100
+ptt = "cat"
+serial_speed = 19200
+turnaround_ms = 300
+duty_fraction = 0.5
+verified_by = []
+checklist = [
+    "Set the radio's CAT rate to 19200 bps",
+    "Enable the radio's transmit time-out timer if it has one: the last PTT release path that needs no software",
+]

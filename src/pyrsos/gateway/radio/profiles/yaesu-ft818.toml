@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Radio profile (Guide 4.1; decision 0084). Not yet verified on real hardware:
+# turnaround_ms and duty_fraction are conservative defaults until measured.
+name = "Yaesu FT-818"
+hamlib_model = 1041  # RIG_MODEL_FT818
+ptt = "cat"
+serial_speed = 38400
+turnaround_ms = 300
+duty_fraction = 0.3
+verified_by = []
+checklist = [
+    "Set the radio's CAT rate to 38400 bps",
+    "CAT runs over the ACC jack through a serial cable",
+    "The radio has no USB sound card: connect an external interface (for example a Digirig or the maker's own) and choose its sound card",
+    "Enable the radio's transmit time-out timer if it has one: the last PTT release path that needs no software",
+]

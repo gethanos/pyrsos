@@ -8,6 +8,7 @@ import pytest
 
 from pyrsos.gateway.config import ConfigError, load_config
 from pyrsos.gateway.devices import Device, DeviceError, DeviceRef, resolve
+from pyrsos.gateway.radio.profiles import ProfileError, parse_profile
 
 FULL = """
 [station]
@@ -15,7 +16,7 @@ callsign = "SV1TEU"
 
 [radio]
 kind = "rigctld"
-model = "Icom IC-7300"
+model = "icom-ic7300"
 ptt = "cat"
 serial = { id = "/dev/serial/by-id/usb-IC-7300-if00", name = "IC-7300" }
 
@@ -56,7 +57,9 @@ def test_a_full_station_file(tmp_path: Path) -> None:
     # forward slashes, which every platform accepts in the station file.
     log = (tmp_path / "logs" / "gateway.log").resolve()
     c = load_config(write(tmp_path, FULL.replace("@LOG@", log.as_posix())))
-    assert c.callsign == "SV1TEU" and c.radio.model == "Icom IC-7300"
+    assert c.callsign == "SV1TEU" and c.radio.model == "icom-ic7300"
+    assert c.radio.profile is not None and c.radio.hamlib_model == 3073
+    assert c.radio.ptt == "cat"  # the file's choice over the profile's
     assert c.radio.serial == DeviceRef("/dev/serial/by-id/usb-IC-7300-if00", "IC-7300")
     assert c.audio.input == DeviceRef("usb-1-2", "USB Audio CODEC")
     assert (c.tuner.kind, c.tuner.tune_on_new_frequency) == ("none", False)
@@ -215,3 +218,82 @@ def test_tuner_settings_are_refused_until_tuner_control_exists(tmp_path: Path) -
         text = text.replace('kind = "none"\ntune_on_new_frequency = false', tuner)
         with pytest.raises(ConfigError, match="tuner control is not available yet"):
             load_config(write(tmp_path, text))
+
+
+RIGCTLD = """
+[station]
+callsign = "SV1TEU"
+[store]
+path = "s.db"
+[radio]
+kind = "rigctld"
+serial = { id = "/dev/serial/by-id/usb-R-1-if00", name = "R-1" }
+"""
+
+
+def test_a_profile_supplies_the_hamlib_model_ptt_and_duty_fraction(tmp_path: Path) -> None:
+    # Spec 13.3: the duty-cycle fraction per radio profile, unless the file sets one.
+    profile = parse_profile(
+        "example-r1",
+        {
+            "name": "Example R-1",
+            "hamlib_model": 1234,
+            "ptt": "rts",
+            "turnaround_ms": 250,
+            "duty_fraction": 0.3,
+            "verified_by": [],
+        },
+    )
+    c = load_config(write(tmp_path, RIGCTLD + 'model = "example-r1"\n'), {"example-r1": profile})
+    assert (c.radio.profile, c.radio.hamlib_model, c.radio.ptt) == (profile, 1234, "rts")
+    assert c.limits.duty_fraction == 0.3
+    shipped = load_config(write(tmp_path, RIGCTLD + 'model = "icom-ic705"\n'))
+    assert (shipped.radio.hamlib_model, shipped.radio.serial_speed) == (3085, None)
+    g90 = load_config(write(tmp_path, RIGCTLD + 'model = "xiegu-g90"\n'))
+    assert (g90.radio.hamlib_model, g90.radio.ptt, g90.radio.serial_speed) == (3088, "cat", 19200)
+    assert g90.limits.duty_fraction == 0.3
+    faster = load_config(
+        write(tmp_path, RIGCTLD + 'model = "yaesu-ft710"\nserial_speed = 115200\n')
+    )
+    assert faster.radio.serial_speed == 115200  # the file's rate over the profile's
+
+
+def test_a_radio_without_a_profile_names_its_hamlib_model_and_ptt(tmp_path: Path) -> None:
+    c = load_config(write(tmp_path, RIGCTLD + 'hamlib_model = 2037\nptt = "dtr"\n'))
+    assert (c.radio.model, c.radio.profile, c.radio.hamlib_model, c.radio.ptt) == (
+        None,
+        None,
+        2037,
+        "dtr",
+    )
+    assert c.limits.duty_fraction == 0.5 and c.radio.serial_speed is None
+    with pytest.raises(ConfigError, match="radio.ptt is required for a radio without a profile"):
+        load_config(write(tmp_path, RIGCTLD + "hamlib_model = 2037\n"))
+
+
+def test_radio_model_problems(tmp_path: Path) -> None:
+    cases = {
+        'model = "Icom IC-7300"': "radio.model 'Icom IC-7300' is not a radio profile (elecraft-k3",
+        'model = "icom-ic7300"\nhamlib_model = 3073': "write one, a profile or a Hamlib model",
+        'hamlib_model = 0\nptt = "cat"': "radio.hamlib_model must be a Hamlib model number",
+        'model = "xiegu-g90"\nserial_speed = 19201': "radio.serial_speed must be one of",
+        "": "radio.model is required for a rigctld radio",
+    }
+    for extra, expected in cases.items():
+        with pytest.raises(ConfigError) as caught:
+            load_config(write(tmp_path, RIGCTLD + extra + "\n"))
+        assert any(expected in p for p in caught.value.problems), (extra, caught.value.problems)
+    sim = '[station]\ncallsign = "QD1ABC"\n[radio]\nkind = "sim"\nhamlib_model = 1\n'
+    with pytest.raises(ConfigError, match="radio.hamlib_model is only for a rigctld radio"):
+        load_config(write(tmp_path, sim + '[store]\npath = "s.db"\n'))
+
+
+def test_profiles_that_cannot_be_read_stop_the_gateway(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken() -> None:
+        raise ProfileError(["icom-ic7300: cannot be read in full"])
+
+    monkeypatch.setattr("pyrsos.gateway.config.load_profiles", broken)
+    with pytest.raises(ConfigError, match="the radio profiles cannot be read"):
+        load_config(write(tmp_path, RIGCTLD + 'model = "icom-ic7300"\n'))

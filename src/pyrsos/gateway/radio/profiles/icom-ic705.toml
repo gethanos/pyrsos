@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Radio profile (Guide 4.1; decision 0084). Not yet verified on real hardware:
+# turnaround_ms and duty_fraction are conservative defaults until measured.
+name = "Icom IC-705"
+hamlib_model = 3085  # RIG_MODEL_IC705
+# A hardware PTT line drops when the gateway process dies (Guide 4, release path 3).
+ptt = "rts"
+turnaround_ms = 300
+duty_fraction = 0.3
+verified_by = []
+checklist = [
+    "SET > Connectors > MOD Input > DATA MOD: USB (the default)",
+    "SET > Connectors > USB SEND/Keying > USB SEND: USB (A) RTS",
+    "The radio shows two serial ports; the gateway uses USB (A), the CI-V port",
+    "Enable the radio's transmit time-out timer if it has one: the last PTT release path that needs no software",
+]
+
+[usb]
+# One composite USB device with two serial ports and the sound card.
+vendor = "0c26"
+product = "0036"
