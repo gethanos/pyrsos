@@ -399,6 +399,8 @@ class SlowRadio(SimRadio):
         self.key_gate.set()
         self.readback_gate = asyncio.Event()
         self.readback_gate.set()
+        self.unkey_gate = asyncio.Event()
+        self.unkey_gate.set()
         self.key_raises = False
 
     async def key(self) -> None:
@@ -406,6 +408,10 @@ class SlowRadio(SimRadio):
         if self.key_raises:
             raise OSError("set_ptt: timeout")
         await SimRadio.key(self)
+
+    async def unkey(self) -> None:
+        await self.unkey_gate.wait()
+        await SimRadio.unkey(self)
 
     async def released(self) -> bool:
         await self.readback_gate.wait()
@@ -506,7 +512,35 @@ def test_a_cancelled_key_command_drops_and_inhibits() -> None:
     asyncio.run(go())
 
 
-def test_a_cancelled_unkey_or_readback_drops_and_inhibits() -> None:
+def test_a_cancelled_unkey_drops_and_inhibits() -> None:
+    # Cancelled while the unkey command is out: it may not have reached the radio,
+    # so PTT is released by the direct path, transmission inhibited, and the grant
+    # does not stay active with its unkey marked as started.
+    async def go() -> None:
+        radio = SlowRadio()
+        ctl = loop_controller(radio)
+        grant = await ctl.request(REQ)
+        await grant.__aenter__()
+        radio.unkey_gate.clear()
+        ending = asyncio.ensure_future(grant.__aexit__(None, None, None))
+        await asyncio.sleep(0.05)
+        assert radio.keyed  # the unkey command has not reached the radio
+        ending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await ending
+        assert not radio.keyed  # released by the direct path
+        assert ctl.inhibited == "ptt_unverified" and ctl._active is None
+        assert ctl._readbacks == 0
+        assert any("unkey cancelled" in what for _, what in ctl.log)
+        radio.unkey_gate.set()
+        assert await ctl.recovered()
+        async with await ctl.request(REQ):
+            assert radio.keyed
+
+    asyncio.run(go())
+
+
+def test_a_cancelled_readback_drops_and_inhibits() -> None:
     # Cancelled before PTT was verified released: the grant must not stay active
     # for ever with its unkey marked as started, which no watchdog would end.
     async def go() -> None:
