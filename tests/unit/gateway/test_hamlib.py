@@ -2,7 +2,6 @@
 """The installed Hamlib: model list, serial settings, errors (Guide 4.1;
 decision 0085)."""
 
-import shutil
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -19,6 +18,7 @@ from pyrsos.gateway.radio.hamlib import (
     parse_model_list,
     run,
 )
+from tests.hamlib import needs_hamlib
 
 DATA = Path(__file__).parent / "data"
 
@@ -150,7 +150,7 @@ def test_the_commands_hamlib_is_asked() -> None:
     assert asked == [["rigctl", "--version"], ["rigctl", "-l"], ["rigctl", "-m", "3088", "-u"]]
 
 
-@pytest.mark.skipif(shutil.which("rigctl") is None, reason="Hamlib is not installed")
+@needs_hamlib
 def test_the_installed_hamlib() -> None:
     hamlib = Hamlib()
     assert hamlib.version()
