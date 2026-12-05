@@ -235,6 +235,10 @@ class TxController:
             self.log.append((self._now(), f"key failed: {e}"))
             self._drop("ptt_unverified")
             raise TxDenied("radio_unhealthy") from e
+        except BaseException:  # cancelled: the radio may be keyed or not
+            self.log.append((self._now(), "key cancelled"))
+            self._drop("ptt_unverified")
+            raise
         finally:
             self._keys_pending -= 1
         if not grant.keyed:
@@ -262,6 +266,10 @@ class TxController:
             self.log.append((self._now(), f"unkey failed: {e}"))
             self._drop("ptt_unverified")
             return
+        except BaseException:  # cancelled: the unkey may not have reached the radio
+            self.log.append((self._now(), "unkey cancelled"))
+            self._drop("ptt_unverified")
+            raise
         if grant.ended_at is not None:
             return  # dropped while the command ran; the drop has counted it
         assert grant.keyed_at is not None
@@ -277,6 +285,10 @@ class TxController:
             self.log.append((self._now(), f"PTT read-back failed: {e}"))
             self._drop("ptt_unverified")
             return
+        except BaseException:  # cancelled before PTT was verified
+            self.log.append((self._now(), "PTT read-back cancelled"))
+            self._drop("ptt_unverified")
+            raise
         if self._active is grant:
             self._active = None
         if not released:  # readback: PTT did not drop

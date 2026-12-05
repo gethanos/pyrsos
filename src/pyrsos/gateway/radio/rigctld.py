@@ -125,8 +125,9 @@ class RigctldClient:
 
     async def command(self, name: str, *args: str) -> dict[str, str]:
         """Sends ``\\name args`` and returns the answer's ``Key: value`` lines.
-        A refusal raises RigctldError with its code; a timeout or a lost
-        connection closes the client, because the answers are then out of step."""
+        A refusal raises RigctldError with its code; a timeout, a lost connection
+        or a cancelled command closes the client, because the answers are then
+        out of step."""
         async with self._lock:
             if self.closed:
                 raise RigctldError("the rigctld connection is closed")
@@ -150,6 +151,12 @@ class RigctldClient:
                 await self.close()
                 reason = "did not answer in time" if isinstance(e, TimeoutError) else str(e)
                 raise RigctldError(f"rigctld {name}: {reason}") from e
+            except BaseException:
+                # Cancelled while the answer was still due: it would be read as the
+                # next command's, so the connection is closed, without waiting.
+                self.closed = True
+                self._writer.close()
+                raise
             if code != 0:
                 raise RigctldError(f"rigctld {name} was refused (Hamlib error {code})", code)
             return values

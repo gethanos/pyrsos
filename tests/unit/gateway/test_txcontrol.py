@@ -481,6 +481,54 @@ def test_nothing_keys_while_an_earlier_key_command_is_still_out() -> None:
     asyncio.run(go())
 
 
+def test_a_cancelled_key_command_drops_and_inhibits() -> None:
+    # Cancelled while the key command is out (a shutdown, say): the radio may be
+    # keyed or not, so PTT is released, transmission inhibited, the count of key
+    # commands out back to zero, and nothing stays busy.
+    async def go() -> None:
+        radio = SlowRadio()
+        ctl = loop_controller(radio)
+        radio.key_gate.clear()
+        grant = await ctl.request(REQ)
+        entering = asyncio.ensure_future(grant.__aenter__())
+        await asyncio.sleep(0.05)
+        entering.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await entering
+        assert ctl.inhibited == "ptt_unverified" and ctl._keys_pending == 0
+        assert ctl._active is None and not radio.keyed
+        assert any("key cancelled" in what for _, what in ctl.log)
+        assert await ctl.recovered()
+        radio.key_gate.set()
+        async with await ctl.request(REQ):
+            assert radio.keyed
+
+    asyncio.run(go())
+
+
+def test_a_cancelled_unkey_or_readback_drops_and_inhibits() -> None:
+    # Cancelled before PTT was verified released: the grant must not stay active
+    # for ever with its unkey marked as started, which no watchdog would end.
+    async def go() -> None:
+        radio = SlowRadio()
+        ctl = loop_controller(radio)
+        grant = await ctl.request(REQ)
+        await grant.__aenter__()
+        radio.readback_gate.clear()
+        ending = asyncio.ensure_future(grant.__aexit__(None, None, None))
+        await asyncio.sleep(0.05)
+        ending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await ending
+        assert ctl.inhibited == "ptt_unverified" and ctl._active is None
+        assert ctl._readbacks == 0 and not radio.keyed
+        assert any("read-back cancelled" in what for _, what in ctl.log)
+        radio.readback_gate.set()
+        assert await ctl.recovered()
+
+    asyncio.run(go())
+
+
 def test_a_key_command_that_fails_drops_and_inhibits() -> None:
     async def go() -> None:
         radio = SlowRadio()
