@@ -140,6 +140,7 @@ class TxController:
         self.log: list[tuple[int, str]] = []  # (time, what happened), for tests and captures
         self._active: Grant | None = None
         self._readbacks = 0  # readbacks of PTT in progress
+        self._keys_pending = 0  # key commands sent and not yet returned
 
     # -------------------------------------------------------------- contract
 
@@ -188,8 +189,8 @@ class TxController:
             return "adapter_unavailable"
         if not self.radio.healthy:
             return "radio_unhealthy"
-        if self._active is not None or self.radio.keyed:
-            return "busy"
+        if self._active is not None or self._keys_pending or self.radio.keyed:
+            return "busy"  # a key command still out may yet key the radio
         if req.channel_profile not in self.policy.authorized:
             return "not_authorized"
         edges = self.policy.bands_hz.get(req.channel_profile)
@@ -227,12 +228,15 @@ class TxController:
         # hangs is still cut at the limit.
         limit = min(grant.request.est_airtime_ms, self.policy.duty.max_keydown_ms)
         self.scheduler.schedule(now + limit, lambda: self._watchdog(grant))
+        self._keys_pending += 1
         try:
             await self.radio.key()
         except Exception as e:  # the radio may be keyed or not: release, inhibited
             self.log.append((self._now(), f"key failed: {e}"))
             self._drop("ptt_unverified")
             raise TxDenied("radio_unhealthy") from e
+        finally:
+            self._keys_pending -= 1
         if not grant.keyed:
             # The grant ended (the watchdog, a fault) while the key command was still
             # running: the radio may have keyed after the unkey. Release, inhibited.
@@ -307,9 +311,9 @@ class TxController:
 
     async def recovered(self) -> bool:
         """Re-enables transmission only when the radio is healthy and reads back
-        unkeyed. Refused while a transmission or another readback is still in
-        progress: that readback's own result decides first."""
-        if self._active is not None or self._readbacks:
+        unkeyed. Refused while a transmission, another readback or a key command
+        is still in progress: what they do decides first."""
+        if self._active is not None or self._readbacks or self._keys_pending:
             return False
         try:
             safe = self.radio.healthy and await self._read_back()

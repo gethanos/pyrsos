@@ -450,6 +450,37 @@ def test_the_watchdog_cuts_a_key_command_that_hangs() -> None:
     asyncio.run(go())
 
 
+def test_nothing_keys_while_an_earlier_key_command_is_still_out() -> None:
+    # The watchdog cuts a grant whose key command hangs; its unkey and readback
+    # succeed. The key command is still out and may yet key the radio, so no
+    # other grant and no recovery may go ahead until it returns.
+    async def go() -> None:
+        radio = SlowRadio()
+        ctl = loop_controller(radio)
+        radio.key_gate.clear()
+        req = TxRequest(1, 14_100_000, (300, 2800), est_airtime_ms=100)
+        grant = await ctl.request(req)
+        entering = asyncio.ensure_future(grant.__aenter__())
+        await asyncio.sleep(0.3)  # the watchdog fired; its readback said released
+        assert grant.cut_by_watchdog and ctl._active is None and not radio.keyed
+        assert ctl.inhibited is None
+        with pytest.raises(TxDenied) as e:
+            await ctl.request(req)  # the gap: before the original key returns
+        assert e.value.reason == "busy"
+        assert not await ctl.recovered()
+        assert radio.keyed_count == 0  # nothing keyed it meanwhile
+        radio.key_gate.set()  # the late command keys the radio after all
+        with pytest.raises(TxDenied):
+            await entering
+        assert not radio.keyed and ctl.inhibited == "ptt_unverified"
+        assert radio.keyed_count == 1  # only the late command ever keyed it
+        assert await ctl.recovered()
+        async with await ctl.request(req):  # verified released: free again
+            assert radio.keyed
+
+    asyncio.run(go())
+
+
 def test_a_key_command_that_fails_drops_and_inhibits() -> None:
     async def go() -> None:
         radio = SlowRadio()

@@ -37,9 +37,11 @@ after it has released.
    that hangs is still cut at the limit. A grant stays active until PTT reads back released, so
    nothing else keys meanwhile. A key command that fails, or one that finishes after its grant
    ended, counts as a fault: PTT released by the direct path, transmission inhibited until
-   recovery reads it back released. A readback that fails or times out also inhibits. Recovery
-   is refused while a transmission or another readback is still in progress, so two readbacks
-   never run at once and the first one's result decides first.
+   recovery reads it back released. A readback that fails or times out also inhibits. While a
+   key command is still out, no other grant is given and recovery is refused, even after the
+   watchdog's unkey has read back released, because the command may yet key the radio. Recovery
+   is also refused while a transmission or another readback is still in progress, so two
+   readbacks never run at once and the first one's result decides first.
 3. **Keying a real radio.** PTT on RTS or DTR is keyed on the gateway's port; PTT by CAT through
    `rigctld`. The direct release is the line going low, at once, or for PTT by CAT the unkey
    command started at once. VOX is refused: the gateway can neither key nor verify it.
@@ -75,8 +77,8 @@ after it has released.
    a readback is in progress.
 9. **Evidence.** The controller's rules over the simulated radio, unchanged; a key command that
    hangs past the watchdog and then keys the radio, released and inhibited; a key command that
-   fails; a readback that fails; no grant while a readback runs; recovery refused while a
-   readback runs; the event-loop scheduler. Hamlib's real `rigctld`
+   fails; a readback that fails; no grant while a readback runs, nor while a key command cut by
+   the watchdog is still out; recovery refused while either runs; the event-loop scheduler. Hamlib's real `rigctld`
    against the emulated radio: its cache off; CAT and line PTT keyed, released and read back;
    a radio that stays keyed found despite the caches, and a released one found released; a line
    that stays high; a radio that transmits with its line low; the controller ending a
