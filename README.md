@@ -48,7 +48,8 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 ```
 
 The demo is checked on Linux and Windows in CI and should run on macOS. Using Pyrsos with a real
-radio isn't built yet; when it is, it will be supported on Linux first, then on other systems.
+radio isn't finished yet; it will be supported on Linux first, then on other systems, and it needs
+[Hamlib](https://hamlib.github.io/) installed from your distribution.
 
 Open the two addresses it prints, sign in with each token, press **Connect** and write. The
 interface's **Help** explains the rest. `--loss 0.2` makes the simulated band lose a fifth of
@@ -67,9 +68,10 @@ review and testing over the first public test release, 0.1.0, with nothing chang
   every night on 500,000 altered frames; every decoder is fuzzed every night; every session
   and record scenario passes thousands of simulated runs; the whole two-gateway path passes
   200.
-- **In progress on `main`:** station setup for real radios: profiles for common Icom, Yaesu,
-  Kenwood, Xiegu and Elecraft radios, and finding a radio's USB serial ports and sound card on
-  Linux. Nothing transmits yet.
+- **In progress on `main`:** station setup for real radios on Linux: a setup wizard that finds
+  the radio on USB, offers every model the installed Hamlib supports, with profiles for common
+  Icom, Yaesu, Kenwood, Xiegu and Elecraft radios, tests the connection and writes the station
+  file. Nothing transmits yet.
 - **Not yet:** real radios and real modems, crowded bands with many stations, and moving off
   the calling frequency. Those are the next milestones, in the
   [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).

@@ -44,6 +44,30 @@ Each takes a few minutes. Note what you expected and what happened; both matter.
    the message should be there.
 8. **Text.** Greek, emoji, long lines, empty lines: what you send should arrive exactly.
 
+## Station setup with your radio (on `main`, Linux)
+
+The setup wizard is on `main`, not in the 0.1.1 release. It only reads from the radio: it never
+keys it or changes a setting. It needs Hamlib (Arch `sudo pacman -S hamlib`, Debian and Ubuntu
+`sudo apt install libhamlib-utils`, Fedora `sudo dnf install hamlib`).
+
+Connect the radio by USB, or through its interface, switch it on, and from the repository run:
+
+```bash
+git pull && uv sync --extra gateway
+uv run python -m pyrsos.gateway.setup ~/pyrsos-station.toml
+```
+
+Answer its questions; it ends with a connection test and writes the file. Please report:
+
+- the radio and how it is connected (built-in USB, or which interface);
+- the Hamlib version (`rigctl --version`);
+- whether the wizard found the radio, paired the right sound card and suggested the right model;
+- the connection test's result;
+- anything in the radio's checklist or the profile's defaults that is wrong for your radio. A
+  profile counts as verified once someone has checked it on real hardware and is named in it.
+
+Paste the wizard's whole output in the report.
+
 ## Reporting
 
 Open an issue and choose **Test report** (it worked, or partly) or **Bug report** (something
