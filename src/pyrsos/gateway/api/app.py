@@ -5,7 +5,8 @@ Every endpoint needs a bearer token, whatever the client's address, so an
 unauthenticated client gets nothing (G03). The gateway listens on localhost
 unless the station file says otherwise, and then only with TLS (config.py).
 Roles: viewer reads state, user submits and reads messages, operator controls
-sessions. No endpoint exposes PTT or raw radio control.
+sessions and reads station setup: the radio profiles and the devices found
+(Guide 4.1; decision 0084). No endpoint exposes PTT or raw radio control.
 
 A message submission must carry an ``Idempotency-Key`` header. The key is stored
 with the message in one transaction before anything is queued; a repeated key
@@ -18,6 +19,7 @@ station runtime and never alongside it.
 
 import asyncio
 import contextlib
+import sys
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -35,6 +37,14 @@ from pyrsos.gateway.api.auth import Client, token_hash
 from pyrsos.gateway.config import GatewayConfig
 from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import PYRSOS_IM, ImService
+from pyrsos.gateway.radio.discovery import (
+    Discovery,
+    RadioCandidate,
+    SerialPort,
+    SoundCard,
+    discover,
+)
+from pyrsos.gateway.radio.profiles import RadioProfile, load_profiles
 from pyrsos.gateway.store import Store
 from pyrsos.transport.runtime import SessionsUnavailable, StationRuntime
 
@@ -56,6 +66,7 @@ class Gateway:
     version: str = "unknown"
     commit: str = "unknown"
     inhibited: Callable[[], str | None] = lambda: None
+    find_devices: Callable[[], Discovery] = lambda: discover(load_profiles())
     events: EventBus = field(default_factory=EventBus)
     _recent: dict[int, deque[int]] = field(default_factory=dict)
 
@@ -70,6 +81,56 @@ class MessageIn(BaseModel):
 
 class SessionIn(BaseModel):
     peer: str = Field(min_length=1, max_length=12)
+
+
+def _profile(p: RadioProfile) -> dict[str, Any]:
+    return {
+        "id": p.id,
+        "name": p.name,
+        "hamlib_model": p.hamlib_model,
+        "ptt": p.ptt,
+        "serial_speed": p.serial_speed,
+        "turnaround_ms": p.turnaround_ms,
+        "duty_fraction": p.duty_fraction,
+        "checklist": list(p.checklist),
+        "verified_by": list(p.verified_by),
+        "usb": None if p.usb is None else f"{p.usb.vendor}:{p.usb.product}",
+        "audio_name": p.audio_name,
+    }
+
+
+def _port(p: SerialPort) -> dict[str, Any]:
+    return {
+        "id": p.id,
+        "name": p.name,
+        "device": p.device,
+        "stable": p.stable,
+        "interface": p.interface,
+        "usb": f"{p.usb.vendor}:{p.usb.product}",
+        "usb_path": p.usb.path,
+        "product": p.usb.product_name,
+    }
+
+
+def _card(c: SoundCard) -> dict[str, Any]:
+    return {
+        "id": c.id,
+        "name": c.name,
+        "number": c.number,
+        "capture": c.capture,
+        "playback": c.playback,
+        "usb": f"{c.usb.vendor}:{c.usb.product}",
+        "product": c.usb.product_name,
+    }
+
+
+def _candidate(r: RadioCandidate) -> dict[str, Any]:
+    return {
+        "usb_path": r.usb.path,
+        "serial": [p.id for p in r.serial],
+        "audio": None if r.audio is None else r.audio.id,
+        "models": list(r.models),
+    }
 
 
 def _uid(uid: int) -> str:
@@ -232,10 +293,32 @@ def create_app(gw: Gateway) -> FastAPI:
 
     @app.get("/api/v1/radio")
     async def radio(c: Viewer) -> dict[str, Any]:
+        r = gw.config.radio
         return {
-            "kind": gw.config.radio.kind,
-            "model": gw.config.radio.model,
+            "kind": r.kind,
+            "model": r.model,
+            "name": None if r.profile is None else r.profile.name,
+            "hamlib_model": r.hamlib_model,
+            "verified": None if r.profile is None else r.profile.verified,
             "transmit": gw.inhibited() or "ok",
+        }
+
+    @app.get("/api/v1/radio/profiles")
+    async def radio_profiles(c: Operator) -> list[dict[str, Any]]:
+        """The radio profiles shipped with the gateway (Guide 4.1)."""
+        return [_profile(p) for p in sorted(load_profiles().values(), key=lambda p: p.name)]
+
+    @app.get("/api/v1/radio/devices")
+    async def radio_devices(c: Operator) -> dict[str, Any]:
+        """The USB serial ports and sound cards present, and the radios they make,
+        each with the profiles its USB identity suggests. Discovery reads Linux
+        sysfs; elsewhere ``supported`` is false and the lists are empty."""
+        found = gw.find_devices()
+        return {
+            "supported": sys.platform == "linux",
+            "serial": [_port(p) for p in found.serial],
+            "audio": [_card(a) for a in found.audio],
+            "radios": [_candidate(r) for r in found.radios],
         }
 
     @app.get("/api/v1/stations")

@@ -4,7 +4,8 @@
 A client has a name, a role and a bearer token. The store keeps only the
 token's SHA-256; the token itself is shown once, when it is issued. Roles are
 ordered: viewer reads state, user also submits and reads messages, operator
-also controls sessions. No role can key the radio: there is no such endpoint.
+also controls sessions and reads station setup. No role can key the radio: there
+is no such endpoint.
 """
 
 from __future__ import annotations
