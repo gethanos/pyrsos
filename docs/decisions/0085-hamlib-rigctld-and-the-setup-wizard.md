@@ -39,10 +39,12 @@
    check that the radio answers, and after a failure stops `rigctld` and starts it again after a
    pause that doubles up to a limit. It reports each change of health once. Feeding that health
    to the transmit controller and to the `radio.*` events comes with T5.8.
-8. **The connection test sends read commands only.** The frequency must answer and PTT must read
-   released where the radio reports it; the mode and the radio's own description are shown where
-   given. It sends no command that keys the radio or changes a setting, and a test holds it to
-   read commands. What opening the port itself can do is point 11.
+8. **The connection test sends read commands only.** It passes only when the frequency answers
+   and the PTT state can be read and reads released. A radio that cannot report its PTT state
+   fails the test, because the transmit controller needs that readback to verify PTT off (Guide
+   4, release paths 1 and 5). The mode and the radio's own description are shown where given.
+   It sends no command that keys the radio or changes a setting, and a test holds it to read
+   commands. What opening the port itself can do is point 11.
 9. **The setup wizard** (`python -m pyrsos.gateway.setup`) writes the first station file, before
    the gateway runs (0084, point 9). Every suggestion is confirmed by the operator: the radio
    found on USB, its CAT port, the model, the profile, the PTT method, the CAT rate and the sound

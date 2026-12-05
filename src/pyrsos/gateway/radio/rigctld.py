@@ -245,9 +245,11 @@ class ConnectionReport:
 
 
 async def check_connection(client: RigctldClient) -> ConnectionReport:
-    """The setup wizard's connection test, read commands only: the frequency, which
-    must answer, the mode, the PTT state, which must read released when the
-    radio reports it, and the radio's own description where it gives one."""
+    """The setup wizard's connection test, read commands only. It passes only when
+    the frequency answers and the PTT state can be read and reads released: a
+    radio that cannot report its PTT state fails, because the transmit controller
+    will need that readback (T5.8). The mode and the radio's own description are
+    shown where given."""
     problems: list[str] = []
     frequency = mode = passband = keyed = info = None
     try:

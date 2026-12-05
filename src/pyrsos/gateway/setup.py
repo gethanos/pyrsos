@@ -26,9 +26,11 @@ written here, on the station, before the gateway runs. The wizard:
 
 Every suggestion is confirmed by the operator; ``--yes`` accepts each default,
 for scripted installs, and stops where a value has no default, as the safety
-confirmations have none (``--load-connected`` states the antenna or load). Nothing is
-keyed: the PTT test and level calibration come with the transmit controller
-(T5.8).
+confirmations have none (``--load-connected`` states the antenna or load).
+
+The connection test sends no PTT command. Opening the serial port can still key
+some interfaces for a moment, as step 5 says. The PTT test and level calibration
+come with the transmit controller (T5.8).
 """
 
 from __future__ import annotations

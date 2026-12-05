@@ -71,7 +71,8 @@ review and testing over the first public test release, 0.1.0, with nothing chang
 - **In progress on `main`:** station setup for real radios on Linux: a setup wizard that finds
   the radio on USB, offers every model the installed Hamlib supports, with profiles for common
   Icom, Yaesu, Kenwood, Xiegu and Elecraft radios, tests the connection and writes the station
-  file. Nothing transmits yet.
+  file. Pyrsos does not yet send messages over a real radio. Opening a radio's serial port
+  during setup can still key some interfaces for a moment; see [TESTING.md](TESTING.md).
 - **Not yet:** real radios and real modems, crowded bands with many stations, and moving off
   the calling frequency. Those are the next milestones, in the
   [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).
