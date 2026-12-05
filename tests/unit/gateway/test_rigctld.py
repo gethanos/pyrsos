@@ -145,10 +145,14 @@ def test_a_slow_answer_is_waited_for() -> None:
     # first and leave the connection out of step.
     async def go() -> None:
         async def slow(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-            while await reader.readline():
-                await asyncio.sleep(1.5)
-                writer.write(b"get_info:\nInfo: late\nRPRT 0\n")
-                await writer.drain()
+            try:
+                while await reader.readline():
+                    await asyncio.sleep(1.5)
+                    writer.write(b"get_info:\nInfo: late\nRPRT 0\n")
+                    await writer.drain()
+            finally:
+                # Python 3.12's wait_closed() waits for every connection to close.
+                writer.close()
 
         srv = await asyncio.start_server(slow, "127.0.0.1", 0)
         try:
