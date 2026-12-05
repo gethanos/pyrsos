@@ -56,3 +56,5 @@ hardware, but not while `rigctld` owns the port.
    PTT and its readback, line PTT read back from the radio and never keyed by Hamlib, and the
    connection test failing when the PTT line reads high; a slow answer waited for. The real line
    control and the measurements above are checked on the station.
+
+*Changed in 0088: switching off Hamlib's cache (point 7) is not enough, because some backends keep their own; PTT is read back after a settling period, across a confirmation window.*
