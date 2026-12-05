@@ -177,3 +177,95 @@ def test_a_port_that_disappears_ends_the_relay_once(radio_end: Any) -> None:
 
     run(go)
     assert len(lost) == 1 and "port" in lost[0]
+
+
+def test_a_write_that_fails_after_waiting_is_reported_once() -> None:
+    """The buffered path: bytes wait for room, then the far end goes away."""
+    errors: list[OSError] = []
+
+    async def go() -> None:
+        loop = asyncio.get_running_loop()
+        read_end, write_end = os.pipe()
+        os.set_blocking(write_end, False)
+        pipe = port_module._Pipe(loop, write_end, errors.append)
+        try:
+            while not pipe.pending:  # fill the pipe until a write has to wait
+                pipe.send(b"x" * 65536)
+            pipe.send(b"more")  # queued behind what is waiting
+            os.close(read_end)  # the device goes away while bytes wait
+            for _ in range(100):
+                if errors:
+                    break
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0.05)  # the writer must not fire again
+            assert pipe.pending == b""
+            assert not loop.remove_writer(write_end)  # no writer left registered
+            pipe.send(b"after")  # a failed pipe writes nothing more
+        finally:
+            os.close(write_end)
+
+    run(go)
+    assert len(errors) == 1 and isinstance(errors[0], BrokenPipeError)
+
+
+def test_a_write_that_fails_at_once_is_reported_once() -> None:
+    errors: list[OSError] = []
+
+    async def go() -> None:
+        loop = asyncio.get_running_loop()
+        read_end, write_end = os.pipe()
+        os.close(read_end)
+        pipe = port_module._Pipe(loop, write_end, errors.append)
+        try:
+            pipe.send(b"one")
+            pipe.send(b"two")
+        finally:
+            os.close(write_end)
+
+    run(go)
+    assert len(errors) == 1
+
+
+@pytest.mark.parametrize("first_write", ["fails", "waits then fails"])
+def test_a_failed_write_to_the_radio_ends_the_relay_once(
+    radio_end: Any, monkeypatch: pytest.MonkeyPatch, first_write: str
+) -> None:
+    _radio, path = radio_end
+    lost: list[str] = []
+    real_write = os.write
+
+    async def go() -> None:
+        port = SerialPort(path, 19200, lines=RecordedLines([]))
+        port.open()
+        port_fd = port.fd
+        calls = 0
+
+        def write(fd: int, data: Any) -> int:
+            nonlocal calls
+            if fd != port_fd:
+                return real_write(fd, data)
+            calls += 1
+            if first_write == "waits then fails" and calls == 1:
+                raise BlockingIOError
+            raise OSError(5, "Input/output error")
+
+        relay = Relay(port, on_lost=lost.append)
+        hamlib_path = relay.start()
+        hamlib = os.open(hamlib_path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        monkeypatch.setattr(port_module.os, "write", write)
+        try:
+            real_write(hamlib, b"FA;")
+            real_write(hamlib, b"IF;")
+            for _ in range(100):
+                if lost:
+                    break
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0.05)
+        finally:
+            monkeypatch.undo()
+            os.close(hamlib)
+            relay.stop()
+            port.close()
+
+    run(go)
+    assert len(lost) == 1 and "radio's port failed" in lost[0]
