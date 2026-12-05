@@ -184,6 +184,7 @@ jobs:
           uv venv /tmp/gw
           uv pip install --python /tmp/gw/bin/python ".[gateway]"
           /tmp/gw/bin/python -c "import pyrsos.gateway.api.app, pyrsos.gateway.startup, pyrsos.demo.__main__, uvicorn, websockets; print('ok')"
+          /tmp/gw/bin/python -c "from pyrsos.gateway.radio.profiles import load_profiles; assert load_profiles(), 'no radio profiles in the package'"
 
   demo:
     name: "11 The demo works on ${{ matrix.os }}"

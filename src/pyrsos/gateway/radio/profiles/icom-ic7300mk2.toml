@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Radio profile (Guide 4.1; decision 0084). Not yet verified on real hardware:
+# turnaround_ms and duty_fraction are conservative defaults until measured.
+name = "Icom IC-7300MK2"
+hamlib_model = 3094  # RIG_MODEL_IC7300MK2
+ptt = "cat"
+turnaround_ms = 300
+duty_fraction = 0.5
+verified_by = []
+checklist = [
+    "Enable the radio's transmit time-out timer if it has one: the last PTT release path that needs no software",
+]

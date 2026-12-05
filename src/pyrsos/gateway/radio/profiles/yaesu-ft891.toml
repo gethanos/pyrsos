@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Radio profile (Guide 4.1; decision 0084). Not yet verified on real hardware:
+# turnaround_ms and duty_fraction are conservative defaults until measured.
+name = "Yaesu FT-891"
+hamlib_model = 1036  # RIG_MODEL_FT891
+ptt = "cat"
+serial_speed = 38400
+turnaround_ms = 300
+duty_fraction = 0.5
+verified_by = []
+checklist = [
+    "Set the radio's CAT rate to 38400 bps",
+    "Set the data-mode audio input to USB",
+    "Enable the radio's transmit time-out timer if it has one: the last PTT release path that needs no software",
+]

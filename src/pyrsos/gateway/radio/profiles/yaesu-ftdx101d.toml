@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Radio profile (Guide 4.1; decision 0084). Not yet verified on real hardware:
+# turnaround_ms and duty_fraction are conservative defaults until measured.
+name = "Yaesu FTDX101D"
+hamlib_model = 1040  # RIG_MODEL_FTDX101D
+# PTT by CAT command: the RTS line that keys the radio is on the Standard port,
+# and the station file names one port until a separate PTT port comes (T5.8).
+ptt = "cat"
+serial_speed = 38400
+turnaround_ms = 300
+duty_fraction = 0.5
+verified_by = []
+checklist = [
+    "Set the radio's CAT rate to 38400 bps",
+    "Set the data-mode audio input to USB",
+    "The radio shows two serial ports: CAT uses the Enhanced port",
+    "Enable the radio's transmit time-out timer if it has one: the last PTT release path that needs no software",
+]
+
+[usb]
+# A CP2105 dual bridge: the Enhanced port carries CAT, the Standard port PTT lines.
+vendor = "10c4"
+product = "ea70"

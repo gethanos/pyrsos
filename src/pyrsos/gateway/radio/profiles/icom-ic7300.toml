@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Radio profile (Guide 4.1; decision 0084). Not yet verified on real hardware:
+# turnaround_ms and duty_fraction are conservative defaults until measured.
+name = "Icom IC-7300"
+hamlib_model = 3073  # RIG_MODEL_IC7300
+# A hardware PTT line drops when the gateway process dies (Guide 4, release path 3).
+ptt = "rts"
+turnaround_ms = 300
+duty_fraction = 0.5
+verified_by = []
+checklist = [
+    "SET > Connectors > DATA MOD: USB",
+    "SET > Connectors > USB SEND: RTS",
+    "SET > Connectors > Inhibit Timer at USB Connection: ON (the default)",
+    "Enable the radio's transmit time-out timer if it has one: the last PTT release path that needs no software",
+]
+
+[usb]
+# The CAT port is a CP2102 bridge whose USB serial number string starts with the model.
+vendor = "10c4"
+product = "ea60"
+serial_prefix = "IC-7300"
+
+[audio]
+name = "USB Audio CODEC"
