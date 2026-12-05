@@ -13,6 +13,6 @@ checklist = [
     "The radio has no USB sound card: connect an external interface (for example a Digirig or the maker's own) and choose its sound card",
     "System menu: AUX LINE IN, so the radio takes audio from the ACC port, and set its input level",
     "System menu: AUX AFOUT VOLUM sets the audio level towards the computer",
-    "If the CAT cable keys the radio on RTS, choose the PTT method rts: a hardware line drops by itself when the gateway stops",
+    "If the CAT cable keys the radio on RTS, choose the PTT method rts: the line drops when the port closes, also when the gateway stops, as long as the port's hupcl setting is on (the Linux default)",
     "Enable the radio's transmit time-out timer if it has one: the last PTT release path that needs no software",
 ]

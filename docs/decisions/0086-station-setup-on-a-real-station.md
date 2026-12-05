@@ -18,8 +18,9 @@ Hamlib 4.6.2, at 1 W.
    its profile; the connection test read the frequency, the mode and PTT released; the station
    file was written and read back.
 2. **The cable keys the radio on RTS.** With the port held open for some seconds: RTS high keyed
-   the G90 for the whole time, whatever DTR did; RTS low transmitted nothing, whatever DTR did.
-   DTR has no effect on this cable.
+   the G90 for the whole time, whatever DTR did, and closing the port ended the transmission;
+   RTS low transmitted nothing, whatever DTR did. DTR has no effect on this cable. A process
+   killed while keyed and a cable pulled while keyed were not tried.
 3. **Holding the lines low works, and leaves a moment at port open.** With RTS set low, opening
    the port at most clicked the radio's transmit relay, without its transmit indicator; whether
    it clicked varied from one opening to the next. That is the moment between the port opening,
@@ -43,8 +44,10 @@ Hamlib 4.6.2, at 1 W.
 ## Decisions
 
 1. **The G90 profile** asks the operator to choose the PTT method `rts` when the CAT cable keys
-   the radio on RTS, because a hardware line drops by itself when the gateway stops (Guide 4,
-   release path 3). The default stays `cat`, since other cables have no PTT line.
+   the radio on RTS, because the line drops when the port closes, which the operating system
+   also does when the gateway process ends (Guide 4, release path 3). That holds only while the
+   port's `hupcl` setting is on, the Linux default; with it off, a line stays as it was when the
+   port closed, keyed included. The default stays `cat`, since other cables have no PTT line.
 2. **The connection test** treats Hamlib's `None` as no description.
 3. **The wizard** says when a sound card was paired only by a shared hub, and asks the operator
    to check it. A card on the radio's own USB device needs no such note.
@@ -52,8 +55,11 @@ Hamlib 4.6.2, at 1 W.
    key-up of a moment without one". It still needs a typed answer with no default, and the
    wizard still asks for an antenna or a dummy load first.
 5. **For T5.8.** Every opening of the port can key some interfaces for a moment, so the gateway
-   opens it once for its run: the connection manager checks the radio over the open connection
-   and restarts `rigctld` only after a failure, never on a schedule.
+   opens it at start and again only to recover from a failure: the connection manager checks the
+   radio over the open connection and never reopens the port on a schedule or as a routine
+   reconnect. Before keying through a serial line, the gateway makes sure the port's `hupcl`
+   setting is on, so that the line drops when the port closes. The hardware-in-the-loop test of
+   T5.8 shows the drop for a process killed while keyed and for a cable pulled while keyed.
 6. **The model list is read in the one layout every release prints:** the status before the
    macro name. A model may have no model name, and its label is then its manufacturer; a
    backend version may have more than one dot. The reading of the macro name first, apart or run
