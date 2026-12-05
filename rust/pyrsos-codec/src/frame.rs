@@ -853,23 +853,37 @@ fn bad<T>(why: impl Into<String>) -> Result<T, EncodeError> {
     Err(EncodeError(why.into()))
 }
 
-/// Profile ID (2) and version (1). ID 0x0000 is reserved as invalid (spec 5.8):
-/// a station never sends it, though decoding still accepts it so the session
-/// layer can refuse it (decisions 0009, 0081).
-fn put_profile(out: &mut Vec<u8>, p: &ProfileRef) -> Result<(), EncodeError> {
-    if p.id == 0 {
+/// Profile ID 0x0000 is reserved as invalid (spec 5.8): a station never sends
+/// it, wherever a profile is named, though decoding still accepts it so the
+/// session layer can refuse it (decisions 0009, 0081).
+fn sendable_profile(id: u16) -> Result<(), EncodeError> {
+    if id == 0 {
         return bad("profile ID 0x0000 is reserved as invalid (spec 5.8)");
     }
+    Ok(())
+}
+
+/// Profile ID (2) and version (1).
+fn put_profile(out: &mut Vec<u8>, p: &ProfileRef) -> Result<(), EncodeError> {
+    sendable_profile(p.id)?;
     out.extend_from_slice(&p.id.to_be_bytes());
     out.push(p.version);
     Ok(())
 }
 
-fn put_tlvs(out: &mut Vec<u8>, tlvs: &[Tlv]) -> Result<(), EncodeError> {
+/// A beacon's profile lists (TLVs 0x02 and 0x03, spec 5.7) name profiles too.
+fn put_tlvs(out: &mut Vec<u8>, tlvs: &[Tlv], place: TlvPlace) -> Result<(), EncodeError> {
     for t in tlvs {
         let Ok(len) = u8::try_from(t.value.len()) else {
             return bad("TLV value longer than 255 bytes");
         };
+        if place == TlvPlace::Beacon && matches!(t.kind & 0x7F, 0x02 | 0x03) {
+            for entry in t.value.chunks(3) {
+                if let [hi, lo, ..] = entry {
+                    sendable_profile(u16::from_be_bytes([*hi, *lo]))?;
+                }
+            }
+        }
         out.push(t.kind);
         out.push(len);
         out.extend_from_slice(&t.value);
@@ -943,7 +957,7 @@ fn encode_body(out: &mut Vec<u8>, body: &Body) -> Result<(), EncodeError> {
             out.extend_from_slice(&capabilities.to_be_bytes());
             out.extend_from_slice(&presence_ttl.to_be_bytes());
             out.extend_from_slice(&channel_profile.to_be_bytes());
-            put_tlvs(out, tlvs)?;
+            put_tlvs(out, tlvs, TlvPlace::Beacon)?;
         }
         Body::SessionRequest {
             request_id,
@@ -968,11 +982,11 @@ fn encode_body(out: &mut Vec<u8>, body: &Body) -> Result<(), EncodeError> {
             for c in channels {
                 put_profile(out, &c.app)?;
                 let mut params = Vec::new();
-                put_tlvs(&mut params, &c.params)?;
+                put_tlvs(&mut params, &c.params, TlvPlace::ChannelParams)?;
                 out.push(params.len() as u8);
                 out.extend_from_slice(&params);
             }
-            put_tlvs(out, tlvs)?;
+            put_tlvs(out, tlvs, TlvPlace::Session)?;
         }
         Body::SessionAccept {
             request_id,
@@ -994,11 +1008,11 @@ fn encode_body(out: &mut Vec<u8>, body: &Body) -> Result<(), EncodeError> {
             for c in channels {
                 out.push(c.status);
                 let mut params = Vec::new();
-                put_tlvs(&mut params, &c.params)?;
+                put_tlvs(&mut params, &c.params, TlvPlace::ChannelParams)?;
                 out.push(params.len() as u8);
                 out.extend_from_slice(&params);
             }
-            put_tlvs(out, tlvs)?;
+            put_tlvs(out, tlvs, TlvPlace::Session)?;
         }
         Body::SessionReject {
             request_id,
@@ -1075,7 +1089,7 @@ fn encode_body(out: &mut Vec<u8>, body: &Body) -> Result<(), EncodeError> {
         } => {
             out.push(*channel);
             put_profile(out, app)?;
-            put_tlvs(out, params)?;
+            put_tlvs(out, params, TlvPlace::ChannelParams)?;
         }
         Body::ChannelOpenReply {
             channel,
@@ -1084,7 +1098,7 @@ fn encode_body(out: &mut Vec<u8>, body: &Body) -> Result<(), EncodeError> {
         } => {
             out.push(*channel);
             out.push(*status);
-            put_tlvs(out, params)?;
+            put_tlvs(out, params, TlvPlace::ChannelParams)?;
         }
         Body::ChannelClose { channel, reason } => {
             out.push(*channel);

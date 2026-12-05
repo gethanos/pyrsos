@@ -545,3 +545,15 @@ fn profile_0_is_never_encoded_but_still_decoded() {
     }
     assert!(checked, "no SESSION_ACCEPT vector decoded with profile 0");
 }
+
+#[test]
+fn profile_0_in_a_beacon_profile_list_is_never_encoded() {
+    // A beacon names profiles in its TLVs 0x02 and 0x03 (spec 5.7), and the same
+    // rule holds there. This beacon offers application profile 0x0000: it still
+    // decodes, and encoding it is refused, as in the Python codec.
+    let data =
+        hex("010100000106005356315445550000020E1000010203800101030300000101044B4D31384BD957AB");
+    let frame = decode(&data, &CTX).unwrap();
+    assert!(matches!(frame.body, Body::Beacon { .. }));
+    assert!(encode(&frame, &CTX).is_err(), "profile 0 was encoded");
+}

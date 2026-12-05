@@ -26,6 +26,9 @@
    frame as not sendable on both sides.
    The fuzz and property tests that re-encode what they decode share one round-trip check,
    which expects exactly this; the nightly's fuzzing found the one that had been missed.
+   The Rust encoder keeps a beacon's TLVs as bytes, so it now also refuses 0x0000 in the
+   beacon's profile lists (TLVs 0x02 and 0x03), as the Python encoder does; the nightly's
+   differential check found the beacon it had let through.
 4. **Link metrics carry what spec 11.6 lists.** Bandwidth, the frame error estimate and the link
    retransmission count join the adapter's Metrics, and `link.metrics` carries each report's age
    in milliseconds, from two times in the adapter's own clock.
