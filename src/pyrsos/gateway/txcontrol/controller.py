@@ -1,0 +1,374 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The transmit controller, with watchdog and duty cycle (spec 13.3; T2.6, T5.8).
+
+The one path to PTT (Guide 6.6), the same for a simulated and a real radio:
+only the radio under it changes. ``request`` checks, in order: emergency stop
+and inhibit, radio health, another transmission or radio operation still in
+progress, operator authorization of the channel profile, band edges of the
+occupied passband, the listen period, the key-down limit and the duty cycle;
+any failure raises ``TxDenied`` and keys nothing.
+
+**A grant's life** (``Phase``): ``READY`` when given; ``KEYING`` while its key
+command is out, with the watchdog already armed for the planned airtime or the
+key-down limit, whichever is shorter; ``KEYED``; ``UNKEYING`` while its unkey
+command is out, at its end or when the watchdog or an adapter fault cuts it;
+``VERIFYING`` while PTT is read back from the radio; ``ENDED`` once PTT reads
+back released, or when a fault drops it. Its key-down time counts for the duty
+cycle from keying to unkeying. The grant holds the radio from ``KEYING`` until
+it ends, so nothing else keys meanwhile.
+
+**Radio operations in flight.** Every key, unkey and readback is counted from
+the moment it is sent until it returns, whatever grant it was for: a command
+cut off by the watchdog or a fault may still act on the radio. While one is in
+flight no grant is given and recovery is refused.
+
+**Faults.** A radio operation that fails or is cancelled, a key command that
+returns after its grant ended, a readback that finds PTT still keyed, a radio
+fault and an emergency stop all take one path: transmission inhibited first,
+the grant ended with its key-down time counted, and PTT released by the most
+direct path the radio offers (Guide 4, PTT release paths). The inhibit holds
+until ``recovered()``, with nothing in flight, finds the radio healthy and PTT
+read back released, and no fault has taken the fault path while that readback
+ran: a readback begun before a fault says nothing about the radio after it.
+
+It reads time from the injected clock, schedules the watchdog on an injected
+scheduler and runs the work of a synchronous event (the watchdog, a fault)
+through an injected ``spawn``. The simulated radio never waits, so in the
+simulator ``run_now`` completes that work at once and the simulator runs the
+controller exactly; on a real radio ``LoopScheduler`` runs it on the event loop.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from dataclasses import dataclass, field
+from enum import Enum
+from typing import TYPE_CHECKING, Any, Protocol
+
+from pyrsos.codec.clock import Clock
+from pyrsos.gateway.txcontrol.dutycycle import DutyCycle
+from pyrsos.gateway.txcontrol.interface import Ptt, TxDenied, TxRequest
+
+
+class Scheduler(Protocol):
+    def schedule(self, at_ms: int, action: Callable[[], None]) -> None: ...
+
+
+Spawn = Callable[[Coroutine[Any, Any, None]], None]
+
+
+def run_now[T](coro: Coroutine[Any, Any, T]) -> T:
+    """Runs a coroutine that never waits, as the simulated adapter's, radio's and
+    controller's do; raises if it would have to wait."""
+    try:
+        coro.send(None)
+    except StopIteration as done:
+        return done.value  # type: ignore[no-any-return]
+    coro.close()
+    raise RuntimeError("a simulated coroutine tried to wait")
+
+
+class LoopScheduler:
+    """The scheduler and ``spawn`` of a controller on a real radio: actions run on
+    the event loop at the clock's time, and spawned work runs as tasks that are
+    kept until they finish."""
+
+    def __init__(self, clock: Clock, loop: asyncio.AbstractEventLoop | None = None) -> None:
+        self.clock = clock
+        self.loop = loop if loop is not None else asyncio.get_running_loop()
+        self._tasks: set[asyncio.Task[None]] = set()
+
+    def schedule(self, at_ms: int, action: Callable[[], None]) -> None:
+        delay_s = max(0, at_ms - self.clock.monotonic_ms()) / 1000
+        self.loop.call_later(delay_s, action)
+
+    def spawn(self, coro: Coroutine[Any, Any, None]) -> None:
+        task = self.loop.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+
+@dataclass(frozen=True, slots=True)
+class TxPolicy:
+    """Operator authorization and limits for one station (spec 13.3)."""
+
+    authorized: frozenset[int]  # channel profiles the operator authorized
+    bands_hz: Mapping[int, tuple[int, int]]  # channel profile -> allowed edges, absolute Hz
+    duty: DutyCycle = field(compare=False)
+    listen_ms: int = 0  # minimum quiet time before keying
+
+
+class Phase(Enum):
+    """A grant's life; see the module's description."""
+
+    READY = "ready"
+    KEYING = "keying"
+    KEYED = "keyed"
+    UNKEYING = "unkeying"
+    VERIFYING = "verifying"
+    ENDED = "ended"
+
+
+@dataclass(slots=True)
+class Grant:
+    """One authorized transmission; keys on entry, always unkeys on exit."""
+
+    controller: TxController
+    request: TxRequest
+    phase: Phase = Phase.READY
+    keyed_at: int | None = None
+    ended_at: int | None = None  # key-down counted from keyed_at to here
+    cut_by_watchdog: bool = False
+
+    async def __aenter__(self) -> Grant:
+        await self.controller._key(self)
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.controller._unkey(self, "end")
+
+    @property
+    def keyed(self) -> bool:
+        """Its key-down time is running."""
+        return self.keyed_at is not None and self.ended_at is None
+
+
+class TxController:
+    """``TransmitController`` over a radio's PTT (Guide 6.6)."""
+
+    def __init__(
+        self,
+        clock: Clock,
+        scheduler: Scheduler,
+        radio: Ptt,
+        policy: TxPolicy,
+        channel_sensing: bool = True,
+        spawn: Spawn = run_now,
+    ) -> None:
+        self.clock = clock
+        self.scheduler = scheduler
+        self.radio = radio
+        self.policy = policy
+        self.spawn = spawn
+        # The adapter's busy detector applies the energy threshold (spec 13.3); the
+        # controller keeps its last assessment, (busy, made at), and keys only on
+        # a QUIET one at least the listen period old. (None, None): unknown, as
+        # at start and after the adapter was lost (decision 0078).
+        self.channel_sensing = channel_sensing
+        self.channel: tuple[bool | None, int | None] = (None, None)
+        self.on_cut: Callable[[], None] | None = None  # the watchdog cut PTT
+        self.inhibited: str | None = None  # reason, until recovered()
+        # The adapter restarting or failed (spec 13.3): latched apart from the radio's
+        # faults, so the adapter's READY never clears a radio fault (decision 0071).
+        # The adapter starts not ready: nothing is keyed before it has said READY,
+        # or given its first channel assessment, which only a ready adapter does
+        # (finding 44; decision 0079).
+        self.adapter_down: str | None = "not_ready"
+        self.log: list[tuple[int, str]] = []  # (time, what happened), for tests and captures
+        self._grant: Grant | None = None  # the grant holding the radio
+        self._in_flight = 0  # radio operations sent and not yet returned
+        self._faults = 0  # times the fault path has run
+
+    # -------------------------------------------------------------- contract
+
+    async def request(self, req: TxRequest) -> Grant:
+        reason = self._refusal(req)
+        if reason is not None:
+            self.log.append((self._now(), f"denied {reason}"))
+            raise TxDenied(reason)
+        return Grant(self, req)
+
+    def channel_assessed(self, busy: bool | None, at_ms: int | None) -> None:
+        """The adapter's busy detector assessed the channel at ``at_ms``; None for
+        both when no assessment holds any more. An older one never replaces a
+        newer one."""
+        if busy is not None and at_ms is not None:
+            last = self.channel[1]
+            if last is not None and at_ms < last:
+                return
+        self.channel = (busy, at_ms)
+
+    def adapter_fault(self, reason: str) -> None:
+        """The adapter is restarting or failed: abort any transmission, release PTT,
+        and refuse new ones until the adapter reports READY (spec 13.3)."""
+        self.adapter_down = reason
+        self.log.append((self._now(), f"adapter {reason}"))
+        if self._grant is not None:
+            self.spawn(self._unkey(self._grant, f"adapter {reason}"))
+
+    def adapter_ready(self) -> None:
+        """The adapter reports READY again. Clears only the adapter's own latch; a
+        radio fault still needs recovered(), with PTT read back released."""
+        if self.adapter_down is not None:
+            self.adapter_down = None
+            self.log.append((self._now(), "adapter ready"))
+
+    async def emergency_stop(self) -> None:
+        self._drop("emergency_stop")
+
+    # ---------------------------------------------------------------- checks
+
+    def _refusal(self, req: TxRequest) -> str | None:
+        now = self._now()
+        if self.inhibited is not None:
+            return "inhibited"
+        if self.adapter_down is not None:
+            return "adapter_unavailable"
+        if not self.radio.healthy:
+            return "radio_unhealthy"
+        if self._grant is not None or self._in_flight or self.radio.keyed:
+            return "busy"  # a command still in flight may yet act on the radio
+        if req.channel_profile not in self.policy.authorized:
+            return "not_authorized"
+        edges = self.policy.bands_hz.get(req.channel_profile)
+        low, high = req.dial_hz + req.occupied_hz[0], req.dial_hz + req.occupied_hz[1]
+        if edges is None or low < edges[0] or high > edges[1]:
+            return "band"
+        if self.channel_sensing:
+            busy, since = self.channel
+            if busy is None or since is None:
+                return "channel_unknown"  # unknown is never clear (spec 3.5 item 6)
+            if busy:
+                return "channel_busy"
+            if now - since < self.policy.listen_ms:
+                return "listen"
+        if req.est_airtime_ms > self.policy.duty.max_keydown_ms:
+            return "max_keydown"
+        if not self.policy.duty.allows(now, req.est_airtime_ms):
+            return "duty_cycle"
+        return None
+
+    def retry_at(self, req: TxRequest) -> int | None:
+        """When the duty cycle would allow ``req``; None if never."""
+        return self.policy.duty.next_allowed_ms(self._now(), req.est_airtime_ms)
+
+    # ------------------------------------------------------------------- PTT
+
+    async def _radio_op[T](self, what: str, operation: Callable[[], Awaitable[T]]) -> T:
+        """Runs one radio operation, counted as in flight until it returns. If it
+        fails or is cancelled the radio's state is unknown: the fault path runs,
+        and the failure or cancellation goes on to the caller."""
+        self._in_flight += 1
+        try:
+            return await operation()
+        except BaseException as e:
+            if isinstance(e, Exception):
+                self.log.append((self._now(), f"{what} failed: {e}"))
+            else:
+                self.log.append((self._now(), f"{what} cancelled"))
+            self._drop("ptt_unverified")
+            raise
+        finally:
+            self._in_flight -= 1
+
+    async def _key(self, grant: Grant) -> None:
+        reason = self._refusal(grant.request)  # time may have passed since request()
+        if reason is not None:
+            raise TxDenied(reason)
+        now = self._now()
+        grant.keyed_at = now
+        grant.phase = Phase.KEYING
+        self._grant = grant
+        # The watchdog is armed before the radio is keyed, so a key command that
+        # hangs is still cut at the limit.
+        limit = min(grant.request.est_airtime_ms, self.policy.duty.max_keydown_ms)
+        self.scheduler.schedule(now + limit, lambda: self._watchdog(grant))
+        try:
+            await self._radio_op("key", self.radio.key)
+        except Exception as e:  # released and inhibited: refuse the grant
+            raise TxDenied("radio_unhealthy") from e
+        if grant.phase is not Phase.KEYING:
+            # Cut (the watchdog, a fault) while the key command was out: it may have
+            # keyed the radio after the unkey.
+            self.log.append((self._now(), "keyed after the grant ended"))
+            self._drop("ptt_unverified")
+            raise TxDenied("key_timeout")
+        grant.phase = Phase.KEYED
+        self.log.append((now, "keyed"))
+
+    def _watchdog(self, grant: Grant) -> None:
+        if grant.phase in (Phase.KEYING, Phase.KEYED):
+            grant.cut_by_watchdog = True
+            self.spawn(self._unkey(grant, "watchdog"))
+            if self.on_cut is not None:
+                self.on_cut()  # the adapter should stop the job too (decision 0079)
+
+    async def _unkey(self, grant: Grant, why: str) -> None:
+        if grant.phase not in (Phase.KEYING, Phase.KEYED):
+            return  # not keyed, or its end has already begun
+        grant.phase = Phase.UNKEYING
+        try:
+            await self._radio_op("unkey", self.radio.unkey)
+        except Exception:
+            return  # released and inhibited; the exit itself goes on
+        if grant.phase is not Phase.UNKEYING:
+            return  # a fault ended it while the command was out
+        assert grant.keyed_at is not None
+        now = self._now()
+        grant.ended_at = now
+        self.policy.duty.record(grant.keyed_at, now)
+        self.log.append((now, f"unkeyed {why}"))
+        grant.phase = Phase.VERIFYING  # still holding the radio
+        try:
+            released = await self._radio_op("PTT read-back", self.radio.released)
+        except Exception:
+            return  # released and inhibited
+        if grant.phase is not Phase.VERIFYING:
+            return  # a fault ended it during the readback
+        if not released:  # PTT did not drop
+            self._drop("ptt_stuck")
+            return
+        grant.phase = Phase.ENDED
+        self._grant = None
+
+    def radio_fault(self) -> None:
+        """The radio or its control link failed (spec 13.3): stop at once. The
+        radio's own health says when it answers again."""
+        self._drop("radio_fault")
+
+    def _drop(self, reason: str) -> None:
+        """The fault path: stops transmitting at once. The inhibit is latched first,
+        so no failure of the release itself can leave the controller able to key
+        (decision 0071)."""
+        now = self._now()
+        self.inhibited = reason
+        self._faults += 1
+        self.log.append((now, f"inhibited {reason}"))
+        grant, self._grant = self._grant, None
+        if grant is not None:
+            if grant.keyed_at is not None and grant.ended_at is None:
+                grant.ended_at = now
+                self.policy.duty.record(grant.keyed_at, now)
+            grant.phase = Phase.ENDED
+        try:
+            self.radio.release()
+        except Exception as e:  # stays inhibited; recovery must verify PTT
+            self.log.append((now, f"direct PTT release failed: {e}"))
+
+    async def recovered(self) -> bool:
+        """Re-enables transmission only when the radio is healthy and reads back
+        unkeyed, with no grant holding the radio and nothing in flight: what those
+        still do decides first. A fault during the readback keeps the inhibit."""
+        if self._grant is not None or self._in_flight:
+            return False
+        faults = self._faults
+        try:
+            safe = self.radio.healthy and await self._radio_op("PTT read-back", self.radio.released)
+        except Exception:
+            return False  # cannot verify: stays inhibited
+        if not safe or self._faults != faults:
+            return False
+        self.inhibited = None
+        self.log.append((self._now(), "recovered"))
+        return True
+
+    def _now(self) -> int:
+        return self.clock.monotonic_ms()
+
+
+if TYPE_CHECKING:
+    from pyrsos.gateway.txcontrol.interface import TransmitController
+
+    def _conforms(controller: TxController) -> TransmitController:
+        return controller  # mypy proves the controller implements Guide 6.6

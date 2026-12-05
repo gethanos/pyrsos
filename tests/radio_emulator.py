@@ -21,6 +21,7 @@ class KenwoodRadio:
         self.frequency = "00014074000"
         self.mode = "2"  # USB
         self.transmitting = False
+        self.stuck = False  # ignores the unkey command, as a radio with a fault would
         self.heard: list[str] = []
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._serve, daemon=True)
@@ -42,7 +43,8 @@ class KenwoodRadio:
             self.transmitting = True
             return None
         if name == "RX":
-            self.transmitting = False
+            if not self.stuck:
+                self.transmitting = False
             return None
         if arg:  # a setting: taken without an answer
             if name == "FA":

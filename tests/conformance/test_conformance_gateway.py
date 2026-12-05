@@ -13,7 +13,7 @@ from pyrsos.codec.registry import FrameType
 from pyrsos.gateway.im import PYRSOS_IM, ImService
 from pyrsos.gateway.startup import start
 from pyrsos.gateway.store import Store
-from pyrsos.gateway.txcontrol.sim import SimRadio
+from pyrsos.gateway.txcontrol import SimRadio, run_now
 from pyrsos.sim import Simulation
 from tests.conformance.test_conformance_im import B, config
 from tests.sim.test_runtime_in_simulation import A
@@ -65,7 +65,7 @@ def test_G02_restart_mid_transmission_releases_ptt_and_replays_nothing_blindly(
     keyed_before = radio.keyed_count
 
     # Run 2: A's gateway starts again on the same radio and store.
-    started = start(station_file, lambda c: radio, lambda: 0, to_stderr=False)
+    started = run_now(start(station_file, lambda c: radio, lambda: 0, to_stderr=False))
     assert not radio.keyed and started.inhibited is None  # released and verified first
     sim = Simulation(82)
     a = runtime_station(sim, config(A), radio=radio)

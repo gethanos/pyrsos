@@ -7,7 +7,9 @@
 - ``RigctldProcess`` starts one ``rigctld`` on the loopback address and waits
   until it answers.
 - ``OwnedRadio`` opens the radio's serial port as the gateway owns it, relays
-  it to a pseudo-terminal and starts ``rigctld`` on that terminal.
+  it to a pseudo-terminal, starts ``rigctld`` on that terminal and switches off
+  Hamlib's PTT cache (a setting of ``rigctld``, not of the radio), so that PTT
+  is read back from the radio (decision 0088).
 - ``RadioLink`` is the connection manager: it keeps ``rigctld`` running,
   checks the radio at an interval and restarts it after a failure, with a
   growing pause, and reports every change of health.
@@ -22,8 +24,8 @@ port; ``rigctld`` is still told PTT by CAT (``-P RIG``) for every method except
 VOX, because the backend's own reading of the radio's transmit state is then
 the PTT readback, while with ``-P NONE`` Hamlib answers only from its cache.
 
-rigctld listens on 127.0.0.1 only. No command here keys the radio; the transmit
-controller that does comes with T5.8.
+rigctld listens on 127.0.0.1 only. No command here keys the radio: keying is
+``ptt.py``'s, under the transmit controller (T5.8).
 """
 
 from __future__ import annotations
@@ -100,13 +102,19 @@ class RigctldClient:
     ``RPRT n``, and n is 0 or a negative Hamlib error number."""
 
     def __init__(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, timeout_s: float
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        timeout_s: float,
+        port: int | None = None,
     ) -> None:
         self._reader = reader
         self._writer = writer
         self._timeout_s = timeout_s
         self._lock = asyncio.Lock()
         self.closed = False
+        self.port = port  # rigctld's, so a closed connection can be replaced
+        self.timeout_s = timeout_s
 
     @classmethod
     async def connect(
@@ -119,12 +127,13 @@ class RigctldClient:
             )
         except (OSError, TimeoutError) as e:
             raise RigctldError(f"rigctld on port {port} does not accept connections: {e}") from e
-        return cls(reader, writer, timeout_s)
+        return cls(reader, writer, timeout_s, port)
 
     async def command(self, name: str, *args: str) -> dict[str, str]:
         """Sends ``\\name args`` and returns the answer's ``Key: value`` lines.
-        A refusal raises RigctldError with its code; a timeout or a lost
-        connection closes the client, because the answers are then out of step."""
+        A refusal raises RigctldError with its code; a timeout, a lost connection
+        or a cancelled command closes the client, because the answers are then
+        out of step."""
         async with self._lock:
             if self.closed:
                 raise RigctldError("the rigctld connection is closed")
@@ -148,6 +157,12 @@ class RigctldClient:
                 await self.close()
                 reason = "did not answer in time" if isinstance(e, TimeoutError) else str(e)
                 raise RigctldError(f"rigctld {name}: {reason}") from e
+            except BaseException:
+                # Cancelled while the answer was still due: it would be read as the
+                # next command's, so the connection is closed, without waiting.
+                self.closed = True
+                self._writer.close()
+                raise
             if code != 0:
                 raise RigctldError(f"rigctld {name} was refused (Hamlib error {code})", code)
             return values
@@ -285,7 +300,16 @@ class OwnedRadio:
                 ),
                 program=self._program,
             )
-            return await self.process.start()
+            client = await self.process.start()
+            # PTT is read back from the radio, never from Hamlib's cache (decision
+            # 0088). A Hamlib without the setting refuses it; the readback's
+            # settling period is longer than its default cache.
+            try:
+                await client.command("set_cache", "0")
+            except RigctldError as e:
+                if e.code is None:  # no answer: the connection is gone
+                    raise
+            return client
         except PortError as e:
             await self.stop()
             raise RigctldError(str(e)) from None

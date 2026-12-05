@@ -29,30 +29,15 @@ import ssl
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
 
 from pyrsos.gateway.config import ConfigError, GatewayConfig, load_config
 from pyrsos.gateway.logs import FaultLog, setup_logging
 from pyrsos.gateway.store import Store, StoreError
+from pyrsos.gateway.txcontrol.interface import Ptt
 
 
 class StartupError(Exception):
     """The gateway cannot start; nothing that could transmit was opened."""
-
-
-class PttRadio(Protocol):
-    """What start-up needs from the radio: PTT control with read-back, and
-    whether the radio answers (its CAT link)."""
-
-    @property
-    def keyed(self) -> bool: ...
-
-    @property
-    def healthy(self) -> bool: ...
-
-    def unkey(self) -> None: ...
-
-    def hard_release(self) -> None: ...
 
 
 def tls_context(cert: Path, key: Path) -> ssl.SSLContext:
@@ -64,15 +49,15 @@ def tls_context(cert: Path, key: Path) -> ssl.SSLContext:
     return context
 
 
-def _released(radio: PttRadio) -> bool | None:
+async def _released(radio: Ptt) -> bool | None:
     """True if PTT reads back released, False if keyed, None if it cannot be read."""
     try:
-        return not radio.keyed
+        return await radio.released()
     except Exception:
         return None
 
 
-def release_ptt(radio: PttRadio, log: logging.Logger | None = None) -> str | None:
+async def release_ptt(radio: Ptt, log: logging.Logger | None = None) -> str | None:
     """Releases PTT and verifies it; returns the fault, or None only when the
     radio positively reads back released (decision 0070).
 
@@ -81,25 +66,25 @@ def release_ptt(radio: PttRadio, log: logging.Logger | None = None) -> str | Non
     released: the strongest release is still attempted, and if PTT cannot be
     read back the fault is "ptt_unverified", so transmission stays inhibited."""
     try:
-        radio.unkey()
+        await radio.unkey()
     except Exception as e:  # the normal path failed: still try the direct one
         if log is not None:
             log.error("PTT release command failed: %s", e)
     else:
-        if _released(radio) is True:
+        if await _released(radio) is True:
             return None
     try:
-        radio.hard_release()
+        radio.release()
     except Exception as e:
         if log is not None:
             log.error("direct PTT release failed: %s", e)
-    state = _released(radio)
+    state = await _released(radio)
     if state is True:
         return None
     return "ptt_stuck" if state is False else "ptt_unverified"
 
 
-def _answers(radio: PttRadio) -> bool:
+def _answers(radio: Ptt) -> bool:
     try:
         return bool(radio.healthy)
     except Exception:
@@ -111,14 +96,14 @@ class Started:
     config: GatewayConfig
     logger: logging.Logger
     store: Store
-    radio: PttRadio
+    radio: Ptt
     faults: FaultLog
     inhibited: str | None  # why transmission is inhibited, or None
 
 
-def start(
+async def start(
     config_path: str | Path,
-    open_radio: Callable[[GatewayConfig], PttRadio],
+    open_radio: Callable[[GatewayConfig], Ptt],
     monotonic_ms: Callable[[], int],
     to_stderr: bool = True,
 ) -> Started:
@@ -147,7 +132,7 @@ def start(
         logger.error("cannot open the radio: %s", e)
         raise StartupError(f"cannot open the radio: {e}") from e
     faults = FaultLog(logger, monotonic_ms)
-    inhibited = release_ptt(radio, logger)  # 5
+    inhibited = await release_ptt(radio, logger)  # 5
     if inhibited == "ptt_unverified":
         faults.fault("radio", "PTT release cannot be verified; transmission inhibited")
     elif inhibited is not None:
@@ -160,4 +145,4 @@ def start(
     return Started(config, logger, store, radio, faults, inhibited)
 
 
-__all__ = ["PttRadio", "Started", "StartupError", "release_ptt", "start", "tls_context"]
+__all__ = ["Started", "StartupError", "release_ptt", "start", "tls_context"]

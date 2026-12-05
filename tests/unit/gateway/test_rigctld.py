@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from pyrsos.gateway.radio.hamlib import INSTALL
+from pyrsos.gateway.radio.ptt import SETTLE_S
 from pyrsos.gateway.radio.rigctld import (
     OwnedRadio,
     RadioLink,
@@ -135,6 +136,40 @@ def test_a_command_that_never_answers_closes_the_client() -> None:
             with pytest.raises(RigctldError, match="did not answer in time"):
                 await client.command("silent")
             assert client.closed  # later answers would be out of step
+
+    run(go)
+
+
+def test_a_cancelled_command_closes_the_client() -> None:
+    # Cancelled while its answer was still due: that answer would be read as the
+    # next command's, so the client closes (decision 0088).
+    async def go() -> None:
+        async def late(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            try:
+                while await reader.readline():
+                    await asyncio.sleep(0.3)
+                    writer.write(b"get_ptt:\nPTT: 1\nRPRT 0\n")
+                    await writer.drain()
+            except ConnectionError:
+                pass
+            finally:
+                writer.close()
+
+        srv = await asyncio.start_server(late, "127.0.0.1", 0)
+        client = await RigctldClient.connect(srv.sockets[0].getsockname()[1])
+        try:
+            asking = asyncio.ensure_future(client.command("get_ptt"))
+            await asyncio.sleep(0.05)
+            asking.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asking
+            assert client.closed
+            with pytest.raises(RigctldError, match="closed"):
+                await client.command("get_ptt")  # never the late answer
+        finally:
+            await client.close()
+            srv.close()
+            await srv.wait_closed()
 
     run(go)
 
@@ -329,6 +364,8 @@ def test_rigctld_reaches_a_radio_through_the_owned_port() -> None:
             assert report.ok and report.frequency_hz == 14_074_000 and report.mode == "USB"
             await client.command("set_ptt", "1")  # CAT PTT goes through Hamlib
             assert radio.transmitting
+            # Read back from the radio once no Hamlib cache can answer (decision 0088).
+            await asyncio.sleep(SETTLE_S)
             assert (await client.command("get_ptt"))["PTT"] == "1"
             await client.command("set_ptt", "0")
             assert not radio.transmitting

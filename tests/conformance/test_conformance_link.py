@@ -19,7 +19,7 @@ from pyrsos.adapters.fake import (
     pyrsos_sim_capabilities,
 )
 from pyrsos.codec import decode_body, decode_envelope
-from pyrsos.gateway.txcontrol import DutyCycle, SimRadio, SimTransmitController, TxPolicy, TxRequest
+from pyrsos.gateway.txcontrol import DutyCycle, SimRadio, TxController, TxPolicy, TxRequest
 from pyrsos.link_api import JobEvent, JobState, JobTracker, RxFrame, TxJob, submit_job
 from pyrsos.sim import Simulation
 from pyrsos.state import FrameNotSent, RecordSender, SenderConfig, SendFrame, SendRecord
@@ -41,7 +41,7 @@ class Station:
         self.tracker = JobTracker(self.adapter.capabilities)
         policy = TxPolicy(frozenset({1}), {1: (14_000_000, 14_350_000)}, DutyCycle(10_000, 0.5))
         self.radio = SimRadio()
-        self.controller = SimTransmitController(clock, sim, self.radio, policy)
+        self.controller = TxController(clock, sim, self.radio, policy)
         self.controller.adapter_ready()  # decision 0079
         self.controller.channel_assessed(False, 0)  # a quiet channel (decision 0078)
 
