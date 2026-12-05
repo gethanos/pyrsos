@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The real radio's PTT, as the transmit controller drives it (T5.8; decision 0088).
+
+PTT on RTS or DTR is keyed by the gateway on the radio's port, which it owns
+(decision 0087); PTT by CAT is keyed through ``rigctld``. The most direct
+release is the line going low, at once; for PTT by CAT it is the unkey
+command, started at once, and the radio's own time-out timer stays the last
+release path (Guide 4).
+
+The readback asks the radio, through ``rigctld``. Hamlib answers PTT from
+caches: its general one, switched off when the radio is opened, and caches in
+some backends that ignore that setting (the Kenwood backend answered from its
+own). A read soon after an unkey can therefore give an old state either way:
+released while the radio still transmits, or keyed after it has released. So
+PTT is not read during a settling period, which a stale keyed state would turn
+into a false fault, and is then read several times over a confirmation window;
+it counts as released only when every one of those reads says so, which also
+catches a cache somewhat longer than the settling period. With PTT on a line,
+the line, which the gateway drives and reads itself, must read low at each
+read as well. VOX is keyed by the audio alone, so the controller can neither key nor
+verify it, and it is refused here.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+from pyrsos.gateway.radio.port import SerialPort
+from pyrsos.gateway.radio.rigctld import RigctldClient, RigctldError
+
+SETTLE_S = 1.0  # longer than every Hamlib cache seen (500 ms by default)
+CONFIRM_S = 0.5  # then read across this window: at 1.0, 1.25 and 1.5 s
+CONFIRM_POLL_S = 0.25
+LINE_PTT = ("rts", "dtr")
+
+
+def _transmitting(answer: dict[str, str]) -> bool:
+    """rigctld's ``get_ptt`` answer: 0 is receive; 1 to 3 are transmit modes."""
+    try:
+        return int(answer["PTT"]) != 0
+    except (KeyError, ValueError):
+        raise RigctldError(f"PTT cannot be read from the answer {answer}") from None
+
+
+class RadioPtt:
+    """``Ptt`` for a real radio, over ``rigctld`` and the gateway's port."""
+
+    def __init__(
+        self,
+        client: RigctldClient,
+        ptt: str,
+        port: SerialPort | None = None,
+        settle_s: float = SETTLE_S,
+        confirm_s: float = CONFIRM_S,
+        poll_s: float = CONFIRM_POLL_S,
+    ) -> None:
+        if ptt not in (*LINE_PTT, "cat"):
+            raise ValueError(f"PTT by {ptt} cannot be keyed or read back by the gateway")
+        if ptt in LINE_PTT and port is None:
+            raise ValueError(f"PTT on {ptt.upper()} needs the radio's port")
+        self.client = client
+        self.ptt = ptt
+        self.port = port
+        self.settle_s = settle_s
+        self.confirm_s = confirm_s
+        self.poll_s = poll_s
+        self.healthy = False  # set by whoever watches the radio's link
+        self.keyed = False  # from a key until a readback finds it released
+        self.release_error: str | None = None  # the last direct release by CAT that failed
+        self._tasks: set[asyncio.Task[None]] = set()
+
+    def _set_line(self, on: bool) -> None:
+        assert self.port is not None
+        if self.ptt == "rts":
+            self.port.set_lines(rts=on)
+        else:
+            self.port.set_lines(dtr=on)
+
+    async def key(self) -> None:
+        self.keyed = True  # before the command: it may key the radio and then fail
+        if self.ptt in LINE_PTT:
+            self._set_line(True)
+        else:
+            await self.client.command("set_ptt", "1")
+
+    async def unkey(self) -> None:
+        if self.ptt in LINE_PTT:
+            self._set_line(False)
+        else:
+            await self.client.command("set_ptt", "0")
+
+    def release(self) -> None:
+        if self.ptt in LINE_PTT:
+            assert self.port is not None
+            self.port.set_lines(rts=False, dtr=False)
+            return
+        task = asyncio.get_running_loop().create_task(self._release_by_cat())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _release_by_cat(self) -> None:
+        try:
+            await self.client.command("set_ptt", "0")
+        except RigctldError as e:
+            self.release_error = str(e)
+
+    def _line_high(self) -> bool:
+        if self.ptt not in LINE_PTT:
+            return False
+        assert self.port is not None
+        rts, dtr = self.port.read_lines()
+        return rts if self.ptt == "rts" else dtr
+
+    async def released(self) -> bool:
+        if self._line_high():
+            return False
+        await asyncio.sleep(self.settle_s)  # no read while a cache may still answer
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.confirm_s
+        while True:
+            if self._line_high() or _transmitting(await self.client.command("get_ptt")):
+                return False
+            if loop.time() >= deadline:
+                break
+            await asyncio.sleep(self.poll_s)
+        self.keyed = False
+        return True
+
+
+__all__ = ["CONFIRM_POLL_S", "CONFIRM_S", "LINE_PTT", "SETTLE_S", "RadioPtt"]

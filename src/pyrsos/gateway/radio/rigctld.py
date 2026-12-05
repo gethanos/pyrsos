@@ -7,7 +7,9 @@
 - ``RigctldProcess`` starts one ``rigctld`` on the loopback address and waits
   until it answers.
 - ``OwnedRadio`` opens the radio's serial port as the gateway owns it, relays
-  it to a pseudo-terminal and starts ``rigctld`` on that terminal.
+  it to a pseudo-terminal, starts ``rigctld`` on that terminal and switches off
+  Hamlib's PTT cache (a setting of ``rigctld``, not of the radio), so that PTT
+  is read back from the radio (decision 0088).
 - ``RadioLink`` is the connection manager: it keeps ``rigctld`` running,
   checks the radio at an interval and restarts it after a failure, with a
   growing pause, and reports every change of health.
@@ -22,8 +24,8 @@ port; ``rigctld`` is still told PTT by CAT (``-P RIG``) for every method except
 VOX, because the backend's own reading of the radio's transmit state is then
 the PTT readback, while with ``-P NONE`` Hamlib answers only from its cache.
 
-rigctld listens on 127.0.0.1 only. No command here keys the radio; the transmit
-controller that does comes with T5.8.
+rigctld listens on 127.0.0.1 only. No command here keys the radio: keying is
+``ptt.py``'s, under the transmit controller (T5.8).
 """
 
 from __future__ import annotations
@@ -285,7 +287,16 @@ class OwnedRadio:
                 ),
                 program=self._program,
             )
-            return await self.process.start()
+            client = await self.process.start()
+            # PTT is read back from the radio, never from Hamlib's cache (decision
+            # 0088). A Hamlib without the setting refuses it; the readback's
+            # settling period is longer than its default cache.
+            try:
+                await client.command("set_cache", "0")
+            except RigctldError as e:
+                if e.code is None:  # no answer: the connection is gone
+                    raise
+            return client
         except PortError as e:
             await self.stop()
             raise RigctldError(str(e)) from None

@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from pyrsos.gateway.radio.hamlib import INSTALL
+from pyrsos.gateway.radio.ptt import SETTLE_S
 from pyrsos.gateway.radio.rigctld import (
     OwnedRadio,
     RadioLink,
@@ -329,6 +330,8 @@ def test_rigctld_reaches_a_radio_through_the_owned_port() -> None:
             assert report.ok and report.frequency_hz == 14_074_000 and report.mode == "USB"
             await client.command("set_ptt", "1")  # CAT PTT goes through Hamlib
             assert radio.transmitting
+            # Read back from the radio once no Hamlib cache can answer (decision 0088).
+            await asyncio.sleep(SETTLE_S)
             assert (await client.command("get_ptt"))["PTT"] == "1"
             await client.command("set_ptt", "0")
             assert not radio.transmitting
