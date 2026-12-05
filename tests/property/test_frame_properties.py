@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Discovery frame bodies: round trip and robustness (T1.4; full fuzzing in T1.8)."""
 
-import dataclasses
-
-import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -32,6 +29,7 @@ from pyrsos.codec import (
 )
 from pyrsos.codec.registry import Capability, FrameType, ResumeCause, ResumeStatus
 from pyrsos.codec.tlv import is_app_parameter
+from tests.roundtrip import assert_round_trip
 
 # Generated frames can exceed the Pyrsos-SIM discovery maximum; these tests are
 # about the bodies, so they decode without a profile size limit.
@@ -169,20 +167,4 @@ def test_arbitrary_payloads_never_raise_anything_but_decode_error(
         frame = decode_frame(data, BIG)
     except DecodeError:
         return
-    if _carries_profile_0(frame):
-        # Received, it decodes, so the session layer can refuse it; a station never
-        # sends it (spec 5.8, decision 0081).
-        with pytest.raises(ValueError, match="0x0000"):
-            encode_frame(frame)
-        return
-    assert encode_frame(frame) == data
-
-
-def _carries_profile_0(item: object) -> bool:
-    if isinstance(item, ProfileRef):
-        return item.profile_id == 0
-    if isinstance(item, tuple | list):
-        return any(_carries_profile_0(x) for x in item)
-    if dataclasses.is_dataclass(item) and not isinstance(item, type):
-        return any(_carries_profile_0(getattr(item, f.name)) for f in dataclasses.fields(item))
-    return False
+    assert_round_trip(frame, data)
