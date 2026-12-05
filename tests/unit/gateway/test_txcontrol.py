@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Duty cycle and the simulated transmit controller: spec 13.3, Guide 4 (T2.6)."""
+"""Duty cycle and the transmit controller over a simulated radio: spec 13.3, Guide 4
+(T2.6, T5.8)."""
 
 import asyncio
 from dataclasses import dataclass
@@ -9,7 +10,7 @@ import pytest
 from pyrsos.gateway.txcontrol import (
     DutyCycle,
     SimRadio,
-    SimTransmitController,
+    TxController,
     TxDenied,
     TxPolicy,
     TxRequest,
@@ -79,20 +80,20 @@ def test_duty_validation() -> None:
 
 def setup(
     *, fraction: float = 1.0, listen_ms: int = 0, quiet_since: int = -1_000_000
-) -> tuple[Simulation, SimRadio, SimTransmitController]:
+) -> tuple[Simulation, SimRadio, TxController]:
     """A controller whose busy detector last reported the channel quiet at
     ``quiet_since`` (decision 0078)."""
     sim = Simulation(1)
     radio = SimRadio()
     policy = TxPolicy(frozenset({1}), {1: BAND}, DutyCycle(10_000, fraction, 60_000), listen_ms)
     clock = sim.add_station("A").clock
-    ctl = SimTransmitController(clock, sim, radio, policy)
+    ctl = TxController(clock, sim, radio, policy)
     ctl.adapter_ready()  # the adapter said READY (decision 0079)
     ctl.channel_assessed(False, quiet_since)
     return sim, radio, ctl
 
 
-async def transmit(ctl: SimTransmitController, req: TxRequest = REQ) -> None:
+async def transmit(ctl: TxController, req: TxRequest = REQ) -> None:
     """Keys for just under the planned airtime, as an adapter that finishes on time."""
     async with await ctl.request(req):
         assert ctl.radio.keyed
@@ -101,7 +102,11 @@ async def transmit(ctl: SimTransmitController, req: TxRequest = REQ) -> None:
         sim.run(until_ms=sim.now_ms + req.est_airtime_ms - 1)
 
 
-def denied(ctl: SimTransmitController, req: TxRequest = REQ) -> str:
+def recovered(ctl: TxController) -> bool:
+    return asyncio.run(ctl.recovered())
+
+
+def denied(ctl: TxController, req: TxRequest = REQ) -> str:
     with pytest.raises(TxDenied) as exc:
         asyncio.run(ctl.request(req))
     return exc.value.reason
@@ -157,7 +162,7 @@ def test_authorization_and_band_edges(req: TxRequest, reason: str) -> None:
 def test_band_needs_a_configured_channel_profile() -> None:
     sim = Simulation(1)
     policy = TxPolicy(frozenset({7}), {}, DutyCycle(10_000, 1.0))
-    ctl = SimTransmitController(sim.add_station("A").clock, sim, SimRadio(), policy)
+    ctl = TxController(sim.add_station("A").clock, sim, SimRadio(), policy)
     ctl.adapter_ready()
     ctl.channel_assessed(False, 0)
     assert denied(ctl, TxRequest(7, 14_100_000, (300, 2800), 1000)) == "band"
@@ -182,11 +187,11 @@ def test_the_controller_keys_only_on_a_quiet_assessment() -> None:
     assert denied(ctl) == "channel_busy"
     ctl.channel_assessed(None, None)  # the adapter was lost
     assert denied(ctl) == "channel_unknown"
-    fresh = SimTransmitController(ctl.clock, sim, SimRadio(), ctl.policy)
+    fresh = TxController(ctl.clock, sim, SimRadio(), ctl.policy)
     assert denied(fresh) == "adapter_unavailable"  # not ready yet (decision 0079)
     fresh.adapter_ready()
     assert denied(fresh) == "channel_unknown"  # nothing assessed yet
-    blind = SimTransmitController(ctl.clock, sim, SimRadio(), ctl.policy, channel_sensing=False)
+    blind = TxController(ctl.clock, sim, SimRadio(), ctl.policy, channel_sensing=False)
     blind.adapter_ready()
     asyncio.run(transmit(blind))
 
@@ -234,7 +239,7 @@ def test_stuck_ptt_is_released_hard_and_inhibits() -> None:
     assert not radio.keyed  # dropped by the direct path
     assert ctl.inhibited == "ptt_stuck"
     assert denied(ctl) == "inhibited"
-    assert ctl.recovered()
+    assert recovered(ctl)
     asyncio.run(transmit(ctl))
 
 
@@ -243,15 +248,16 @@ def test_radio_fault_during_transmission() -> None:
 
     async def faulty() -> None:
         async with await ctl.request(REQ):
+            radio.healthy = False  # the connection manager lost the radio
             ctl.radio_fault()
             assert not radio.keyed
 
     asyncio.run(faulty())
     assert ctl.inhibited == "radio_fault"
-    assert not ctl.recovered()  # still unhealthy
+    assert not recovered(ctl)  # still unhealthy
     radio.healthy = True
     assert denied(ctl) == "inhibited"
-    assert ctl.recovered()
+    assert recovered(ctl)
     asyncio.run(transmit(ctl))
 
 
@@ -266,12 +272,12 @@ def test_emergency_stop_and_unhealthy_radio() -> None:
     asyncio.run(stopped())
     assert ctl.inhibited == "emergency_stop"
     asyncio.run(ctl.emergency_stop())  # again, with nothing keyed
-    assert ctl.recovered()
+    assert recovered(ctl)
     radio.healthy = False
     assert denied(ctl) == "radio_unhealthy"
     radio.healthy, radio.keyed = True, True  # keyed by something else
     assert denied(ctl) == "busy"
-    assert not ctl.recovered()
+    assert not recovered(ctl)
 
 
 @dataclass
@@ -283,22 +289,27 @@ class FailingPtt(SimRadio):
     hard_raises: bool = False
     readback_raises: bool = False
 
-    def unkey(self) -> None:
+    async def unkey(self) -> None:
         if self.unkey_raises:
             raise OSError("unkey: broken pipe")
-        super().unkey()
+        await SimRadio.unkey(self)
 
-    def hard_release(self) -> None:
+    def release(self) -> None:
         if self.hard_raises:
             raise OSError("RTS line: device gone")
-        super().hard_release()
+        SimRadio.release(self)
+
+    async def released(self) -> bool:
+        if self.readback_raises:
+            raise OSError("read-back: no answer")
+        return await SimRadio.released(self)
 
 
-def failing_setup() -> tuple[FailingPtt, SimTransmitController]:
+def failing_setup() -> tuple[FailingPtt, TxController]:
     sim = Simulation(1)
     radio = FailingPtt()
     policy = TxPolicy(frozenset({1}), {1: BAND}, DutyCycle(10_000, 1.0, 60_000), 0)
-    ctl = SimTransmitController(sim.add_station("A").clock, sim, radio, policy)
+    ctl = TxController(sim.add_station("A").clock, sim, radio, policy)
     ctl.adapter_ready()
     ctl.channel_assessed(False, -1_000_000)
     return radio, ctl
@@ -319,16 +330,17 @@ def test_a_release_that_raises_never_clears_the_inhibit() -> None:
 
     async def keyed_then_fault() -> None:
         async with await ctl.request(REQ):
+            radio.healthy = False
             ctl.radio_fault()  # the hard release raises inside
 
     asyncio.run(keyed_then_fault())
     assert ctl.inhibited is not None and denied(ctl) == "inhibited"
     assert radio.keyed  # really still keyed: and nothing pretends otherwise
-    assert not ctl.recovered()
+    assert not recovered(ctl)
     radio.hard_raises = False
-    radio.hard_release()
+    radio.release()
     radio.healthy = True
-    assert ctl.recovered()  # only once the radio reads back released and healthy
+    assert recovered(ctl)  # only once the radio reads back released and healthy
 
 
 def test_adapter_failure_aborts_and_ready_restores_only_its_own_latch() -> None:
@@ -345,12 +357,13 @@ def test_adapter_failure_aborts_and_ready_restores_only_its_own_latch() -> None:
     assert denied(ctl) == "adapter_unavailable"
     ctl.adapter_ready()
     asyncio.run(transmit(ctl))  # working again
+    radio.healthy = False
     ctl.radio_fault()
     ctl.adapter_fault("restarting")
     ctl.adapter_ready()
     assert denied(ctl) == "inhibited"  # the radio fault is still there
     radio.healthy = True
-    assert ctl.recovered()
+    assert recovered(ctl)
     asyncio.run(transmit(ctl))
 
 
@@ -371,3 +384,165 @@ def test_malformed_requests_never_reach_the_controller() -> None:
         with pytest.raises(ValueError):
             TxRequest(**args)  # type: ignore[arg-type]
     assert not DutyCycle(10_000, 1.0).allows(0, -5)  # and the duty cycle refuses it too
+
+
+# ------------------------------------------------- a radio that takes time (T5.8)
+
+
+class SlowRadio(SimRadio):
+    """A real radio's PTT takes time: a command or a readback waits on the event
+    loop, and each can be made to hang or fail."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.key_gate = asyncio.Event()
+        self.key_gate.set()
+        self.readback_gate = asyncio.Event()
+        self.readback_gate.set()
+        self.key_raises = False
+
+    async def key(self) -> None:
+        await self.key_gate.wait()
+        if self.key_raises:
+            raise OSError("set_ptt: timeout")
+        await SimRadio.key(self)
+
+    async def released(self) -> bool:
+        await self.readback_gate.wait()
+        return await SimRadio.released(self)
+
+
+def loop_controller(radio: SimRadio) -> TxController:
+    from pyrsos.gateway.clock import SystemClock
+    from pyrsos.gateway.txcontrol import LoopScheduler
+
+    clock = SystemClock()
+    scheduler = LoopScheduler(clock)
+    policy = TxPolicy(frozenset({1}), {1: BAND}, DutyCycle(10_000, 1.0, 60_000), 0)
+    ctl = TxController(clock, scheduler, radio, policy, spawn=scheduler.spawn)
+    ctl.adapter_ready()
+    ctl.channel_assessed(False, -1_000_000)
+    return ctl
+
+
+def test_the_watchdog_cuts_a_key_command_that_hangs() -> None:
+    # The watchdog is armed before the radio is keyed: a key command that hangs
+    # past the planned airtime is still cut. When the hung command keys the radio
+    # after all, after the unkey, the radio is released by the direct path and
+    # transmission inhibited until recovery reads it back released.
+    async def go() -> None:
+        radio = SlowRadio()
+        ctl = loop_controller(radio)
+        radio.key_gate.clear()
+        req = TxRequest(1, 14_100_000, (300, 2800), est_airtime_ms=100)
+        grant = await ctl.request(req)
+        entering = asyncio.ensure_future(grant.__aenter__())
+        await asyncio.sleep(0.3)
+        assert grant.cut_by_watchdog and not grant.keyed
+        radio.key_gate.set()  # the hung command finally keys the radio
+        with pytest.raises(TxDenied) as e:
+            await entering
+        assert e.value.reason == "key_timeout"
+        assert not radio.keyed  # released, not left keyed with no grant
+        assert ctl.inhibited == "ptt_unverified"
+        assert await ctl.recovered()
+
+    asyncio.run(go())
+
+
+def test_a_key_command_that_fails_drops_and_inhibits() -> None:
+    async def go() -> None:
+        radio = SlowRadio()
+        radio.key_raises = True
+        ctl = loop_controller(radio)
+        grant = await ctl.request(REQ)
+        with pytest.raises(TxDenied) as e:
+            async with grant:
+                pass
+        assert e.value.reason == "radio_unhealthy"
+        assert ctl.inhibited == "ptt_unverified" and not radio.keyed
+        assert any("key failed" in what for _, what in ctl.log)
+
+    asyncio.run(go())
+
+
+def test_nothing_keys_while_ptt_is_being_read_back() -> None:
+    # A real readback takes time (T5.8); until it says released, the radio may
+    # still be transmitting, so no other grant may key.
+    async def go() -> None:
+        radio = SlowRadio()
+        ctl = loop_controller(radio)
+        async with await ctl.request(REQ):
+            pass
+        radio.readback_gate.clear()
+        first = await ctl.request(REQ)
+        await first.__aenter__()
+        ending = asyncio.ensure_future(first.__aexit__(None, None, None))
+        await asyncio.sleep(0.05)
+        with pytest.raises(TxDenied) as e:
+            await ctl.request(REQ)
+        assert e.value.reason == "busy"
+        radio.readback_gate.set()
+        await ending
+        async with await ctl.request(REQ):  # verified released: free again
+            pass
+
+    asyncio.run(go())
+
+
+def test_a_readback_that_fails_or_times_out_inhibits() -> None:
+    radio, ctl = failing_setup()
+    radio.readback_raises = True  # rigctld timed out, or the answer was unreadable
+    asyncio.run(transmit(ctl))
+    assert ctl.inhibited == "ptt_unverified" and denied(ctl) == "inhibited"
+    assert any("read-back failed" in what for _, what in ctl.log)
+    assert not recovered(ctl)  # still cannot read it: stays inhibited
+    radio.readback_raises = False
+    assert recovered(ctl)
+
+
+def test_recovery_waits_for_a_readback_still_in_progress() -> None:
+    # A fault during a transmission's readback inhibits at once; recovery may not
+    # start a second readback and clear the inhibit while the first still runs.
+    async def go() -> None:
+        radio = SlowRadio()
+        ctl = loop_controller(radio)
+        grant = await ctl.request(REQ)
+        await grant.__aenter__()
+        radio.readback_gate.clear()
+        ending = asyncio.ensure_future(grant.__aexit__(None, None, None))
+        await asyncio.sleep(0.05)
+        radio.healthy = False
+        ctl.radio_fault()  # during the readback
+        radio.healthy = True
+        # Refused at once, without a second readback that would wait on the first.
+        assert not await asyncio.wait_for(ctl.recovered(), 0.5)
+        assert ctl.inhibited == "radio_fault"
+        radio.readback_gate.set()
+        await ending
+        assert await ctl.recovered()  # now one readback, alone, decides
+
+    asyncio.run(go())
+
+
+def test_the_loop_scheduler_runs_actions_at_their_time_and_keeps_tasks() -> None:
+    from pyrsos.gateway.clock import SystemClock
+    from pyrsos.gateway.txcontrol import LoopScheduler
+
+    async def go() -> None:
+        clock = SystemClock()
+        scheduler = LoopScheduler(clock)
+        fired: list[int] = []
+        start = clock.monotonic_ms()
+        scheduler.schedule(start + 100, lambda: fired.append(clock.monotonic_ms() - start))
+        scheduler.schedule(start - 50, lambda: fired.append(-1))  # in the past: at once
+        done = asyncio.Event()
+
+        async def work() -> None:
+            done.set()
+
+        scheduler.spawn(work())
+        await asyncio.sleep(0.2)
+        assert done.is_set() and fired[0] == -1 and 90 <= fired[1] < 200
+
+    asyncio.run(go())

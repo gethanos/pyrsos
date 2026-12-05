@@ -3,9 +3,10 @@
 
 The simulator drives the runtime in virtual time: the station's clock is a
 simulated clock, its timers run on the simulation's queue, and its radio is
-the simulated adapter keyed through the simulated transmit controller. The
-adapter and controller keep their async contract (Guide 6.4, 6.6); their
-simulated versions never wait, so ``run_now`` completes each call at once.
+the simulated adapter keyed through the transmit controller over a simulated
+radio. The adapter and controller keep their async contract (Guide 6.4, 6.6);
+the simulated adapter and radio never wait, so ``run_now`` completes each call
+at once.
 It joins the simulator and the gateway's transmit controller, two packages
 that do not import each other (Guide 5), so it lives in ``pyrsos.demo``, the
 one package allowed above both. The tests and the demo use it.
@@ -15,19 +16,19 @@ from __future__ import annotations
 
 import dataclasses
 import random
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
 
 from pyrsos.adapters.sim import profile as sim_profile
 from pyrsos.gateway.txcontrol import (
     DutyCycle,
-    SimGrant,
+    Grant,
     SimRadio,
-    SimTransmitController,
+    TxController,
     TxDenied,
     TxPolicy,
     TxRequest,
+    run_now,
 )
 from pyrsos.link_api import (
     AdapterEvent,
@@ -53,26 +54,15 @@ BAND_HZ = (14_000_000, 14_350_000)
 _TERMINAL = (JobState.COMPLETED, JobState.FAILED, JobState.CANCELLED)
 
 
-def run_now[T](coro: Coroutine[Any, Any, T]) -> T:
-    """Runs a coroutine that never waits, as the simulated adapter's and
-    controller's do; raises if it would have to wait."""
-    try:
-        coro.send(None)
-    except StopIteration as done:
-        return done.value  # type: ignore[no-any-return]
-    coro.close()
-    raise RuntimeError("a simulated coroutine tried to wait")
-
-
 @dataclass
 class SimPort:
     """The runtime's radio: one burst at a time, keyed through the controller."""
 
     adapter: SimAdapter
-    controller: SimTransmitController
+    controller: TxController
     runtime: StationRuntime | None = None
     tracker: JobTracker = field(init=False)
-    _grant: SimGrant | None = None
+    _grant: Grant | None = None
     _job: int | None = None
     violations: list[object] = field(default_factory=list)
     drop_rx: Callable[[bytes], bool] | None = None  # a test loses chosen frames on arrival
@@ -184,7 +174,7 @@ class SimPort:
                 run_now(grant.__aexit__(None, None, None))
                 self.runtime.transmitted(self._sent(event.state, grant))
 
-    def _sent(self, state: JobState, grant: SimGrant) -> bool:
+    def _sent(self, state: JobState, grant: Grant) -> bool:
         """Whether a finished job's frame counts as sent (decision 0079). A burst
         that completed on the air before PTT dropped was sent, even if the job
         failed after it (a link-ARQ step, say): the peer may have it, and the
@@ -201,7 +191,7 @@ class SimPort:
 class RuntimeStation:
     runtime: StationRuntime
     adapter: SimAdapter
-    controller: SimTransmitController
+    controller: TxController
     port: SimPort
 
 
@@ -233,7 +223,7 @@ def runtime_station(
         {CHANNEL_PROFILE: BAND_HZ},
         DutyCycle(sim_profile.MAX_BURST_MS + 1_000, duty_fraction),
     )
-    controller = SimTransmitController(
+    controller = TxController(
         adapter.clock,
         sim,
         radio or SimRadio(),

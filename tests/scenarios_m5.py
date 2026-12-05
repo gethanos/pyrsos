@@ -41,7 +41,7 @@ from pyrsos.gateway.api.auth import new_token, token_hash
 from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import ImService
 from pyrsos.gateway.startup import Started, start
-from pyrsos.gateway.txcontrol.sim import SimRadio
+from pyrsos.gateway.txcontrol import SimRadio, run_now
 from pyrsos.sim import Simulation
 from pyrsos.sim.channel import PathModel
 from tests.conformance.test_conformance_im import config
@@ -78,7 +78,9 @@ class Station:
 
     def boot(self, sim: Simulation, seed: str) -> None:
         """A gateway's start: station file, logs, store, radio, PTT, runtime."""
-        started = start(self.station_file(), lambda c: self.radio, lambda: 0, to_stderr=False)
+        started = run_now(
+            start(self.station_file(), lambda c: self.radio, lambda: 0, to_stderr=False)
+        )
         if self.radio.keyed or started.inhibited is not None:
             self.problems.append(f"{self.call}: PTT not released and verified at start-up")
         self.started = started

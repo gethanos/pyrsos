@@ -1,18 +1,29 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Gateway logging and safe start-up (spec 13.3; decisions 0018, 0052; T5.4)."""
 
+import asyncio
 import json
 import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from pyrsos.gateway import startup
 from pyrsos.gateway.config import GatewayConfig, LogConfig
 from pyrsos.gateway.logs import FaultLog, build_info, setup_logging
-from pyrsos.gateway.startup import StartupError, release_ptt, start
+from pyrsos.gateway.startup import Started, StartupError
 from pyrsos.gateway.txcontrol.sim import SimRadio
+
+
+def start(*args: Any, **kwargs: Any) -> Started:
+    return asyncio.run(startup.start(*args, **kwargs))
+
+
+def release_ptt(radio: Any) -> str | None:
+    return asyncio.run(startup.release_ptt(radio))
 
 
 class Clock:
@@ -105,7 +116,7 @@ def test_a_persistent_fault_is_logged_once_and_its_duration_when_it_clears(
 class StuckRadio(SimRadio):
     welded: bool = False  # not even the direct path releases it
 
-    def hard_release(self) -> None:
+    def release(self) -> None:
         if not self.welded:
             self.keyed = False
 
@@ -266,10 +277,16 @@ class FailingRadio:
 
     @property
     def keyed(self) -> bool:
+        return self.keyed_now
+
+    async def key(self) -> None:
+        self.keyed_now = True
+
+    async def released(self) -> bool:
         self.calls.append("read")
         if self.readback_fails:
             raise OSError("read-back: device not responding")
-        return self.keyed_now
+        return not self.keyed_now
 
     @property
     def healthy(self) -> bool:
@@ -277,13 +294,13 @@ class FailingRadio:
             raise OSError("CAT: timeout")
         return True
 
-    def unkey(self) -> None:
+    async def unkey(self) -> None:
         self.calls.append("unkey")
         if self.unkey_fails:
             raise OSError("unkey: broken pipe")
         self.keyed_now = False
 
-    def hard_release(self) -> None:
+    def release(self) -> None:
         self.calls.append("hard")
         if self.hard_fails:
             raise OSError("RTS line: device gone")

@@ -31,6 +31,32 @@ class TxRequest:
             raise ValueError(f"occupied band {self.occupied_hz} is empty or reversed")
 
 
+class Ptt(Protocol):
+    """A radio's PTT as the transmit controller and start-up drive it, simulated
+    or real (Guide 4, PTT release paths)."""
+
+    @property
+    def healthy(self) -> bool:
+        """The radio answers over its control link."""
+
+    @property
+    def keyed(self) -> bool:
+        """Keyed as far as is known: from a key until a readback finds it released."""
+
+    async def key(self) -> None: ...
+
+    async def unkey(self) -> None:
+        """The normal unkey command."""
+
+    def release(self) -> None:
+        """The most direct release the radio offers, started at once without waiting,
+        such as dropping the serial PTT line."""
+
+    async def released(self) -> bool:
+        """Reads PTT back from the radio: True only when it reads released; raises
+        when it cannot be read."""
+
+
 class TxGrant(Protocol):
     async def __aenter__(self) -> "TxGrant": ...
     async def __aexit__(self, *exc: object) -> None:
