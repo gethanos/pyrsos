@@ -421,6 +421,15 @@ class Wizard:
                 c.ptt = ptt
                 break
             ui.say(f"  One of {', '.join(PTT_METHODS)}.")
+        if c.ptt == "cat":
+            # Guide 4, PTT release paths: a hardware PTT line is preferred, and
+            # station setup says so where the station keys by CAT.
+            ui.say(
+                "  With PTT by CAT, the radio may stay in transmit if the gateway stops while"
+                " it transmits: the gateway cannot guarantee that CAT PTT is released, and the"
+                " radio's own transmit time-out timer, if it has one, may be what remains."
+                " If your interface keys the radio on RTS or DTR, choose that."
+            )
         try:
             caps = c.caps = self.hamlib.caps(c.hamlib_model)
         except HamlibError as e:
