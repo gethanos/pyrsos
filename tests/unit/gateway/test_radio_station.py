@@ -249,3 +249,34 @@ def test_an_unverified_ptt_is_lifted_after_its_readback_but_a_stuck_one_is_not(
 
     with KenwoodRadio() as emulated:
         run(lambda: go(emulated))
+
+
+def test_a_radio_that_answers_again_with_ptt_keyed_needs_the_operator(tmp_path: Path) -> None:
+    # After a radio fault the radio answers again, but its PTT reads back keyed:
+    # a stuck PTT, which the connection manager never lifts, even once PTT later
+    # reads released.
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, interval_s=0.05, first_pause_s=0.05)
+        s.plug(emulated)
+        await s.radio.open()
+        manager = asyncio.create_task(s.radio.run())
+        controller = s.radio.controller
+        assert controller is not None and s.radio.owned is not None
+        try:
+            process = s.radio.owned.process
+            assert process is not None and process._process is not None
+            emulated.transmitting = True  # the radio transmits, whatever keyed it
+            process._process.kill()  # rigctld dies: a radio fault, then a reopening
+            await until(lambda: controller.inhibited == "ptt_stuck")
+            assert s.radio.reopens >= 1
+            emulated.transmitting = False
+            await asyncio.sleep(0.6)  # many healthy reads, PTT now released
+            assert controller.inhibited == "ptt_stuck"
+            assert "recovered" not in [what for _, what in controller.log]
+        finally:
+            manager.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await manager
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))

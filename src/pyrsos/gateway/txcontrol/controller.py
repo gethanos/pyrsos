@@ -370,15 +370,19 @@ class TxController:
     async def recovered(self) -> bool:
         """Re-enables transmission only when the radio is healthy and reads back
         unkeyed, with no grant holding the radio and nothing in flight: what those
-        still do decides first. A fault during the readback keeps the inhibit."""
-        if self._grant is not None or self._in_flight:
+        still do decides first. A fault during the readback keeps the inhibit; a
+        readback that finds PTT keyed takes the fault path, as ``ptt_stuck``."""
+        if self._grant is not None or self._in_flight or not self.radio.healthy:
             return False
         faults = self._faults
         try:
-            safe = self.radio.healthy and await self._radio_op("PTT read-back", self.radio.released)
+            released = await self._radio_op("PTT read-back", self.radio.released)
         except Exception:
             return False  # cannot verify: stays inhibited
-        if not safe or self._faults != faults:
+        if self._faults != faults:
+            return False
+        if not released:
+            self._drop("ptt_stuck")
             return False
         self.inhibited = None
         self.log.append((self._now(), "recovered"))

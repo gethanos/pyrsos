@@ -243,6 +243,22 @@ def test_stuck_ptt_is_released_hard_and_inhibits() -> None:
     asyncio.run(transmit(ctl))
 
 
+def test_a_recovery_readback_that_finds_ptt_keyed_is_a_stuck_ptt() -> None:
+    # The written lifecycle: a readback that finds PTT still keyed takes the fault
+    # path, whoever asked for it. After a radio fault the radio answers again but
+    # transmits: the inhibit becomes ptt_stuck, for the operator, and PTT is
+    # released again by the direct path.
+    _, radio, ctl = setup()
+    radio.healthy = False
+    ctl.radio_fault()
+    radio.healthy = True
+    radio.keyed = True  # transmitting, whatever keyed it
+    assert not recovered(ctl)
+    assert ctl.inhibited == "ptt_stuck"
+    assert not radio.keyed  # released by the direct path
+    assert denied(ctl) == "inhibited"
+
+
 def test_radio_fault_during_transmission() -> None:
     _, radio, ctl = setup()
 
