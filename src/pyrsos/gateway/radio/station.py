@@ -25,6 +25,12 @@ is the connection manager (Guide 4.1):
   such as an emergency stop or a PTT that did not release, needs the operator.
 - **Faults** go to the gateway's fault log, which logs and publishes them
   (``radio.fault``, ``radio.recovered``).
+
+``opening_refused`` is decision 0085's rule for whatever opens the radio's
+port, the gateway and the PTT test alike: a model with hardware handshake keeps
+RTS high while its port is open, so its port is opened only when the USB
+identity names the radio itself or the station file states that the interface
+does not key the transmitter on RTS; never when the file states that it does.
 """
 
 from __future__ import annotations
@@ -33,7 +39,10 @@ import asyncio
 import contextlib
 
 from pyrsos.codec.clock import Clock
+from pyrsos.gateway.config import RadioConfig
 from pyrsos.gateway.logs import FaultLog
+from pyrsos.gateway.radio.discovery import Discovery
+from pyrsos.gateway.radio.hamlib import SerialCaps
 from pyrsos.gateway.radio.port import Lines, PortError
 from pyrsos.gateway.radio.ptt import RadioPtt
 from pyrsos.gateway.radio.rigctld import OwnedRadio, RadioSettings, RigctldError
@@ -43,6 +52,51 @@ FAULT = "radio"
 # Inhibits the radio's health explains, which the connection manager may lift
 # once the radio answers again and PTT reads back released.
 HEALTH_INHIBITS = frozenset({"radio_fault", "radio_check"})
+
+
+def settings(radio: RadioConfig, caps: SerialCaps) -> RadioSettings:
+    """How the station file's radio is opened, with what Hamlib says of its model."""
+    if radio.hamlib_model is None or radio.serial is None:
+        raise ValueError("a rigctld radio has a Hamlib model and a serial port")
+    return RadioSettings(
+        radio.hamlib_model,
+        radio.serial.id,
+        radio.ptt,
+        radio.serial_speed if radio.serial_speed is not None else caps.rate_max,
+        caps.hardware_handshake,
+        caps.serial,
+    )
+
+
+def names_radio(radio: RadioConfig, found: Discovery) -> bool:
+    """The USB identity of the station file's port names the radio itself: the
+    radio found on it suggests the file's profile, by an identity that only the
+    radio has (decision 0085)."""
+    p = radio.profile
+    if p is None or p.usb is None or not p.usb.names_radio or radio.serial is None:
+        return False
+    port = radio.serial.id
+    return any(p.id in c.models and any(s.id == port for s in c.serial) for c in found.radios)
+
+
+def opening_refused(radio: RadioConfig, caps: SerialCaps, found: Discovery) -> str | None:
+    """Why the radio's port must not be opened, or None (decision 0085, point 12)."""
+    if not caps.hardware_handshake:
+        return None
+    if radio.rts_keys_transmitter is True:
+        return (
+            "the station file states that RTS keys the transmitter on this interface, and"
+            " this model holds RTS high while its port is open: the port is not opened"
+        )
+    if radio.rts_keys_transmitter is False or names_radio(radio, found):
+        return None
+    return (
+        "this model holds RTS high while its port is open, and the USB identity does not"
+        " name the radio, so the port may belong to an interface that keys the transmitter"
+        " on RTS: the port is not opened until the station file states"
+        " radio.rts_keys_transmitter = false (run the setup wizard, or check the interface"
+        " and write it)"
+    )
 
 
 class StationRadio:
@@ -73,6 +127,7 @@ class StationRadio:
         self.ptt: RadioPtt | None = None
         self.controller: TxController | None = None
         self.reopens = 0  # times the radio was opened again to recover
+        self.frequency_hz: int | None = None  # what the last health read found
         self._lost = asyncio.Event()
         self._lost_reason = ""
 
@@ -112,8 +167,10 @@ class StationRadio:
         """One health read: the frequency, never PTT. Raises RigctldError."""
         assert self.ptt is not None
         answer = await (await self.ptt.connection()).command("get_freq")
-        if "Frequency" not in answer:
-            raise RigctldError(f"the radio's frequency cannot be read from {answer}")
+        try:
+            self.frequency_hz = round(float(answer["Frequency"]))
+        except (KeyError, ValueError):
+            raise RigctldError(f"the radio's frequency cannot be read from {answer}") from None
         self.ptt.healthy = True
         if self.faults is not None:
             self.faults.clear(FAULT)
@@ -168,4 +225,11 @@ class StationRadio:
             await self.close()
 
 
-__all__ = ["FAULT", "HEALTH_INHIBITS", "StationRadio"]
+__all__ = [
+    "FAULT",
+    "HEALTH_INHIBITS",
+    "StationRadio",
+    "names_radio",
+    "opening_refused",
+    "settings",
+]

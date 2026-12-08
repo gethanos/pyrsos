@@ -29,8 +29,10 @@ for scripted installs, and stops where a value has no default, as the safety
 confirmations have none (``--load-connected`` states the antenna or load).
 
 The connection test sends no PTT command. Opening the serial port can still key
-some interfaces briefly, as step 5 says. The PTT test and level calibration
-come with the transmit controller (T5.8).
+some interfaces briefly, as step 5 says. Once the file is written and the
+connection test passed, the wizard offers the PTT test (``ptt_test.py``), which
+keys the radio into a dummy load through the transmit controller; its default
+is no. Level calibration comes with the first modem (M7).
 """
 
 from __future__ import annotations
@@ -45,7 +47,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from pyrsos.codec.callsign import is_canonical
-from pyrsos.gateway.config import ConfigError, load_config
+from pyrsos.gateway.config import ConfigError, GatewayConfig, load_config
 from pyrsos.gateway.radio.discovery import Discovery, RadioCandidate, SoundCard, discover
 from pyrsos.gateway.radio.hamlib import Hamlib, HamlibError, HamlibModel, ModelList, SerialCaps
 from pyrsos.gateway.radio.port import Lines, PortError
@@ -133,6 +135,8 @@ class Choices:
     checklist: list[str] = field(default_factory=list)
     caps: SerialCaps = field(default_factory=lambda: SerialCaps(True))
     own_usb: bool = False  # the USB identity names the radio: its own port, not an interface
+    rts_keys_transmitter: bool | None = None  # the operator's statement (decision 0085)
+    connected: bool = False  # the connection test passed
 
 
 def station_toml(c: Choices, store: str) -> str:
@@ -161,6 +165,8 @@ def station_toml(c: Choices, store: str) -> str:
         c.profile is None or c.serial_speed != c.profile.serial_speed
     ):
         lines.append(f"serial_speed = {c.serial_speed}")
+    if c.rts_keys_transmitter is False:
+        lines.append("rts_keys_transmitter = false  # stated by the operator in setup")
     serial = f"id = {q(c.device)}" + (
         "" if c.device_name is None else f", name = {q(c.device_name)}"
     )
@@ -173,6 +179,7 @@ def station_toml(c: Choices, store: str) -> str:
 
 
 Tester = Callable[[RadioSettings], Coroutine[Any, Any, ConnectionReport]]
+PttTester = Callable[..., Coroutine[Any, Any, bool]]
 
 
 async def connection_test(settings: RadioSettings, lines: Lines | None = None) -> ConnectionReport:
@@ -207,6 +214,7 @@ class Wizard:
     profiles: Mapping[str, RadioProfile] = field(default_factory=load_profiles)
     find_devices: Callable[[], Discovery] | None = None
     tester: Tester = connection_test
+    ptt_tester: PttTester | None = None  # the PTT test; ptt_test.ptt_test when None
 
     def run(self, path: Path, args: argparse.Namespace) -> Choices:
         """Asks, tests and writes ``path``; raises SetupError, writing nothing."""
@@ -237,12 +245,39 @@ class Wizard:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(station_toml(c, args.store), encoding="utf-8")
         try:
-            load_config(path, self.profiles)
+            config = load_config(path, self.profiles)
         except ConfigError as e:  # a wizard bug: say so plainly
             raise SetupError(f"the station file written does not read back: {e}") from e
         ui.say("")
         ui.say(f"Wrote {path}.")
+        self._ptt_test(c, config, path, args)
         return c
+
+    def _ptt_test(self, c: Choices, config: GatewayConfig, path: Path, args: Any) -> None:
+        """Offers the PTT test, once the connection test passed. The default is no,
+        so a scripted install never keys the radio."""
+        ui = self.ui
+        later = f"python -m pyrsos.gateway.ptt_test {path}"
+        if not c.connected or c.ptt not in ("cat", "rts", "dtr"):
+            return
+        ui.say("")
+        if not yes_no(ui, "Run the PTT test now: transmit into a dummy load for 2 s", False):
+            ui.say(f"The PTT test can be run later: {later}")
+            return
+        tester = self.ptt_tester
+        if tester is None:
+            from pyrsos.gateway.ptt_test import ptt_test  # it uses this module's prompts
+
+            tester = ptt_test
+        try:
+            released = asyncio.run(
+                tester(config, ui, 2, args.load_connected, self.hamlib, self.find_devices)
+            )
+        except SetupError as e:  # the station file is written: the test only stopped
+            ui.say(f"PTT test stopped: {e}")
+            return
+        if not released:
+            ui.say(f"Check the radio and the cable, then run the PTT test again: {later}")
 
     # ------------------------------------------------------------------ steps
 
@@ -448,6 +483,7 @@ class Wizard:
         ui.say("Connection test (read commands only; no command keys the radio)...")
         report = asyncio.run(self.tester(settings))
         if report.ok:
+            c.connected = True
             mode = f", {report.mode}" if report.mode else ""
             ui.say(f"  The radio answers: {report.frequency_hz} Hz{mode}, PTT released.")
             if report.info:
@@ -491,6 +527,7 @@ class Wizard:
                 ui, "Is this interface one that does not key the transmitter on RTS", None
             ):
                 return False
+            c.rts_keys_transmitter = False  # into the station file, for the gateway (0085)
         if args.load_connected:
             ui.say("  Antenna or dummy load: connected (--load-connected).")
             return True
