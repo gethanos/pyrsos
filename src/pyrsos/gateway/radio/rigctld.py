@@ -5,7 +5,9 @@
 - ``RigctldClient`` speaks rigctld's extended protocol over TCP, every read
   bounded by a timeout, because some commands never answer.
 - ``RigctldProcess`` starts one ``rigctld`` on the loopback address and waits
-  until it answers.
+  until it answers. On Linux the kernel ends it when the process that started
+  it dies, however that process ends, so a gateway killed with SIGKILL leaves
+  no ``rigctld`` behind (decision 0089, point 10).
 - ``OwnedRadio`` opens the radio's serial port as the gateway owns it, relays
   it to a pseudo-terminal, starts ``rigctld`` on that terminal and switches off
   Hamlib's PTT cache (a setting of ``rigctld``, not of the radio), so that PTT
@@ -30,7 +32,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ctypes
+import os
+import signal
 import socket
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -38,6 +44,30 @@ from pyrsos.gateway.radio.hamlib import INSTALL, RIGCTLD
 from pyrsos.gateway.radio.port import Lines, PortError, Relay, SerialPort
 
 LOOPBACK = "127.0.0.1"
+
+_PR_SET_PDEATHSIG = 1  # prctl(2)
+_prctl = ctypes.CDLL(None, use_errno=True).prctl if sys.platform == "linux" else None
+
+
+def _ends_with(parent: int) -> Callable[[], None] | None:
+    """What the new process runs before ``rigctld``: on Linux, asks the kernel
+    for SIGTERM when its parent dies, and ends at once if the parent died
+    before the request was made. Resolved before the fork, so that the child
+    runs only a system call and a comparison. The kernel watches the thread
+    that started the process: here the event loop's, which lives as long as
+    the gateway."""
+    prctl = _prctl
+    if prctl is None:
+        return None
+
+    def ask() -> None:
+        prctl(_PR_SET_PDEATHSIG, signal.SIGTERM)
+        if os.getppid() != parent:
+            os._exit(1)
+
+    return ask
+
+
 # Hamlib's backends wait about a second per try and retry three times, so rigctld
 # can take about four seconds to report a radio that does not answer; the client
 # waits longer than that before it gives up on an answer.
@@ -207,6 +237,7 @@ class RigctldProcess:
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
+                preexec_fn=_ends_with(os.getpid()),
             )
         except FileNotFoundError:
             raise RigctldError(f"{self.program} was not found: {INSTALL}") from None
