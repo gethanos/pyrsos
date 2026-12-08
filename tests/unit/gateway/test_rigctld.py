@@ -4,6 +4,7 @@ and connection test (Guide 4.1; decision 0085)."""
 
 import asyncio
 import sys
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -414,6 +415,56 @@ def test_a_cancelled_start_stops_what_it_started(tmp_path: Path) -> None:
 
     with KenwoodRadio() as radio:
         run(lambda: go(radio))
+
+
+STARTER = """
+import asyncio, sys
+from pyrsos.gateway.radio.rigctld import RigctldProcess, RigctldSettings, free_port
+
+async def main() -> None:
+    process = RigctldProcess(
+        RigctldSettings(1, "/dev/null", "cat", port=free_port(), serial=False),
+        program=sys.argv[1],
+        start_timeout_s=60,
+    )
+    starting = asyncio.ensure_future(process.start())
+    while process._process is None:
+        await asyncio.sleep(0.01)
+    print(process._process.pid, flush=True)
+    await starting
+
+asyncio.run(main())
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the parent-death signal is Linux's")
+def test_rigctld_ends_when_the_process_that_started_it_is_killed(tmp_path: Path) -> None:
+    # The gateway or the PTT test killed with SIGKILL cannot stop rigctld
+    # itself: the kernel ends it (decision 0089, point 10).
+    import subprocess
+
+    from tests.radio_emulator import running
+
+    never_answers = tmp_path / "rigctld"
+    never_answers.write_text("#!/bin/sh\nexec sleep 30\n", encoding="ascii")
+    never_answers.chmod(0o755)
+    starter = subprocess.Popen(
+        [sys.executable, "-c", STARTER, str(never_answers)], stdout=subprocess.PIPE, text=True
+    )
+    try:
+        assert starter.stdout is not None
+        child = int(starter.stdout.readline())
+        assert running(child)
+        starter.kill()
+        starter.wait()
+        for _ in range(100):
+            if not running(child):
+                break
+            time.sleep(0.02)
+        assert not running(child)
+    finally:
+        starter.kill()
+        starter.wait()
 
 
 TS480_MODEL = 2028

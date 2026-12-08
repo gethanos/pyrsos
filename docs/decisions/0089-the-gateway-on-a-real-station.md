@@ -112,3 +112,5 @@ connection manager predated 0087: it restarted `rigctld` alone and read PTT to c
     - **Not addressed here.** A process killed with SIGKILL leaves its `rigctld` running. It no
       longer reaches the radio, since the relay to its pseudo-terminal ended with the process and
       the port is closed, but it stays until it is stopped.
+
+*Changed after point 10: on Linux `rigctld` is started with a parent-death signal, so the kernel ends it when the process that started it dies, SIGKILL included.*

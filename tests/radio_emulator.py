@@ -112,6 +112,16 @@ def held_here(path: str) -> int:
     return held
 
 
+def running(pid: int) -> bool:
+    """The process exists and has not ended: a zombie has ended (Linux)."""
+    try:
+        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as f:
+            stat = f.read()
+    except OSError:
+        return False
+    return stat[stat.rindex(")") + 2] != "Z"
+
+
 def children(name: str) -> list[int]:
     """This process's children called ``name`` that are still running (Linux)."""
     me, found = os.getpid(), []
