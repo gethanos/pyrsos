@@ -71,16 +71,44 @@ connection manager predated 0087: it restarted `rigctld` alone and read PTT to c
    `no_modem_configured`, and recovers after a USB loss only after the readback. Every result is
    the physical radio's state. Killing the gateway process itself while it keys comes with the
    tuner (stage 2c).
-9. **Evidence so far, in CI.** Hamlib's real `rigctld` against the emulated Kenwood TS-480: the
-   radio opened through the radio side with its controller; health reads never during a grant or
-   its readback, and resuming after it; a port lost while keyed dropping PTT and inhibiting before
-   any reopening, the radio reopened under another device by its link and transmission back only
+9. **Evidence in CI.** Hamlib's real `rigctld` against the emulated Kenwood TS-480: the radio
+   opened through the radio side with its controller; health reads never during a grant or its
+   readback, and resuming after it; a port lost while keyed dropping PTT and inhibiting before any
+   reopening, the radio reopened under another device by its link and transmission back only
    after the readback; a `rigctld` that dies; an emergency stop and a PTT read back keyed not
    lifted, an unverified PTT lifted after its readback; the PTT test keyed by RTS on the port and
    by CAT, a radio that stays keyed, the refusals before opening and before keying, a radio that
-   does not answer, an interruption while keyed or while the radio opens; decision 0085's rule; start-up on the emulated
-   radio, the API without a modem, a radio that does not answer at start-up recovered, start-up
-   interrupted after the radio opened; the
-   gateway process served and stopped by SIGTERM. Without the immediate report of a lost port,
-   the readback before lifting, the idle check before a health read or the limit on what is
-   lifted, the tests that cover each fail.
+   does not answer, an interruption while keyed or while the radio opens; decision 0085's rule;
+   start-up on the emulated radio, the API without a modem, a radio that does not answer at
+   start-up recovered, start-up interrupted after the radio opened; the gateway process served
+   and stopped by SIGTERM. Without the immediate report of a lost port, the readback before
+   lifting, the idle check before a health read or the limit on what is lifted, the tests that
+   cover each fail.
+10. **Results on the Xiegu G90 (2026-12-08).** Hamlib 4.6.2 on a Raspberry Pi; the radio's CH340
+    CAT cable (USB 1a86:7523), which keys the transmitter on RTS, behind a USB hub; 1 W into a
+    dummy load. Each result is what the radio did.
+    - **PTT by RTS.** The PTT test keyed the radio on its dial frequency for 2 s, released it and
+      read it back released; the radio returned to receive, and the test exited with status 0.
+      The process running the test, killed with SIGKILL while keyed: the radio returned to receive
+      at once. The cable's USB device de-authorized through sysfs while keyed: the radio returned
+      to receive at once, and the test reported PTT not verified released (`radio_fault`) and
+      exited with status 1 within about three seconds. The cable pulled while keyed: the radio
+      returned to receive at once; the test's output and what the radio did when the cable was
+      plugged back in were not recorded.
+    - **PTT by CAT.** The PTT test keyed, released and read back released as with RTS; the radio
+      returned to receive, and the test exited with status 0. The process killed with SIGKILL
+      while keyed: the radio stayed in transmit until it was switched off, about five seconds
+      later. That is not a release. The G90 has no transmit time-out timer, so with PTT by CAT a
+      process that dies while keyed leaves it transmitting until the operator switches it off.
+    - **The gateway, PTT by RTS.** It started with PTT released and verified and the radio
+      answering; the status said `transmit` `ok` and `modem` false, and a message submission was
+      answered 503 `no_modem_configured`. With the cable's USB device de-authorized, the radio view
+      said that the radio does not answer and `transmit` `radio_fault`, and the fault was logged.
+      Authorized again, the radio answered within a second; transmission stayed inhibited about
+      three seconds more, until the readback, and the fault cleared with it. Stopped with Ctrl-C,
+      it closed the port and left no `rigctld` running. The radio did not transmit.
+    - **Opening the port.** In every run the radio's relay was heard to click once as the port
+      opened, before any confirmation to transmit; no transmission was seen.
+    - **Not addressed here.** A process killed with SIGKILL leaves its `rigctld` running. It no
+      longer reaches the radio, since the relay to its pseudo-terminal ended with the process and
+      the port is closed, but it stays until it is stopped.
