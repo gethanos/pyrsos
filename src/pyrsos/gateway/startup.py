@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import logging
 import ssl
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -101,9 +101,12 @@ class Started:
     inhibited: str | None  # why transmission is inhibited, or None
 
 
+RadioOpener = Callable[[GatewayConfig], Awaitable[Ptt]]
+
+
 async def start(
     config_path: str | Path,
-    open_radio: Callable[[GatewayConfig], Ptt],
+    open_radio: RadioOpener,
     monotonic_ms: Callable[[], int],
     to_stderr: bool = True,
 ) -> Started:
@@ -126,7 +129,7 @@ async def start(
         logger.error("cannot start: %s", e)
         raise StartupError(str(e)) from e
     try:
-        radio = open_radio(config)  # 4
+        radio = await open_radio(config)  # 4
     except Exception as e:
         store.close()
         logger.error("cannot open the radio: %s", e)
@@ -145,4 +148,4 @@ async def start(
     return Started(config, logger, store, radio, faults, inhibited)
 
 
-__all__ = ["Started", "StartupError", "release_ptt", "start", "tls_context"]
+__all__ = ["RadioOpener", "Started", "StartupError", "release_ptt", "start", "tls_context"]

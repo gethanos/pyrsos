@@ -24,7 +24,8 @@ flight no grant is given and recovery is refused.
 
 **Faults.** A radio operation that fails or is cancelled, a key command that
 returns after its grant ended, a readback that finds PTT still keyed, a radio
-fault and an emergency stop all take one path: transmission inhibited first,
+fault, an emergency stop and a fault found outside the controller (``inhibit``,
+such as start-up's PTT check) all take one path: transmission inhibited first,
 the grant ended with its key-down time counted, and PTT released by the most
 direct path the radio offers (Guide 4, PTT release paths). The inhibit holds
 until ``recovered()``, with nothing in flight, finds the radio healthy and PTT
@@ -221,6 +222,11 @@ class TxController:
 
     async def emergency_stop(self) -> None:
         self._drop("emergency_stop")
+
+    def inhibit(self, reason: str) -> None:
+        """A fault found outside the controller, such as start-up's PTT check:
+        the one fault path, with its reason."""
+        self._drop(reason)
 
     # ---------------------------------------------------------------- checks
 

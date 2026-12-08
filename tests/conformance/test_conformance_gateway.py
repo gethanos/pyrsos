@@ -65,7 +65,10 @@ def test_G02_restart_mid_transmission_releases_ptt_and_replays_nothing_blindly(
     keyed_before = radio.keyed_count
 
     # Run 2: A's gateway starts again on the same radio and store.
-    started = run_now(start(station_file, lambda c: radio, lambda: 0, to_stderr=False))
+    async def open_radio(config: object) -> SimRadio:
+        return radio
+
+    started = run_now(start(station_file, open_radio, lambda: 0, to_stderr=False))
     assert not radio.keyed and started.inhibited is None  # released and verified first
     sim = Simulation(82)
     a = runtime_station(sim, config(A), radio=radio)

@@ -44,18 +44,18 @@ from pyrsos.gateway.radio.discovery import Discovery, discover
 from pyrsos.gateway.radio.hamlib import Hamlib, HamlibError
 from pyrsos.gateway.radio.profiles import load_profiles
 from pyrsos.gateway.radio.rigctld import RigctldError
-from pyrsos.gateway.radio.station import StationRadio, opening_refused, settings
+from pyrsos.gateway.radio.station import (
+    StationRadio,
+    authorizes_nothing,
+    opening_refused,
+    settings,
+)
 from pyrsos.gateway.setup import SetupError, Terminal, Ui, yes_no
 from pyrsos.gateway.txcontrol import DutyCycle, TxDenied, TxPolicy, TxRequest
 
 MAX_SECONDS = 10
 TEST_CARRIER = -1  # the test's own channel profile: no profile of the registry
 PASSBAND_HZ = (0, 3000)  # the audio passband above the dial, as any burst names its own
-
-
-def nothing() -> TxPolicy:
-    """Authorizes nothing: the radio's side until the operator confirms."""
-    return TxPolicy(frozenset(), {}, DutyCycle(1, 1.0))
 
 
 def policy(frequency_hz: int, seconds: int) -> TxPolicy:
@@ -100,12 +100,15 @@ async def ptt_test(
         ui.say("  Dummy load: connected (--load-connected).")
     elif not yes_no(ui, "Is a dummy load connected to the radio's antenna socket", None):
         raise SetupError("no dummy load: the radio was not opened")
-    station = StationRadio(settings(r, caps), clock or SystemClock(), nothing(), **radio)
+    station = StationRadio(settings(r, caps), clock or SystemClock(), authorizes_nothing(), **radio)
     try:
-        await station.open()
+        ptt = await station.open()
     except RigctldError as e:
         await station.close()
         raise SetupError(f"the radio cannot be opened: {e}") from None
+    if not ptt.healthy:
+        await station.close()
+        raise SetupError("the radio does not answer: nothing was transmitted")
     try:
         return await _keyed(station, ui, seconds)
     finally:

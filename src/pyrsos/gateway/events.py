@@ -154,14 +154,20 @@ class EventBus:
     # --------------------------------------------------------- the sources
 
     def attach(
-        self, runtime: StationRuntime, im: ImService, faults: FaultLog | None = None
+        self,
+        runtime: StationRuntime | None,
+        im: ImService | None,
+        faults: FaultLog | None = None,
     ) -> None:
-        """Publishes what the station runtime, Pyrsos-IM and the fault log report."""
-        runtime.on_station(self._station)
-        runtime.on_session_event(lambda key, kind: self._session(runtime, key, kind))
-        runtime.on_record_result(self._record)
-        im.outbox.listeners.append(self._message)
-        im.inbox.listeners.append(self._received)
+        """Publishes what the station runtime, Pyrsos-IM and the fault log report;
+        a station without a modem has neither runtime nor Pyrsos-IM (decision 0089)."""
+        if runtime is not None:
+            runtime.on_station(self._station)
+            runtime.on_session_event(lambda key, kind: self._session(runtime, key, kind))
+            runtime.on_record_result(self._record)
+        if im is not None:
+            im.outbox.listeners.append(self._message)
+            im.inbox.listeners.append(self._received)
         if faults is not None:
             faults.listeners.append(self._fault)
 

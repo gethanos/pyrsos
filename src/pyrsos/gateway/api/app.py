@@ -15,6 +15,14 @@ are rate-limited per client, and each client's open messages are capped.
 
 Endpoints are ``async``, so they run on the event loop that also drives the
 station runtime and never alongside it.
+
+A station without a modem (decision 0089) has no runtime and no Pyrsos-IM
+service: the radio, the station's state, setup and events are served; opening
+or closing a session and submitting a message answer 503 with the stable error
+``no_modem_configured``, listings of stations heard and sessions are empty, and
+the message history stored earlier stays readable. That is a state of the
+station file, apart from a configured modem that is unavailable for a while,
+which the runtime reports itself.
 """
 
 import asyncio
@@ -33,6 +41,7 @@ from pydantic import BaseModel, Field
 
 from pyrsos.apps.im.outbox import OutboxEntry
 from pyrsos.codec.callsign import is_canonical
+from pyrsos.codec.clock import Clock
 from pyrsos.gateway.api.auth import Client, token_hash
 from pyrsos.gateway.config import GatewayConfig
 from pyrsos.gateway.events import EventBus
@@ -53,6 +62,7 @@ LINK_STALE_S = 600  # a modem measurement older than this is reported as stale
 AUTH_TIMEOUT_S = 10.0
 CLOSE_UNAUTHORIZED = 4401  # no valid token in the first message
 CLOSE_TOO_SLOW = 4008  # could not keep up: reconnect with "since"
+NO_MODEM = "no_modem_configured"
 
 
 @dataclass
@@ -60,18 +70,29 @@ class Gateway:
     """What the API serves: one station."""
 
     config: GatewayConfig
-    runtime: StationRuntime
+    runtime: StationRuntime | None  # None: no modem configured (decision 0089)
     store: Store
-    im: ImService
+    im: ImService | None
     version: str = "unknown"
     commit: str = "unknown"
     inhibited: Callable[[], str | None] = lambda: None
     find_devices: Callable[[], Discovery] = lambda: discover(load_profiles())
     events: EventBus = field(default_factory=EventBus)
+    clock: Clock | None = None  # the runtime's when there is one
+    radio_answers: Callable[[], bool | None] = lambda: None
     _recent: dict[int, deque[int]] = field(default_factory=dict)
 
     def now(self) -> int:
-        return self.runtime.clock.monotonic_ms()
+        clock = self.runtime.clock if self.runtime is not None else self.clock
+        if clock is None:
+            raise ValueError("a gateway without a runtime needs its own clock")
+        return clock.monotonic_ms()
+
+    def modem(self) -> tuple[StationRuntime, ImService]:
+        """The runtime and Pyrsos-IM; 503 no_modem_configured without a modem."""
+        if self.runtime is None or self.im is None:
+            raise HTTPException(503, NO_MODEM)
+        return self.runtime, self.im
 
 
 class MessageIn(BaseModel):
@@ -281,12 +302,14 @@ def create_app(gw: Gateway) -> FastAPI:
     @app.get("/api/v1/status")
     async def status(c: Viewer) -> dict[str, Any]:
         rt = gw.runtime
-        open_sessions = [s for s in rt.sessions.values() if s.state.phase.value != "closed"]
+        sessions = [] if rt is None else list(rt.sessions.values())
+        open_sessions = [s for s in sessions if s.state.phase.value != "closed"]
         return {
             "callsign": gw.config.callsign,
             "version": gw.version,
             "commit": gw.commit,
             "transmit": gw.inhibited() or "ok",
+            "modem": rt is not None,
             "sessions": len(open_sessions),
             "you": {"name": c.name, "role": c.role},
         }
@@ -300,6 +323,7 @@ def create_app(gw: Gateway) -> FastAPI:
             "name": None if r.profile is None else r.profile.name,
             "hamlib_model": r.hamlib_model,
             "verified": None if r.profile is None else r.profile.verified,
+            "answers": gw.radio_answers(),
             "transmit": gw.inhibited() or "ok",
         }
 
@@ -328,6 +352,8 @@ def create_app(gw: Gateway) -> FastAPI:
         contact are reported apart, and a modem measurement older than
         LINK_STALE_S says so instead of passing for the link now."""
         rt = gw.runtime
+        if rt is None:
+            return []  # nothing is heard without a modem
         now = rt.now()
         utc = rt.clock.utc_s()
         table = rt.presence
@@ -364,30 +390,32 @@ def create_app(gw: Gateway) -> FastAPI:
     async def sessions(c: Viewer) -> list[dict[str, Any]]:
         return [
             {"id": s.key, "peer": s.peer, "state": s.state.phase.value, "responder": s.responder}
-            for s in gw.runtime.sessions.values()
+            for s in ([] if gw.runtime is None else gw.runtime.sessions.values())
         ]
 
     @app.post("/api/v1/sessions", status_code=201)
     async def connect(body: SessionIn, c: Operator, response: Response) -> dict[str, Any]:
+        runtime, _ = gw.modem()
         if not is_canonical(body.peer):
             raise HTTPException(422, "not a valid callsign")
-        for s in gw.runtime.sessions.values():  # a repeated request: the session it opened
+        for s in runtime.sessions.values():  # a repeated request: the session it opened
             if s.peer == body.peer and s.state.phase.value != "closed" and not s.responder:
                 response.status_code = 200
                 return {"id": s.key, "peer": body.peer, "state": s.state.phase.value}
         try:
-            key = gw.runtime.connect(body.peer, (PYRSOS_IM,))
+            key = runtime.connect(body.peer, (PYRSOS_IM,))
         except SessionsUnavailable as e:
             raise HTTPException(
                 503, str(e), {"Retry-After": str(max(1, e.retry_after_s))}
             ) from None
-        return {"id": key, "peer": body.peer, "state": gw.runtime.sessions[key].state.phase.value}
+        return {"id": key, "peer": body.peer, "state": runtime.sessions[key].state.phase.value}
 
     @app.delete("/api/v1/sessions/{key}", status_code=204)
     async def disconnect(key: int, c: Operator) -> None:
-        if key not in gw.runtime.sessions:
+        runtime, _ = gw.modem()
+        if key not in runtime.sessions:
             raise HTTPException(404, "no such session")
-        gw.runtime.disconnect(key)
+        runtime.disconnect(key)
 
     @app.get("/api/v1/messages")
     async def messages(
@@ -433,6 +461,7 @@ def create_app(gw: Gateway) -> FastAPI:
         response: Response,
         idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
     ) -> dict[str, Any]:
+        _, im = gw.modem()  # nothing is queued for a modem that does not exist
         if not idempotency_key or len(idempotency_key) > 128:
             raise HTTPException(400, "an Idempotency-Key header of 1 to 128 characters is required")
         if not is_canonical(body.to):
@@ -451,7 +480,7 @@ def create_app(gw: Gateway) -> FastAPI:
             raise HTTPException(
                 429, "too many messages waiting for this client", {"Retry-After": "60"}
             )
-        entry, new = gw.im.outbox.submit_once(c.id, idempotency_key, body.to, body.text)
+        entry, new = im.outbox.submit_once(c.id, idempotency_key, body.to, body.text)
         if not new and (entry.peer, entry.message.text) != (body.to, body.text):
             raise HTTPException(409, "this Idempotency-Key was used for a different message")
         if not new:

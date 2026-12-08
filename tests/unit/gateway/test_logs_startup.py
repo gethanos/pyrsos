@@ -18,8 +18,13 @@ from pyrsos.gateway.startup import Started, StartupError
 from pyrsos.gateway.txcontrol.sim import SimRadio
 
 
-def start(*args: Any, **kwargs: Any) -> Started:
-    return asyncio.run(startup.start(*args, **kwargs))
+def start(path: Any, open_radio: Any, *args: Any, **kwargs: Any) -> Started:
+    """Start-up with a radio opener that answers at once, as a simulated radio does."""
+
+    async def opening(config: Any) -> Any:
+        return open_radio(config)
+
+    return asyncio.run(startup.start(path, opening, *args, **kwargs))
 
 
 def release_ptt(radio: Any) -> str | None:

@@ -225,3 +225,20 @@ def test_a_port_whose_usb_identity_names_the_radio_needs_no_statement(tmp_path: 
     assert not names_radio(radio, elsewhere)
     assert opening_refused(radio, handshake, elsewhere) is not None
     assert opening_refused(radio, SerialCaps(True, 4800, 115200, False), elsewhere) is None
+
+
+@needs_hamlib
+def test_a_radio_that_does_not_answer_is_not_keyed(tmp_path: Path) -> None:
+    class Silent(KenwoodRadio):
+        def _answer(self, command: str) -> str | None:
+            return None if command.startswith("FA") else super()._answer(command)
+
+    with Silent() as radio:
+        config = station(tmp_path, radio.path, "rts")
+        with pytest.raises(SetupError, match="does not answer: nothing was transmitted"):
+            run(
+                ptt_test(
+                    config, Operator(["y"]), 1, find_devices=nothing_found, lines=RecordedLines()
+                )
+            )
+        assert "TX" not in radio.heard

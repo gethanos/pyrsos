@@ -222,3 +222,30 @@ def test_an_emergency_stop_is_not_lifted_by_the_connection_manager(tmp_path: Pat
 
     with KenwoodRadio() as emulated:
         run(lambda: go(emulated))
+
+
+def test_an_unverified_ptt_is_lifted_after_its_readback_but_a_stuck_one_is_not(
+    tmp_path: Path,
+) -> None:
+    # A PTT that could not be read is verified by the readback once the radio
+    # answers; one read back keyed is a hardware fault for the operator.
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, interval_s=0.05)
+        s.plug(emulated)
+        await s.radio.open()
+        manager = asyncio.create_task(s.radio.run())
+        controller = s.radio.controller
+        assert controller is not None
+        try:
+            controller.inhibit("ptt_unverified")
+            await until(lambda: controller.inhibited is None)
+            controller.inhibit("ptt_stuck")
+            await asyncio.sleep(0.6)  # many healthy reads
+            assert controller.inhibited == "ptt_stuck"
+        finally:
+            manager.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await manager
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))

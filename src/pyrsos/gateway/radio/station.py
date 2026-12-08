@@ -21,8 +21,10 @@ is the connection manager (Guide 4.1):
   on a schedule, after a pause that doubles up to a limit. A reopened radio
   that answers is healthy again, but transmission stays inhibited until the
   controller's readback finds PTT released (``recovered``). Only an inhibit
-  that the radio's health explains is lifted this way; one with another cause,
-  such as an emergency stop or a PTT that did not release, needs the operator.
+  that the radio's health explains is lifted this way: a radio fault, a radio
+  that did not answer at start-up, or a PTT that could not be read, which the
+  readback then verifies. One with another cause, an emergency stop or a PTT
+  read back keyed, needs the operator.
 - **Faults** go to the gateway's fault log, which logs and publishes them
   (``radio.fault``, ``radio.recovered``).
 
@@ -46,12 +48,18 @@ from pyrsos.gateway.radio.hamlib import SerialCaps
 from pyrsos.gateway.radio.port import Lines, PortError
 from pyrsos.gateway.radio.ptt import RadioPtt
 from pyrsos.gateway.radio.rigctld import OwnedRadio, RadioSettings, RigctldError
-from pyrsos.gateway.txcontrol import LoopScheduler, TxController, TxPolicy
+from pyrsos.gateway.txcontrol import DutyCycle, LoopScheduler, TxController, TxPolicy
 
 FAULT = "radio"
 # Inhibits the radio's health explains, which the connection manager may lift
 # once the radio answers again and PTT reads back released.
-HEALTH_INHIBITS = frozenset({"radio_fault", "radio_check"})
+HEALTH_INHIBITS = frozenset({"radio_fault", "radio_check", "ptt_unverified"})
+
+
+def authorizes_nothing() -> TxPolicy:
+    """The policy of a radio side that keys nothing: a gateway without a modem, or
+    the PTT test until the operator confirms (decision 0089)."""
+    return TxPolicy(frozenset(), {}, DutyCycle(1, 1.0))
 
 
 def settings(radio: RadioConfig, caps: SerialCaps) -> RadioSettings:
@@ -134,9 +142,11 @@ class StationRadio:
     # ----------------------------------------------------------------- open
 
     async def open(self) -> RadioPtt:
-        """Opens the radio and checks that it answers; raises RigctldError. The
-        first opening also creates the PTT and the controller; a reopening gives
-        them the new port and connection."""
+        """Opens the radio's port and rigctld; raises RigctldError when they cannot
+        be opened. Then reads the radio's health: a radio that does not answer is
+        left open and unhealthy, for the connection manager. The first opening
+        also creates the PTT and the controller; a reopening gives them the new
+        port and connection."""
         self._lost.clear()
         owned = OwnedRadio(self.settings, on_lost=self._port_lost, lines=self.lines)
         client = await owned.start()  # stops what it started if it fails
@@ -150,7 +160,10 @@ class StationRadio:
         else:
             self.ptt.client = client
             self.ptt.port = owned.port
-        await self._read_health()
+        try:
+            await self._read_health()
+        except RigctldError as e:
+            self._unhealthy(str(e))
         return self.ptt
 
     async def close(self) -> None:
@@ -213,7 +226,8 @@ class StationRadio:
                     if self.owned is None:
                         self.reopens += 1
                         await self.open()
-                        pause = self.first_pause_s
+                    if self.ptt is not None and self.ptt.healthy:
+                        pause = self.first_pause_s  # a radio that answers starts the pauses over
                     await self._watch()
                 except (RigctldError, PortError) as e:
                     if not self._lost.is_set():  # a lost port was reported already
@@ -229,6 +243,7 @@ __all__ = [
     "FAULT",
     "HEALTH_INHIBITS",
     "StationRadio",
+    "authorizes_nothing",
     "names_radio",
     "opening_refused",
     "settings",
