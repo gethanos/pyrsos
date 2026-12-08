@@ -130,7 +130,7 @@ Radio configuration belongs to the gateway, never to an application. Application
 | Station configuration | One declarative file owned by the gateway: radio, PTT method, audio devices, levels and limits. Applications hold no CAT or audio settings |
 | Antenna tuner | Chosen once in the station file: none, built into the radio (tuned through Hamlib over the `rigctld` link), or external. An operator request or the optional "tune before first transmission on a new frequency" setting starts it; every tuning carrier goes through the transmit controller (spec 13.2, 13.3) |
 | Hardware adapters | Radio and tuner control sit behind gateway hardware adapters, separate from modem adapters: a modem never knows a tuner exists. v1 ships the `rigctld` adapter; external tuners, rotators and antenna switches can be added later without touching the transport |
-| Connection manager | Owns the radio's serial port, with its lines low from the moment it opens, and relays it to `rigctld` through a pseudo-terminal (decision 0087); starts, watches and restarts `rigctld` invisibly; reports `radio.*` events; feeds radio health to the transmit controller |
+| Connection manager | Owns the radio's serial port, with its lines low from the moment it opens, and relays it to `rigctld` through a pseudo-terminal (decision 0087); reads the radio's frequency at an interval while nothing transmits, drops PTT through the transmit controller the moment the radio stops answering or its port is lost, and reopens the radio by its stable path only to recover, transmission coming back only after PTT reads back released (decision 0089); reports `radio.*` events |
 | Setup wizard | Choose the radio model and its USB port, then: connection test, PTT test into a dummy load, and the model's checklist (radio menu settings, enabling the transmit time-out timer). Guided ALC and level calibration come with the first modem (M7), which brings the transmit audio to calibrate (decision 0088). A manual mode covers unusual stations |
 | API | Extends `/api/v1/radio` with discovered devices, radio profiles and a connection test, all operator-only |
 
@@ -683,7 +683,7 @@ What M5 built around the runtime, each part with the decision that records it:
 | Module | What it does | Decisions |
 | --- | --- | --- |
 | `gateway/config.py`, `devices.py` | The station file: one TOML file read and checked in full before anything opens; devices found again by identifier, or by a name only one device has | 0052 |
-| `gateway/radio/`, `gateway/setup.py` | The radio's serial port owned by the gateway and relayed to `rigctld` (decision 0087), and its PTT keyed on that port or by CAT and read back from the radio past Hamlib's caches (decision 0088). Station setup: radio profiles shipped as data files, each held to its Hamlib model; Linux discovery of USB serial ports and sound cards by stable identity, paired by their place in the USB tree, with the profiles each radio's USB identity suggests; the installed Hamlib's models; `rigctld` with the serial lines held low, its client, the connection manager and the read-only connection test; the setup wizard | 0084, 0085, 0087, 0088 |
+| `gateway/radio/`, `gateway/setup.py`, `gateway/ptt_test.py`, `gateway/__main__.py` | The radio's serial port owned by the gateway and relayed to `rigctld` (decision 0087), and its PTT keyed on that port or by CAT and read back from the radio past Hamlib's caches (decision 0088). The station's radio side and its connection manager (`radio/station.py`), shared by the gateway process for a real station and the PTT test (decision 0089). Station setup: radio profiles shipped as data files, each held to its Hamlib model; Linux discovery of USB serial ports and sound cards by stable identity, paired by their place in the USB tree, with the profiles each radio's USB identity suggests; the installed Hamlib's models; `rigctld` with the serial lines held low, its client, the connection manager and the read-only connection test; the setup wizard | 0084, 0085, 0087, 0088, 0089 |
 | `gateway/startup.py`, `logs.py`, `clock.py` | Start-up in order: file, logs, store, radio, PTT released and verified, radio check, then the runtime; logs name version and commit; the real clocks | 0052, 0055 |
 | `gateway/store/` | SQLite in WAL mode with full sync; numbered migrations; one transaction per received message and its duplicate entry; the outbox; Session ID halves held for a full horizon of running time; every call under one lock | 0050, 0053, 0057 |
 | `apps/im/` | Pyrsos-IM codec, inbox and outbox: the UID stored before any send, states as spec 10.4, one conditional update per change | 0049, 0051, 0064 |
@@ -826,10 +826,10 @@ radio, in this order, before M6:
   setup wizard. Profiles for 23 common radios, Linux discovery and pairing, the station file
   naming a profile and the operator endpoints are done (decision 0084), and so are the model
   list from the installed Hamlib, the `rigctld` connection manager, the connection test and the
-  setup wizard that writes the first station file (decision 0085). The PTT test comes with
-  T5.8, which also connects the connection manager to the transmit controller and the radio
-  events; level calibration comes with the first modem (M7), because it needs transmit audio
-  (decision 0088).
+  setup wizard that writes the first station file (decision 0085). T5.8 brings the PTT test,
+  the connection manager over the gateway's own port feeding the transmit controller and the
+  radio events, and the gateway process for a real station (decision 0089); level calibration
+  comes with the first modem (M7), because it needs transmit audio (decision 0088).
 - **Message history:** a retention period for inbox, outbox and history, chosen after field use;
   pagination is done (decision 0081). The received-UID record keeps its own lifetime: deleting a
   message from the history must never delete its UID.
