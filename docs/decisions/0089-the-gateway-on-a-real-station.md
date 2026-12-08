@@ -31,7 +31,8 @@ connection manager predated 0087: it restarted `rigctld` alone and read PTT to c
    transmission stays inhibited until the controller's readback finds PTT released. The connection
    manager lifts only an inhibit the radio's health explains: a radio fault, a radio that did not
    answer at start-up, or a PTT that could not be read, which the readback then verifies. A PTT
-   read back keyed and an emergency stop need the operator.
+   read back keyed and an emergency stop need the operator. The radio's fault clears in the fault
+   log only once the radio answers and transmission is no longer inhibited.
 4. **A station without a modem.** The modem is optional. Without one the controller has no
    adapter to wait for and no busy detector; what it keys stands on the policy, the radio's health
    and the inhibit. No runtime starts, no discovery or beacon is sent and nothing is queued. The

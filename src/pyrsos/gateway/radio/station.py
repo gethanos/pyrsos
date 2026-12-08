@@ -26,7 +26,10 @@ is the connection manager (Guide 4.1):
   readback then verifies. One with another cause, an emergency stop or a PTT
   read back keyed, needs the operator.
 - **Faults** go to the gateway's fault log, which logs and publishes them
-  (``radio.fault``, ``radio.recovered``).
+  (``radio.fault``, ``radio.recovered``). A radio fault clears only when the
+  radio answers and transmission is no longer inhibited: an answer alone says
+  nothing of PTT, and a readback that finds PTT keyed leaves the fault reported
+  for the operator.
 
 ``opening_refused`` is decision 0085's rule for whatever opens the radio's
 port, the gateway and the PTT test alike: a model with hardware handshake keeps
@@ -185,8 +188,6 @@ class StationRadio:
         except (KeyError, ValueError):
             raise RigctldError(f"the radio's frequency cannot be read from {answer}") from None
         self.ptt.healthy = True
-        if self.faults is not None:
-            self.faults.clear(FAULT)
 
     def _unhealthy(self, reason: str) -> None:
         if self.ptt is not None:
@@ -215,6 +216,8 @@ class StationRadio:
             await self._read_health()
             if self.controller.inhibited in HEALTH_INHIBITS and self.controller.idle:
                 await self.controller.recovered()  # lifted only if PTT reads back released
+            if self.controller.inhibited is None and self.faults is not None:
+                self.faults.clear(FAULT)  # answering, and PTT verified released
 
     async def run(self) -> None:
         """The connection manager, until cancelled; the radio is closed on the way

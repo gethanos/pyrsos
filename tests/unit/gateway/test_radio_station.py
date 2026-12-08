@@ -269,10 +269,42 @@ def test_a_radio_that_answers_again_with_ptt_keyed_needs_the_operator(tmp_path: 
             process._process.kill()  # rigctld dies: a radio fault, then a reopening
             await until(lambda: controller.inhibited == "ptt_stuck")
             assert s.radio.reopens >= 1
+            assert s.events == [(FAULT, None)]  # never reported recovered
             emulated.transmitting = False
             await asyncio.sleep(0.6)  # many healthy reads, PTT now released
             assert controller.inhibited == "ptt_stuck"
             assert "recovered" not in [what for _, what in controller.log]
+            assert s.events == [(FAULT, None)]
+        finally:
+            manager.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await manager
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_the_radio_fault_clears_only_once_ptt_reads_back_released(tmp_path: Path) -> None:
+    # The radio answers again at once, but the readback takes its settling time:
+    # until it says released, the fault stays reported and transmission inhibited.
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, interval_s=0.05, first_pause_s=0.05, timing={"settle_s": 1.0})
+        s.plug(emulated)
+        await s.radio.open()
+        manager = asyncio.create_task(s.radio.run())
+        controller = s.radio.controller
+        assert controller is not None and s.radio.owned is not None
+        try:
+            process = s.radio.owned.process
+            assert process is not None and process._process is not None
+            process._process.kill()
+            await until(
+                lambda: s.radio.reopens >= 1 and s.radio.ptt is not None and s.radio.ptt.healthy
+            )
+            assert controller.inhibited == "radio_fault"  # the readback still settling
+            assert s.events == [(FAULT, None)]
+            await until(lambda: controller.inhibited is None)
+            assert [kind for kind, _ in s.events] == [FAULT, FAULT] and s.events[1][1] is not None
         finally:
             manager.cancel()
             with pytest.raises(asyncio.CancelledError):
