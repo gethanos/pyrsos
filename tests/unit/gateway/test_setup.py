@@ -220,6 +220,20 @@ def test_a_declined_profile_leaves_the_hamlib_model(tmp_path: Path) -> None:
     assert (config.radio.model, config.radio.hamlib_model, config.radio.ptt) == (None, 3073, "cat")
 
 
+def test_ptt_by_cat_is_explained_and_a_line_is_not(tmp_path: Path) -> None:
+    # Guide 4: setup prefers a hardware PTT line, and says so where the station
+    # keys by CAT, since only the radio's own timer or its power switch ends a
+    # transmission after the gateway stops (decision 0089, point 10).
+    by_cat = Operator(["1", "2", "ic7300", "1", "n", "cat", "", "", "SV1TEU", "y", "n"])
+    wizard(by_cat).run(tmp_path / "cat.toml", args())
+    said = [line for line in by_cat.said if "With PTT by CAT" in line]
+    assert len(said) == 1
+    assert "time-out timer" in said[0] and "RTS or DTR" in said[0]
+    by_line = Operator(["2", "example r-1", "1", "dtr", "4800", "n", "SV1TEU", "y", "n"])
+    wizard(by_line).run(tmp_path / "dtr.toml", args())
+    assert not any("With PTT by CAT" in line for line in by_line.said)
+
+
 def test_hardware_handshake_reaches_the_connection_test(tmp_path: Path) -> None:
     tester = Tester()
     op = Operator(["", "", "SV1TEU", "y", "y", "n"])
