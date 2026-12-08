@@ -262,8 +262,9 @@ class OwnedRadio:
     """The radio's port owned by the gateway, relayed to ``rigctld`` (decision 0087).
 
     ``start`` opens the port with its lines low and ``HUPCL`` set, starts the
-    relay and then ``rigctld`` on the relay's pseudo-terminal; ``stop`` undoes it
-    in the opposite order, and closing the port lowers its lines. A model that is
+    relay and then ``rigctld`` on the relay's pseudo-terminal; if it fails or is
+    cancelled it stops what it started. ``stop`` undoes it in the opposite order,
+    and closing the port lowers its lines. A model that is
     not reached over a serial port gets ``rigctld`` alone."""
 
     def __init__(
@@ -308,11 +309,12 @@ class OwnedRadio:
                 if e.code is None:  # no answer: the connection is gone
                     raise
             return client
-        except PortError as e:
+        except BaseException as e:
+            # A failure or a cancellation: what was started is stopped, the port
+            # closed (its lines drop) and rigctld ended, before it goes on.
             await self.stop()
-            raise RigctldError(str(e)) from None
-        except RigctldError:
-            await self.stop()
+            if isinstance(e, PortError):
+                raise RigctldError(str(e)) from None
             raise
 
     async def stop(self) -> None:

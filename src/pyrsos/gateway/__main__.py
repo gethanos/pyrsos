@@ -78,7 +78,8 @@ async def open_station(
     **radio_options: Any,
 ) -> Running:
     """Start-up on the real radio; raises StartupError when the gateway cannot
-    start, having closed what it opened."""
+    start. Whatever ends start-up early, a failure or a cancellation such as
+    Ctrl-C, closes the radio it opened."""
     clock = clock or SystemClock()
     opened: list[StationRadio] = []
 
@@ -99,7 +100,7 @@ async def open_station(
 
     try:
         started = await start(path, open_radio, clock.monotonic_ms, to_stderr)
-    except StartupError:
+    except BaseException:
         for station in opened:
             await station.close()
         raise

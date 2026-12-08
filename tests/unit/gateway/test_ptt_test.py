@@ -18,9 +18,10 @@ from pyrsos.gateway.config import GatewayConfig, load_config
 from pyrsos.gateway.ptt_test import MAX_SECONDS, main, parse_args, ptt_test
 from pyrsos.gateway.radio.discovery import Discovery
 from pyrsos.gateway.radio.hamlib import SerialCaps
+from pyrsos.gateway.radio.station import StationRadio
 from pyrsos.gateway.setup import SetupError
 from tests.hamlib import needs_hamlib
-from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines
+from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines, children, held_here
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only")
 
@@ -186,6 +187,46 @@ def test_interrupted_while_keyed_releases_and_closes(tmp_path: Path) -> None:
     with KenwoodRadio() as radio:
         run(go(radio))
     assert lines.state == (False, False)
+
+
+@needs_hamlib
+def test_interrupted_while_the_radio_is_opened_closes_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Ctrl-C while the radio is being opened, its port and rigctld already up:
+    # the port is closed and rigctld ended, as when the test ends any other way.
+    async def never(self: StationRadio) -> None:
+        await asyncio.Event().wait()  # the first health read never answers
+
+    monkeypatch.setattr(StationRadio, "_read_health", never)
+
+    async def go(radio: KenwoodRadio) -> None:
+        config = station(tmp_path, radio.path, "rts")
+        before = held_here(radio.path)
+        test = asyncio.ensure_future(
+            ptt_test(
+                config,
+                Operator(["y"]),
+                1,
+                find_devices=nothing_found,
+                lines=RecordedLines(),
+                **QUICK,
+            )
+        )
+        for _ in range(250):
+            await asyncio.sleep(0.02)
+            if children("rigctld") and held_here(radio.path) > before:
+                break
+        assert children("rigctld")
+        await asyncio.sleep(0.2)  # in the health read
+        test.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await test
+        assert held_here(radio.path) == before
+        assert not children("rigctld")
+
+    with KenwoodRadio() as radio:
+        run(go(radio))
 
 
 def test_the_test_lasts_one_to_ten_seconds(capsys: pytest.CaptureFixture[str]) -> None:

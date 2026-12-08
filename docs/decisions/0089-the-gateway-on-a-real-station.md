@@ -47,7 +47,8 @@ connection manager predated 0087: it restarted `rigctld` alone and read PTT to c
    Start-up's PTT verdict reaches the controller through the one fault path. On SIGINT or SIGTERM
    the API stops, then the connection manager, and the port and the store are closed; the gateway
    takes the signals itself, so its shutdown runs whatever the web server's version does with
-   them.
+   them. Start-up that fails or is interrupted, such as by Ctrl-C before the signals are taken,
+   closes what it opened: the port, `rigctld` and the store. So does the PTT test.
 6. **The PTT test.** `python -m pyrsos.gateway.ptt_test STATION_FILE`, also offered by the setup
    wizard once the connection test passed, with no as the default, so a scripted install never
    keys the radio. The operator types that a dummy load is connected before the port is opened,
@@ -77,8 +78,9 @@ connection manager predated 0087: it restarted `rigctld` alone and read PTT to c
    after the readback; a `rigctld` that dies; an emergency stop and a PTT read back keyed not
    lifted, an unverified PTT lifted after its readback; the PTT test keyed by RTS on the port and
    by CAT, a radio that stays keyed, the refusals before opening and before keying, a radio that
-   does not answer, an interruption while keyed; decision 0085's rule; start-up on the emulated
-   radio, the API without a modem, a radio that does not answer at start-up recovered; the
+   does not answer, an interruption while keyed or while the radio opens; decision 0085's rule; start-up on the emulated
+   radio, the API without a modem, a radio that does not answer at start-up recovered, start-up
+   interrupted after the radio opened; the
    gateway process served and stopped by SIGTERM. Without the immediate report of a lost port,
    the readback before lifting, the idle check before a health read or the limit on what is
    lifted, the tests that cover each fail.

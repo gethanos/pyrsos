@@ -129,13 +129,16 @@ async def start(
         logger.error("cannot start: %s", e)
         raise StartupError(str(e)) from e
     try:
-        radio = await open_radio(config)  # 4
-    except Exception as e:
-        store.close()
-        logger.error("cannot open the radio: %s", e)
-        raise StartupError(f"cannot open the radio: {e}") from e
+        try:
+            radio = await open_radio(config)  # 4
+        except Exception as e:
+            logger.error("cannot open the radio: %s", e)
+            raise StartupError(f"cannot open the radio: {e}") from e
+        inhibited = await release_ptt(radio, logger)  # 5
+    except BaseException:
+        store.close()  # a failure or a cancellation: the store is not left open
+        raise
     faults = FaultLog(logger, monotonic_ms)
-    inhibited = await release_ptt(radio, logger)  # 5
     if inhibited == "ptt_unverified":
         faults.fault("radio", "PTT release cannot be verified; transmission inhibited")
     elif inhibited is not None:

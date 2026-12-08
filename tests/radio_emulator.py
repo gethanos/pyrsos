@@ -101,3 +101,28 @@ class RecordedLines:
 
     def read(self, fd: int) -> tuple[bool, bool]:
         return self.state
+
+
+def held_here(path: str) -> int:
+    """How many of this process's file descriptors are open on ``path`` (Linux)."""
+    held = 0
+    for fd in os.listdir("/proc/self/fd"):
+        with contextlib.suppress(OSError):  # the listing's own descriptor is gone
+            held += os.readlink(f"/proc/self/fd/{fd}") == path
+    return held
+
+
+def children(name: str) -> list[int]:
+    """This process's children called ``name`` that are still running (Linux)."""
+    me, found = os.getpid(), []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        with contextlib.suppress(OSError):
+            with open(f"/proc/{entry}/stat", encoding="ascii", errors="replace") as f:
+                stat = f.read()
+            comm = stat[stat.index("(") + 1 : stat.rindex(")")]
+            state, ppid = stat[stat.rindex(")") + 2 :].split()[:2]
+            if comm == name and int(ppid) == me and state != "Z":
+                found.append(int(entry))
+    return found

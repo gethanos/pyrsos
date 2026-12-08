@@ -29,7 +29,7 @@ from pyrsos.gateway.radio.hamlib import SerialCaps
 from pyrsos.gateway.startup import StartupError
 from pyrsos.gateway.txcontrol import TxDenied, TxRequest
 from tests.hamlib import needs_hamlib
-from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines
+from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines, children, held_here
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only")
 
@@ -75,6 +75,37 @@ port = {port}
 
 def run(coro: Any) -> Any:
     return asyncio.run(coro)
+
+
+@needs_hamlib
+def test_start_up_interrupted_after_the_radio_opened_closes_it(tmp_path: Path) -> None:
+    # Ctrl-C during start-up's PTT readback, the radio already open: the port is
+    # closed and rigctld ended, not left behind with the process stopping.
+    async def go(radio: KenwoodRadio) -> None:
+        before = held_here(radio.path)
+        starting = asyncio.ensure_future(
+            open_station(
+                station_file(tmp_path, radio.path),
+                find_devices=nothing_found,
+                to_stderr=False,
+                lines=RecordedLines(),
+                **(QUICK | {"settle_s": 5.0}),  # the readback waits: time to interrupt it
+            )
+        )
+        for _ in range(250):
+            await asyncio.sleep(0.02)
+            if children("rigctld") and held_here(radio.path) > before:
+                break
+        await asyncio.sleep(0.5)  # past the health read, in the readback
+        assert children("rigctld")
+        starting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await starting
+        assert held_here(radio.path) == before
+        assert not children("rigctld")
+
+    with KenwoodRadio() as radio:
+        run(go(radio))
 
 
 @needs_hamlib

@@ -6,6 +6,7 @@ import asyncio
 import sys
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -379,6 +380,40 @@ def test_a_port_that_cannot_be_opened_stops_before_rigctld() -> None:
     assert owned.process is None and owned.port is None
     with pytest.raises(RigctldError, match="CAT rate is needed"):
         run(OwnedRadio(RadioSettings(TS480_MODEL, "/dev/ttyUSB0", "cat", None)).start)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only")
+def test_a_cancelled_start_stops_what_it_started(tmp_path: Path) -> None:
+    # Cancelled while rigctld is still starting (Ctrl-C at start-up): the port is
+    # closed, its lines dropping, and the process ended, not left behind.
+    from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines
+
+    never_answers = tmp_path / "rigctld"
+    never_answers.write_text("#!/bin/sh\nexec sleep 30\n", encoding="ascii")
+    never_answers.chmod(0o755)
+
+    async def go(radio: KenwoodRadio) -> None:
+        owned = OwnedRadio(
+            RadioSettings(TS480, radio.path, "rts", 38400),
+            lines=RecordedLines(),
+            program=str(never_answers),
+        )
+        starting = asyncio.create_task(owned.start())
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            if owned.process is not None and owned.process.running:
+                break
+        assert owned.process is not None and owned.port is not None
+        process, port = owned.process._process, owned.port
+        assert process is not None and port.fd is not None
+        starting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await starting
+        assert port.fd is None and owned.port is None and owned.relay is None
+        assert process.returncode is not None
+
+    with KenwoodRadio() as radio:
+        run(lambda: go(radio))
 
 
 TS480_MODEL = 2028

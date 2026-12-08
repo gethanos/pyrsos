@@ -102,17 +102,15 @@ async def ptt_test(
         raise SetupError("no dummy load: the radio was not opened")
     station = StationRadio(settings(r, caps), clock or SystemClock(), authorizes_nothing(), **radio)
     try:
-        ptt = await station.open()
-    except RigctldError as e:
-        await station.close()
-        raise SetupError(f"the radio cannot be opened: {e}") from None
-    if not ptt.healthy:
-        await station.close()
-        raise SetupError("the radio does not answer: nothing was transmitted")
-    try:
+        try:
+            ptt = await station.open()
+        except RigctldError as e:
+            raise SetupError(f"the radio cannot be opened: {e}") from None
+        if not ptt.healthy:
+            raise SetupError("the radio does not answer: nothing was transmitted")
         return await _keyed(station, ui, seconds)
     finally:
-        await station.close()  # closing the port lowers its lines
+        await station.close()  # however it ends; closing the port lowers its lines
 
 
 async def _keyed(station: StationRadio, ui: Ui, seconds: int) -> bool:
