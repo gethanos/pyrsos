@@ -31,6 +31,14 @@ until ``recovered()``, with nothing in flight, finds the radio healthy and PTT
 read back released, and no fault has taken the fault path while that readback
 ran: a readback begun before a fault says nothing about the radio after it.
 
+**A station without a modem.** The adapter's latch holds keying until the
+modem says it is ready (spec 13.3). A station with no modem configured has no
+adapter to wait for and no channel assessment to make: what it keys, such as
+the setup wizard's PTT test, stands on the policy, the radio's health and the
+inhibit alone (decision 0089). ``idle`` says that no grant holds the radio and
+nothing is in flight, so that a health check of the radio never runs into a
+transmission or a readback.
+
 It reads time from the injected clock, schedules the watchdog on an injected
 scheduler and runs the work of a synchronous event (the watchdog, a fault)
 through an injected ``spawn``. The simulated radio never waits, so in the
@@ -145,6 +153,7 @@ class TxController:
         policy: TxPolicy,
         channel_sensing: bool = True,
         spawn: Spawn = run_now,
+        modem: bool = True,
     ) -> None:
         self.clock = clock
         self.scheduler = scheduler
@@ -155,7 +164,7 @@ class TxController:
         # controller keeps its last assessment, (busy, made at), and keys only on
         # a QUIET one at least the listen period old. (None, None): unknown, as
         # at start and after the adapter was lost (decision 0078).
-        self.channel_sensing = channel_sensing
+        self.channel_sensing = channel_sensing and modem  # no modem, no busy detector
         self.channel: tuple[bool | None, int | None] = (None, None)
         self.on_cut: Callable[[], None] | None = None  # the watchdog cut PTT
         self.inhibited: str | None = None  # reason, until recovered()
@@ -163,8 +172,9 @@ class TxController:
         # faults, so the adapter's READY never clears a radio fault (decision 0071).
         # The adapter starts not ready: nothing is keyed before it has said READY,
         # or given its first channel assessment, which only a ready adapter does
-        # (finding 44; decision 0079).
-        self.adapter_down: str | None = "not_ready"
+        # (finding 44; decision 0079). Without a modem there is no adapter to wait
+        # for (decision 0089).
+        self.adapter_down: str | None = "not_ready" if modem else None
         self.log: list[tuple[int, str]] = []  # (time, what happened), for tests and captures
         self._grant: Grant | None = None  # the grant holding the radio
         self._in_flight = 0  # radio operations sent and not yet returned
@@ -203,6 +213,11 @@ class TxController:
         if self.adapter_down is not None:
             self.adapter_down = None
             self.log.append((self._now(), "adapter ready"))
+
+    @property
+    def idle(self) -> bool:
+        """No grant holds the radio and no radio operation is in flight."""
+        return self._grant is None and not self._in_flight
 
     async def emergency_stop(self) -> None:
         self._drop("emergency_stop")

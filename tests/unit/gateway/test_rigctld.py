@@ -14,7 +14,6 @@ from pyrsos.gateway.radio.hamlib import INSTALL
 from pyrsos.gateway.radio.ptt import SETTLE_S
 from pyrsos.gateway.radio.rigctld import (
     OwnedRadio,
-    RadioLink,
     RadioSettings,
     RigctldClient,
     RigctldError,
@@ -308,36 +307,6 @@ def test_the_real_rigctld_with_hamlibs_dummy_radio() -> None:
         assert not process.running
 
     run(go)
-
-
-@needs_hamlib
-def test_the_link_restarts_rigctld_and_reports_health_once_per_change() -> None:
-    changes: list[tuple[bool, str | None]] = []
-
-    async def go() -> None:
-        link = RadioLink(dummy(), lambda h, r: changes.append((h, r)), 0.1, 0.1, 0.4)
-        task = asyncio.create_task(link.run())
-
-        async def until(check: Callable[[], bool]) -> None:
-            for _ in range(200):
-                if check():
-                    return
-                await asyncio.sleep(0.05)
-            raise AssertionError(changes)
-
-        await until(lambda: changes == [(True, None)])
-        process = link.process._process
-        assert process is not None
-        process.kill()  # rigctld dies: the next check fails
-        await until(lambda: len(changes) >= 3)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        assert not link.process.running  # stopped on the way out
-
-    run(go)
-    assert [h for h, _ in changes[:3]] == [True, False, True]
-    assert changes[1][1] is not None
 
 
 # ------------------------------------------- the owned port with the real rigctld

@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The station's radio side: the same for the gateway and the setup wizard's PTT
+test (T5.8; decision 0089).
+
+``StationRadio`` puts together what transmits: the radio's port owned by the
+gateway and relayed to ``rigctld`` (``OwnedRadio``, decision 0087), its PTT
+(``RadioPtt``, decision 0088) and the transmit controller over it. Its ``run``
+is the connection manager (Guide 4.1):
+
+- **Health.** At an interval it reads the radio's frequency, on the one
+  ``rigctld`` connection the PTT uses, and only while the controller is idle: a
+  health read never runs into a transmission or a PTT readback, and it is never
+  a PTT read, so it cannot feed a cache the readback must not trust.
+- **Loss.** A failed read, or the port lost under the relay, makes the radio
+  unhealthy at once: the controller drops PTT by its fault path and inhibits
+  transmission. A lost port is reported the moment the relay sees it, not at
+  the next read.
+- **Recovery.** The radio is then closed, port and ``rigctld`` both, and opened
+  again by the station file's path, which on Linux is the ``by-id`` name that
+  follows the device to its new number. It is reopened only to recover, never
+  on a schedule, after a pause that doubles up to a limit. A reopened radio
+  that answers is healthy again, but transmission stays inhibited until the
+  controller's readback finds PTT released (``recovered``). Only an inhibit
+  that the radio's health explains is lifted this way; one with another cause,
+  such as an emergency stop or a PTT that did not release, needs the operator.
+- **Faults** go to the gateway's fault log, which logs and publishes them
+  (``radio.fault``, ``radio.recovered``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+
+from pyrsos.codec.clock import Clock
+from pyrsos.gateway.logs import FaultLog
+from pyrsos.gateway.radio.port import Lines, PortError
+from pyrsos.gateway.radio.ptt import RadioPtt
+from pyrsos.gateway.radio.rigctld import OwnedRadio, RadioSettings, RigctldError
+from pyrsos.gateway.txcontrol import LoopScheduler, TxController, TxPolicy
+
+FAULT = "radio"
+# Inhibits the radio's health explains, which the connection manager may lift
+# once the radio answers again and PTT reads back released.
+HEALTH_INHIBITS = frozenset({"radio_fault", "radio_check"})
+
+
+class StationRadio:
+    """The radio's port, PTT and transmit controller, and the connection manager."""
+
+    def __init__(
+        self,
+        settings: RadioSettings,
+        clock: Clock,
+        policy: TxPolicy,
+        faults: FaultLog | None = None,
+        interval_s: float = 2.0,
+        first_pause_s: float = 1.0,
+        max_pause_s: float = 30.0,
+        lines: Lines | None = None,
+        **ptt_timing: float,
+    ) -> None:
+        self.settings = settings
+        self.clock = clock
+        self.policy = policy
+        self.faults = faults
+        self.interval_s = interval_s
+        self.first_pause_s = first_pause_s
+        self.max_pause_s = max_pause_s
+        self.lines = lines
+        self.ptt_timing = ptt_timing  # the readback's periods, shorter only in tests
+        self.owned: OwnedRadio | None = None
+        self.ptt: RadioPtt | None = None
+        self.controller: TxController | None = None
+        self.reopens = 0  # times the radio was opened again to recover
+        self._lost = asyncio.Event()
+        self._lost_reason = ""
+
+    # ----------------------------------------------------------------- open
+
+    async def open(self) -> RadioPtt:
+        """Opens the radio and checks that it answers; raises RigctldError. The
+        first opening also creates the PTT and the controller; a reopening gives
+        them the new port and connection."""
+        self._lost.clear()
+        owned = OwnedRadio(self.settings, on_lost=self._port_lost, lines=self.lines)
+        client = await owned.start()  # stops what it started if it fails
+        self.owned = owned
+        if self.ptt is None:
+            self.ptt = RadioPtt(client, self.settings.ptt, owned.port, **self.ptt_timing)
+            scheduler = LoopScheduler(self.clock)
+            self.controller = TxController(
+                self.clock, scheduler, self.ptt, self.policy, spawn=scheduler.spawn, modem=False
+            )
+        else:
+            self.ptt.client = client
+            self.ptt.port = owned.port
+        await self._read_health()
+        return self.ptt
+
+    async def close(self) -> None:
+        if self.ptt is not None:
+            self.ptt.healthy = False
+            await self.ptt.client.close()
+        owned, self.owned = self.owned, None
+        if owned is not None:
+            await owned.stop()  # closing the port lowers its lines (HUPCL)
+
+    # --------------------------------------------------------------- health
+
+    async def _read_health(self) -> None:
+        """One health read: the frequency, never PTT. Raises RigctldError."""
+        assert self.ptt is not None
+        answer = await (await self.ptt.connection()).command("get_freq")
+        if "Frequency" not in answer:
+            raise RigctldError(f"the radio's frequency cannot be read from {answer}")
+        self.ptt.healthy = True
+        if self.faults is not None:
+            self.faults.clear(FAULT)
+
+    def _unhealthy(self, reason: str) -> None:
+        if self.ptt is not None:
+            self.ptt.healthy = False
+        if self.faults is not None:
+            self.faults.fault(FAULT, reason)
+        if self.controller is not None:
+            self.controller.radio_fault()  # PTT dropped by the direct path, inhibited
+
+    def _port_lost(self, reason: str) -> None:
+        """The relay lost the radio's port: unhealthy now, then recovery."""
+        self._lost_reason = reason
+        self._lost.set()
+        self._unhealthy(reason)
+
+    async def _watch(self) -> None:
+        """Health reads until the radio fails; raises with the reason."""
+        assert self.controller is not None
+        while True:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._lost.wait(), self.interval_s)
+            if self._lost.is_set():
+                raise PortError(self._lost_reason)
+            if not self.controller.idle:
+                continue  # never during a transmission or a readback
+            await self._read_health()
+            if self.controller.inhibited in HEALTH_INHIBITS and self.controller.idle:
+                await self.controller.recovered()  # lifted only if PTT reads back released
+
+    async def run(self) -> None:
+        """The connection manager, until cancelled; the radio is closed on the way
+        out. The radio must have been opened once (``open``)."""
+        pause = self.first_pause_s
+        try:
+            while True:
+                try:
+                    if self.owned is None:
+                        self.reopens += 1
+                        await self.open()
+                        pause = self.first_pause_s
+                    await self._watch()
+                except (RigctldError, PortError) as e:
+                    if not self._lost.is_set():  # a lost port was reported already
+                        self._unhealthy(str(e))
+                await self.close()
+                await asyncio.sleep(pause)
+                pause = min(pause * 2, self.max_pause_s)
+        finally:
+            await self.close()
+
+
+__all__ = ["FAULT", "HEALTH_INHIBITS", "StationRadio"]

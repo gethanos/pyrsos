@@ -661,6 +661,42 @@ def test_a_fault_during_the_recovery_readback_keeps_the_inhibit() -> None:
     asyncio.run(go())
 
 
+def test_a_station_without_a_modem_waits_for_no_adapter_and_senses_no_channel() -> None:
+    # Decision 0089: nothing to wait for and no busy detector; the policy, the
+    # radio's health and the inhibit still decide.
+    sim = Simulation(1)
+    radio = SimRadio()
+    policy = TxPolicy(frozenset({1}), {1: BAND}, DutyCycle(10_000, 1.0, 60_000), 0)
+    ctl = TxController(sim.add_station("A").clock, sim, radio, policy, modem=False)
+    assert ctl.adapter_down is None and not ctl.channel_sensing
+    asyncio.run(transmit(ctl))  # no adapter_ready, no channel assessment
+    assert radio.keyed_count == 1
+    radio.healthy = False
+    assert denied(ctl) == "radio_unhealthy"
+    radio.healthy = True
+    other = TxRequest(2, 14_100_000, (300, 2800), 1_000)
+    assert denied(ctl, other) == "not_authorized"
+
+
+def test_idle_means_no_grant_and_nothing_in_flight() -> None:
+    async def go() -> None:
+        radio = SlowRadio()
+        ctl = loop_controller(radio)
+        assert ctl.idle
+        grant = await ctl.request(REQ)
+        await grant.__aenter__()
+        assert not ctl.idle  # a grant holds the radio
+        radio.readback_gate.clear()
+        ending = asyncio.ensure_future(grant.__aexit__(None, None, None))
+        await asyncio.sleep(0.05)
+        assert not ctl.idle  # its readback is in flight
+        radio.readback_gate.set()
+        await ending
+        assert ctl.idle
+
+    asyncio.run(go())
+
+
 def test_the_loop_scheduler_runs_actions_at_their_time_and_keeps_tasks() -> None:
     from pyrsos.gateway.clock import SystemClock
     from pyrsos.gateway.txcontrol import LoopScheduler

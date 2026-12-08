@@ -10,9 +10,6 @@
   it to a pseudo-terminal, starts ``rigctld`` on that terminal and switches off
   Hamlib's PTT cache (a setting of ``rigctld``, not of the radio), so that PTT
   is read back from the radio (decision 0088).
-- ``RadioLink`` is the connection manager: it keeps ``rigctld`` running,
-  checks the radio at an interval and restarts it after a failure, with a
-  growing pause, and reports every change of health.
 - ``check_connection`` is the setup wizard's connection test. It sends only
   read commands: none that keys the radio or changes a setting.
 
@@ -25,7 +22,8 @@ VOX, because the backend's own reading of the radio's transmit state is then
 the PTT readback, while with ``-P NONE`` Hamlib answers only from its cache.
 
 rigctld listens on 127.0.0.1 only. No command here keys the radio: keying is
-``ptt.py``'s, under the transmit controller (T5.8).
+``ptt.py``'s, under the transmit controller, and the connection manager is
+``station.py``'s (T5.8).
 """
 
 from __future__ import annotations
@@ -383,69 +381,11 @@ async def check_connection(client: RigctldClient) -> ConnectionReport:
 Health = Callable[[bool, str | None], None]  # healthy, and the reason when not
 
 
-class RadioLink:
-    """The connection manager (Guide 4.1): keeps rigctld running, reads the PTT
-    state every ``interval_s`` as a check that the radio answers, and after a
-    failure stops rigctld and starts it again after a pause that doubles up to
-    ``max_pause_s``. Each change of health is reported once, for the transmit
-    controller and the radio events (T5.8)."""
-
-    def __init__(
-        self,
-        process: RigctldProcess,
-        on_health: Health,
-        interval_s: float = 2.0,
-        first_pause_s: float = 1.0,
-        max_pause_s: float = 30.0,
-    ) -> None:
-        self.process = process
-        self.on_health = on_health
-        self.interval_s = interval_s
-        self.first_pause_s = first_pause_s
-        self.max_pause_s = max_pause_s
-        self.client: RigctldClient | None = None
-        self.healthy: bool | None = None
-        self.restarts = 0
-
-    def _report(self, healthy: bool, reason: str | None) -> None:
-        if healthy != self.healthy:
-            self.healthy = healthy
-            self.on_health(healthy, reason)
-
-    async def run(self) -> None:
-        """Runs until cancelled; rigctld is stopped on the way out."""
-        pause = self.first_pause_s
-        try:
-            while True:
-                try:
-                    self.client = await self.process.start()
-                    while True:
-                        await self.client.command("get_ptt")
-                        self._report(True, None)
-                        pause = self.first_pause_s
-                        await asyncio.sleep(self.interval_s)
-                except RigctldError as e:
-                    self._report(False, str(e))
-                await self._drop()
-                self.restarts += 1
-                await asyncio.sleep(pause)
-                pause = min(pause * 2, self.max_pause_s)
-        finally:
-            await self._drop()
-
-    async def _drop(self) -> None:
-        client, self.client = self.client, None
-        if client is not None:
-            await client.close()
-        await self.process.stop()
-
-
 __all__ = [
     "LOOPBACK",
     "PTT_TYPES",
     "ConnectionReport",
     "OwnedRadio",
-    "RadioLink",
     "RigctldClient",
     "RigctldError",
     "RigctldProcess",
