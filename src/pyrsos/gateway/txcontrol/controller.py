@@ -24,12 +24,21 @@ flight no grant is given and recovery is refused.
 
 **Faults.** A radio operation that fails or is cancelled, a key command that
 returns after its grant ended, a readback that finds PTT still keyed, a radio
-fault and an emergency stop all take one path: transmission inhibited first,
+fault, an emergency stop and a fault found outside the controller (``inhibit``,
+such as start-up's PTT check) all take one path: transmission inhibited first,
 the grant ended with its key-down time counted, and PTT released by the most
 direct path the radio offers (Guide 4, PTT release paths). The inhibit holds
 until ``recovered()``, with nothing in flight, finds the radio healthy and PTT
 read back released, and no fault has taken the fault path while that readback
 ran: a readback begun before a fault says nothing about the radio after it.
+
+**A station without a modem.** The adapter's latch holds keying until the
+modem says it is ready (spec 13.3). A station with no modem configured has no
+adapter to wait for and no channel assessment to make: what it keys, such as
+the setup wizard's PTT test, stands on the policy, the radio's health and the
+inhibit alone (decision 0089). ``idle`` says that no grant holds the radio and
+nothing is in flight, so that a health check of the radio never runs into a
+transmission or a readback.
 
 It reads time from the injected clock, schedules the watchdog on an injected
 scheduler and runs the work of a synchronous event (the watchdog, a fault)
@@ -145,6 +154,7 @@ class TxController:
         policy: TxPolicy,
         channel_sensing: bool = True,
         spawn: Spawn = run_now,
+        modem: bool = True,
     ) -> None:
         self.clock = clock
         self.scheduler = scheduler
@@ -155,7 +165,7 @@ class TxController:
         # controller keeps its last assessment, (busy, made at), and keys only on
         # a QUIET one at least the listen period old. (None, None): unknown, as
         # at start and after the adapter was lost (decision 0078).
-        self.channel_sensing = channel_sensing
+        self.channel_sensing = channel_sensing and modem  # no modem, no busy detector
         self.channel: tuple[bool | None, int | None] = (None, None)
         self.on_cut: Callable[[], None] | None = None  # the watchdog cut PTT
         self.inhibited: str | None = None  # reason, until recovered()
@@ -163,8 +173,9 @@ class TxController:
         # faults, so the adapter's READY never clears a radio fault (decision 0071).
         # The adapter starts not ready: nothing is keyed before it has said READY,
         # or given its first channel assessment, which only a ready adapter does
-        # (finding 44; decision 0079).
-        self.adapter_down: str | None = "not_ready"
+        # (finding 44; decision 0079). Without a modem there is no adapter to wait
+        # for (decision 0089).
+        self.adapter_down: str | None = "not_ready" if modem else None
         self.log: list[tuple[int, str]] = []  # (time, what happened), for tests and captures
         self._grant: Grant | None = None  # the grant holding the radio
         self._in_flight = 0  # radio operations sent and not yet returned
@@ -204,8 +215,18 @@ class TxController:
             self.adapter_down = None
             self.log.append((self._now(), "adapter ready"))
 
+    @property
+    def idle(self) -> bool:
+        """No grant holds the radio and no radio operation is in flight."""
+        return self._grant is None and not self._in_flight
+
     async def emergency_stop(self) -> None:
         self._drop("emergency_stop")
+
+    def inhibit(self, reason: str) -> None:
+        """A fault found outside the controller, such as start-up's PTT check:
+        the one fault path, with its reason."""
+        self._drop(reason)
 
     # ---------------------------------------------------------------- checks
 
@@ -349,15 +370,19 @@ class TxController:
     async def recovered(self) -> bool:
         """Re-enables transmission only when the radio is healthy and reads back
         unkeyed, with no grant holding the radio and nothing in flight: what those
-        still do decides first. A fault during the readback keeps the inhibit."""
-        if self._grant is not None or self._in_flight:
+        still do decides first. A fault during the readback keeps the inhibit; a
+        readback that finds PTT keyed takes the fault path, as ``ptt_stuck``."""
+        if self._grant is not None or self._in_flight or not self.radio.healthy:
             return False
         faults = self._faults
         try:
-            safe = self.radio.healthy and await self._radio_op("PTT read-back", self.radio.released)
+            released = await self._radio_op("PTT read-back", self.radio.released)
         except Exception:
             return False  # cannot verify: stays inhibited
-        if not safe or self._faults != faults:
+        if self._faults != faults:
+            return False
+        if not released:
+            self._drop("ptt_stuck")
             return False
         self.inhibited = None
         self.log.append((self._now(), "recovered"))

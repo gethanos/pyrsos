@@ -1,0 +1,276 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The gateway for a real station (T5.8; decision 0089), with Hamlib's real
+rigctld against an emulated Kenwood TS-480 through the gateway's own port:
+start-up on the real radio, the API of a station without a modem, decision
+0085's rule, a radio that does not answer at start-up, and the process itself,
+started and stopped by a signal."""
+
+import asyncio
+import json
+import os
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from pyrsos.gateway.__main__ import open_station
+from pyrsos.gateway.api.app import create_app
+from pyrsos.gateway.api.auth import new_token, token_hash
+from pyrsos.gateway.radio.discovery import Discovery
+from pyrsos.gateway.radio.hamlib import SerialCaps
+from pyrsos.gateway.startup import StartupError
+from pyrsos.gateway.txcontrol import TxDenied, TxRequest
+from tests.hamlib import needs_hamlib
+from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines, children, held_here
+
+pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only")
+
+QUICK = {"settle_s": 0.1, "confirm_s": 0.1, "poll_s": 0.05}  # line PTT: no CAT cache
+
+
+def nothing_found() -> Discovery:
+    return Discovery((), (), ())
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def station_file(tmp: Path, device: str, ptt: str = "rts", port: int = 8080) -> Path:
+    path = tmp / "station.toml"
+    path.write_text(
+        f"""[station]
+callsign = "SV1TEU"
+
+[radio]
+kind = "rigctld"
+hamlib_model = {TS480}
+ptt = "{ptt}"
+serial_speed = 38400
+serial = {{ id = "{device}" }}
+
+[store]
+path = "gateway.sqlite3"
+
+[log]
+path = "gateway.log"
+
+[api]
+port = {port}
+""",
+        encoding="utf-8",
+    )
+    return path
+
+
+def run(coro: Any) -> Any:
+    return asyncio.run(coro)
+
+
+@needs_hamlib
+def test_start_up_interrupted_after_the_radio_opened_closes_it(tmp_path: Path) -> None:
+    # Ctrl-C during start-up's PTT readback, the radio already open: the port is
+    # closed and rigctld ended, not left behind with the process stopping.
+    async def go(radio: KenwoodRadio) -> None:
+        before = held_here(radio.path)
+        starting = asyncio.ensure_future(
+            open_station(
+                station_file(tmp_path, radio.path),
+                find_devices=nothing_found,
+                to_stderr=False,
+                lines=RecordedLines(),
+                **(QUICK | {"settle_s": 5.0}),  # the readback waits: time to interrupt it
+            )
+        )
+        for _ in range(250):
+            await asyncio.sleep(0.02)
+            if children("rigctld") and held_here(radio.path) > before:
+                break
+        await asyncio.sleep(0.5)  # past the health read, in the readback
+        assert children("rigctld")
+        starting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await starting
+        assert held_here(radio.path) == before
+        assert not children("rigctld")
+
+    with KenwoodRadio() as radio:
+        run(go(radio))
+
+
+@needs_hamlib
+def test_start_up_on_the_real_radio_and_the_api_without_a_modem(tmp_path: Path) -> None:
+    async def go(radio: KenwoodRadio) -> None:
+        running = await open_station(
+            station_file(tmp_path, radio.path),
+            find_devices=nothing_found,
+            to_stderr=False,
+            lines=RecordedLines(),
+            **QUICK,
+        )
+        try:
+            assert running.started.inhibited is None  # PTT released and read back released
+            controller = running.radio.controller
+            assert controller is not None and controller.inhibited is None
+            assert running.radio.ptt is not None and running.radio.ptt.healthy
+            # The radio side authorizes nothing: no part of the gateway keys it.
+            with pytest.raises(TxDenied) as denied:
+                await controller.request(TxRequest(1, 14_074_000, (300, 2800), 1_000))
+            assert denied.value.reason == "not_authorized"
+            token = new_token()
+            running.started.store.client_add("op", "operator", token_hash(token), None)
+            h = {"Authorization": f"Bearer {token}"}
+            http = TestClient(create_app(running.gateway))
+            status = http.get("/api/v1/status", headers=h).json()
+            assert (status["modem"], status["transmit"], status["sessions"]) == (False, "ok", 0)
+            radio_view = http.get("/api/v1/radio", headers=h).json()
+            assert radio_view["answers"] is True and radio_view["hamlib_model"] == TS480
+            for method, url in (("post", "/api/v1/sessions"), ("delete", "/api/v1/sessions/1")):
+                r = http.request(method.upper(), url, headers=h, json={"peer": "SV9XYZ"})
+                assert (r.status_code, r.json()["detail"]) == (503, "no_modem_configured")
+            sent = http.post(
+                "/api/v1/messages",
+                headers={**h, "Idempotency-Key": "k1"},
+                json={"to": "SV9XYZ", "text": "hello"},
+            )
+            assert (sent.status_code, sent.json()["detail"]) == (503, "no_modem_configured")
+            history = http.get("/api/v1/messages", headers=h).json()
+            assert history["outbox"] == [] and history["inbox"] == []  # nothing was queued
+            assert http.get("/api/v1/stations", headers=h).json() == []
+            assert http.get("/api/v1/sessions", headers=h).json() == []
+        finally:
+            await running.close()
+        assert "TX" not in radio.heard
+
+    with KenwoodRadio() as radio:
+        run(go(radio))
+
+
+def test_a_port_that_may_belong_to_an_rts_keying_interface_is_not_opened(tmp_path: Path) -> None:
+    class Handshake:
+        def caps(self, number: int) -> SerialCaps:
+            return SerialCaps(True, 4800, 38400, True)
+
+    with pytest.raises(StartupError, match="rts_keys_transmitter = false"):
+        run(
+            open_station(
+                station_file(tmp_path, "/dev/null-radio"),
+                hamlib=Handshake(),  # type: ignore[arg-type]
+                find_devices=nothing_found,
+                to_stderr=False,
+            )
+        )
+
+
+@needs_hamlib
+def test_a_radio_that_does_not_answer_at_start_up_is_inhibited_then_recovered(
+    tmp_path: Path,
+) -> None:
+    # Start-up's step 6: the gateway stays up with transmission inhibited; once
+    # the radio answers, the connection manager lifts it after the readback.
+    class Silent(KenwoodRadio):
+        quiet = True
+
+        def _answer(self, command: str) -> str | None:
+            if self.quiet and command.startswith("FA"):
+                return None  # no answer to the health read
+            return super()._answer(command)
+
+    async def go(radio: Silent) -> None:
+        running = await open_station(
+            station_file(tmp_path, radio.path),
+            find_devices=nothing_found,
+            to_stderr=False,
+            lines=RecordedLines(),
+            interval_s=0.1,
+            first_pause_s=0.05,
+            **QUICK,
+        )
+        controller = running.radio.controller
+        assert controller is not None
+        manager = asyncio.create_task(running.radio.run())
+        try:
+            assert running.started.inhibited == "radio_check"
+            assert controller.inhibited == "radio_check"
+            assert "radio" in running.started.faults.active
+            radio.quiet = False
+            for _ in range(400):
+                if controller.inhibited is None:
+                    break
+                await asyncio.sleep(0.05)
+            assert controller.inhibited is None
+            assert "radio" not in running.started.faults.active
+        finally:
+            manager.cancel()
+            await asyncio.gather(manager, return_exceptions=True)
+            await running.close()
+
+    with Silent() as radio:
+        run(go(radio))
+
+
+@needs_hamlib
+def test_the_gateway_process_serves_and_stops_on_a_signal(tmp_path: Path) -> None:
+    port = free_port()
+    with KenwoodRadio() as radio:
+        path = station_file(tmp_path, radio.path, port=port)
+        token = subprocess.run(
+            [sys.executable, "-m", "pyrsos.gateway.tokens", str(path), "add", "op", "operator"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+        # The gateway's own main, with the emulator's recorded lines in place of the
+        # modem lines a pseudo-terminal does not have; real lines are the hardware
+        # test's (TESTING.md).
+        launcher = (
+            "import sys; import pyrsos.gateway.radio.port as port;"
+            " from tests.radio_emulator import RecordedLines; port.ModemLines = RecordedLines;"
+            " from pyrsos.gateway.__main__ import main; sys.exit(main(sys.argv[1:]))"
+        )
+        gateway = subprocess.Popen(
+            [sys.executable, "-c", launcher, str(path)],
+            cwd=Path(__file__).resolve().parents[3],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=env,
+        )
+        try:
+            status = None
+            for _ in range(150):  # up to about 30 s for start-up and the server
+                if status is not None:
+                    break
+                request = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/v1/status",
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                try:
+                    with urllib.request.urlopen(request, timeout=2) as answer:
+                        status = json.loads(answer.read())
+                except (urllib.error.URLError, ConnectionError):
+                    assert gateway.poll() is None, gateway.stdout.read() if gateway.stdout else ""
+                    time.sleep(0.2)
+            assert status is not None and status["modem"] is False
+            assert status["transmit"] == "ok"  # PTT read back released at start-up
+            gateway.send_signal(signal.SIGTERM)
+            assert gateway.wait(15) == 0
+        finally:
+            if gateway.poll() is None:
+                gateway.kill()
+                gateway.wait()
+        log = (tmp_path / "gateway.log").read_text(encoding="utf-8")
+        assert "PTT released and verified; the radio answers" in log
+        assert "the radio's port is closed" in log
+        assert "TX" not in radio.heard

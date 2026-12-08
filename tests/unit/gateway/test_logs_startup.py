@@ -18,8 +18,13 @@ from pyrsos.gateway.startup import Started, StartupError
 from pyrsos.gateway.txcontrol.sim import SimRadio
 
 
-def start(*args: Any, **kwargs: Any) -> Started:
-    return asyncio.run(startup.start(*args, **kwargs))
+def start(path: Any, open_radio: Any, *args: Any, **kwargs: Any) -> Started:
+    """Start-up with a radio opener that answers at once, as a simulated radio does."""
+
+    async def opening(config: Any) -> Any:
+        return open_radio(config)
+
+    return asyncio.run(startup.start(path, opening, *args, **kwargs))
 
 
 def release_ptt(radio: Any) -> str | None:
@@ -160,6 +165,54 @@ def test_a_radio_that_cannot_be_opened_stops_the_gateway(tmp_path: Path) -> None
 
     with pytest.raises(StartupError, match="cannot open the radio: no such device"):
         start(station_file(tmp_path), broken, Clock(), to_stderr=False)
+
+
+def test_start_up_cancelled_closes_the_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Cancelled while the radio opens, or during the PTT readback (Ctrl-C at
+    # start-up): the store it opened is closed.
+    stores: list[Any] = []
+
+    class Recorded(startup.Store):
+        closed = False
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            stores.append(self)
+
+        def close(self) -> None:
+            self.closed = True
+            super().close()
+
+    class Deaf(SimRadio):
+        async def released(self) -> bool:
+            await asyncio.Event().wait()
+            return True
+
+    async def opening(config: Any) -> Any:
+        await asyncio.Event().wait()
+
+    async def opened(config: Any) -> Any:
+        return Deaf()
+
+    monkeypatch.setattr(startup, "Store", Recorded)
+
+    async def go(opener: Any) -> None:
+        task = asyncio.ensure_future(
+            startup.start(station_file(tmp_path), opener, Clock(), to_stderr=False)
+        )
+        while not stores or stores[-1].closed:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    for opener in (opening, opened):
+        asyncio.run(go(opener))
+        assert stores[-1].closed
+    assert len(stores) == 2
 
 
 def test_start_up_in_order_and_what_inhibits_transmission(tmp_path: Path) -> None:

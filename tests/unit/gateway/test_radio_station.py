@@ -1,0 +1,314 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The station's radio side and its connection manager (T5.8; decision 0089),
+with Hamlib's real rigctld against an emulated Kenwood TS-480 through the
+gateway's own port. A symbolic link stands for the radio's /dev/serial/by-id
+name, so a test can take one emulated radio away and put another at the same
+name, as a USB cable unplugged and plugged in again. A health read is the
+frequency (``FA`` on this radio), a PTT read is ``IF``: the emulator's log
+tells them apart."""
+
+import asyncio
+import logging
+import os
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from pyrsos.gateway.clock import SystemClock
+from pyrsos.gateway.logs import FaultLog
+from pyrsos.gateway.radio.rigctld import RadioSettings
+from pyrsos.gateway.radio.station import FAULT, StationRadio
+from pyrsos.gateway.txcontrol import DutyCycle, TxDenied, TxPolicy, TxRequest
+from tests.hamlib import needs_hamlib
+from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines
+
+pytestmark = [
+    pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only"),
+    needs_hamlib,
+]
+
+POLICY = TxPolicy(frozenset({1}), {1: (14_000_000, 14_350_000)}, DutyCycle(30_000, 1.0), 0)
+QUICK = {"settle_s": 0.1, "confirm_s": 0.1, "poll_s": 0.05}  # line PTT: no CAT cache to wait out
+
+
+def request(airtime_ms: int) -> TxRequest:
+    return TxRequest(1, 14_100_000, (300, 2800), airtime_ms)
+
+
+def run(coro: Callable[[], Any]) -> Any:
+    return asyncio.run(coro())
+
+
+async def until(check: Callable[[], bool], timeout_s: float = 10.0) -> None:
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout_s
+    while not check():
+        if loop.time() > end:
+            raise AssertionError("timed out")
+        await asyncio.sleep(0.02)
+
+
+class Station:
+    """A station radio on a by-id link to an emulated radio, with its fault log."""
+
+    def __init__(self, tmp: Path, ptt: str = "rts", **kwargs: Any) -> None:
+        self.link = tmp / "usb-1a86_USB_Serial-if00-port0"
+        self.events: list[tuple[str, float | None]] = []
+        self.reopens_at_fault: list[int] = []
+        self.faults = FaultLog(logging.getLogger("test"), SystemClock().monotonic_ms)
+        self.faults.listeners.append(lambda kind, detail, s: self.events.append((kind, s)))
+        settings = RadioSettings(TS480, str(self.link), ptt, 38400)
+        timing = {**QUICK, **kwargs.pop("timing", {})}
+        self.radio = StationRadio(
+            settings, SystemClock(), POLICY, self.faults, lines=RecordedLines(), **kwargs, **timing
+        )
+
+    def plug(self, emulated: KenwoodRadio) -> None:
+        if self.link.is_symlink():
+            self.link.unlink()
+        os.symlink(emulated.path, self.link)
+
+
+def test_open_checks_that_the_radio_answers_and_makes_one_controller(tmp_path: Path) -> None:
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path)
+        s.plug(emulated)
+        ptt = await s.radio.open()
+        try:
+            assert ptt.healthy and s.radio.controller is not None
+            assert s.radio.controller.idle and s.radio.controller.inhibited is None
+            assert "FA" in emulated.heard  # the health read: the frequency
+            # Without a modem the controller waits for no adapter (decision 0089).
+            assert s.radio.controller.adapter_down is None
+            assert not s.radio.controller.channel_sensing
+        finally:
+            await s.radio.close()
+        assert not ptt.healthy
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_health_reads_never_run_during_a_grant_or_its_readback(tmp_path: Path) -> None:
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, interval_s=0.05, timing={"settle_s": 0.4, "confirm_s": 0.2})
+        s.plug(emulated)
+        await s.radio.open()
+        manager = asyncio.create_task(s.radio.run())
+        controller = s.radio.controller
+        assert controller is not None
+        try:
+            await asyncio.sleep(0.3)  # health reads while idle
+            assert emulated.heard.count("FA") >= 3
+            grant = await controller.request(request(800))
+            start = len(emulated.heard)
+            async with grant:
+                await asyncio.sleep(0.6)
+            await until(lambda: controller.idle)  # the readback is done
+            during = emulated.heard[start:]
+            assert "FA" not in during  # no health read while keyed or reading back
+            assert "IF" in during  # the readback asked the radio
+            await asyncio.sleep(0.3)
+            assert "FA" in emulated.heard[start + len(during) :]  # and they resume
+        finally:
+            manager.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await manager
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_lost_port_while_keyed_drops_at_once_and_recovers_only_after_readback(
+    tmp_path: Path,
+) -> None:
+    # The radio's USB goes while it transmits: PTT dropped and transmission
+    # inhibited when the relay sees the loss, not at the next health read. The
+    # radio is opened again by its by-id name when it comes back, under a new
+    # device, and transmission comes back only once PTT reads back released.
+    async def go() -> None:
+        s = Station(tmp_path, interval_s=5.0, first_pause_s=0.05, max_pause_s=0.2)
+        s.faults.listeners.append(
+            lambda kind, detail, sec: sec is None and s.reopens_at_fault.append(s.radio.reopens)
+        )
+        first = KenwoodRadio().__enter__()
+        second = KenwoodRadio()  # made now, so it gets another device, as a replug does
+        assert second.path != first.path
+        s.plug(first)
+        await s.radio.open()
+        manager = asyncio.create_task(s.radio.run())
+        controller = s.radio.controller
+        assert controller is not None and s.radio.ptt is not None
+        try:
+            grant = await controller.request(request(20_000))
+            await grant.__aenter__()
+            assert grant.keyed
+            first.__exit__(None, None, None)  # unplugged
+            s.link.unlink()
+            await until(lambda: controller.inhibited is not None, 3.0)  # long before 5 s
+            assert controller.inhibited == "radio_fault" and not grant.keyed
+            # Reported by the relay itself, before any attempt to open the radio again.
+            assert s.reopens_at_fault == [0]
+            assert not s.radio.ptt.healthy and (FAULT, None) in s.events
+            with pytest.raises(TxDenied):
+                await controller.request(request(500))
+            await grant.__aexit__(None, None, None)
+            await asyncio.sleep(0.5)  # gone: reopening fails, after growing pauses
+            assert controller.inhibited == "radio_fault"
+            with second:  # plugged in again, under another device
+                s.plug(second)
+                await until(lambda: controller.inhibited is None)
+                assert s.radio.ptt.healthy
+                assert [kind for kind, sec in s.events] == [FAULT, FAULT]
+                assert s.events[1][1] is not None  # the fault cleared
+                recovered = [t for t, what in controller.log if what == "recovered"]
+                assert recovered  # through the controller's readback, not the reopening
+                async with await controller.request(request(300)):
+                    pass
+                await until(lambda: controller.idle)
+                assert controller.inhibited is None
+        finally:
+            manager.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await manager
+
+    run(go)
+
+
+def test_a_radio_that_stops_answering_is_unhealthy_then_reopened(tmp_path: Path) -> None:
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, interval_s=0.1, first_pause_s=0.05)
+        s.plug(emulated)
+        await s.radio.open()
+        manager = asyncio.create_task(s.radio.run())
+        controller = s.radio.controller
+        assert controller is not None and s.radio.owned is not None
+        try:
+            process = s.radio.owned.process
+            assert process is not None and process._process is not None
+            process._process.kill()  # rigctld dies: the next health read fails
+            await until(lambda: controller.inhibited == "radio_fault")
+            await until(lambda: s.radio.reopens >= 1 and controller.inhibited is None)
+            assert s.radio.ptt is not None and s.radio.ptt.healthy
+        finally:
+            manager.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await manager
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_an_emergency_stop_is_not_lifted_by_the_connection_manager(tmp_path: Path) -> None:
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, interval_s=0.05)
+        s.plug(emulated)
+        await s.radio.open()
+        manager = asyncio.create_task(s.radio.run())
+        controller = s.radio.controller
+        assert controller is not None
+        try:
+            await controller.emergency_stop()
+            await asyncio.sleep(0.6)  # many healthy reads
+            assert controller.inhibited == "emergency_stop"
+            assert "recovered" not in [what for _, what in controller.log]
+        finally:
+            manager.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await manager
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_an_unverified_ptt_is_lifted_after_its_readback_but_a_stuck_one_is_not(
+    tmp_path: Path,
+) -> None:
+    # A PTT that could not be read is verified by the readback once the radio
+    # answers; one read back keyed is a hardware fault for the operator.
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, interval_s=0.05)
+        s.plug(emulated)
+        await s.radio.open()
+        manager = asyncio.create_task(s.radio.run())
+        controller = s.radio.controller
+        assert controller is not None
+        try:
+            controller.inhibit("ptt_unverified")
+            await until(lambda: controller.inhibited is None)
+            controller.inhibit("ptt_stuck")
+            await asyncio.sleep(0.6)  # many healthy reads
+            assert controller.inhibited == "ptt_stuck"
+        finally:
+            manager.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await manager
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_radio_that_answers_again_with_ptt_keyed_needs_the_operator(tmp_path: Path) -> None:
+    # After a radio fault the radio answers again, but its PTT reads back keyed:
+    # a stuck PTT, which the connection manager never lifts, even once PTT later
+    # reads released.
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, interval_s=0.05, first_pause_s=0.05)
+        s.plug(emulated)
+        await s.radio.open()
+        manager = asyncio.create_task(s.radio.run())
+        controller = s.radio.controller
+        assert controller is not None and s.radio.owned is not None
+        try:
+            process = s.radio.owned.process
+            assert process is not None and process._process is not None
+            emulated.transmitting = True  # the radio transmits, whatever keyed it
+            process._process.kill()  # rigctld dies: a radio fault, then a reopening
+            await until(lambda: controller.inhibited == "ptt_stuck")
+            assert s.radio.reopens >= 1
+            assert s.events == [(FAULT, None)]  # never reported recovered
+            emulated.transmitting = False
+            await asyncio.sleep(0.6)  # many healthy reads, PTT now released
+            assert controller.inhibited == "ptt_stuck"
+            assert "recovered" not in [what for _, what in controller.log]
+            assert s.events == [(FAULT, None)]
+        finally:
+            manager.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await manager
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_the_radio_fault_clears_only_once_ptt_reads_back_released(tmp_path: Path) -> None:
+    # The radio answers again at once, but the readback takes its settling time:
+    # until it says released, the fault stays reported and transmission inhibited.
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, interval_s=0.05, first_pause_s=0.05, timing={"settle_s": 1.0})
+        s.plug(emulated)
+        await s.radio.open()
+        manager = asyncio.create_task(s.radio.run())
+        controller = s.radio.controller
+        assert controller is not None and s.radio.owned is not None
+        try:
+            process = s.radio.owned.process
+            assert process is not None and process._process is not None
+            process._process.kill()
+            await until(
+                lambda: s.radio.reopens >= 1 and s.radio.ptt is not None and s.radio.ptt.healthy
+            )
+            assert controller.inhibited == "radio_fault"  # the readback still settling
+            assert s.events == [(FAULT, None)]
+            await until(lambda: controller.inhibited is None)
+            assert [kind for kind, _ in s.events] == [FAULT, FAULT] and s.events[1][1] is not None
+        finally:
+            manager.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await manager
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))

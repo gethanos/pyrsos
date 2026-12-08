@@ -48,6 +48,9 @@ store, and every problem is reported at once, not only the first.
 
 A radio without a profile is written with ``hamlib_model``, its Hamlib model
 number, in place of ``model``, and its PTT method stated (decision 0084).
+``radio.rts_keys_transmitter = false`` states that the interface on the CAT
+port does not key the transmitter on RTS; a model with hardware handshake whose
+USB identity does not name the radio is not opened without it (decision 0085).
 ``radio.serial_speed`` sets the CAT rate; left out, it is the profile's, or
 Hamlib's default for the model. The
 duty-cycle fraction is the profile's unless ``[limits]`` sets one.
@@ -95,6 +98,9 @@ class RadioConfig:
     hamlib_model: int | None = None  # the profile's, or the file's for a radio without one
     profile: RadioProfile | None = None
     serial_speed: int | None = None  # the file's, else the profile's; None: Hamlib's default
+    # The operator's statement about the interface on the CAT port: False, its RTS
+    # does not key the transmitter; None, not stated (decision 0085, point 12).
+    rts_keys_transmitter: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,7 +156,15 @@ class GatewayConfig:
 # section -> allowed keys; every other section or key is an error
 _KEYS: dict[str, set[str]] = {
     "station": {"callsign"},
-    "radio": {"kind", "model", "hamlib_model", "ptt", "serial", "serial_speed"},
+    "radio": {
+        "kind",
+        "model",
+        "hamlib_model",
+        "ptt",
+        "serial",
+        "serial_speed",
+        "rts_keys_transmitter",
+    },
     "audio": {"input", "output"},
     "tuner": {"kind", "tune_on_new_frequency"},
     "limits": {"duty_fraction", "max_key_down_s"},
@@ -346,10 +360,11 @@ def _radio(r: _Reader, profiles: Mapping[str, RadioProfile] | None) -> RadioConf
     speed: int | None = r.get("radio", "serial_speed", int)
     if speed is not None and speed not in SERIAL_SPEEDS:
         r.problems.append(f"radio.serial_speed must be one of {list(SERIAL_SPEEDS)}, not {speed}")
+    rts_keys: bool | None = r.get("radio", "rts_keys_transmitter", bool)
     if profile is not None:
         hamlib = profile.hamlib_model
         speed = profile.serial_speed if speed is None else speed
-    return RadioConfig(kind, model, ptt, serial, hamlib, profile, speed)
+    return RadioConfig(kind, model, ptt, serial, hamlib, profile, speed, rts_keys)
 
 
 def _loopback(host: str) -> bool:

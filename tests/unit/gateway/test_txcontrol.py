@@ -243,6 +243,22 @@ def test_stuck_ptt_is_released_hard_and_inhibits() -> None:
     asyncio.run(transmit(ctl))
 
 
+def test_a_recovery_readback_that_finds_ptt_keyed_is_a_stuck_ptt() -> None:
+    # The written lifecycle: a readback that finds PTT still keyed takes the fault
+    # path, whoever asked for it. After a radio fault the radio answers again but
+    # transmits: the inhibit becomes ptt_stuck, for the operator, and PTT is
+    # released again by the direct path.
+    _, radio, ctl = setup()
+    radio.healthy = False
+    ctl.radio_fault()
+    radio.healthy = True
+    radio.keyed = True  # transmitting, whatever keyed it
+    assert not recovered(ctl)
+    assert ctl.inhibited == "ptt_stuck"
+    assert not radio.keyed  # released by the direct path
+    assert denied(ctl) == "inhibited"
+
+
 def test_radio_fault_during_transmission() -> None:
     _, radio, ctl = setup()
 
@@ -657,6 +673,42 @@ def test_a_fault_during_the_recovery_readback_keeps_the_inhibit() -> None:
             assert not await recovering  # the readback said released, but too early
             assert ctl.inhibited == fault
         assert await ctl.recovered()  # a readback begun after the faults decides
+
+    asyncio.run(go())
+
+
+def test_a_station_without_a_modem_waits_for_no_adapter_and_senses_no_channel() -> None:
+    # Decision 0089: nothing to wait for and no busy detector; the policy, the
+    # radio's health and the inhibit still decide.
+    sim = Simulation(1)
+    radio = SimRadio()
+    policy = TxPolicy(frozenset({1}), {1: BAND}, DutyCycle(10_000, 1.0, 60_000), 0)
+    ctl = TxController(sim.add_station("A").clock, sim, radio, policy, modem=False)
+    assert ctl.adapter_down is None and not ctl.channel_sensing
+    asyncio.run(transmit(ctl))  # no adapter_ready, no channel assessment
+    assert radio.keyed_count == 1
+    radio.healthy = False
+    assert denied(ctl) == "radio_unhealthy"
+    radio.healthy = True
+    other = TxRequest(2, 14_100_000, (300, 2800), 1_000)
+    assert denied(ctl, other) == "not_authorized"
+
+
+def test_idle_means_no_grant_and_nothing_in_flight() -> None:
+    async def go() -> None:
+        radio = SlowRadio()
+        ctl = loop_controller(radio)
+        assert ctl.idle
+        grant = await ctl.request(REQ)
+        await grant.__aenter__()
+        assert not ctl.idle  # a grant holds the radio
+        radio.readback_gate.clear()
+        ending = asyncio.ensure_future(grant.__aexit__(None, None, None))
+        await asyncio.sleep(0.05)
+        assert not ctl.idle  # its readback is in flight
+        radio.readback_gate.set()
+        await ending
+        assert ctl.idle
 
     asyncio.run(go())
 

@@ -84,7 +84,7 @@ class RadioPtt:
         else:
             self.port.set_lines(dtr=on)
 
-    async def _connection(self) -> RigctldClient:
+    async def connection(self) -> RigctldClient:
         """The connection to rigctld for releasing and reading back: a closed one is
         replaced by a new connection to the same rigctld."""
         if self.client.closed:
@@ -104,7 +104,7 @@ class RadioPtt:
         if self.ptt in LINE_PTT:
             self._set_line(False)
         else:
-            await (await self._connection()).command("set_ptt", "0")
+            await (await self.connection()).command("set_ptt", "0")
 
     def release(self) -> None:
         if self.ptt in LINE_PTT:
@@ -117,7 +117,7 @@ class RadioPtt:
 
     async def _release_by_cat(self) -> None:
         try:
-            await (await self._connection()).command("set_ptt", "0")
+            await (await self.connection()).command("set_ptt", "0")
         except RigctldError as e:
             self.release_error = str(e)
         else:
@@ -137,7 +137,7 @@ class RadioPtt:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.confirm_s
         while True:
-            answer = await (await self._connection()).command("get_ptt")
+            answer = await (await self.connection()).command("get_ptt")
             if self._line_high() or _transmitting(answer):
                 return False
             if loop.time() >= deadline:

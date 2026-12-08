@@ -76,11 +76,12 @@ class Station:
             )
         return path
 
+    async def open_radio(self, config: object) -> SimRadio:
+        return self.radio
+
     def boot(self, sim: Simulation, seed: str) -> None:
         """A gateway's start: station file, logs, store, radio, PTT, runtime."""
-        started = run_now(
-            start(self.station_file(), lambda c: self.radio, lambda: 0, to_stderr=False)
-        )
+        started = run_now(start(self.station_file(), self.open_radio, lambda: 0, to_stderr=False))
         if self.radio.keyed or started.inhibited is not None:
             self.problems.append(f"{self.call}: PTT not released and verified at start-up")
         self.started = started

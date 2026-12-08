@@ -9,6 +9,7 @@ import sys
 import tomllib
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -160,7 +161,7 @@ def args(*extra: str) -> argparse.Namespace:
 def test_the_g90_through_its_interface(tmp_path: Path) -> None:
     # A radio without USB: the interface pairs, the model is searched and its
     # profile offered; the profile's CAT rate is not repeated in the file.
-    op = Operator(["2", "g90", "1", "y", "", "", "y", "sv1teu", "y"])
+    op = Operator(["2", "g90", "1", "y", "", "", "y", "sv1teu", "y", "n"])
     tester = Tester()
     path = tmp_path / "station.toml"
     c = wizard(op, tester).run(path, args())
@@ -186,7 +187,7 @@ def test_the_g90_through_its_interface(tmp_path: Path) -> None:
 
 
 def test_an_ic7300_found_on_usb(tmp_path: Path) -> None:
-    op = Operator(["1", "1", "", "", "", "SV1TEU", "y"])
+    op = Operator(["1", "1", "", "", "", "SV1TEU", "y", "n"])
     path = tmp_path / "station.toml"
     c = wizard(op).run(path, args())
     config = load_config(path)
@@ -201,7 +202,7 @@ def test_an_ic7300_found_on_usb(tmp_path: Path) -> None:
 
 
 def test_a_radio_without_a_profile(tmp_path: Path) -> None:
-    op = Operator(["2", "example r-1", "1", "dtr", "4800", "n", "SV1TEU", "y"])
+    op = Operator(["2", "example r-1", "1", "dtr", "4800", "n", "SV1TEU", "y", "n"])
     path = tmp_path / "station.toml"
     c = wizard(op).run(path, args())
     config = load_config(path)
@@ -212,7 +213,7 @@ def test_a_radio_without_a_profile(tmp_path: Path) -> None:
 
 
 def test_a_declined_profile_leaves_the_hamlib_model(tmp_path: Path) -> None:
-    op = Operator(["1", "2", "ic7300", "1", "n", "cat", "", "", "SV1TEU", "y"])
+    op = Operator(["1", "2", "ic7300", "1", "n", "cat", "", "", "SV1TEU", "y", "n"])
     path = tmp_path / "station.toml"
     wizard(op).run(path, args())
     config = load_config(path)
@@ -221,7 +222,7 @@ def test_a_declined_profile_leaves_the_hamlib_model(tmp_path: Path) -> None:
 
 def test_hardware_handshake_reaches_the_connection_test(tmp_path: Path) -> None:
     tester = Tester()
-    op = Operator(["", "", "SV1TEU", "y", "y"])
+    op = Operator(["", "", "SV1TEU", "y", "y", "n"])
     wizard(op, tester).run(
         tmp_path / "station.toml", args("--serial", "/dev/ttyUSB3", "--model", "yaesu-ft991a")
     )
@@ -249,7 +250,7 @@ def test_an_existing_file_is_kept_without_force(tmp_path: Path) -> None:
     with pytest.raises(SetupError, match="--force"):
         wizard(Operator([])).run(path, args())
     assert path.read_text(encoding="utf-8") == "mine"
-    wizard(Operator(["1", "1", "", "", "", "SV1TEU", "y"])).run(path, args("--force"))
+    wizard(Operator(["1", "1", "", "", "", "SV1TEU", "y", "n"])).run(path, args("--force"))
     assert load_config(path).radio.model == "icom-ic7300"
 
 
@@ -353,7 +354,7 @@ def test_declining_the_antenna_question_leaves_the_port_closed(tmp_path: Path) -
 def test_the_safety_answers_must_be_typed(tmp_path: Path) -> None:
     # No default: an empty or unclear answer asks again; only "y" opens the port.
     tester = Tester()
-    op = Operator(["1", "1", "", "", "", "SV1TEU", "", "maybe", "y"])
+    op = Operator(["1", "1", "", "", "", "SV1TEU", "", "maybe", "y", "n"])
     wizard(op, tester).run(tmp_path / "s.toml", args())
     question = LOAD_QUESTION
     assert op.asked.count(question) == 3 and len(tester.settings) == 1
@@ -386,7 +387,7 @@ def test_a_yaesu_on_a_generic_bridge_chip_is_asked_about_an_interface(tmp_path: 
     suggested = ("yaesu-ft710", "yaesu-ft991a")
     radio = RadioCandidate(yaesu, (enhanced, standard), None, suggested)
     tester = Tester()
-    op = Operator(["1", "1", "2", "", "", "SV1TEU", "y", "y"])
+    op = Operator(["1", "1", "2", "", "", "SV1TEU", "y", "y", "n"])
     w = Wizard(
         op, hamlib(), load_profiles(), lambda: Discovery((enhanced, standard), (), (radio,)), tester
     )
@@ -419,7 +420,7 @@ def test_a_radio_named_by_its_own_usb_identity_is_not_asked_about_an_interface(
     port = SerialPort("/dev/serial/by-id/usb-r9-if00", "R-9", "/dev/ttyACM0", device, 0, True)
     radio = RadioCandidate(device, (port,), None, ("example-r9",))
     tester = Tester()
-    op = Operator(["1", "1", "", "", "SV1TEU", "y"])
+    op = Operator(["1", "1", "", "", "SV1TEU", "y", "n"])
     w = Wizard(
         op,
         hamlib(models),
@@ -455,7 +456,7 @@ def test_a_card_on_the_radios_own_usb_device_needs_no_hub_note(tmp_path: Path) -
     )
     card = SoundCard("usb-1-6", "IC705", 3, radio_usb, True, True)
     radio = RadioCandidate(radio_usb, (port,), card, ("icom-ic705",))
-    op = Operator(["1", "1", "", "", "y", "SV1TEU", "y"])
+    op = Operator(["1", "1", "", "", "y", "SV1TEU", "y", "n"])
     w = Wizard(
         op,
         hamlib(
@@ -513,3 +514,86 @@ def test_a_ptt_line_that_reads_high_fails_the_connection_test() -> None:
             connection_test(RadioSettings(TS480, radio.path, "cat", 38400), StuckHigh())
         )
         assert cat.ok  # with PTT by CAT the lines are not the PTT
+
+
+# ------------------------------------------------- the PTT test offer (decision 0089)
+
+
+class PttTester:
+    __test__ = False  # a stand-in for the PTT test, not a test class
+
+    def __init__(self, released: bool = True, error: str | None = None) -> None:
+        self.released = released
+        self.error = error
+        self.calls: list[tuple[Any, ...]] = []
+
+    async def __call__(self, config: Any, ui: Any, seconds: int, load: bool, *rest: Any) -> bool:
+        self.calls.append((config.radio.model, seconds, load))
+        if self.error is not None:
+            raise SetupError(self.error)
+        return self.released
+
+
+G90_ANSWERS = ["2", "g90", "1", "y", "", "", "y", "sv1teu", "y"]
+
+
+def test_the_ptt_test_runs_only_when_the_operator_types_yes(tmp_path: Path) -> None:
+    ptt = PttTester()
+    w = wizard(Operator([*G90_ANSWERS, "y"]))
+    w.ptt_tester = ptt
+    w.run(tmp_path / "station.toml", args())
+    assert ptt.calls == [("xiegu-g90", 2, False)]
+    declined = PttTester()
+    op = Operator([*G90_ANSWERS, ""])  # the default is no
+    w = wizard(op)
+    w.ptt_tester = declined
+    w.run(tmp_path / "other.toml", args())
+    assert declined.calls == []
+    assert any("python -m pyrsos.gateway.ptt_test" in line for line in op.said)
+
+
+def test_a_scripted_install_never_keys_the_radio(tmp_path: Path) -> None:
+    ptt = PttTester()
+    ui = Terminal(yes=True)
+    w = Wizard(ui, hamlib(), load_profiles(), found, Tester())
+    w.ptt_tester = ptt
+    argv = [str(tmp_path / "s.toml"), "--yes", "--load-connected", "--serial", "/dev/ttyUSB0"]
+    assert main([*argv, "--model", "xiegu-g90", "--callsign", "SV1TEU"], ui, w) == 0
+    assert ptt.calls == []
+
+
+def test_no_ptt_test_without_a_passed_connection_test(tmp_path: Path) -> None:
+    ptt = PttTester()
+    failed = Tester(ConnectionReport(False, None, None, None, None, None, ("no answer",)))
+    w = wizard(Operator([*G90_ANSWERS, "y"]), failed)
+    w.ptt_tester = ptt
+    w.run(tmp_path / "s.toml", args())  # the last "y" writes the file anyway
+    skipped = wizard(Operator(["2", "g90", "1", "y", "", "", "y", "sv1teu"]))
+    skipped.ptt_tester = ptt
+    skipped.run(tmp_path / "t.toml", args("--no-test"))
+    assert ptt.calls == []
+
+
+def test_a_ptt_test_that_stops_or_fails_keeps_the_station_file(tmp_path: Path) -> None:
+    for tester in (PttTester(error="no dummy load: the radio was not opened"), PttTester(False)):
+        op = Operator([*G90_ANSWERS, "y"])
+        w = wizard(op)
+        w.ptt_tester = tester
+        path = tmp_path / f"{len(tester.calls)}-{id(tester)}.toml"
+        w.run(path, args())
+        assert load_config(path).radio.model == "xiegu-g90"
+        assert any("run the PTT test again" in line or "stopped" in line for line in op.said)
+
+
+def test_the_interface_statement_is_written_for_the_gateway(tmp_path: Path) -> None:
+    # Decision 0085, point 12: the operator's answer reaches the station file.
+    tester = Tester()
+    op = Operator(["", "", "SV1TEU", "y", "y", "n"])
+    path = tmp_path / "s.toml"
+    wizard(op, tester).run(path, args("--serial", "/dev/ttyUSB3", "--model", "yaesu-ft991a"))
+    assert "rts_keys_transmitter = false" in path.read_text(encoding="utf-8")
+    assert load_config(path).radio.rts_keys_transmitter is False
+    ic7300 = tmp_path / "ic7300.toml"
+    wizard(Operator(["1", "1", "", "", "", "SV1TEU", "y", "n"])).run(ic7300, args())
+    assert "rts_keys_transmitter" not in ic7300.read_text(encoding="utf-8")
+    assert load_config(ic7300).radio.rts_keys_transmitter is None

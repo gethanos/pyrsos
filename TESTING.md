@@ -81,6 +81,42 @@ Answer its questions; it ends with a connection test and writes the file. Please
 
 Paste the wizard's whole output in the report.
 
+## The PTT test and the gateway on your radio (on `main`, Linux)
+
+**The PTT test transmits.** Set the radio to its lowest power, connect a dummy load to its antenna
+socket, and enable the radio's transmit time-out timer if it has one. The test asks you to type
+that a dummy load is connected, shows the frequency the radio is on, and transmits there only
+after you type yes, for 2 seconds unless you give `--seconds` (1 to 10):
+
+```bash
+uv run python -m pyrsos.gateway.ptt_test ~/pyrsos-station.toml
+```
+
+Watch the radio: it should transmit for the test's seconds and then return to receive, and the
+test should end with "PTT released and read back released". The setup wizard offers the same test
+when it has written the station file.
+
+How PTT is keyed decides what happens if the program dies while the radio transmits. With PTT on
+RTS or DTR the gateway holds the serial port so that the line drops when the program ends,
+however it ends. With PTT by CAT nothing on the computer can unkey the radio once the program is
+gone: the radio's own time-out timer, or switching it off, is what remains. If your cable keys
+the radio on RTS, prefer `ptt = "rts"`.
+
+The gateway itself runs with:
+
+```bash
+uv run python -m pyrsos.gateway.tokens ~/pyrsos-station.toml add me operator
+uv run python -m pyrsos.gateway ~/pyrsos-station.toml
+```
+
+The first command prints a sign-in token once. The gateway releases PTT and reads it back at
+start-up, watches the radio and serves its web interface and API on the address in the station
+file (`http://127.0.0.1:8080` unless set). It has no modem yet, so it sends and receives nothing:
+sessions and messages answer `no_modem_configured`. Stop it with Ctrl-C.
+
+Please report the radio, how it is connected, the PTT method, the Hamlib version, the whole
+output of the PTT test and what the radio did.
+
 ## Reporting
 
 Open an issue and choose **Test report** (it worked, or partly) or **Bug report** (something

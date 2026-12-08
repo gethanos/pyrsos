@@ -103,6 +103,7 @@ def test_state_endpoints(api: Api) -> None:
         "abc",
         "ok",
     )
+    assert status["modem"] is True  # a station with a modem (decision 0089)
     api.gw.inhibited = lambda: "ptt_stuck"
     assert api.http.get("/api/v1/radio", headers=viewer).json() == {
         "kind": "sim",
@@ -110,6 +111,7 @@ def test_state_endpoints(api: Api) -> None:
         "name": None,
         "hamlib_model": None,
         "verified": None,
+        "answers": None,  # a simulated station: no radio is watched
         "transmit": "ptt_stuck",
     }
     assert api.http.get("/api/v1/stations", headers=viewer).json() == []
