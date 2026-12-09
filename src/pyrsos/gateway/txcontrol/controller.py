@@ -21,15 +21,19 @@ it ends, so nothing else keys meanwhile.
 other, with the key-down limit as its planned airtime, reserved in the duty
 cycle before it starts. In ``DIALING`` it holds the radio while the dial is set
 and read back, which transmits nothing, so the watchdog is not yet armed; a
-fault meanwhile ends it there, and the tuner is never started. Only then
-``KEYING``, with the watchdog armed: its command starts the radio's tuner,
+fault meanwhile ends it there, and the tuner is never started. Once the dial is
+set, the inhibit, the adapter and the radio's health are checked again: any of
+them now refusing a transmission ends the grant without starting the tuner.
+Only then ``KEYING``, with the watchdog armed: its command starts the radio's tuner,
 which then transmits on its own; ``KEYED`` while PTT reads back keyed, read
 again and again; ``ENDED`` once a readback finds it released, its key-down time
 counted to that readback. The controller never unkeys a tune: the radio ends
 it. A tune still keyed when the watchdog fires at the key-down limit takes the
 fault path as ``tune_overrun``; the radio may go on tuning, and the inhibit
 holds until a readback finds PTT released. That readback finding it keyed keeps
-``tune_overrun``, since the radio may still be tuning.
+``tune_overrun``, since the radio may still be tuning. An adapter fault refuses
+new transmissions but does not touch a tune already started: the modem never
+knows a tuner exists, and nothing the controller sends would end the tune.
 
 **Radio operations in flight.** Every key, unkey and readback is counted from
 the moment it is sent until it returns, whatever grant it was for: a command
@@ -229,7 +233,7 @@ class TxController:
         and refuse new ones until the adapter reports READY (spec 13.3)."""
         self.adapter_down = reason
         self.log.append((self._now(), f"adapter {reason}"))
-        if self._grant is not None:
+        if self._grant is not None and not self._grant.tuning:  # a tune is the radio's
             self.spawn(self._unkey(self._grant, f"adapter {reason}"))
 
     def adapter_ready(self) -> None:
@@ -254,14 +258,22 @@ class TxController:
 
     # ---------------------------------------------------------------- checks
 
-    def _refusal(self, req: TxRequest) -> str | None:
-        now = self._now()
+    def _blocked(self) -> str | None:
+        """Why nothing may transmit now, whatever is asked: the inhibit, the
+        adapter, the radio's health."""
         if self.inhibited is not None:
             return "inhibited"
         if self.adapter_down is not None:
             return "adapter_unavailable"
         if not self.radio.healthy:
             return "radio_unhealthy"
+        return None
+
+    def _refusal(self, req: TxRequest) -> str | None:
+        now = self._now()
+        blocked = self._blocked()
+        if blocked is not None:
+            return blocked
         if self._grant is not None or self._in_flight or self.radio.keyed:
             return "busy"  # a command still in flight may yet act on the radio
         if req.channel_profile not in self.policy.authorized:
@@ -345,6 +357,12 @@ class TxController:
             raise TxDenied("radio_unhealthy") from e
         if grant.phase is not Phase.DIALING:
             return False  # a fault ended it while the dial was set: the tuner never starts
+        blocked = self._blocked()  # what changed while the dial was set
+        if blocked is not None:
+            grant.phase = Phase.ENDED
+            self._grant = None
+            self.log.append((self._now(), f"tune not started: {blocked}"))
+            raise TxDenied(blocked)
         now = self._now()
         grant.keyed_at = now
         grant.phase = Phase.KEYING

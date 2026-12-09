@@ -37,9 +37,11 @@ A tune on an antenna with a poor match lasts longer than into a dummy load; that
    followed by the requested dial goes ahead and is reported with the tune, and any other dial fails
    the tune before the tuner starts. Setting the dial transmits nothing and is not key-down time;
    the grant holds the radio meanwhile, and a fault in that time ends the grant before the tuner is
-   started, which is checked again just before it is. PTT is then read back, after the readback's
-   own settling period (0088), until it reads released: that completes the tune, and its key-down
-   time counts to that readback.
+   started, which is checked again just before it is, with the inhibit, the adapter and the radio's
+   health: any of them refusing a transmission by then ends the grant without starting the tuner. An
+   adapter fault during a tune leaves the tune to the radio. PTT is then read back, after the
+   readback's own settling period (0088), until it reads released: that completes the tune, and its
+   key-down time counts to that readback.
 3. **The key-down limit is a fault threshold, not a cutoff.** A tune's maximum duration (spec 13.3)
    is the station file's `limits.max_key_down_s`, 30 s unless set otherwise: no tuner-specific
    setting is added. It is reserved in the duty cycle before the tune starts, and it counts from the
@@ -69,13 +71,14 @@ A tune on an antenna with a poor match lasts longer than into a dummy load; that
 9. **Evidence in CI.** Over the simulated radio: a tune completed by the readback, the radio held by
    it, refused outside its band and when the reserved limit does not fit the duty cycle, an overrun
    kept while the radio still reads keyed; a refused frequency the dial then shows tuned on, and one
-   it does not show never tuned; a fault while the dial is set never starting the tuner, with the
-   grant released and the inhibit kept; a dial slower than the key-down limit not counted against
-   it. With Hamlib's real `rigctld` against the emulated TS-480: the tuner started by CAT on a
-   station keyed by RTS, the line never raised; an overrun lifted by the connection manager once the
-   radio ends its tune, with no radio fault; the station file's refusals; the API's request from the
-   operator alone, with a frequency and nothing else; a tune requested through the gateway's API on
-   the emulated radio.
+   it does not show never tuned; a fault or an adapter fault while the dial is set never starting
+   the tuner, with the grant released and the inhibit or the adapter's latch kept; an adapter fault
+   during a tune not ending it; a dial slower than the key-down limit not counted against it. With
+   Hamlib's real `rigctld` against the emulated TS-480: the tuner started by CAT on a station keyed
+   by RTS, the line never raised; an overrun lifted by the connection manager once the radio ends
+   its tune, with no radio fault; the station file's refusals; the API's request from the operator
+   alone, with a frequency and nothing else; a tune requested through the gateway's API on the
+   emulated radio.
 10. **Results on the Xiegu G90 (2026-12-09).** The gateway on a Raspberry Pi with Hamlib 4.6.2,
     PTT by RTS, the station file allowing a tune on 14.000 to 14.350 MHz; 1 W set, into a dummy
     load. Each result is what the radio did.

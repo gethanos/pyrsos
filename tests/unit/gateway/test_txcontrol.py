@@ -871,3 +871,43 @@ def test_setting_the_dial_is_not_key_down_time() -> None:
     ctl.radio = radio
     assert tuned(ctl)
     assert radio.tuned_at == [14_200_000] and ctl.inhibited is None
+
+
+def test_an_adapter_fault_while_the_dial_is_set_never_starts_the_tuner() -> None:
+    # An adapter fault ends no grant by itself; once the dial is set the tune is
+    # checked again, and the tuner is never started: the grant is released and
+    # the adapter's latch keeps refusing until it reports READY.
+    sim, _, ctl = setup()
+    radio = SlowDial(sim=sim, dial_ms=1_500, during=lambda: ctl.adapter_fault("failed"))
+    ctl.radio = radio
+    with pytest.raises(TxDenied) as exc:
+        tuned(ctl)
+    assert exc.value.reason == "adapter_unavailable"
+    assert radio.tuned_at == [] and not radio.keyed
+    assert ctl.idle and ctl._grant is None
+    assert ctl.adapter_down == "failed" and denied(ctl) == "adapter_unavailable"
+
+
+@dataclass(slots=True)
+class FailsAdapter(SlowReads):
+    """At the first readback of a tune, the adapter reports a fault."""
+
+    ctl: TxController | None = None
+
+    async def released(self) -> bool:
+        if self.ctl is not None and self.ctl.adapter_down is None:
+            self.ctl.adapter_fault("restarting")
+        return await SlowReads.released(self)
+
+
+def test_an_adapter_fault_during_a_tune_leaves_the_tune_to_the_radio() -> None:
+    # Nothing the controller sends would end a tune, and a readback that still
+    # found the radio tuning must not count as a stuck PTT: the tune completes,
+    # and the adapter's latch refuses what comes next (decision 0090).
+    sim, _, ctl = setup()
+    radio = FailsAdapter(sim=sim, tune_length=3, ctl=ctl)
+    ctl.radio = radio
+    assert tuned(ctl)
+    sim.run()
+    assert ctl.inhibited is None and "unkeyed" not in " ".join(w for _, w in ctl.log)
+    assert ctl.adapter_down == "restarting" and denied(ctl) == "adapter_unavailable"
