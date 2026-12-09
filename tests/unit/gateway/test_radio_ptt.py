@@ -211,7 +211,7 @@ def test_the_controller_releases_cat_ptt_after_a_cancelled_key() -> None:
             clock = SystemClock()
             scheduler = LoopScheduler(clock)
             policy = TxPolicy(
-                frozenset({1}), {1: (14_000_000, 14_350_000)}, DutyCycle(10_000, 1.0), 0
+                frozenset({1}), {1: ((14_000_000, 14_350_000),)}, DutyCycle(10_000, 1.0), 0
             )
             ctl = TxController(clock, scheduler, ptt, policy, spawn=scheduler.spawn)
             ctl.adapter_ready()
@@ -427,7 +427,7 @@ def test_the_controller_on_a_real_rigctld_ends_cuts_and_inhibits() -> None:
             clock = SystemClock()
             scheduler = LoopScheduler(clock)
             policy = TxPolicy(
-                frozenset({1}), {1: (14_000_000, 14_350_000)}, DutyCycle(10_000, 1.0), 0
+                frozenset({1}), {1: ((14_000_000, 14_350_000),)}, DutyCycle(10_000, 1.0), 0
             )
             ctl = TxController(clock, scheduler, ptt, policy, spawn=scheduler.spawn)
             ctl.adapter_ready()
@@ -450,6 +450,56 @@ def test_the_controller_on_a_real_rigctld_ends_cuts_and_inhibits() -> None:
             radio.stuck = False
             radio.transmitting = False  # the operator switched it off and on
             assert await ctl.recovered()
+        finally:
+            await client.close()
+            await o.stop()
+
+    with KenwoodRadio() as radio:
+        run(lambda: go(radio))
+
+
+@needs_hamlib
+def test_a_tune_on_a_real_rigctld_ends_when_the_radio_ends_it() -> None:
+    # The tune sets the dial and starts the radio's tuner by CAT, whatever the PTT
+    # method; the radio transmits until its tune ends, and the controller reads
+    # PTT back until it does (decision 0090). A tune longer than the key-down
+    # limit is an overrun: inhibited until the radio reads back released.
+    from pyrsos.gateway.clock import SystemClock
+    from pyrsos.gateway.txcontrol import (
+        DutyCycle,
+        LoopScheduler,
+        TxController,
+        TxPolicy,
+        TxRequest,
+    )
+    from tests.radio_emulator import KenwoodRadio, RecordedLines
+
+    async def go(radio: KenwoodRadio) -> None:
+        lines = RecordedLines()
+        o, client = await owned(radio, "rts", lines)
+        try:
+            # The readback's own timing, past Hamlib's caches (decision 0088): a read
+            # sooner after the tune starts gets the cached "released".
+            ptt = RadioPtt(client, "rts", o.port)
+            ptt.healthy = True
+            clock = SystemClock()
+            scheduler = LoopScheduler(clock)
+            policy = TxPolicy(
+                frozenset({1}), {1: ((14_000_000, 14_350_000),)}, DutyCycle(3_500, 1.0), 0
+            )
+            ctl = TxController(clock, scheduler, ptt, policy, spawn=scheduler.spawn, modem=False)
+            req = TxRequest(1, 14_200_000, (-3_000, 3_000), est_airtime_ms=3_500)
+            radio.tune_s = 1.5
+            assert await (await ctl.request(req)).tune()
+            assert radio.tunes == 1 and radio.frequency == "00014200000"
+            assert not radio.transmitting and ctl.idle and ctl.inhibited is None
+            assert "rts=True" not in " ".join(lines.log)  # the line never keyed the tune
+            radio.tune_s = 60.0  # far longer than the 3.5 s limit
+            assert not await (await ctl.request(req)).tune()
+            assert ctl.inhibited == "tune_overrun" and radio.transmitting
+            assert not await ctl.recovered() and ctl.inhibited == "tune_overrun"
+            radio.transmitting = False  # the radio ends its tune
+            assert await ctl.recovered() and ctl.inhibited is None
         finally:
             await client.close()
             await o.stop()

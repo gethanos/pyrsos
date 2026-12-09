@@ -106,6 +106,13 @@ class RadioPtt:
         else:
             await (await self.connection()).command("set_ptt", "0")
 
+    async def tune(self, dial_hz: int) -> None:
+        """Sets the dial and starts the radio's tuner by CAT, whatever the PTT
+        method: the radio then transmits on its own until its tune ends."""
+        self.keyed = True  # before the commands: the tune may start and then fail
+        await self.client.command("set_freq", str(dial_hz))
+        await self.client.command("vfo_op", "TUNE")
+
     def release(self) -> None:
         if self.ptt in LINE_PTT:
             assert self.port is not None

@@ -39,7 +39,7 @@ class Station:
         self.sim = sim
         self.adapter = FakeAdapter(clock, pyrsos_sim_capabilities(link_arq), script)  # type: ignore[arg-type]
         self.tracker = JobTracker(self.adapter.capabilities)
-        policy = TxPolicy(frozenset({1}), {1: (14_000_000, 14_350_000)}, DutyCycle(10_000, 0.5))
+        policy = TxPolicy(frozenset({1}), {1: ((14_000_000, 14_350_000),)}, DutyCycle(10_000, 0.5))
         self.radio = SimRadio()
         self.controller = TxController(clock, sim, self.radio, policy)
         self.controller.adapter_ready()  # decision 0079

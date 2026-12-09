@@ -30,7 +30,7 @@ pytestmark = [
     needs_hamlib,
 ]
 
-POLICY = TxPolicy(frozenset({1}), {1: (14_000_000, 14_350_000)}, DutyCycle(30_000, 1.0), 0)
+POLICY = TxPolicy(frozenset({1}), {1: ((14_000_000, 14_350_000),)}, DutyCycle(30_000, 1.0), 0)
 QUICK = {"settle_s": 0.1, "confirm_s": 0.1, "poll_s": 0.05}  # line PTT: no CAT cache to wait out
 
 

@@ -3,7 +3,7 @@
 (T2.6, T5.8)."""
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import pytest
 
@@ -85,7 +85,7 @@ def setup(
     ``quiet_since`` (decision 0078)."""
     sim = Simulation(1)
     radio = SimRadio()
-    policy = TxPolicy(frozenset({1}), {1: BAND}, DutyCycle(10_000, fraction, 60_000), listen_ms)
+    policy = TxPolicy(frozenset({1}), {1: (BAND,)}, DutyCycle(10_000, fraction, 60_000), listen_ms)
     clock = sim.add_station("A").clock
     ctl = TxController(clock, sim, radio, policy)
     ctl.adapter_ready()  # the adapter said READY (decision 0079)
@@ -324,7 +324,7 @@ class FailingPtt(SimRadio):
 def failing_setup() -> tuple[FailingPtt, TxController]:
     sim = Simulation(1)
     radio = FailingPtt()
-    policy = TxPolicy(frozenset({1}), {1: BAND}, DutyCycle(10_000, 1.0, 60_000), 0)
+    policy = TxPolicy(frozenset({1}), {1: (BAND,)}, DutyCycle(10_000, 1.0, 60_000), 0)
     ctl = TxController(sim.add_station("A").clock, sim, radio, policy)
     ctl.adapter_ready()
     ctl.channel_assessed(False, -1_000_000)
@@ -440,7 +440,7 @@ def loop_controller(radio: SimRadio) -> TxController:
 
     clock = SystemClock()
     scheduler = LoopScheduler(clock)
-    policy = TxPolicy(frozenset({1}), {1: BAND}, DutyCycle(10_000, 1.0, 60_000), 0)
+    policy = TxPolicy(frozenset({1}), {1: (BAND,)}, DutyCycle(10_000, 1.0, 60_000), 0)
     ctl = TxController(clock, scheduler, radio, policy, spawn=scheduler.spawn)
     ctl.adapter_ready()
     ctl.channel_assessed(False, -1_000_000)
@@ -682,7 +682,7 @@ def test_a_station_without_a_modem_waits_for_no_adapter_and_senses_no_channel() 
     # radio's health and the inhibit still decide.
     sim = Simulation(1)
     radio = SimRadio()
-    policy = TxPolicy(frozenset({1}), {1: BAND}, DutyCycle(10_000, 1.0, 60_000), 0)
+    policy = TxPolicy(frozenset({1}), {1: (BAND,)}, DutyCycle(10_000, 1.0, 60_000), 0)
     ctl = TxController(sim.add_station("A").clock, sim, radio, policy, modem=False)
     assert ctl.adapter_down is None and not ctl.channel_sensing
     asyncio.run(transmit(ctl))  # no adapter_ready, no channel assessment
@@ -734,3 +734,97 @@ def test_the_loop_scheduler_runs_actions_at_their_time_and_keeps_tasks() -> None
         assert done.is_set() and fired[0] == -1 and 90 <= fired[1] < 200
 
     asyncio.run(go())
+
+
+# ----------------------------------------------------------------------- tunes
+
+TUNE = TxRequest(
+    channel_profile=1, dial_hz=14_200_000, occupied_hz=(-3_000, 3_000), est_airtime_ms=10_000
+)
+
+
+@dataclass(slots=True)
+class SlowReads(SimRadio):
+    """Each readback takes half a second of the simulation's time, so a tune that
+    lasts many readbacks runs into the controller's watchdog."""
+
+    sim: Simulation | None = None
+    held: list[str] = field(default_factory=list)  # what a request got during the tune
+
+    async def released(self) -> bool:
+        assert self.sim is not None
+        self.sim.run(until_ms=self.sim.now_ms + 500)
+        return await SimRadio.released(self)
+
+
+def tuned(ctl: TxController, req: TxRequest = TUNE) -> bool:
+    async def go() -> bool:
+        return await (await ctl.request(req)).tune()
+
+    return asyncio.run(go())
+
+
+def test_a_tune_ends_when_the_radio_reads_back_released() -> None:
+    # The radio ends its tune; the controller only reads PTT back until it does,
+    # and never unkeys it (decision 0090).
+    sim, radio, ctl = setup()
+    radio.tune_length = 3
+    assert tuned(ctl)
+    assert radio.tuned_at == [14_200_000] and radio.tune_reads == 0
+    assert ctl.idle and ctl.inhibited is None
+    assert [what for _, what in ctl.log] == ["adapter ready", "tuning", "tuned"]
+    sim.run()  # the watchdog finds the tune ended
+
+
+@dataclass(slots=True)
+class Asks(SlowReads):
+    """At each readback of a tune, asks the controller for another transmission."""
+
+    ctl: TxController | None = None
+
+    async def released(self) -> bool:
+        assert self.ctl is not None
+        try:
+            await self.ctl.request(REQ)
+        except TxDenied as e:
+            self.held.append(e.reason)
+        else:
+            self.held.append("granted")
+        return await SlowReads.released(self)
+
+
+def test_a_tune_holds_the_radio_until_it_ends() -> None:
+    sim, _, ctl = setup()
+    radio = Asks(sim=sim, tune_length=4, ctl=ctl)
+    ctl.radio = radio
+    assert tuned(ctl)
+    assert radio.held == ["busy"] * 5  # four readbacks keyed, the fifth released
+
+
+def test_a_tune_is_checked_like_any_transmission() -> None:
+    _, radio, ctl = setup()
+    outside = TxRequest(1, 14_349_000, (-3_000, 3_000), 10_000)  # its carrier past the edge
+    with pytest.raises(TxDenied) as exc:
+        tuned(ctl, outside)
+    assert exc.value.reason == "band" and radio.tuned_at == []
+    _, radio, ctl = setup(fraction=0.2)  # 12 s in the minute
+    ctl.policy.duty.record(-5_000, -1_000)  # 4 s used: the reserved 10 s no longer fit
+    with pytest.raises(TxDenied) as exc:
+        tuned(ctl)
+    assert exc.value.reason == "duty_cycle" and radio.tuned_at == []
+
+
+def test_a_tune_past_the_key_down_limit_is_an_overrun_the_radio_ends() -> None:
+    # At the limit the fault path runs as tune_overrun: inhibited, released by the
+    # direct path, but the radio may go on tuning. A readback that still finds it
+    # keyed keeps tune_overrun; once it reads released, transmission returns.
+    sim, _, ctl = setup()
+    radio = SlowReads(sim=sim, tune_length=100)  # 50 s of readbacks, past the 10 s limit
+    ctl.radio = radio
+    assert not tuned(ctl)
+    assert ctl.inhibited == "tune_overrun" and ctl.idle
+    assert ("tuned" not in [what for _, what in ctl.log]) and radio.tune_reads > 0
+    assert not recovered(ctl)  # the radio is still tuning
+    assert ctl.inhibited == "tune_overrun"
+    radio.tune_reads = 0  # its tune ends
+    assert recovered(ctl) and ctl.inhibited is None

@@ -7,7 +7,7 @@ waits, so the simulator completes every call at once (``run_now``).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 
@@ -19,6 +19,9 @@ class SimRadio:
     healthy: bool = True
     stuck: bool = False  # an unkey command does not take effect
     keyed_count: int = 0
+    tune_length: int = 1  # readbacks for which a tune still reads keyed
+    tune_reads: int = 0
+    tuned_at: list[int] = field(default_factory=list)
 
     async def key(self) -> None:
         self.keyed = True
@@ -33,7 +36,17 @@ class SimRadio:
         self.keyed = False
 
     async def released(self) -> bool:
+        if self.tune_reads:  # a tune still running, for this many readbacks
+            self.tune_reads -= 1
+            return False
         return not self.keyed
+
+    async def tune(self, dial_hz: int) -> None:
+        """A tune that reads keyed for ``tune_length`` readbacks, then ends on its
+        own; with ``stuck`` it never ends."""
+        self.tuned_at.append(dial_hz)
+        self.tune_reads = self.tune_length
+        self.keyed = self.stuck
 
 
 if TYPE_CHECKING:

@@ -63,7 +63,7 @@ def policy(frequency_hz: int, seconds: int) -> TxPolicy:
     for its seconds."""
     edges = (frequency_hz + PASSBAND_HZ[0], frequency_hz + PASSBAND_HZ[1])
     return TxPolicy(
-        frozenset({TEST_CARRIER}), {TEST_CARRIER: edges}, DutyCycle(seconds * 1000, 1.0)
+        frozenset({TEST_CARRIER}), {TEST_CARRIER: (edges,)}, DutyCycle(seconds * 1000, 1.0)
     )
 
 

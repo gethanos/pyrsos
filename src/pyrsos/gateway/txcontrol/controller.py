@@ -17,6 +17,17 @@ back released, or when a fault drops it. Its key-down time counts for the duty
 cycle from keying to unkeying. The grant holds the radio from ``KEYING`` until
 it ends, so nothing else keys meanwhile.
 
+**A tune** (spec 13.2, 13.3; decision 0090) is a grant too, checked like any
+other, with the key-down limit as its planned airtime, reserved in the duty
+cycle before it starts. In ``KEYING`` its command starts the radio's tuner,
+which then transmits on its own; ``KEYED`` while PTT reads back keyed, read
+again and again; ``ENDED`` once a readback finds it released, its key-down time
+counted to that readback. The controller never unkeys a tune: the radio ends
+it. A tune still keyed when the watchdog fires at the key-down limit takes the
+fault path as ``tune_overrun``; the radio may go on tuning, and the inhibit
+holds until a readback finds PTT released. That readback finding it keyed keeps
+``tune_overrun``, since the radio may still be tuning.
+
 **Radio operations in flight.** Every key, unkey and readback is counted from
 the moment it is sent until it returns, whatever grant it was for: a command
 cut off by the watchdog or a fault may still act on the radio. While one is in
@@ -24,8 +35,9 @@ flight no grant is given and recovery is refused.
 
 **Faults.** A radio operation that fails or is cancelled, a key command that
 returns after its grant ended, a readback that finds PTT still keyed, a radio
-fault, an emergency stop and a fault found outside the controller (``inhibit``,
-such as start-up's PTT check) all take one path: transmission inhibited first,
+fault, an emergency stop, a tune past the key-down limit and a fault found
+outside the controller (``inhibit``, such as start-up's PTT check) all take one
+path: transmission inhibited first,
 the grant ended with its key-down time counted, and PTT released by the most
 direct path the radio offers (Guide 4, PTT release paths). The inhibit holds
 until ``recovered()``, with nothing in flight, finds the radio healthy and PTT
@@ -103,7 +115,9 @@ class TxPolicy:
     """Operator authorization and limits for one station (spec 13.3)."""
 
     authorized: frozenset[int]  # channel profiles the operator authorized
-    bands_hz: Mapping[int, tuple[int, int]]  # channel profile -> allowed edges, absolute Hz
+    # channel profile -> the ranges it may occupy, absolute Hz: the whole occupied
+    # passband falls inside one of them
+    bands_hz: Mapping[int, tuple[tuple[int, int], ...]]
     duty: DutyCycle = field(compare=False)
     listen_ms: int = 0  # minimum quiet time before keying
 
@@ -129,6 +143,7 @@ class Grant:
     keyed_at: int | None = None
     ended_at: int | None = None  # key-down counted from keyed_at to here
     cut_by_watchdog: bool = False
+    tuning: bool = False  # a tune: the radio, not the controller, ends it
 
     async def __aenter__(self) -> Grant:
         await self.controller._key(self)
@@ -136,6 +151,11 @@ class Grant:
 
     async def __aexit__(self, *exc: object) -> None:
         await self.controller._unkey(self, "end")
+
+    async def tune(self) -> bool:
+        """Starts the radio's tuner under this grant and waits until it ends; True
+        when PTT reads back released before the key-down limit (decision 0090)."""
+        return await self.controller._tune(self)
 
     @property
     def keyed(self) -> bool:
@@ -242,9 +262,9 @@ class TxController:
             return "busy"  # a command still in flight may yet act on the radio
         if req.channel_profile not in self.policy.authorized:
             return "not_authorized"
-        edges = self.policy.bands_hz.get(req.channel_profile)
         low, high = req.dial_hz + req.occupied_hz[0], req.dial_hz + req.occupied_hz[1]
-        if edges is None or low < edges[0] or high > edges[1]:
+        ranges = self.policy.bands_hz.get(req.channel_profile, ())
+        if not any(edge_low <= low and high <= edge_high for edge_low, edge_high in ranges):
             return "band"
         if self.channel_sensing:
             busy, since = self.channel
@@ -308,7 +328,48 @@ class TxController:
         grant.phase = Phase.KEYED
         self.log.append((now, "keyed"))
 
+    async def _tune(self, grant: Grant) -> bool:
+        reason = self._refusal(grant.request)  # time may have passed since request()
+        if reason is not None:
+            raise TxDenied(reason)
+        now = self._now()
+        grant.keyed_at = now
+        grant.phase = Phase.KEYING
+        grant.tuning = True
+        self._grant = grant
+        limit = min(grant.request.est_airtime_ms, self.policy.duty.max_keydown_ms)
+        self.scheduler.schedule(now + limit, lambda: self._watchdog(grant))
+        try:
+            await self._radio_op("tune", lambda: self.radio.tune(grant.request.dial_hz))
+        except Exception as e:  # released and inhibited: refuse the grant
+            raise TxDenied("radio_unhealthy") from e
+        if grant.phase is not Phase.KEYING:
+            return False  # the watchdog or a fault ended it while the command was out
+        grant.phase = Phase.KEYED
+        self.log.append((now, "tuning"))
+        while True:
+            try:
+                released = await self._radio_op("PTT read-back", self.radio.released)
+            except Exception:
+                return False  # released and inhibited
+            if grant.phase is not Phase.KEYED:
+                return False  # past the key-down limit, or a fault, during the readback
+            if released:
+                break
+        end = self._now()
+        grant.ended_at = end
+        self.policy.duty.record(now, end)
+        grant.phase = Phase.ENDED
+        self._grant = None
+        self.log.append((end, "tuned"))
+        return True
+
     def _watchdog(self, grant: Grant) -> None:
+        if grant.tuning:
+            if grant.phase in (Phase.KEYING, Phase.KEYED):
+                grant.cut_by_watchdog = True
+                self._drop("tune_overrun")  # the radio ends its tune; nothing unkeys it
+            return
         if grant.phase in (Phase.KEYING, Phase.KEYED):
             grant.cut_by_watchdog = True
             self.spawn(self._unkey(grant, "watchdog"))
@@ -371,7 +432,8 @@ class TxController:
         """Re-enables transmission only when the radio is healthy and reads back
         unkeyed, with no grant holding the radio and nothing in flight: what those
         still do decides first. A fault during the readback keeps the inhibit; a
-        readback that finds PTT keyed takes the fault path, as ``ptt_stuck``."""
+        readback that finds PTT keyed takes the fault path, as ``ptt_stuck``, except
+        after a tune past its limit, which the radio may still be finishing."""
         if self._grant is not None or self._in_flight or not self.radio.healthy:
             return False
         faults = self._faults
@@ -382,7 +444,8 @@ class TxController:
         if self._faults != faults:
             return False
         if not released:
-            self._drop("ptt_stuck")
+            if self.inhibited != "tune_overrun":
+                self._drop("ptt_stuck")
             return False
         self.inhibited = None
         self.log.append((self._now(), "recovered"))
