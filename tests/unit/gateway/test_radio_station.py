@@ -368,7 +368,7 @@ def test_a_tune_that_fails_says_what_the_radio_said(tmp_path: Path) -> None:
         async def refused(dial_hz: int) -> None:
             raise RigctldError("the radio reads 14270000 Hz, not 14200000 Hz: no tune")
 
-        s.radio.ptt.tune = refused  # type: ignore[method-assign]
+        s.radio.ptt.dial = refused  # type: ignore[method-assign]
         try:
             assert not await (await s.radio.tune(14_200_000))
             assert s.told[-1] == (
@@ -396,16 +396,16 @@ def test_a_frequency_refused_then_taken_is_reported_with_the_tune(tmp_path: Path
         await s.radio.open()
         ptt = s.radio.ptt
         assert ptt is not None
-        tune = ptt.tune
+        dial = ptt.dial
         note = (
             "rigctld set_freq was refused (Hamlib error -9); the radio reads 14200000 Hz, as asked"
         )
 
         async def refused_then_taken(dial_hz: int) -> None:
-            await tune(dial_hz)
+            await dial(dial_hz)
             ptt.tune_note = note
 
-        ptt.tune = refused_then_taken  # type: ignore[method-assign]
+        ptt.dial = refused_then_taken  # type: ignore[method-assign]
         emulated.tune_s = 1.5
         try:
             assert await (await s.radio.tune(14_200_000))

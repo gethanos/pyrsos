@@ -3,6 +3,7 @@
 (T2.6, T5.8)."""
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import pytest
@@ -828,3 +829,45 @@ def test_a_tune_past_the_key_down_limit_is_an_overrun_the_radio_ends() -> None:
     assert ctl.inhibited == "tune_overrun"
     radio.tune_reads = 0  # its tune ends
     assert recovered(ctl) and ctl.inhibited is None
+
+
+@dataclass(slots=True)
+class SlowDial(SimRadio):
+    """Setting the dial takes ``dial_ms`` of the simulation's time, as the G90's
+    frequency command takes seconds; ``during`` runs meanwhile."""
+
+    sim: Simulation | None = None
+    dial_ms: int = 0
+    during: Callable[[], None] | None = None
+
+    async def dial(self, dial_hz: int) -> None:
+        assert self.sim is not None
+        self.sim.run(until_ms=self.sim.now_ms + self.dial_ms)
+        if self.during is not None:
+            self.during()
+        await SimRadio.dial(self, dial_hz)
+
+
+def test_a_fault_while_the_dial_is_set_never_starts_the_tuner() -> None:
+    # On the G90 the 1 s limit ran out while the frequency was still being set,
+    # and the tuner was started after the inhibit. A fault while the dial is set
+    # ends the grant there: the tuner is never started, the radio is free again
+    # and the inhibit holds (decision 0090).
+    sim, _, ctl = setup()
+    radio = SlowDial(sim=sim, dial_ms=1_500, during=ctl.radio_fault)  # the radio fails
+    ctl.radio = radio
+    assert not tuned(ctl)
+    assert radio.tuned_at == [] and not radio.keyed
+    assert ctl.idle and ctl._grant is None
+    assert ctl.inhibited == "radio_fault"
+    assert denied(ctl) == "inhibited"
+
+
+def test_setting_the_dial_is_not_key_down_time() -> None:
+    # The dial takes longer than the 10 s key-down limit: no carrier yet, so no
+    # overrun; the limit counts from the tuner's start.
+    sim, _, ctl = setup()
+    radio = SlowDial(sim=sim, dial_ms=12_000, tune_length=2)
+    ctl.radio = radio
+    assert tuned(ctl)
+    assert radio.tuned_at == [14_200_000] and ctl.inhibited is None

@@ -35,16 +35,18 @@ A tune on an antenna with a poor match lasts longer than into a dummy load; that
    the PTT method. The dial read back decides, not the radio's answer: the G90 answers the frequency
    command with a refusal (Hamlib error -9) and takes the frequency all the same, so a refusal
    followed by the requested dial goes ahead and is reported with the tune, and any other dial fails
-   the tune before the tuner starts. PTT is then read back, after the readback's own settling period
-   (0088), until it reads released: that completes the tune, and its key-down time counts to that
-   readback.
+   the tune before the tuner starts. Setting the dial transmits nothing and is not key-down time;
+   the grant holds the radio meanwhile, and a fault in that time ends the grant before the tuner is
+   started, which is checked again just before it is. PTT is then read back, after the readback's
+   own settling period (0088), until it reads released: that completes the tune, and its key-down
+   time counts to that readback.
 3. **The key-down limit is a fault threshold, not a cutoff.** A tune's maximum duration (spec 13.3)
    is the station file's `limits.max_key_down_s`, 30 s unless set otherwise: no tuner-specific
-   setting is added. It is reserved in the duty cycle before the tune starts. A tune still keyed
-   at the limit has failed: the controller takes its fault path as `tune_overrun`, transmission
-   is inhibited and PTT released by the direct path, while the radio may go on tuning. The 30 s
-   is the station's operational limit for any key-down, not a guaranteed tuner completion time
-   and not an RF cutoff.
+   setting is added. It is reserved in the duty cycle before the tune starts, and it counts from the
+   tuner's start, not from the request. A tune still keyed at the limit has failed: the controller
+   takes its fault path as `tune_overrun`, transmission is inhibited and PTT released by the direct
+   path, while the radio may go on tuning. The 30 s is the station's operational limit for any
+   key-down, not a guaranteed tuner completion time and not an RF cutoff.
 4. **An overrun clears when the radio ends its tune.** A readback that finds PTT keyed keeps
    `tune_overrun`, since the radio may still be tuning; once one finds it released, the connection
    manager lifts the inhibit. A tune past its limit is reported, not treated as a radio fault.

@@ -537,7 +537,8 @@ def test_a_tune_goes_by_the_dial_read_back_not_by_the_radios_answer() -> None:
     async def go() -> None:
         takes = Dial(takes=True)
         ptt = RadioPtt(takes, "cat")  # type: ignore[arg-type]
-        await ptt.tune(14_200_000)
+        await ptt.dial(14_200_000)
+        await ptt.tune()
         assert takes.sent == [("set_freq", "14200000"), ("get_freq",), ("vfo_op", "TUNE")]
         assert ptt.keyed
         assert ptt.tune_note == (
@@ -546,7 +547,7 @@ def test_a_tune_goes_by_the_dial_read_back_not_by_the_radios_answer() -> None:
         stays = Dial(takes=False)
         ptt = RadioPtt(stays, "cat")  # type: ignore[arg-type]
         with pytest.raises(RigctldError) as failed:
-            await ptt.tune(14_200_000)
+            await ptt.dial(14_200_000)
         assert str(failed.value) == (
             "rigctld set_freq was refused (Hamlib error -9); "
             "the radio reads 14270000 Hz, not 14200000 Hz: no tune"
@@ -566,7 +567,7 @@ def test_a_tune_whose_frequency_command_gets_no_answer_fails() -> None:
         silent = Silent(takes=False)
         ptt = RadioPtt(silent, "cat")  # type: ignore[arg-type]
         with pytest.raises(RigctldError, match="did not answer"):
-            await ptt.tune(14_200_000)
+            await ptt.dial(14_200_000)
         assert silent.sent == [("set_freq", "14200000")]
 
     run(go)

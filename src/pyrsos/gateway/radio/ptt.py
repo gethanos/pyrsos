@@ -109,12 +109,11 @@ class RadioPtt:
         else:
             await (await self.connection()).command("set_ptt", "0")
 
-    async def tune(self, dial_hz: int) -> None:
-        """Sets the dial, reads it back, and starts the radio's tuner by CAT,
-        whatever the PTT method: the radio then transmits on its own until its
-        tune ends. The dial counts as set when it reads back so, whatever the
-        radio answered: some radios refuse a frequency they then take, as the
-        G90 does (decision 0090). A dial that reads otherwise is never tuned on."""
+    async def dial(self, dial_hz: int) -> None:
+        """Sets the dial for a tune and reads it back. The dial counts as set when
+        it reads back so, whatever the radio answered: some radios refuse a
+        frequency they then take, as the G90 does (decision 0090). A dial that
+        reads otherwise raises, so the tune never starts."""
         self.tune_note = None
         refused = ""
         try:
@@ -134,6 +133,10 @@ class RadioPtt:
             raise RigctldError(f"{refused}the radio reads {dial} Hz, not {dial_hz} Hz: no tune")
         if refused:
             self.tune_note = f"{refused}the radio reads {dial} Hz, as asked"
+
+    async def tune(self) -> None:
+        """Starts the radio's tuner by CAT, whatever the PTT method: the radio then
+        transmits on its own until its tune ends."""
         self.keyed = True  # before the command: the tune may start and then fail
         await self.client.command("vfo_op", "TUNE")
 

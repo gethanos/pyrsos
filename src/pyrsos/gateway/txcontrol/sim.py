@@ -22,6 +22,7 @@ class SimRadio:
     tune_length: int = 1  # readbacks for which a tune still reads keyed
     tune_reads: int = 0
     tuned_at: list[int] = field(default_factory=list)
+    dial_hz: int = 0
 
     async def key(self) -> None:
         self.keyed = True
@@ -41,10 +42,13 @@ class SimRadio:
             return False
         return not self.keyed
 
-    async def tune(self, dial_hz: int) -> None:
+    async def dial(self, dial_hz: int) -> None:
+        self.dial_hz = dial_hz
+
+    async def tune(self) -> None:
         """A tune that reads keyed for ``tune_length`` readbacks, then ends on its
         own; with ``stuck`` it never ends."""
-        self.tuned_at.append(dial_hz)
+        self.tuned_at.append(self.dial_hz)
         self.tune_reads = self.tune_length
         self.keyed = self.stuck
 

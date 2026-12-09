@@ -19,7 +19,10 @@ it ends, so nothing else keys meanwhile.
 
 **A tune** (spec 13.2, 13.3; decision 0090) is a grant too, checked like any
 other, with the key-down limit as its planned airtime, reserved in the duty
-cycle before it starts. In ``KEYING`` its command starts the radio's tuner,
+cycle before it starts. In ``DIALING`` it holds the radio while the dial is set
+and read back, which transmits nothing, so the watchdog is not yet armed; a
+fault meanwhile ends it there, and the tuner is never started. Only then
+``KEYING``, with the watchdog armed: its command starts the radio's tuner,
 which then transmits on its own; ``KEYED`` while PTT reads back keyed, read
 again and again; ``ENDED`` once a readback finds it released, its key-down time
 counted to that readback. The controller never unkeys a tune: the radio ends
@@ -126,6 +129,7 @@ class Phase(Enum):
     """A grant's life; see the module's description."""
 
     READY = "ready"
+    DIALING = "dialing"  # a tune's dial being set: nothing transmits yet
     KEYING = "keying"
     KEYED = "keyed"
     UNKEYING = "unkeying"
@@ -332,15 +336,22 @@ class TxController:
         reason = self._refusal(grant.request)  # time may have passed since request()
         if reason is not None:
             raise TxDenied(reason)
+        grant.tuning = True
+        grant.phase = Phase.DIALING
+        self._grant = grant
+        try:
+            await self._radio_op("dial", lambda: self.radio.dial(grant.request.dial_hz))
+        except Exception as e:  # released and inhibited: refuse the grant
+            raise TxDenied("radio_unhealthy") from e
+        if grant.phase is not Phase.DIALING:
+            return False  # a fault ended it while the dial was set: the tuner never starts
         now = self._now()
         grant.keyed_at = now
         grant.phase = Phase.KEYING
-        grant.tuning = True
-        self._grant = grant
         limit = min(grant.request.est_airtime_ms, self.policy.duty.max_keydown_ms)
         self.scheduler.schedule(now + limit, lambda: self._watchdog(grant))
         try:
-            await self._radio_op("tune", lambda: self.radio.tune(grant.request.dial_hz))
+            await self._radio_op("tune", self.radio.tune)
         except Exception as e:  # released and inhibited: refuse the grant
             raise TxDenied("radio_unhealthy") from e
         if grant.phase is not Phase.KEYING:
