@@ -229,8 +229,10 @@ class TxController:
         self.channel = (busy, at_ms)
 
     def adapter_fault(self, reason: str) -> None:
-        """The adapter is restarting or failed: abort any transmission, release PTT,
-        and refuse new ones until the adapter reports READY (spec 13.3)."""
+        """The adapter is restarting or failed: abort a transmission in progress and
+        release PTT, and refuse new ones until the adapter reports READY (spec
+        13.3). A tune already started is the radio's and is left to it; a tune
+        whose dial is still being set never starts the tuner (decision 0090)."""
         self.adapter_down = reason
         self.log.append((self._now(), f"adapter {reason}"))
         if self._grant is not None and not self._grant.tuning:  # a tune is the radio's
