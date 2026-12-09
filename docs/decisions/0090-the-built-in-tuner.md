@@ -66,11 +66,36 @@ A tune on an antenna with a poor match lasts longer than into a dummy load; that
 8. **The Guide's done-when follows.** "A tune request that keys only under a grant and stops at
    its limit" becomes "a tune request that keys only under a grant; a radio still transmitting
    past the key-down limit is a fault that inhibits transmission".
-9. **Evidence in CI.** Over the simulated radio: a tune completed by the readback, the radio held
-   by it, refused outside its band and when the reserved limit does not fit the duty cycle, an
-   overrun kept while the radio still reads keyed; a refused frequency the dial then shows tuned
-   on, and one it does not show never tuned. With Hamlib's real `rigctld` against the
-   emulated TS-480: the tuner started by CAT on a station keyed by RTS, the line never raised; an
-   overrun lifted by the connection manager once the radio ends its tune, with no radio fault;
-   the station file's refusals; the API's request from the operator alone, with a frequency and
-   nothing else; a tune requested through the gateway's API on the emulated radio.
+9. **Evidence in CI.** Over the simulated radio: a tune completed by the readback, the radio held by
+   it, refused outside its band and when the reserved limit does not fit the duty cycle, an overrun
+   kept while the radio still reads keyed; a refused frequency the dial then shows tuned on, and one
+   it does not show never tuned; a fault while the dial is set never starting the tuner, with the
+   grant released and the inhibit kept; a dial slower than the key-down limit not counted against
+   it. With Hamlib's real `rigctld` against the emulated TS-480: the tuner started by CAT on a
+   station keyed by RTS, the line never raised; an overrun lifted by the connection manager once the
+   radio ends its tune, with no radio fault; the station file's refusals; the API's request from the
+   operator alone, with a frequency and nothing else; a tune requested through the gateway's API on
+   the emulated radio.
+10. **Results on the Xiegu G90 (2026-12-09).** The gateway on a Raspberry Pi with Hamlib 4.6.2,
+    PTT by RTS, the station file allowing a tune on 14.000 to 14.350 MHz; 1 W set, into a dummy
+    load. Each result is what the radio did.
+    - A tune asked for 7.1 MHz was refused with `band`, and the radio did not transmit.
+    - The G90 answers the frequency command with a refusal: `-9` when the dial was already there
+      or moved quickly, `-5` after about 4 s of Hamlib's retries when it was moved by hand
+      first, and once accepted it. In each of five tunes requested in a row, the dial then read
+      the requested frequency, the radio tuned, and PTT read back released completed the tune;
+      the log showed what the radio answered with each. In an earlier series the dial twice read
+      another frequency at once and the tune was refused without starting the tuner, the radio
+      showing the requested frequency only afterwards; this was not seen again.
+    - The gateway killed with SIGKILL about 3 s after a tune was requested, about when the
+      tuner was started: the radio finished its tune on its own, and no `rigctld` was left.
+      Started again, the gateway released and verified PTT.
+    - With `limits.max_key_down_s = 1`, a first run showed the tuner started after the limit had
+      run out while the frequency was still being set, the tune already failed as
+      `tune_overrun`: the dial and the tuner's start were then one operation. With the dial set
+      first and the limit counted from the tuner's start (point 2), the frequency took about
+      1.7 s with transmission still allowed, the tuner was started, the limit ran out during the
+      carrier, the tune failed as `tune_overrun`, the radio finished its tune, and transmission
+      was allowed again about 3 s later, once PTT read back released.
+    - With the 30 s limit again, a tune completed 2.6 s after the tuner was started, the time to
+      the readback that found PTT released.
