@@ -220,7 +220,7 @@ def runtime_station(
     config = dataclasses.replace(config, frames_per_burst=adapter.capabilities.frames_per_burst)
     policy = TxPolicy(
         frozenset({CHANNEL_PROFILE}),
-        {CHANNEL_PROFILE: BAND_HZ},
+        {CHANNEL_PROFILE: (BAND_HZ,)},
         DutyCycle(sim_profile.MAX_BURST_MS + 1_000, duty_fraction),
     )
     controller = TxController(

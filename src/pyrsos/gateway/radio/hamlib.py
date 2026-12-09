@@ -81,12 +81,14 @@ class ModelList:
 
 @dataclass(frozen=True, slots=True)
 class SerialCaps:
-    """What Hamlib's capability dump says about a model's serial port."""
+    """What Hamlib's capability dump says about a model's serial port, and whether
+    it can start the radio's tuner."""
 
     serial: bool  # False for a model that is not reached over a serial port
     rate_min: int | None = None
     rate_max: int | None = None  # the rate Hamlib opens the port at unless told
     hardware_handshake: bool = False  # RTS is then a flow-control line
+    tune: bool = False  # the VFO operation TUNE: Hamlib starts the radio's tuner
 
 
 def parse_model_line(line: str) -> HamlibModel | None:
@@ -132,12 +134,15 @@ def parse_caps(text: str) -> SerialCaps:
     port = re.search(r"^Port type:\s*(.+)$", text, re.MULTILINE)
     if port is None:
         raise HamlibError("the capability dump names no port type")
+    ops = re.search(r"^VFO Ops:(.*)$", text, re.MULTILINE)
+    tune = ops is not None and "TUNE" in ops.group(1).split()
     if port.group(1).strip() != "RS-232":
-        return SerialCaps(False)
+        return SerialCaps(False, tune=tune)
     speed = _SPEED.search(text)
     if speed is None:
         raise HamlibError("the capability dump of a serial model names no serial speed")
-    return SerialCaps(True, int(speed.group(1)), int(speed.group(2)), "CTS/RTS" in speed.group(3))
+    handshake = "CTS/RTS" in speed.group(3)
+    return SerialCaps(True, int(speed.group(1)), int(speed.group(2)), handshake, tune)
 
 
 Runner = Callable[[Sequence[str]], str]

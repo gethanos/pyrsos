@@ -114,6 +114,28 @@ start-up, watches the radio and serves its web interface and API on the address 
 file (`http://127.0.0.1:8080` unless set). It has no modem yet, so it sends and receives nothing:
 sessions and messages answer `no_modem_configured`. Stop it with Ctrl-C.
 
+If the radio has a built-in tuner, the gateway can start it for you. Add to the station file the
+ranges where you allow a tune to transmit, in Hz; the gateway builds in no band plan:
+
+```toml
+[tuner]
+kind = "builtin"
+bands = [[7000000, 7200000], [14000000, 14350000]]
+```
+
+Then, with the gateway running and a dummy load connected, ask for a tune with your token:
+
+```bash
+curl -s -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" \
+  -d '{"frequency_hz": 14200000}' http://127.0.0.1:8080/api/v1/radio/tune
+```
+
+The radio's own tuner then runs as when you press its TUNE key, transmitting at the power the
+radio uses for tuning, which may be more than its power setting. The radio ends its tune; the
+gateway does not cut it short. A tune still transmitting after the station file's
+`limits.max_key_down_s` (30 s unless set) is reported as failed, and nothing transmits until the
+radio reads back released.
+
 Please report the radio, how it is connected, the PTT method, the Hamlib version, the whole
 output of the PTT test and what the radio did.
 

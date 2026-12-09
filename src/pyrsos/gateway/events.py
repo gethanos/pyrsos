@@ -20,6 +20,8 @@ Types, as spec 13.2 names them:
   ``message.failed``, ``message.pending_retry``: an outbox message changing state;
   ``message.received``: a new message stored in the inbox;
 - ``radio.fault`` and ``radio.recovered``: a persistent radio, audio or adapter fault;
+- ``radio.tune_started``, then ``radio.tune_completed`` or ``radio.tune_failed``:
+  a tune of the radio's built-in tuner (decision 0090);
 - ``link.metrics``: what the modem reports about the link.
 
 What a client sees follows its role: viewers get station, session, radio and

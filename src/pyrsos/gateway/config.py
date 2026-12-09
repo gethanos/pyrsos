@@ -23,6 +23,7 @@ store, and every problem is reported at once, not only the first.
     [tuner]
     kind = "none"                          # none, builtin, external
     tune_on_new_frequency = false
+    bands = [[14000000, 14350000]]         # where a tune may transmit, Hz
 
     [limits]
     duty_fraction = 0.5
@@ -54,6 +55,11 @@ USB identity does not name the radio is not opened without it (decision 0085).
 ``radio.serial_speed`` sets the CAT rate; left out, it is the profile's, or
 Hamlib's default for the model. The
 duty-cycle fraction is the profile's unless ``[limits]`` sets one.
+
+``tuner.kind = "builtin"`` lets an operator ask the gateway to start the radio's
+own tuner (spec 13.2), on a radio reached through ``rigctld``, within the ranges
+``tuner.bands`` lists: the operator states them, and no band plan is built in.
+External tuners and ``tune_on_new_frequency`` are refused (decision 0090).
 
 Relative paths are taken from the directory of the station file. On Windows, a path
 that starts with / but names no drive is taken on the station file's drive, as
@@ -113,6 +119,7 @@ class AudioConfig:
 class TunerConfig:
     kind: str = "none"
     tune_on_new_frequency: bool = False
+    bands: tuple[tuple[int, int], ...] = ()  # where a tune may transmit, absolute Hz
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,7 +173,7 @@ _KEYS: dict[str, set[str]] = {
         "rts_keys_transmitter",
     },
     "audio": {"input", "output"},
-    "tuner": {"kind", "tune_on_new_frequency"},
+    "tuner": {"kind", "tune_on_new_frequency", "bands"},
     "limits": {"duty_fraction", "max_key_down_s"},
     "store": {"path"},
     "log": {"path", "json", "max_bytes", "backups"},
@@ -270,18 +277,7 @@ def load_config(
         r.problems.append(f"station.callsign {callsign!r} is not a valid wire callsign (spec 4.1)")
     radio = _radio(r, profiles)
     audio = AudioConfig(r.device("audio", "input"), r.device("audio", "output"))
-    tuner = TunerConfig(
-        r.choice("tuner", "kind", {"none", "builtin", "external"}, "none"),
-        r.get("tuner", "tune_on_new_frequency", bool, False),
-    )
-    # The schema is ready, but tuner control comes with station setup (T5.8). Until
-    # then a tuner setting would look active and do nothing, so it is refused
-    # rather than ignored (decision 0079).
-    if tuner.kind != "none" or tuner.tune_on_new_frequency:
-        r.problems.append(
-            "tuner control is not available yet (station setup, T5.8): "
-            'use tuner.kind = "none" and tuner.tune_on_new_frequency = false'
-        )
+    tuner = _tuner(r, radio)
     duty = r.number("limits", "duty_fraction", float, 0.01, 1.0, 0.5)
     if "duty_fraction" not in r.section("limits") and radio.profile is not None:
         duty = radio.profile.duty_fraction  # spec 13.3: the fraction per radio profile
@@ -313,6 +309,43 @@ def load_config(
     return GatewayConfig(
         callsign, radio, store_path, audio, tuner, limits, log, max_text, api, source
     )
+
+
+def _tuner(r: _Reader, radio: RadioConfig) -> TunerConfig:
+    """The [tuner] section. A built-in tuner is started over the radio's CAT link
+    (decision 0090); what the gateway cannot do is refused rather than ignored, so
+    that no setting looks active and does nothing (decision 0079)."""
+    kind = r.choice("tuner", "kind", {"none", "builtin", "external"}, "none")
+    automatic = r.get("tuner", "tune_on_new_frequency", bool, False)
+    raw = r.get("tuner", "bands", list, [])
+    bands: list[tuple[int, int]] = []
+    for band in raw:
+        if (
+            not isinstance(band, list)
+            or len(band) != 2
+            or not all(isinstance(edge, int) and not isinstance(edge, bool) for edge in band)
+            or not 0 < band[0] < band[1]
+        ):
+            r.problems.append(
+                f"tuner.bands: {band!r} must be [low, high] in Hz, low below high and above 0"
+            )
+            continue
+        bands.append((band[0], band[1]))
+    if kind == "external":
+        r.problems.append('tuner.kind "external" is not supported yet: use "none" or "builtin"')
+    if automatic:
+        r.problems.append(
+            "tuner.tune_on_new_frequency is not supported: a tune starts only on the"
+            " operator's request (decision 0090)"
+        )
+    if kind == "builtin" and radio.kind != "rigctld":
+        r.problems.append('tuner.kind "builtin" needs a radio reached through rigctld')
+    if kind == "builtin" and not bands and not raw:
+        r.problems.append(
+            "tuner.bands is missing: list the ranges where a tune may transmit, such as"
+            " [[14000000, 14350000]]"
+        )
+    return TunerConfig(kind, automatic, tuple(bands))
 
 
 def _radio(r: _Reader, profiles: Mapping[str, RadioProfile] | None) -> RadioConfig:

@@ -2,7 +2,8 @@
 """A radio that speaks a little of the Kenwood TS-480's CAT protocol, at the far
 end of a pseudo-terminal, so tests can run Hamlib's real rigctld (model 2028)
 against it without hardware. It answers what Hamlib asks when it opens the
-radio and for frequency, mode and PTT, and records every command it hears."""
+radio and for frequency, mode and PTT, starts a tune of ``tune_s`` seconds when
+asked, and records every command it hears."""
 
 from __future__ import annotations
 
@@ -22,6 +23,8 @@ class KenwoodRadio:
         self.mode = "2"  # USB
         self.transmitting = False
         self.stuck = False  # ignores the unkey command, as a radio with a fault would
+        self.tune_s = 0.5  # how long a tune transmits; then it ends on its own
+        self.tunes = 0
         self.heard: list[str] = []
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._serve, daemon=True)
@@ -46,6 +49,13 @@ class KenwoodRadio:
             if not self.stuck:
                 self.transmitting = False
             return None
+        if name == "AC" and arg.endswith("1") and len(arg) == 3:  # the tuner: start a tune
+            self.tunes += 1
+            self.transmitting = True
+            timer = threading.Timer(self.tune_s, self._tuned)
+            timer.daemon = True
+            timer.start()
+            return None
         if arg:  # a setting: taken without an answer
             if name == "FA":
                 self.frequency = arg.zfill(11)
@@ -56,6 +66,7 @@ class KenwoodRadio:
             "ID": "ID020;",
             "AI": "AI0;",
             "FW": "FW0000;",
+            "AC": "AC000;",
             "TY": "TY000;",  # firmware type, which Hamlib reads for the description
             "MD": f"MD{self.mode};",
             "FA": f"FA{self.frequency};",
@@ -63,6 +74,9 @@ class KenwoodRadio:
             # frequency, 5 spaces, RIT offset +00000, RIT, XIT, memory 00, TX, mode, ...
             "IF": f"IF{self.frequency}     +00000" + "0" + "0" + "00" + tx + self.mode + "000000 ;",
         }.get(name)
+
+    def _tuned(self) -> None:
+        self.transmitting = False  # the radio ends its own tune
 
     def _serve(self) -> None:
         buffer = b""

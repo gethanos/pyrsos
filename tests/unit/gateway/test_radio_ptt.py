@@ -211,7 +211,7 @@ def test_the_controller_releases_cat_ptt_after_a_cancelled_key() -> None:
             clock = SystemClock()
             scheduler = LoopScheduler(clock)
             policy = TxPolicy(
-                frozenset({1}), {1: (14_000_000, 14_350_000)}, DutyCycle(10_000, 1.0), 0
+                frozenset({1}), {1: ((14_000_000, 14_350_000),)}, DutyCycle(10_000, 1.0), 0
             )
             ctl = TxController(clock, scheduler, ptt, policy, spawn=scheduler.spawn)
             ctl.adapter_ready()
@@ -427,7 +427,7 @@ def test_the_controller_on_a_real_rigctld_ends_cuts_and_inhibits() -> None:
             clock = SystemClock()
             scheduler = LoopScheduler(clock)
             policy = TxPolicy(
-                frozenset({1}), {1: (14_000_000, 14_350_000)}, DutyCycle(10_000, 1.0), 0
+                frozenset({1}), {1: ((14_000_000, 14_350_000),)}, DutyCycle(10_000, 1.0), 0
             )
             ctl = TxController(clock, scheduler, ptt, policy, spawn=scheduler.spawn)
             ctl.adapter_ready()
@@ -456,3 +456,118 @@ def test_the_controller_on_a_real_rigctld_ends_cuts_and_inhibits() -> None:
 
     with KenwoodRadio() as radio:
         run(lambda: go(radio))
+
+
+@needs_hamlib
+def test_a_tune_on_a_real_rigctld_ends_when_the_radio_ends_it() -> None:
+    # The tune sets the dial and starts the radio's tuner by CAT, whatever the PTT
+    # method; the radio transmits until its tune ends, and the controller reads
+    # PTT back until it does (decision 0090). A tune longer than the key-down
+    # limit is an overrun: inhibited until the radio reads back released.
+    from pyrsos.gateway.clock import SystemClock
+    from pyrsos.gateway.txcontrol import (
+        DutyCycle,
+        LoopScheduler,
+        TxController,
+        TxPolicy,
+        TxRequest,
+    )
+    from tests.radio_emulator import KenwoodRadio, RecordedLines
+
+    async def go(radio: KenwoodRadio) -> None:
+        lines = RecordedLines()
+        o, client = await owned(radio, "rts", lines)
+        try:
+            # The readback's own timing, past Hamlib's caches (decision 0088): a read
+            # sooner after the tune starts gets the cached "released".
+            ptt = RadioPtt(client, "rts", o.port)
+            ptt.healthy = True
+            clock = SystemClock()
+            scheduler = LoopScheduler(clock)
+            policy = TxPolicy(
+                frozenset({1}), {1: ((14_000_000, 14_350_000),)}, DutyCycle(3_500, 1.0), 0
+            )
+            ctl = TxController(clock, scheduler, ptt, policy, spawn=scheduler.spawn, modem=False)
+            req = TxRequest(1, 14_200_000, (-3_000, 3_000), est_airtime_ms=3_500)
+            radio.tune_s = 1.5
+            assert await (await ctl.request(req)).tune()
+            assert radio.tunes == 1 and radio.frequency == "00014200000"
+            assert not radio.transmitting and ctl.idle and ctl.inhibited is None
+            assert "rts=True" not in " ".join(lines.log)  # the line never keyed the tune
+            radio.tune_s = 60.0  # far longer than the 3.5 s limit
+            assert not await (await ctl.request(req)).tune()
+            assert ctl.inhibited == "tune_overrun" and radio.transmitting
+            assert not await ctl.recovered() and ctl.inhibited == "tune_overrun"
+            radio.transmitting = False  # the radio ends its tune
+            assert await ctl.recovered() and ctl.inhibited is None
+        finally:
+            await client.close()
+            await o.stop()
+
+    with KenwoodRadio() as radio:
+        run(lambda: go(radio))
+
+
+class Dial:
+    """rigctld's answers to a tune: set_freq refused with Hamlib's code -9, as the
+    G90 does, and the dial then read back as the radio left it."""
+
+    def __init__(self, takes: bool) -> None:
+        self.takes = takes
+        self.sent: list[tuple[str, ...]] = []
+        self.dial = 14_270_000
+        self.closed = False
+
+    async def command(self, name: str, *args: str) -> dict[str, str]:
+        self.sent.append((name, *args))
+        if name == "set_freq":
+            if self.takes:
+                self.dial = int(args[0])
+            raise RigctldError("rigctld set_freq was refused (Hamlib error -9)", -9)
+        if name == "get_freq":
+            return {"Frequency": str(self.dial)}
+        return {}
+
+
+def test_a_tune_goes_by_the_dial_read_back_not_by_the_radios_answer() -> None:
+    # Decision 0090: the G90 refuses set_freq (Hamlib -9) and takes the frequency.
+    # The tune goes by the dial read back: on the requested frequency it starts
+    # the tuner, and notes what the radio answered; anywhere else it fails without
+    # starting it, saying both what the radio answered and what it reads.
+    async def go() -> None:
+        takes = Dial(takes=True)
+        ptt = RadioPtt(takes, "cat")  # type: ignore[arg-type]
+        await ptt.dial(14_200_000)
+        await ptt.tune()
+        assert takes.sent == [("set_freq", "14200000"), ("get_freq",), ("vfo_op", "TUNE")]
+        assert ptt.keyed
+        assert ptt.tune_note == (
+            "rigctld set_freq was refused (Hamlib error -9); the radio reads 14200000 Hz, as asked"
+        )
+        stays = Dial(takes=False)
+        ptt = RadioPtt(stays, "cat")  # type: ignore[arg-type]
+        with pytest.raises(RigctldError) as failed:
+            await ptt.dial(14_200_000)
+        assert str(failed.value) == (
+            "rigctld set_freq was refused (Hamlib error -9); "
+            "the radio reads 14270000 Hz, not 14200000 Hz: no tune"
+        )
+        assert ("vfo_op", "TUNE") not in stays.sent and not ptt.keyed
+
+    run(go)
+
+
+def test_a_tune_whose_frequency_command_gets_no_answer_fails() -> None:
+    async def go() -> None:
+        class Silent(Dial):
+            async def command(self, name: str, *args: str) -> dict[str, str]:
+                self.sent.append((name, *args))
+                raise RigctldError("rigctld set_freq: did not answer in time")
+
+        silent = Silent(takes=False)
+        ptt = RadioPtt(silent, "cat")  # type: ignore[arg-type]
+        with pytest.raises(RigctldError, match="did not answer"):
+            await ptt.dial(14_200_000)
+        assert silent.sent == [("set_freq", "14200000")]
+
+    run(go)

@@ -39,6 +39,7 @@ ROUTES = [
     ("DELETE", "/api/v1/sessions/1"),
     ("GET", "/api/v1/messages"),
     ("POST", "/api/v1/messages"),
+    ("POST", "/api/v1/radio/tune"),
 ]
 
 
@@ -113,6 +114,7 @@ def test_state_endpoints(api: Api) -> None:
         "verified": None,
         "answers": None,  # a simulated station: no radio is watched
         "transmit": "ptt_stuck",
+        "tuner": "none",
     }
     assert api.http.get("/api/v1/stations", headers=viewer).json() == []
     key = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).json()["id"]
@@ -386,3 +388,45 @@ def test_the_devices_found_with_their_suggested_models(api: Api) -> None:
         "usb": "08bb:2901",
         "product": "USB Audio CODEC",
     }
+
+
+def test_a_tune_is_the_operators_names_a_frequency_and_never_runs_during_a_session(
+    api: Api,
+) -> None:
+    # Spec 13.2; decision 0090: the request names a frequency, never a PTT action;
+    # the controller's refusal comes back with its reason, and a session in
+    # progress refuses it.
+    from pyrsos.gateway.txcontrol import TxDenied
+
+    asked: list[int] = []
+
+    async def tune(frequency_hz: int) -> None:
+        if frequency_hz < 14_000_000:
+            raise TxDenied("band")
+        asked.append(frequency_hz)
+
+    user, operator = api.h("user"), api.h("operator")
+    body = {"frequency_hz": 14_200_000}
+    assert api.http.post("/api/v1/radio/tune", headers=operator, json=body).json() == {
+        "detail": "no_tuner"
+    }
+    api.gw.tune = tune
+    assert api.http.post("/api/v1/radio/tune", headers=user, json=body).status_code == 403
+    for bad in (
+        {},
+        {"frequency_hz": 0},
+        {"frequency_hz": "14200000"},
+        {"frequency_hz": 14_200_000.5},
+        {"frequency_hz": 14_200_000, "ptt": 1},
+    ):
+        r = api.http.post("/api/v1/radio/tune", headers=operator, json=bad)
+        assert r.status_code == 422, bad
+    r = api.http.post("/api/v1/radio/tune", headers=operator, json={"frequency_hz": 7_100_000})
+    assert (r.status_code, r.json()) == (409, {"detail": "band"})
+    r = api.http.post("/api/v1/radio/tune", headers=operator, json=body)
+    assert (r.status_code, r.json()) == (202, {"frequency_hz": 14_200_000, "state": "tuning"})
+    assert asked == [14_200_000]
+    assert api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).status_code == 201
+    r = api.http.post("/api/v1/radio/tune", headers=operator, json=body)
+    assert (r.status_code, r.json()) == (409, {"detail": "session_active"})
+    assert asked == [14_200_000]

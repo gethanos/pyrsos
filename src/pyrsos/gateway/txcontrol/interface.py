@@ -56,6 +56,14 @@ class Ptt(Protocol):
         """Reads PTT back from the radio: True only when it reads released; raises
         when it cannot be read."""
 
+    async def dial(self, dial_hz: int) -> None:
+        """Sets the radio to ``dial_hz`` for a tune; raises unless it then reads
+        that frequency back."""
+
+    async def tune(self) -> None:
+        """Starts the radio's tuner, which transmits until it ends on its own;
+        raises when the radio has no tuner to start."""
+
 
 class TxGrant(Protocol):
     async def __aenter__(self) -> "TxGrant": ...
