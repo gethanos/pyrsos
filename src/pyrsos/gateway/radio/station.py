@@ -234,12 +234,18 @@ class StationRadio:
         try:
             done = await grant.tune()
         except TxDenied as e:
-            self._tell("radio.tune_failed", {"frequency_hz": frequency_hz, "reason": e.reason})
+            failed: dict[str, Any] = {"frequency_hz": frequency_hz, "reason": e.reason}
+            if e.__cause__ is not None:
+                failed["detail"] = str(e.__cause__)  # what the radio or rigctld said
+            self._tell("radio.tune_failed", failed)
             return False
         if done:
             assert grant.keyed_at is not None and grant.ended_at is not None
             seconds = round((grant.ended_at - grant.keyed_at) / 1000, 1)
-            self._tell("radio.tune_completed", {"frequency_hz": frequency_hz, "seconds": seconds})
+            completed: dict[str, Any] = {"frequency_hz": frequency_hz, "seconds": seconds}
+            if self.ptt is not None and self.ptt.tune_note is not None:
+                completed["detail"] = self.ptt.tune_note  # a frequency refused, then taken
+            self._tell("radio.tune_completed", completed)
         else:
             assert self.controller is not None
             reason = self.controller.inhibited or "ended"

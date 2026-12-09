@@ -354,6 +354,70 @@ def test_a_tune_runs_under_a_grant_and_the_radio_ends_it(tmp_path: Path) -> None
         run(lambda: go(emulated))
 
 
+def test_a_tune_that_fails_says_what_the_radio_said(tmp_path: Path) -> None:
+    # The reason alone, radio_unhealthy, says nothing of which command failed; the
+    # event carries rigctld's own words (decision 0090).
+    from pyrsos.gateway.radio.rigctld import RigctldError
+
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, policy=TUNING)
+        s.plug(emulated)
+        await s.radio.open()
+        assert s.radio.ptt is not None
+
+        async def refused(dial_hz: int) -> None:
+            raise RigctldError("the radio reads 14270000 Hz, not 14200000 Hz: no tune")
+
+        s.radio.ptt.tune = refused  # type: ignore[method-assign]
+        try:
+            assert not await (await s.radio.tune(14_200_000))
+            assert s.told[-1] == (
+                "radio.tune_failed",
+                {
+                    "frequency_hz": 14_200_000,
+                    "reason": "radio_unhealthy",
+                    "detail": "the radio reads 14270000 Hz, not 14200000 Hz: no tune",
+                },
+            )
+            assert emulated.tunes == 0
+        finally:
+            await s.radio.close()
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_frequency_refused_then_taken_is_reported_with_the_tune(tmp_path: Path) -> None:
+    # A radio that refused the frequency it took, as the G90 does: the tune goes
+    # ahead on the dial read back, and its completion says what the radio answered.
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, policy=TUNING, timing=READBACK)
+        s.plug(emulated)
+        await s.radio.open()
+        ptt = s.radio.ptt
+        assert ptt is not None
+        tune = ptt.tune
+        note = (
+            "rigctld set_freq was refused (Hamlib error -9); the radio reads 14200000 Hz, as asked"
+        )
+
+        async def refused_then_taken(dial_hz: int) -> None:
+            await tune(dial_hz)
+            ptt.tune_note = note
+
+        ptt.tune = refused_then_taken  # type: ignore[method-assign]
+        emulated.tune_s = 1.5
+        try:
+            assert await (await s.radio.tune(14_200_000))
+            what, data = s.told[-1]
+            assert what == "radio.tune_completed" and data["detail"] == note
+        finally:
+            await s.radio.close()
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
 def test_a_radio_without_the_tuner_allowed_is_never_tuned(tmp_path: Path) -> None:
     async def go(emulated: KenwoodRadio) -> None:
         s = Station(tmp_path)  # the policy allows no tune

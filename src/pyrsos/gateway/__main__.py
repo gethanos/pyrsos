@@ -143,9 +143,12 @@ async def open_station(
         if what == "radio.tune_started":
             log.info("tune started on %d Hz", frequency)
         elif what == "radio.tune_completed":
+            if "detail" in data:
+                log.warning("tune on %d Hz: %s", frequency, data["detail"])
             log.info("tune completed on %d Hz after %.1f s", frequency, data["seconds"])
         else:
-            log.warning("tune failed on %d Hz: %s", frequency, data["reason"])
+            detail = f" ({data['detail']})" if "detail" in data else ""
+            log.warning("tune failed on %d Hz: %s%s", frequency, data["reason"], detail)
 
     station.on_tune = told
     return Running(started, station, gateway)

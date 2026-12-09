@@ -28,12 +28,16 @@ A tune on an antenna with a poor match lasts longer than into a dummy load; that
 1. **The gateway starts a tune; the radio ends it.** The gateway decides whether a tune may
    start, as it decides for any transmission. Once started, the tune is the radio's: the gateway
    sends nothing to end it and claims no control over how long it lasts.
-2. **A tune is a grant.** It passes through the controller like any transmission (spec 13.3):
-   the station file's tuner bands, the duty cycle, the inhibit and the radio's health, and the
-   grant holds the radio, so nothing else keys while the tune lasts and a session exchange never
-   runs alongside it. The command sets the dial and starts the tuner over CAT, whatever the PTT
-   method. PTT is then read back, after the readback's own settling period (0088), until it reads
-   released: that completes the tune, and its key-down time counts to that readback.
+2. **A tune is a grant.** It passes through the controller like any transmission (spec 13.3): the
+   station file's tuner bands, the duty cycle, the inhibit and the radio's health, and the grant
+   holds the radio, so nothing else keys while the tune lasts and a session exchange never runs
+   alongside it. The command sets the dial, reads it back, and starts the tuner over CAT, whatever
+   the PTT method. The dial read back decides, not the radio's answer: the G90 answers the frequency
+   command with a refusal (Hamlib error -9) and takes the frequency all the same, so a refusal
+   followed by the requested dial goes ahead and is reported with the tune, and any other dial fails
+   the tune before the tuner starts. PTT is then read back, after the readback's own settling period
+   (0088), until it reads released: that completes the tune, and its key-down time counts to that
+   readback.
 3. **The key-down limit is a fault threshold, not a cutoff.** A tune's maximum duration (spec 13.3)
    is the station file's `limits.max_key_down_s`, 30 s unless set otherwise: no tuner-specific
    setting is added. It is reserved in the duty cycle before the tune starts. A tune still keyed
@@ -62,7 +66,8 @@ A tune on an antenna with a poor match lasts longer than into a dummy load; that
    past the key-down limit is a fault that inhibits transmission".
 9. **Evidence in CI.** Over the simulated radio: a tune completed by the readback, the radio held
    by it, refused outside its band and when the reserved limit does not fit the duty cycle, an
-   overrun kept while the radio still reads keyed. With Hamlib's real `rigctld` against the
+   overrun kept while the radio still reads keyed; a refused frequency the dial then shows tuned
+   on, and one it does not show never tuned. With Hamlib's real `rigctld` against the
    emulated TS-480: the tuner started by CAT on a station keyed by RTS, the line never raised; an
    overrun lifted by the connection manager once the radio ends its tune, with no radio fault;
    the station file's refusals; the API's request from the operator alone, with a frequency and
