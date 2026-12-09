@@ -75,6 +75,9 @@ class RadioPtt:
         self.healthy = False  # set by whoever watches the radio's link
         self.keyed = False  # from a key until a readback finds it released
         self.release_error: str | None = None  # the last direct release by CAT that failed
+        # what the radio answered to the last tune's frequency, when it refused a
+        # frequency it took (decision 0090)
+        self.tune_note: str | None = None
         self._tasks: set[asyncio.Task[None]] = set()
 
     def _set_line(self, on: bool) -> None:
@@ -107,10 +110,31 @@ class RadioPtt:
             await (await self.connection()).command("set_ptt", "0")
 
     async def tune(self, dial_hz: int) -> None:
-        """Sets the dial and starts the radio's tuner by CAT, whatever the PTT
-        method: the radio then transmits on its own until its tune ends."""
-        self.keyed = True  # before the commands: the tune may start and then fail
-        await self.client.command("set_freq", str(dial_hz))
+        """Sets the dial, reads it back, and starts the radio's tuner by CAT,
+        whatever the PTT method: the radio then transmits on its own until its
+        tune ends. The dial counts as set when it reads back so, whatever the
+        radio answered: some radios refuse a frequency they then take, as the
+        G90 does (decision 0090). A dial that reads otherwise is never tuned on."""
+        self.tune_note = None
+        refused = ""
+        try:
+            await self.client.command("set_freq", str(dial_hz))
+        except RigctldError as e:
+            if e.code is None:
+                raise  # no answer, or the connection lost: nothing is known
+            refused = f"{e}; "
+        answer = await self.client.command("get_freq")
+        try:
+            dial = round(float(answer["Frequency"]))
+        except (KeyError, ValueError):
+            raise RigctldError(
+                f"{refused}the radio's frequency cannot be read from {answer}: no tune"
+            ) from None
+        if dial != dial_hz:
+            raise RigctldError(f"{refused}the radio reads {dial} Hz, not {dial_hz} Hz: no tune")
+        if refused:
+            self.tune_note = f"{refused}the radio reads {dial} Hz, as asked"
+        self.keyed = True  # before the command: the tune may start and then fail
         await self.client.command("vfo_op", "TUNE")
 
     def release(self) -> None:
