@@ -46,7 +46,9 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def station_file(tmp: Path, device: str, ptt: str = "rts", port: int = 8080) -> Path:
+def station_file(
+    tmp: Path, device: str, ptt: str = "rts", port: int = 8080, extra: str = ""
+) -> Path:
     path = tmp / "station.toml"
     path.write_text(
         f"""[station]
@@ -67,7 +69,7 @@ path = "gateway.log"
 
 [api]
 port = {port}
-""",
+{extra}""",
         encoding="utf-8",
     )
     return path
@@ -123,7 +125,7 @@ def test_start_up_on_the_real_radio_and_the_api_without_a_modem(tmp_path: Path) 
             controller = running.radio.controller
             assert controller is not None and controller.inhibited is None
             assert running.radio.ptt is not None and running.radio.ptt.healthy
-            # The radio side authorizes nothing: no part of the gateway keys it.
+            # Without a tuner the radio side authorizes nothing: no part of the gateway keys it.
             with pytest.raises(TxDenied) as denied:
                 await controller.request(TxRequest(1, 14_074_000, (300, 2800), 1_000))
             assert denied.value.reason == "not_authorized"
@@ -154,6 +156,74 @@ def test_start_up_on_the_real_radio_and_the_api_without_a_modem(tmp_path: Path) 
 
     with KenwoodRadio() as radio:
         run(go(radio))
+
+
+@needs_hamlib
+def test_a_tune_asked_through_the_api_on_the_real_radio(tmp_path: Path) -> None:
+    # Decision 0090: with a built-in tuner in the station file, the operator's
+    # request starts the radio's tuner within the tuner's bands; the radio ends
+    # its tune and the events say so. The API is served on the gateway's loop.
+    import httpx2
+
+    tuner = '[tuner]\nkind = "builtin"\nbands = [[14000000, 14350000]]\n'
+
+    async def go(radio: KenwoodRadio) -> None:
+        running = await open_station(
+            station_file(tmp_path, radio.path, extra=tuner),
+            find_devices=nothing_found,
+            to_stderr=False,
+            lines=RecordedLines(),
+        )  # the readback's own timing, past the Kenwood backend's PTT cache
+        try:
+            token = new_token()
+            running.started.store.client_add("op", "operator", token_hash(token), None)
+            h = {"Authorization": f"Bearer {token}"}
+            transport = httpx2.ASGITransport(app=create_app(running.gateway))
+            async with httpx2.AsyncClient(transport=transport, base_url="http://gw") as http:
+                assert (await http.get("/api/v1/radio", headers=h)).json()["tuner"] == "builtin"
+                r = await http.post(
+                    "/api/v1/radio/tune", headers=h, json={"frequency_hz": 7_100_000}
+                )
+                assert (r.status_code, r.json()) == (409, {"detail": "band"})
+                radio.tune_s = 1.5
+                r = await http.post(
+                    "/api/v1/radio/tune", headers=h, json={"frequency_hz": 14_200_000}
+                )
+                assert r.status_code == 202
+            events = running.gateway.events
+            for _ in range(250):
+                if any(e.type == "radio.tune_completed" for e in events.kept):
+                    break
+                await asyncio.sleep(0.02)
+            tunes = [e.type for e in events.kept if e.type.startswith("radio.tune")]
+            assert tunes == ["radio.tune_started", "radio.tune_completed"]
+            assert radio.tunes == 1 and radio.frequency == "00014200000"
+        finally:
+            await running.close()
+        log = (tmp_path / "gateway.log").read_text(encoding="utf-8")
+        assert "tune started on 14200000 Hz" in log
+        assert "tune completed on 14200000 Hz after " in log
+
+    with KenwoodRadio() as radio:
+        run(go(radio))
+
+
+def test_a_builtin_tuner_hamlib_cannot_start_stops_start_up(tmp_path: Path) -> None:
+    # Decision 0090: refused before the radio's port is opened, naming why.
+    class NoTune:
+        def caps(self, number: int) -> SerialCaps:
+            return SerialCaps(True, 4800, 38400, False, tune=False)
+
+    tuner = '[tuner]\nkind = "builtin"\nbands = [[14000000, 14350000]]\n'
+    with pytest.raises(StartupError, match="offers no TUNE operation"):
+        run(
+            open_station(
+                station_file(tmp_path, "/dev/null-radio", extra=tuner),
+                hamlib=NoTune(),  # type: ignore[arg-type]
+                find_devices=nothing_found,
+                to_stderr=False,
+            )
+        )
 
 
 def test_a_port_that_may_belong_to_an_rts_keying_interface_is_not_opened(tmp_path: Path) -> None:

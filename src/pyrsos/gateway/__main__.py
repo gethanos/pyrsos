@@ -18,8 +18,10 @@ No modem comes before M7, and a station without one is a station of its own
 (decision 0089): no runtime starts, no discovery or beacon is sent, and nothing
 is queued for a modem that does not exist. The API serves the radio, the
 station's state, setup and events; sessions and message submissions answer
-503 ``no_modem_configured``. The radio side authorizes nothing: no part of the
-gateway keys the radio (the PTT test is ``ptt_test.py``, the tuner comes later).
+503 ``no_modem_configured``. The radio side authorizes only what the station
+file allows: with a built-in tuner, a tune the operator asks for, within the
+tuner's bands (decision 0090); nothing else keys the radio before a modem (the
+PTT test is ``ptt_test.py``).
 
 SIGINT or SIGTERM stops the API, then the connection manager; the radio's port
 is closed, which drops its lines, and the store is closed.
@@ -49,9 +51,9 @@ from pyrsos.gateway.radio.profiles import load_profiles
 from pyrsos.gateway.radio.ptt import RadioPtt
 from pyrsos.gateway.radio.station import (
     StationRadio,
-    authorizes_nothing,
     opening_refused,
     settings,
+    station_policy,
 )
 from pyrsos.gateway.startup import Started, StartupError, start
 
@@ -94,7 +96,13 @@ async def open_station(
         refused = opening_refused(r, caps, found)
         if refused is not None:
             raise ValueError(refused)
-        station = StationRadio(settings(r, caps), clock, authorizes_nothing(), **radio_options)
+        if config.tuner.kind == "builtin" and not caps.tune:
+            raise ValueError(
+                f'tuner.kind is "builtin", but Hamlib cannot start the tuner of model'
+                f" {r.hamlib_model} (it offers no TUNE operation)"
+            )
+        policy = station_policy(config)  # tunes within the tuner's bands (decision 0090)
+        station = StationRadio(settings(r, caps), clock, policy, **radio_options)
         opened.append(station)
         return await station.open()
 
@@ -125,7 +133,21 @@ async def open_station(
         events=events,
         clock=clock,
         radio_answers=lambda: ptt.healthy,
+        tune=station.tune if started.config.tuner.kind == "builtin" else None,
     )
+    log = started.logger
+
+    def told(what: str, data: dict[str, Any]) -> None:
+        events.publish(what, data)
+        frequency = data["frequency_hz"]
+        if what == "radio.tune_started":
+            log.info("tune started on %d Hz", frequency)
+        elif what == "radio.tune_completed":
+            log.info("tune completed on %d Hz after %.1f s", frequency, data["seconds"])
+        else:
+            log.warning("tune failed on %d Hz: %s", frequency, data["reason"])
+
+    station.on_tune = told
     return Running(started, station, gateway)
 
 

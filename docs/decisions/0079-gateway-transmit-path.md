@@ -34,3 +34,5 @@
    for each case (completed then failed, failed, cut then completed); a fresh controller refuses
    until ready; malformed requests and tuner settings refused. The new tests fail on the code
    before.
+
+*Changed in 0090: a built-in tuner reached through rigctld is allowed, with the bands where a tune may transmit (point 6); external tuners and tune_on_new_frequency stay refused.*

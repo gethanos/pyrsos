@@ -6,7 +6,9 @@ unauthenticated client gets nothing (G03). The gateway listens on localhost
 unless the station file says otherwise, and then only with TLS (config.py).
 Roles: viewer reads state, user submits and reads messages, operator controls
 sessions and reads station setup: the radio profiles and the devices found
-(Guide 4.1; decision 0084). No endpoint exposes PTT or raw radio control.
+(Guide 4.1; decision 0084), and asks for a tune of the radio's built-in tuner,
+which names a frequency, never a PTT action (spec 13.2; decision 0090). No
+endpoint exposes PTT or raw radio control.
 
 A message submission must carry an ``Idempotency-Key`` header. The key is stored
 with the message in one transaction before anything is queued; a repeated key
@@ -37,7 +39,7 @@ from typing import Annotated, Any
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from pyrsos.apps.im.outbox import OutboxEntry
 from pyrsos.codec.callsign import is_canonical
@@ -55,6 +57,7 @@ from pyrsos.gateway.radio.discovery import (
 )
 from pyrsos.gateway.radio.profiles import RadioProfile, load_profiles
 from pyrsos.gateway.store import Store
+from pyrsos.gateway.txcontrol import TxDenied
 from pyrsos.transport.runtime import SessionsUnavailable, StationRuntime
 
 WINDOW_MS = 60_000
@@ -80,6 +83,9 @@ class Gateway:
     events: EventBus = field(default_factory=EventBus)
     clock: Clock | None = None  # the runtime's when there is one
     radio_answers: Callable[[], bool | None] = lambda: None
+    # Starts a tune on the radio's built-in tuner; None without one (decision 0090).
+    # Raises TxDenied when the controller refuses it.
+    tune: Callable[[int], Awaitable[Any]] | None = None
     _recent: dict[int, deque[int]] = field(default_factory=dict)
 
     def now(self) -> int:
@@ -98,6 +104,13 @@ class Gateway:
 class MessageIn(BaseModel):
     to: str = Field(min_length=1, max_length=12)
     text: str = Field(min_length=1, max_length=4096)  # characters; bytes checked below
+
+
+class TuneIn(BaseModel):
+    """A frequency and nothing else: never a PTT action (spec 13.2)."""
+
+    model_config = ConfigDict(extra="forbid")
+    frequency_hz: int = Field(gt=0, le=1_000_000_000, strict=True)
 
 
 class SessionIn(BaseModel):
@@ -325,7 +338,24 @@ def create_app(gw: Gateway) -> FastAPI:
             "verified": None if r.profile is None else r.profile.verified,
             "answers": gw.radio_answers(),
             "transmit": gw.inhibited() or "ok",
+            "tuner": gw.config.tuner.kind,
         }
+
+    @app.post("/api/v1/radio/tune", status_code=202)
+    async def tune(body: TuneIn, c: Operator) -> dict[str, Any]:
+        """Starts the radio's built-in tuner on a frequency (spec 13.2): under the
+        transmit controller like any transmission, never during a session. The
+        radio ends its tune; the outcome comes as an event (decision 0090)."""
+        if gw.tune is None:
+            raise HTTPException(409, "no_tuner")
+        rt = gw.runtime
+        if rt is not None and any(s.state.phase.value != "closed" for s in rt.sessions.values()):
+            raise HTTPException(409, "session_active")
+        try:
+            await gw.tune(body.frequency_hz)
+        except TxDenied as e:
+            raise HTTPException(409, e.reason) from None
+        return {"frequency_hz": body.frequency_hz, "state": "tuning"}
 
     @app.get("/api/v1/radio/profiles")
     async def radio_profiles(c: Operator) -> list[dict[str, Any]]:

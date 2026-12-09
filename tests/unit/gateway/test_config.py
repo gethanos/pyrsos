@@ -210,14 +210,38 @@ def test_on_windows_a_rooted_path_without_a_drive_uses_the_station_files_drive(
     assert c.log.path == Path(tmp_path.resolve().drive + "/var/log/gateway.log")
 
 
-def test_tuner_settings_are_refused_until_tuner_control_exists(tmp_path: Path) -> None:
-    # Finding 48, decision 0079: a tuner setting that would look active and do
-    # nothing is refused, naming what to write instead.
-    for tuner in ('kind = "builtin"', 'kind = "external"', "tune_on_new_frequency = true"):
-        text = FULL.replace("@LOG@", (tmp_path / "g.log").resolve().as_posix())
-        text = text.replace('kind = "none"\ntune_on_new_frequency = false', tuner)
-        with pytest.raises(ConfigError, match="tuner control is not available yet"):
-            load_config(write(tmp_path, text))
+def tuner(tmp_path: Path, section: str) -> str:
+    text = FULL.replace("@LOG@", (tmp_path / "g.log").resolve().as_posix())
+    return text.replace('kind = "none"\ntune_on_new_frequency = false', section)
+
+
+def test_a_builtin_tuner_with_the_bands_it_may_transmit_in(tmp_path: Path) -> None:
+    # Decision 0090: the operator states where a tune may transmit; no band plan
+    # is built in.
+    section = 'kind = "builtin"\nbands = [[7000000, 7200000], [14000000, 14350000]]'
+    c = load_config(write(tmp_path, tuner(tmp_path, section)))
+    assert c.tuner.kind == "builtin"
+    assert c.tuner.bands == ((7_000_000, 7_200_000), (14_000_000, 14_350_000))
+
+
+def test_tuner_settings_the_gateway_cannot_honour_are_refused(tmp_path: Path) -> None:
+    # Decisions 0079 and 0090: a setting that would look active and do nothing is
+    # refused, naming why: an external tuner, automatic tuning, a built-in tuner
+    # without the bands it may transmit in, or bands that are not ranges.
+    for section, why in (
+        ('kind = "external"', 'tuner.kind "external" is not supported'),
+        ("tune_on_new_frequency = true", "only on the operator's request"),
+        ('kind = "builtin"', "tuner.bands is missing"),
+        ('kind = "builtin"\nbands = [[14350000, 14000000]]', "low below high"),
+        ('kind = "builtin"\nbands = [[14000000]]', "must be \\[low, high\\]"),
+        ('kind = "builtin"\nbands = [["7", "8"]]', "must be \\[low, high\\]"),
+    ):
+        with pytest.raises(ConfigError, match=why):
+            load_config(write(tmp_path, tuner(tmp_path, section)))
+    sim = '[station]\ncallsign = "SV1TEU"\n[radio]\nkind = "sim"\n[store]\npath = "s.db"\n'
+    sim += '[tuner]\nkind = "builtin"\nbands = [[14000000, 14350000]]\n'
+    with pytest.raises(ConfigError, match="needs a radio reached through rigctld"):
+        load_config(write(tmp_path, sim))
 
 
 RIGCTLD = """

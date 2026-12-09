@@ -118,6 +118,20 @@ def test_serial_caps_in_both_formats() -> None:
         parse_caps("Port type:\tRS-232\n")
 
 
+def test_whether_hamlib_can_start_the_radios_tuner() -> None:
+    # Decision 0090: Hamlib starts a built-in tuner with the VFO operation TUNE.
+    # The G90's dump as Hamlib 4.5.5 and 4.6.2 print it: TUNE, and no TUNER function.
+    g90 = (
+        "Port type:\tRS-232\nSerial speed: 19200..19200 baud, 8N1, ctrl=NONE\n"
+        "Get functions: NB COMP VOX TONE TSQL SBKIN FBKIN ANF NR MON MN ARO LOCK VSC \n"
+        "VFO Ops: CPY XCHG FROM_VFO TO_VFO MCL TUNE \n"
+    )
+    assert parse_caps(g90) == SerialCaps(True, 19200, 19200, False, tune=True)
+    assert not parse_caps(g90.replace(" TUNE ", " ")).tune
+    assert not parse_caps(g90.replace("VFO Ops: ", "VFO Ops: TUNER_X ").replace(" TUNE ", " ")).tune
+    assert parse_caps("Port type:\tNetwork link\nVFO Ops: TUNE\n") == SerialCaps(False, tune=True)
+
+
 def test_a_missing_rigctl_says_how_to_install_hamlib() -> None:
     with pytest.raises(HamlibError) as e:
         run(["pyrsos-no-such-rigctl", "-l"])

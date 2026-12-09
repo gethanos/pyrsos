@@ -23,8 +23,15 @@ is the connection manager (Guide 4.1):
   controller's readback finds PTT released (``recovered``). Only an inhibit
   that the radio's health explains is lifted this way: a radio fault, a radio
   that did not answer at start-up, or a PTT that could not be read, which the
-  readback then verifies. One with another cause, an emergency stop or a PTT
-  read back keyed, needs the operator.
+  readback then verifies, and a tune past the key-down limit, which the radio
+  ends on its own. One with another cause, an emergency stop or a PTT read
+  back keyed, needs the operator.
+- **Tunes.** ``tune`` starts the radio's own tuner on the operator's request,
+  under a grant like any transmission (spec 13.2, 13.3; decision 0090): within
+  the station file's tuner bands, the key-down limit reserved in the duty cycle.
+  The radio ends its tune; PTT read back released completes it. Each tune is
+  reported as ``radio.tune_started``, then ``radio.tune_completed`` or
+  ``radio.tune_failed``.
 - **Faults** go to the gateway's fault log, which logs and publishes them
   (``radio.fault``, ``radio.recovered``). A radio fault clears only when the
   radio answers and transmission is no longer inhibited: an answer alone says
@@ -42,27 +49,53 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Callable
+from typing import Any
 
 from pyrsos.codec.clock import Clock
-from pyrsos.gateway.config import RadioConfig
+from pyrsos.gateway.config import GatewayConfig, RadioConfig
 from pyrsos.gateway.logs import FaultLog
 from pyrsos.gateway.radio.discovery import Discovery
 from pyrsos.gateway.radio.hamlib import SerialCaps
 from pyrsos.gateway.radio.port import Lines, PortError
 from pyrsos.gateway.radio.ptt import RadioPtt
 from pyrsos.gateway.radio.rigctld import OwnedRadio, RadioSettings, RigctldError
-from pyrsos.gateway.txcontrol import DutyCycle, LoopScheduler, TxController, TxPolicy
+from pyrsos.gateway.txcontrol import (
+    DutyCycle,
+    Grant,
+    LoopScheduler,
+    TxController,
+    TxDenied,
+    TxPolicy,
+    TxRequest,
+)
 
 FAULT = "radio"
 # Inhibits the radio's health explains, which the connection manager may lift
 # once the radio answers again and PTT reads back released.
-HEALTH_INHIBITS = frozenset({"radio_fault", "radio_check", "ptt_unverified"})
+# A tune past the key-down limit is lifted the same way: the radio ends it.
+HEALTH_INHIBITS = frozenset({"radio_fault", "radio_check", "ptt_unverified", "tune_overrun"})
+TUNE_CARRIER = -2  # the channel profile a tune is authorized under (the PTT test's is -1)
+# A tune's carrier, around the dial, kept clear of the band edges: wide enough for
+# any tuning carrier near the dial, since its exact place is the radio's.
+TUNE_PASSBAND_HZ = (-3_000, 3_000)
 
 
 def authorizes_nothing() -> TxPolicy:
     """The policy of a radio side that keys nothing: a gateway without a modem, or
     the PTT test until the operator confirms (decision 0089)."""
     return TxPolicy(frozenset(), {}, DutyCycle(1, 1.0))
+
+
+def station_policy(config: GatewayConfig) -> TxPolicy:
+    """The gateway's policy from its station file: the key-down limit and duty
+    cycle of ``[limits]``; with a built-in tuner, tunes within its bands
+    (decision 0090). Nothing else is authorized before a modem (decision 0089)."""
+    limits = config.limits
+    duty = DutyCycle(limits.max_key_down_s * 1000, limits.duty_fraction)
+    if config.tuner.kind != "builtin":
+        return TxPolicy(frozenset(), {}, duty)
+    return TxPolicy(frozenset({TUNE_CARRIER}), {TUNE_CARRIER: config.tuner.bands}, duty)
 
 
 def settings(radio: RadioConfig, caps: SerialCaps) -> RadioSettings:
@@ -138,6 +171,9 @@ class StationRadio:
         self.ptt: RadioPtt | None = None
         self.controller: TxController | None = None
         self.reopens = 0  # times the radio was opened again to recover
+        # hears ("radio.tune_started" and the rest, what it says) for each tune
+        self.on_tune: Callable[[str, dict[str, Any]], object] | None = None
+        self._tunes: set[asyncio.Task[bool]] = set()
         self.frequency_hz: int | None = None  # what the last health read found
         self._lost = asyncio.Event()
         self._lost_reason = ""
@@ -176,6 +212,43 @@ class StationRadio:
         owned, self.owned = self.owned, None
         if owned is not None:
             await owned.stop()  # closing the port lowers its lines (HUPCL)
+
+    # ----------------------------------------------------------------- tune
+
+    async def tune(self, frequency_hz: int) -> asyncio.Task[bool]:
+        """Starts the radio's tuner on ``frequency_hz`` (spec 13.2): raises TxDenied
+        with the controller's reason when it may not transmit there now; otherwise
+        returns the running tune, True once PTT reads back released."""
+        if self.controller is None:
+            raise TxDenied("radio_unhealthy")
+        limit_ms = self.policy.duty.max_keydown_ms
+        request = TxRequest(TUNE_CARRIER, frequency_hz, TUNE_PASSBAND_HZ, limit_ms)
+        grant = await self.controller.request(request)
+        task = asyncio.get_running_loop().create_task(self._tuning(grant, frequency_hz))
+        self._tunes.add(task)
+        task.add_done_callback(self._tunes.discard)
+        return task
+
+    async def _tuning(self, grant: Grant, frequency_hz: int) -> bool:
+        self._tell("radio.tune_started", {"frequency_hz": frequency_hz})
+        try:
+            done = await grant.tune()
+        except TxDenied as e:
+            self._tell("radio.tune_failed", {"frequency_hz": frequency_hz, "reason": e.reason})
+            return False
+        if done:
+            assert grant.keyed_at is not None and grant.ended_at is not None
+            seconds = round((grant.ended_at - grant.keyed_at) / 1000, 1)
+            self._tell("radio.tune_completed", {"frequency_hz": frequency_hz, "seconds": seconds})
+        else:
+            assert self.controller is not None
+            reason = self.controller.inhibited or "ended"
+            self._tell("radio.tune_failed", {"frequency_hz": frequency_hz, "reason": reason})
+        return done
+
+    def _tell(self, what: str, data: dict[str, Any]) -> None:
+        if self.on_tune is not None:
+            self.on_tune(what, data)
 
     # --------------------------------------------------------------- health
 
@@ -246,8 +319,11 @@ __all__ = [
     "FAULT",
     "HEALTH_INHIBITS",
     "StationRadio",
+    "TUNE_CARRIER",
+    "TUNE_PASSBAND_HZ",
     "authorizes_nothing",
     "names_radio",
     "opening_refused",
     "settings",
+    "station_policy",
 ]

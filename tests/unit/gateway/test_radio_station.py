@@ -20,7 +20,7 @@ import pytest
 from pyrsos.gateway.clock import SystemClock
 from pyrsos.gateway.logs import FaultLog
 from pyrsos.gateway.radio.rigctld import RadioSettings
-from pyrsos.gateway.radio.station import FAULT, StationRadio
+from pyrsos.gateway.radio.station import FAULT, TUNE_CARRIER, StationRadio
 from pyrsos.gateway.txcontrol import DutyCycle, TxDenied, TxPolicy, TxRequest
 from tests.hamlib import needs_hamlib
 from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines
@@ -62,9 +62,12 @@ class Station:
         self.faults.listeners.append(lambda kind, detail, s: self.events.append((kind, s)))
         settings = RadioSettings(TS480, str(self.link), ptt, 38400)
         timing = {**QUICK, **kwargs.pop("timing", {})}
+        policy = kwargs.pop("policy", POLICY)
         self.radio = StationRadio(
-            settings, SystemClock(), POLICY, self.faults, lines=RecordedLines(), **kwargs, **timing
+            settings, SystemClock(), policy, self.faults, lines=RecordedLines(), **kwargs, **timing
         )
+        self.told: list[tuple[str, dict[str, Any]]] = []
+        self.radio.on_tune = lambda what, data: self.told.append((what, data))
 
     def plug(self, emulated: KenwoodRadio) -> None:
         if self.link.is_symlink():
@@ -305,6 +308,92 @@ def test_the_radio_fault_clears_only_once_ptt_reads_back_released(tmp_path: Path
             assert s.events == [(FAULT, None)]
             await until(lambda: controller.inhibited is None)
             assert [kind for kind, _ in s.events] == [FAULT, FAULT] and s.events[1][1] is not None
+        finally:
+            manager.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await manager
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+# A built-in tuner allowed on 20 m, with a 4 s key-down limit. A tune is read back
+# with the readback's own timing: Hamlib's Kenwood backend answers PTT from a
+# cache for a moment after the tune starts (decision 0088).
+TUNING = TxPolicy(
+    frozenset({TUNE_CARRIER}), {TUNE_CARRIER: ((14_000_000, 14_350_000),)}, DutyCycle(4_000, 1.0)
+)
+READBACK = {"settle_s": 1.0, "confirm_s": 0.5, "poll_s": 0.25}
+
+
+def test_a_tune_runs_under_a_grant_and_the_radio_ends_it(tmp_path: Path) -> None:
+    # Spec 13.2, 13.3; decision 0090: the operator's tune is refused where the
+    # station file does not allow it, and otherwise starts the radio's tuner,
+    # which ends its tune on its own; PTT read back released completes it.
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, policy=TUNING, timing=READBACK)
+        s.plug(emulated)
+        await s.radio.open()
+        try:
+            with pytest.raises(TxDenied) as refused:
+                await s.radio.tune(7_100_000)  # outside the tuner's bands
+            assert refused.value.reason == "band" and emulated.tunes == 0
+            with pytest.raises(TxDenied) as refused:
+                await s.radio.tune(14_349_000)  # its carrier would pass the band edge
+            assert refused.value.reason == "band"
+            emulated.tune_s = 1.5
+            assert await (await s.radio.tune(14_200_000))
+            assert emulated.tunes == 1 and emulated.frequency == "00014200000"
+            assert [what for what, _ in s.told] == ["radio.tune_started", "radio.tune_completed"]
+            assert s.told[1][1]["frequency_hz"] == 14_200_000 and s.told[1][1]["seconds"] > 1
+            assert s.radio.controller is not None and s.radio.controller.inhibited is None
+        finally:
+            await s.radio.close()
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_radio_without_the_tuner_allowed_is_never_tuned(tmp_path: Path) -> None:
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path)  # the policy allows no tune
+        s.plug(emulated)
+        await s.radio.open()
+        try:
+            with pytest.raises(TxDenied) as refused:
+                await s.radio.tune(14_200_000)
+            assert refused.value.reason == "not_authorized" and emulated.tunes == 0
+        finally:
+            await s.radio.close()
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_tune_past_the_key_down_limit_is_lifted_once_the_radio_ends_it(tmp_path: Path) -> None:
+    # Decision 0090: past the limit the tune fails and transmission is inhibited;
+    # nothing unkeys the radio, which may go on tuning. The connection manager
+    # lifts the inhibit once PTT reads back released, with no radio fault reported.
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, policy=TUNING, timing=READBACK, interval_s=0.1)
+        s.plug(emulated)
+        await s.radio.open()
+        manager = asyncio.create_task(s.radio.run())
+        controller = s.radio.controller
+        assert controller is not None
+        try:
+            emulated.tune_s = 60.0
+            assert not await (await s.radio.tune(14_200_000))
+            assert controller.inhibited == "tune_overrun" and emulated.transmitting
+            assert s.told[-1] == (
+                "radio.tune_failed",
+                {"frequency_hz": 14_200_000, "reason": "tune_overrun"},
+            )
+            await asyncio.sleep(2.0)  # readbacks find the radio still tuning
+            assert controller.inhibited == "tune_overrun"
+            emulated.transmitting = False  # the radio ends its tune
+            await until(lambda: controller.inhibited is None)
+            assert s.events == []  # not a radio fault
         finally:
             manager.cancel()
             with pytest.raises(asyncio.CancelledError):
