@@ -72,7 +72,8 @@ review and testing over the first public test release, 0.1.0, with nothing chang
   the radio on USB, offers every model the installed Hamlib supports, with profiles for common
   Icom, Yaesu, Kenwood, Xiegu and Elecraft radios, tests the connection and writes the station
   file; a PTT test into a dummy load; and the gateway running next to a real radio, which
-  watches it and verifies PTT, without a modem yet, tested on a Xiegu G90 into a dummy load.
+  watches it and verifies PTT, without a modem yet, tested on a Xiegu G90 into a dummy load,
+  and starts the radio's built-in tuner on the operator's request.
   Pyrsos does not yet send messages over a real radio. Opening a radio's serial port during
   setup can still key some interfaces for a moment; see [TESTING.md](TESTING.md).
 - **Not yet:** real radios and real modems, crowded bands with many stations, and moving off
