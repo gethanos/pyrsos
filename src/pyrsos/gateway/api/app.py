@@ -25,10 +25,19 @@ or closing a session and submitting a message answer 503 with the stable error
 the message history stored earlier stays readable. That is a state of the
 station file, apart from a configured modem that is unavailable for a while,
 which the runtime reports itself.
+
+A store that fails while the gateway runs (a full disk, an I/O error, a lock held
+past the busy timeout) answers 503 with the stable error ``store_unavailable``,
+and the failure is logged with the request it failed. A token cannot be checked
+then either, so even an unauthenticated request gets the 503, and the event stream
+closes with 1013 (try again later). A submission answered with it may already be
+stored: the same Idempotency-Key sent again returns it and never queues a second
+one (decision 0093).
 """
 
 import asyncio
 import contextlib
+import logging
 import sys
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -48,6 +57,7 @@ from pyrsos.gateway.api.auth import Client, token_hash
 from pyrsos.gateway.config import GatewayConfig
 from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import PYRSOS_IM, ImService
+from pyrsos.gateway.logs import LOGGER
 from pyrsos.gateway.radio.discovery import (
     Discovery,
     RadioCandidate,
@@ -56,7 +66,7 @@ from pyrsos.gateway.radio.discovery import (
     discover,
 )
 from pyrsos.gateway.radio.profiles import RadioProfile, load_profiles
-from pyrsos.gateway.store import Store
+from pyrsos.gateway.store import Store, StoreFailed
 from pyrsos.gateway.txcontrol import TxDenied
 from pyrsos.transport.runtime import SessionsUnavailable, StationRuntime
 
@@ -65,7 +75,11 @@ LINK_STALE_S = 600  # a modem measurement older than this is reported as stale
 AUTH_TIMEOUT_S = 10.0
 CLOSE_UNAUTHORIZED = 4401  # no valid token in the first message
 CLOSE_TOO_SLOW = 4008  # could not keep up: reconnect with "since"
+CLOSE_TRY_AGAIN = 1013  # the store failed while checking the token
 NO_MODEM = "no_modem_configured"
+STORE_UNAVAILABLE = "store_unavailable"
+
+log = logging.getLogger(LOGGER)
 
 
 @dataclass
@@ -267,6 +281,13 @@ def create_app(gw: Gateway) -> FastAPI:
         either, and the error itself would become a 500 (decision 0081)."""
         detail = [{k: e[k] for k in ("type", "loc", "msg") if k in e} for e in exc.errors()]
         return JSONResponse(status_code=422, content={"detail": detail})
+
+    @app.exception_handler(StoreFailed)
+    async def store_failed(request: Request, exc: StoreFailed) -> JSONResponse:
+        """503 store_unavailable, never a bare 500; what failed goes to the log, not
+        to the client (decision 0093)."""
+        log.error("store failed on %s %s: %s", request.method, request.url.path, exc)
+        return JSONResponse(status_code=503, content={"detail": STORE_UNAVAILABLE})
 
     @app.middleware("http")
     async def security_headers(
@@ -531,11 +552,16 @@ def create_app(gw: Gateway) -> FastAPI:
             await _close(ws, CLOSE_UNAUTHORIZED, "the first message must carry a token")
             return
         token = first.get("token") if isinstance(first, dict) else None
-        found = (
-            gw.store.client_by_token(token_hash(token))
-            if isinstance(token, str) and token
-            else None
-        )
+        try:
+            found = (
+                gw.store.client_by_token(token_hash(token))
+                if isinstance(token, str) and token
+                else None
+            )
+        except StoreFailed as e:
+            log.error("store failed on the event stream: %s", e)
+            await _close(ws, CLOSE_TRY_AGAIN, STORE_UNAVAILABLE)
+            return
         if found is None:
             await _close(ws, CLOSE_UNAUTHORIZED, "a valid token is required")
             return
