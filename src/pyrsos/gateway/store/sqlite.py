@@ -32,6 +32,12 @@ class StoreError(Exception):
     """The store cannot be opened or its schema is newer than this gateway."""
 
 
+class StoreFailed(Exception):
+    """A store operation failed once the store was open: the database answered
+    with an error, such as a full disk, an I/O error or a lock held past the busy
+    timeout. A transaction it was in is rolled back (decision 0093)."""
+
+
 def _signed(uid: int) -> int:
     return uid - (1 << 64) if uid >= 1 << 63 else uid
 
@@ -42,14 +48,19 @@ def _unsigned(uid: int) -> int:
 
 def _serialized[**P, R](method: Callable[P, R]) -> Callable[P, R]:
     """Runs a store method under the store's lock, so one connection is never used
-    by two threads at once; a transaction's statements stay together (0057)."""
+    by two threads at once; a transaction's statements stay together (0057). A
+    database error the method does not turn into its own interface's error
+    leaves it as StoreFailed, naming the method (decision 0093)."""
 
     @functools.wraps(method)
     def run(*args: P.args, **kwargs: P.kwargs) -> R:
         store = args[0]
         assert isinstance(store, Store)
         with store._lock:
-            return method(*args, **kwargs)
+            try:
+                return method(*args, **kwargs)
+            except sqlite3.Error as e:
+                raise StoreFailed(f"{method.__name__}: {e}") from e
 
     return run
 
@@ -74,11 +85,12 @@ class Store:
             self.db.execute("PRAGMA foreign_keys=ON")
             self.db.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
             self._migrate()
-        except (sqlite3.Error, StoreError) as e:
+        except StoreError:
+            self.db.close()
+            raise
+        except (sqlite3.Error, StoreFailed) as e:
             if hasattr(self, "db"):
                 self.db.close()
-            if isinstance(e, StoreError):
-                raise
             raise StoreError(f"cannot open the store at {path}: {e}") from e
 
     @_serialized
@@ -270,42 +282,40 @@ class Store:
     ) -> tuple[int, bool]:
         """Stores a new Queued message and its idempotency key in one transaction,
         or, if the key was used before by this client, stores nothing and returns
-        the message it created. Returns (entry id, created now)."""
+        the message it created. Returns (entry id, created now). A database
+        error leaves it as StoreFailed with nothing stored."""
+        self.db.execute("BEGIN IMMEDIATE")
         try:
-            self.db.execute("BEGIN IMMEDIATE")
-            try:
-                row = self.db.execute(
-                    "SELECT outbox FROM api_idempotency WHERE client = ? AND key = ?",
-                    (client, key),
-                ).fetchone()
-                if row is not None:
-                    self.db.execute("ROLLBACK")
-                    return int(row[0]), False
-                cur = self.db.execute(
-                    "INSERT INTO im_outbox (peer, uid, created, text, state, expires, client)"
-                    " VALUES (?, ?, ?, ?, 'queued', ?, ?)",
-                    (
-                        peer,
-                        _signed(message.uid),
-                        message.created,
-                        message.text,
-                        expires_utc_s,
-                        client,
-                    ),
-                )
-                assert cur.lastrowid is not None
-                self.db.execute(
-                    "INSERT INTO api_idempotency (client, key, outbox) VALUES (?, ?, ?)",
-                    (client, key, cur.lastrowid),
-                )
-                self.db.execute("COMMIT")
-                return cur.lastrowid, True
-            except BaseException:
-                if self.db.in_transaction:
-                    self.db.execute("ROLLBACK")
-                raise
-        except sqlite3.Error as e:
-            raise InboxUnavailable(str(e)) from e
+            row = self.db.execute(
+                "SELECT outbox FROM api_idempotency WHERE client = ? AND key = ?",
+                (client, key),
+            ).fetchone()
+            if row is not None:
+                self.db.execute("ROLLBACK")
+                return int(row[0]), False
+            cur = self.db.execute(
+                "INSERT INTO im_outbox (peer, uid, created, text, state, expires, client)"
+                " VALUES (?, ?, ?, ?, 'queued', ?, ?)",
+                (
+                    peer,
+                    _signed(message.uid),
+                    message.created,
+                    message.text,
+                    expires_utc_s,
+                    client,
+                ),
+            )
+            assert cur.lastrowid is not None
+            self.db.execute(
+                "INSERT INTO api_idempotency (client, key, outbox) VALUES (?, ?, ?)",
+                (client, key, cur.lastrowid),
+            )
+            self.db.execute("COMMIT")
+            return cur.lastrowid, True
+        except BaseException:
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
+            raise
 
     @_serialized
     def outbox_open_count(self, client: int) -> int:

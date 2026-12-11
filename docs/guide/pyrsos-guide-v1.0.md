@@ -837,8 +837,8 @@ radio, in this order, before M6:
   message from the history must never delete its UID.
 - **Web interface tests in CI:** done: the interface's JavaScript runs in Chromium in CI, its
   message paging included (decision 0092).
-- **Store errors in the API:** a store failure should reach a client as a clear, stated error,
-  not a bare 500.
+- **Store errors in the API:** done: a store failure answers 503 `store_unavailable` and is
+  logged with the request it failed (decision 0093).
 - **T5.8** Real transmit controller with Hamlib rigctld and serial PTT; layered PTT release (section 4), duty-cycle accounting, health monitoring during transmission; built-in tuner control with tuning carriers under the controller (spec 13.3). At start-up, a hardware-handshake model whose USB identity does not name the radio does not open its port until the station file states that its interface does not key on RTS (decision 0085). The gateway owns the radio's port and relays it to `rigctld` (decision 0087); it opens the port at start and again only to recover from a failure, never on a schedule, with `HUPCL` set so that a PTT line drops when the port closes. PTT is read back from the radio after a settling period and across a confirmation window, because Hamlib answers it from caches (decision 0088). T5.8 also builds the gateway process for a real station, which owns the radio and serves the API; until now only the demo ran a gateway (decision 0088). Done when: a hardware-in-the-loop test with a dummy load, including process kill and USB unplug while keyed, and a tune request that keys only under a grant; a radio still transmitting past the key-down limit is a fault that inhibits transmission (decision 0090).
 
 ### M6 onward

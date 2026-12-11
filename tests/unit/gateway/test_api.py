@@ -3,12 +3,15 @@
 decision 0054; T5.5)."""
 
 import random
+import sqlite3
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from pyrsos.gateway.api.app import Gateway, create_app
 from pyrsos.gateway.api.auth import Client, new_token, token_hash
@@ -430,3 +433,86 @@ def test_a_tune_is_the_operators_names_a_frequency_and_never_runs_during_a_sessi
     r = api.http.post("/api/v1/radio/tune", headers=operator, json=body)
     assert (r.status_code, r.json()) == (409, {"detail": "session_active"})
     assert asked == [14_200_000]
+
+
+class FailingDb:
+    """The store's connection, with every statement for which ``fails(sql)`` is
+    true answered by a database error, as a full disk or a failing card would."""
+
+    def __init__(self, db: sqlite3.Connection, fails: Callable[[str], bool]) -> None:
+        self.db, self.fails = db, fails
+
+    def execute(self, sql: str, *args: Any) -> sqlite3.Cursor:
+        if self.fails(sql):
+            raise sqlite3.OperationalError("disk I/O error")
+        return self.db.execute(sql, *args)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.db, name)
+
+
+def test_a_failing_store_is_a_stated_error_never_a_bare_500(
+    api: Api, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Decision 0093: a token cannot be checked against a failing store, so every
+    # endpoint answers 503 store_unavailable, and the log says what failed where.
+    real = api.store.db
+    monkeypatch.setattr(api.store, "db", FailingDb(real, lambda sql: "api_client" in sql))
+    for method, path in ROUTES:
+        for role in ("viewer", "operator"):
+            r = api.http.request(method, path, headers=api.h(role), json={})
+            assert (r.status_code, r.json()) == (503, {"detail": "store_unavailable"}), (
+                method,
+                path,
+            )
+    r = api.http.get("/api/v1/status", headers={"Authorization": "Bearer pyr_wrong"})
+    assert r.status_code == 503  # unknown, not refused: the token could not be checked
+    assert api.http.get("/api/v1/status").status_code == 401  # no token: nothing to check
+    assert "store failed on GET /api/v1/status: client_by_token: disk I/O error" in caplog.text
+    assert "disk I/O error" not in r.text  # the cause stays in the log
+    # Reading the messages fails alone when only they cannot be read.
+    monkeypatch.setattr(api.store, "db", FailingDb(real, lambda sql: "FROM im_inbox" in sql))
+    assert api.http.get("/api/v1/status", headers=api.h("user")).status_code == 200
+    r = api.http.get("/api/v1/messages", headers=api.h("user"))
+    assert (r.status_code, r.json()) == (503, {"detail": "store_unavailable"})
+
+
+def test_a_submission_the_store_fails_is_stored_once_or_not_at_all(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Decision 0093: a failure before the commit stores nothing; one after it leaves
+    # the message stored, and the same key sent again returns it, queued once (G01).
+    real = api.store.db
+    body = {"to": B, "text": "QRV?"}
+    monkeypatch.setattr(api.store, "db", FailingDb(real, lambda sql: "INTO im_outbox" in sql))
+    r = api.http.post("/api/v1/messages", headers=api.h("user", "k1"), json=body)
+    assert (r.status_code, r.json()) == (503, {"detail": "store_unavailable"})
+    assert api.store.outbox_all() == [] and not real.in_transaction
+    committed = False
+
+    def after_the_commit(sql: str) -> bool:
+        nonlocal committed
+        failing = committed and sql.lstrip().startswith("SELECT")
+        committed = committed or sql == "COMMIT"
+        return failing
+
+    monkeypatch.setattr(api.store, "db", FailingDb(real, after_the_commit))
+    r = api.http.post("/api/v1/messages", headers=api.h("user", "k2"), json=body)
+    assert (r.status_code, r.json()) == (503, {"detail": "store_unavailable"})
+    monkeypatch.setattr(api.store, "db", real)
+    stored = api.store.outbox_all()
+    assert [e.message.text for e in stored] == ["QRV?"]
+    again = api.http.post("/api/v1/messages", headers=api.h("user", "k2"), json=body)
+    assert again.status_code == 200 and again.json()["id"] == stored[0].id
+    assert len(api.store.outbox_all()) == 1
+
+
+def test_the_event_stream_closes_try_again_on_a_failing_store(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(api.store, "db", FailingDb(api.store.db, lambda sql: "api_client" in sql))
+    with api.http.websocket_connect("/api/v1/events") as ws:
+        ws.send_json({"token": api.tokens["viewer"]})
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+    assert (closed.value.code, closed.value.reason) == (1013, "store_unavailable")

@@ -70,6 +70,7 @@ async function api(method, path, body, extraHeaders) {
 
 function detail(result) {
   const d = result.data && result.data.detail;
+  if (d === "store_unavailable") return "The gateway cannot use its store just now. Try again later.";
   if (typeof d === "string") return d;
   return "The gateway refused it (" + result.status + ").";
 }
@@ -536,6 +537,10 @@ async function send(event) {
         openPeer(to);
       }
       await loadMessages();
+    } else if (result.data && result.data.detail === "store_unavailable") {
+      // The message may be stored already: sent again with the same key, it is
+      // queued once (G01; decision 0093).
+      $("senderror").textContent = "The gateway cannot use its store just now. Send again later: it will not be sent twice.";
     } else {
       $("senderror").textContent = detail(result);
       if (result.status !== 429) state.draftKey = null; // refused: a new attempt is a new message
