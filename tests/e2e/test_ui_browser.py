@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The web interface in a real browser, against the running demo (T5.7).
 
-Needs Playwright with Chromium, so it runs where they are installed and is
-skipped elsewhere, CI included:
+Needs Playwright and a browser for it. CI installs both and sets
+PYRSOS_REQUIRE_BROWSER, so that a missing one fails rather than skips;
+elsewhere the tests are skipped without Playwright:
 
-    pip install playwright && playwright install chromium
-    uv run --extra gateway pytest tests/e2e -q
+    uv sync --extra gateway --group browser && uv run playwright install chromium
+    uv run pytest tests/e2e -q
+
+With PYRSOS_BROWSER_CHANNEL=chrome they use an installed Chrome instead.
 """
 
 import os
@@ -14,10 +17,25 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-sync_api = pytest.importorskip("playwright.sync_api")
+if os.environ.get("PYRSOS_REQUIRE_BROWSER"):
+    import playwright.sync_api as sync_api  # CI: a missing Playwright fails
+else:
+    sync_api = pytest.importorskip("playwright.sync_api")
+
+
+def launch(p: Any) -> Any:
+    return p.chromium.launch(channel=os.environ.get("PYRSOS_BROWSER_CHANNEL") or None)
+
+
+def sign_in(page: Any, port: int, token: str) -> None:
+    page.goto(f"http://127.0.0.1:{port}/")
+    page.fill("#token", token)
+    page.click("#loginform button")
+    page.locator("#stream.ok").wait_for(timeout=10_000)
 
 
 def free_port() -> int:
@@ -73,7 +91,7 @@ def test_two_operators_talk_through_the_interface(demo) -> None:  # type: ignore
     port, (token_a, token_b) = demo
     errors: list[str] = []
     with sync_api.sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = launch(p)
         a = browser.new_page()
         a.on("pageerror", lambda e: errors.append(str(e)))
         a.goto(f"http://127.0.0.1:{port}/")
