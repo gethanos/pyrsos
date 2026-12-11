@@ -189,3 +189,47 @@ def test_the_interface_walks_every_page_of_the_messages(demo) -> None:  # type: 
         assert any("inbox_before=" in url for url in asked)  # and so did the inbox
         browser.close()
     assert errors == []
+
+
+def test_a_send_the_store_failed_goes_again_with_the_same_key(demo) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0093: a submission answered store_unavailable may be stored already.
+    # Here the gateway stores it and the answer says the store failed; sending again
+    # uses the same Idempotency-Key, so the message is queued once.
+    port, (token_a, _) = demo
+    errors: list[str] = []
+    keys: list[str] = []
+
+    def first_answer_fails(route: Any) -> None:
+        if route.request.method != "POST":
+            route.continue_()
+            return
+        keys.append(route.request.headers["idempotency-key"])
+        if len(keys) == 1:
+            route.fetch()  # the gateway stores the message
+            route.fulfill(status=503, json={"detail": "store_unavailable"})
+        else:
+            route.continue_()
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page()
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        a.route("**/api/v1/messages*", first_answer_fails)
+        sign_in(a, port, token_a)
+        a.click("#newmsg")
+        a.fill("#to", "DEMO2")
+        a.fill("#text", "QRV?")
+        a.click("#compose button[type=submit]")
+        a.locator("#senderror", has_text="will not be sent twice").wait_for(timeout=10_000)
+        assert a.input_value("#text") == "QRV?"  # nothing typed is lost
+        a.click("#compose button[type=submit]")
+        a.locator("#peer", has_text="DEMO2").wait_for(timeout=10_000)
+        a.locator("#msgs li", has_text="QRV?").wait_for(timeout=10_000)
+        a.reload()
+        a.locator("#stream.ok").wait_for(timeout=10_000)
+        a.click("#peers li")
+        a.locator("#msgs li", has_text="QRV?").wait_for(timeout=10_000)
+        assert len(keys) == 2 and keys[0] == keys[1]
+        assert sum("QRV?" in line for line in a.locator("#msgs li").all_inner_texts()) == 1
+        browser.close()
+    assert errors == []
