@@ -737,6 +737,7 @@ A scenario is a Python function of a seed: it builds the stations and their conf
 9. The Rust codec (`rust/pyrsos-codec`, T0.4): `cargo fmt --check`, `cargo clippy -D warnings`, every golden vector, and agreement with the Python codec on 20,000 mutated frames (`tools/codec_diff.py`).
 10. The `gateway` extra installs on its own in a clean environment and its modules import (decision 0055).
 11. The demo works on Linux and Windows: its tests and the gateway's pass, and `tools/ci/demo_smoke.py` runs the real demo as a browser would (pages, event streams, a session, a message delivered and announced) (decision 0067).
+12. The web interface in a real browser: `tests/e2e` drives the interface's JavaScript in Chromium against the demo, two operators talking and the messages read page by page, and fails rather than skips if the browser is missing (decision 0092).
 
 The nightly workflow runs the long checks, each test with a 2-hour limit (decision 0061): 100,000 fuzzed inputs per decoder, the session scenarios over 2,000 seeds, the record scenario over 2,000, the M5 scenario over 200, and 500,000 mutated frames through both codecs.
 
@@ -834,8 +835,8 @@ radio, in this order, before M6:
 - **Message history:** a retention period for inbox, outbox and history, chosen after field use;
   pagination is done (decision 0081). The received-UID record keeps its own lifetime: deleting a
   message from the history must never delete its UID.
-- **Web interface tests in CI:** the interface's JavaScript, its message paging included, has no
-  automated test that CI runs (the browser test skips without Playwright).
+- **Web interface tests in CI:** done: the interface's JavaScript runs in Chromium in CI, its
+  message paging included (decision 0092).
 - **Store errors in the API:** a store failure should reach a client as a clear, stated error,
   not a bare 500.
 - **T5.8** Real transmit controller with Hamlib rigctld and serial PTT; layered PTT release (section 4), duty-cycle accounting, health monitoring during transmission; built-in tuner control with tuning carriers under the controller (spec 13.3). At start-up, a hardware-handshake model whose USB identity does not name the radio does not open its port until the station file states that its interface does not key on RTS (decision 0085). The gateway owns the radio's port and relays it to `rigctld` (decision 0087); it opens the port at start and again only to recover from a failure, never on a schedule, with `HUPCL` set so that a PTT line drops when the port closes. PTT is read back from the radio after a settling period and across a confirmation window, because Hamlib answers it from caches (decision 0088). T5.8 also builds the gateway process for a real station, which owns the radio and serves the API; until now only the demo ran a gateway (decision 0088). Done when: a hardware-in-the-loop test with a dummy load, including process kill and USB unplug while keyed, and a tune request that keys only under a grant; a radio still transmitting past the key-down limit is a fault that inhibits transmission (decision 0090).
