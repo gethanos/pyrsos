@@ -183,7 +183,20 @@ def test_the_g90_through_its_interface(tmp_path: Path) -> None:
     assert any("PTT method rts" in line for line in c.checklist)
     # The interface's card shares a hub with its serial port: the wizard says so.
     assert any("shares a USB hub" in line for line in op.said)
+    # Verified, with where its results are: docs/radios/xiegu-g90.md.
+    assert any("verified by SV1TEU (docs/radios/xiegu-g90.md)" in q for q in op.asked)
+
+
+def test_an_unverified_profile_is_offered_as_such(tmp_path: Path) -> None:
+    # A profile no one has verified says that its values are defaults.
+    import dataclasses
+
+    profiles = dict(load_profiles())
+    profiles["xiegu-g90"] = dataclasses.replace(profiles["xiegu-g90"], verified_by=())
+    op = Operator(["2", "g90", "1", "y", "", "", "y", "sv1teu", "y", "n"])
+    Wizard(op, hamlib(), profiles, found, Tester()).run(tmp_path / "s.toml", args())
     assert any("not yet verified on real hardware" in q for q in op.asked)
+    assert not any("docs/radios" in q for q in op.asked)
 
 
 def test_an_ic7300_found_on_usb(tmp_path: Path) -> None:

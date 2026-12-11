@@ -11,8 +11,11 @@ not a specification registry.
 One TOML file per radio in ``profiles/``; the file name without ``.toml`` is the
 profile ID that a station file names in ``radio.model``. Every file is checked in
 full when the profiles are loaded, and every problem is reported at once, as for
-the station file (decision 0052). Values a profile has not had verified on real
-hardware are conservative defaults; ``verified_by`` lists who checked it.
+the station file (decision 0052). ``verified_by`` names who ran the radio-side
+procedure on the radio (TESTING.md, "Verifying your radio"), whose results are
+recorded in docs/radios/ under the profile ID; it says what was measured, not that
+every way of using the radio is safe. ``turnaround_ms`` and ``duty_fraction`` stay
+conservative defaults until measured with a modem, verified or not.
 
     name = "Icom IC-7300"
     hamlib_model = 3073
@@ -113,7 +116,7 @@ class RadioProfile:
     ptt: str  # the recommended PTT method, one of PTT_METHODS
     turnaround_ms: int  # T/R switching and AGC recovery after own transmission
     duty_fraction: float  # of the rolling window (spec 13.3)
-    verified_by: tuple[str, ...]  # callsigns that verified it on real hardware
+    verified_by: tuple[str, ...]  # callsigns that ran the procedure; see docs/radios/
     checklist: tuple[str, ...] = ()
     usb: UsbMatch | None = None
     audio_name: str | None = None  # what the radio's sound card reports, a hint only

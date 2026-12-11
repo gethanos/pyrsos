@@ -354,7 +354,7 @@ def test_station_setup_is_for_the_operator(api: Api) -> None:
         "cat",
         19200,
     )
-    assert g90["verified_by"] == [] and g90["usb"] is None
+    assert g90["verified_by"] == ["SV1TEU"] and g90["usb"] is None
     assert [p["name"] for p in profiles] == sorted(p["name"] for p in profiles)
 
 

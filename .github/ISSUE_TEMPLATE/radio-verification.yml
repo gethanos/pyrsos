@@ -1,0 +1,77 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Radio verification
+description: You ran "Verifying your radio" (TESTING.md) on a radio; send its results.
+labels: [radio verification]
+body:
+  - type: input
+    id: radio
+    attributes:
+      label: Radio and profile
+      description: The radio, and the profile the wizard chose, for example "Xiegu G90, xiegu-g90".
+    validations:
+      required: true
+  - type: input
+    id: connection
+    attributes:
+      label: How it is connected
+      description: Built-in USB, or which interface; the port from `ls -l /dev/serial/by-id/`.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: The radio's firmware, `rigctl --version`, and `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: input
+    id: callsign
+    attributes:
+      label: Callsign
+      description: The callsign to name in the profile's verified_by.
+    validations:
+      required: true
+  - type: checkboxes
+    id: ptt
+    attributes:
+      label: PTT methods tested
+      options:
+        - label: rts
+        - label: dtr
+        - label: cat
+  - type: textarea
+    id: wizard
+    attributes:
+      label: 1. The wizard
+      description: Its whole output, and whether it found the radio and suggested the right model.
+      render: text
+  - type: textarea
+    id: ptt-test
+    attributes:
+      label: 2. The PTT test
+      description: For each PTT method, the test's last lines and what the radio did.
+  - type: textarea
+    id: killed
+    attributes:
+      label: 3. Killed while transmitting
+      description: For each PTT method, whether the radio returned to receive at once, or how long it stayed in transmit and what ended it.
+  - type: textarea
+    id: usb
+    attributes:
+      label: 4. USB connection lost while transmitting
+      description: What the radio did and the test's last lines; the same for a pulled cable, if you tried it.
+  - type: textarea
+    id: gateway
+    attributes:
+      label: 5. The gateway
+      description: The radio view before, during and after the USB loss, and the gateway's log.
+  - type: textarea
+    id: tuner
+    attributes:
+      label: 6. The tuner
+      description: The two tune requests, what the radio did, the gateway's log lines, and the kill during a tune. Or "no tuner".
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: Wrong values in the profile or its checklist, a click when the port opens, a transmit time-out timer and its setting.
