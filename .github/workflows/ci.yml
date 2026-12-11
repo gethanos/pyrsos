@@ -211,10 +211,29 @@ jobs:
       - name: The real demo, used as a browser would
         run: uv run python tools/ci/demo_smoke.py
 
+  browser:
+    name: "12 The web interface in a real browser"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+      - run: uv sync --extra gateway --group browser
+      - name: Chromium for Playwright
+        run: uv run playwright install --with-deps chromium
+      - name: The interface against the demo, its messages paged
+        env:
+          PYRSOS_REQUIRE_BROWSER: "1" # a missing browser fails instead of skipping
+        run: uv run --extra gateway --group browser pytest tests/e2e -p no:cacheprovider
+
   gates:
     name: CI gates
     if: always()
-    needs: [lint, types, imports, vectors, tests, dco, rust, gateway-extra, demo]
+    needs: [lint, types, imports, vectors, tests, dco, rust, gateway-extra, demo, browser]
     runs-on: ubuntu-24.04
     steps:
       - name: All gates green

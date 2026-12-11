@@ -47,6 +47,8 @@ dev = [
     "uvicorn>=0.30",
     "websockets>=13",
 ]
+# The web interface in a real browser (tests/e2e); CI installs Chromium for it.
+browser = ["playwright>=1.66"]
 
 [build-system]
 requires = ["hatchling"]

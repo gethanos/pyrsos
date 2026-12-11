@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The web interface in a real browser, against the running demo (T5.7).
 
-Needs Playwright with Chromium, so it runs where they are installed and is
-skipped elsewhere, CI included:
+Needs Playwright and a browser for it. CI installs both and sets
+PYRSOS_REQUIRE_BROWSER, so that a missing one fails rather than skips;
+elsewhere the tests are skipped without Playwright:
 
-    pip install playwright && playwright install chromium
-    uv run --extra gateway pytest tests/e2e -q
+    uv sync --extra gateway --group browser && uv run playwright install chromium
+    uv run pytest tests/e2e -q
+
+With PYRSOS_BROWSER_CHANNEL=chrome they use an installed Chrome instead.
 """
 
 import os
@@ -14,10 +17,25 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-sync_api = pytest.importorskip("playwright.sync_api")
+if os.environ.get("PYRSOS_REQUIRE_BROWSER"):
+    import playwright.sync_api as sync_api  # CI: a missing Playwright fails
+else:
+    sync_api = pytest.importorskip("playwright.sync_api")
+
+
+def launch(p: Any) -> Any:
+    return p.chromium.launch(channel=os.environ.get("PYRSOS_BROWSER_CHANNEL") or None)
+
+
+def sign_in(page: Any, port: int, token: str) -> None:
+    page.goto(f"http://127.0.0.1:{port}/")
+    page.fill("#token", token)
+    page.click("#loginform button")
+    page.locator("#stream.ok").wait_for(timeout=10_000)
 
 
 def free_port() -> int:
@@ -73,7 +91,7 @@ def test_two_operators_talk_through_the_interface(demo) -> None:  # type: ignore
     port, (token_a, token_b) = demo
     errors: list[str] = []
     with sync_api.sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = launch(p)
         a = browser.new_page()
         a.on("pageerror", lambda e: errors.append(str(e)))
         a.goto(f"http://127.0.0.1:{port}/")
@@ -110,5 +128,64 @@ def test_two_operators_talk_through_the_interface(demo) -> None:  # type: ignore
         a.locator("#msgs li", has_text="Copy fine").wait_for(timeout=60_000)
         assert "pyr_" not in str(a.context.storage_state())  # the token is in no lasting storage
         assert a.url == f"http://127.0.0.1:{port}/"  # and never in the address
+        browser.close()
+    assert errors == []
+
+
+@pytest.mark.timeout(600)  # eight messages over the simulated channel, one after another
+def test_the_interface_walks_every_page_of_the_messages(demo) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0081: the API answers a page of each list at a time, and the interface
+    # walks the inbox's and the outbox's pages, each until it ends, and shows every
+    # message in order. Pages of two messages make both lists span several pages.
+    port, (token_a, token_b) = demo
+    errors: list[str] = []
+    asked: list[str] = []
+
+    def two_per_page(route: Any) -> None:
+        url = route.request.url
+        if route.request.method == "GET":
+            url += ("&" if "?" in url else "?") + "limit=2"
+            asked.append(url)
+        route.continue_(url=url)
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page()
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        a.route("**/api/v1/messages*", two_per_page)
+        sign_in(a, port, token_a)
+        a.locator("#stations li", has_text="DEMO2").wait_for(timeout=60_000)
+        a.fill("#connectpeer", "demo2")
+        a.click("#connectform button")
+        a.locator("#peer", has_text="DEMO2").wait_for(timeout=60_000)
+        sent = [f"Out {n}" for n in range(1, 6)]
+        for text in sent:
+            a.fill("#text", text)
+            a.click("#compose button[type=submit]")
+        for text in sent:
+            a.locator("#msgs li", has_text=text).locator(".st", has_text="Delivered").wait_for(
+                timeout=120_000
+            )
+        b = browser.new_page()
+        b.on("pageerror", lambda e: errors.append(str(e)))
+        sign_in(b, port + 1, token_b)
+        b.click("#peers li")
+        received = [f"In {n}" for n in range(1, 4)]
+        for text in received:
+            b.fill("#text", text)
+            b.click("#compose button[type=submit]")
+        for text in received:
+            a.locator("#msgs li", has_text=text).wait_for(timeout=120_000)
+        a.reload()  # a fresh page reads every list again, page by page; the tab stays signed in
+        a.locator("#stream.ok").wait_for(timeout=10_000)
+        a.click("#peers li")
+        a.locator("#msgs li", has_text="In 3").wait_for(timeout=10_000)
+        shown = a.locator("#msgs li").all_inner_texts()
+        for text in sent + received:
+            assert sum(text in line for line in shown) == 1, (text, shown)
+        order = [next(i for i, line in enumerate(shown) if text in line) for text in sent]
+        assert order == sorted(order)  # the outbox in the order it was written
+        assert any("outbox_before=" in url for url in asked)  # the outbox took pages
+        assert any("inbox_before=" in url for url in asked)  # and so did the inbox
         browser.close()
     assert errors == []

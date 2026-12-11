@@ -30,6 +30,9 @@ const state = {
   inbox: [],
   peer: null, // the open conversation
   draftKey: null, // the idempotency key of the message being sent
+  // How many loads of each kind have started. Loads overlap, and one that started
+  // earlier can answer later: only the latest started is shown.
+  loads: { stations: 0, sessions: 0, messages: 0 },
   run: null,
   seq: null,
   socket: null,
@@ -124,7 +127,10 @@ async function reloadAll(status) {
 }
 
 async function loadStations() {
-  state.stations = (await api("GET", "/api/v1/stations")).data || [];
+  const load = ++state.loads.stations;
+  const stations = (await api("GET", "/api/v1/stations")).data || [];
+  if (load !== state.loads.stations) return; // a later load answers instead
+  state.stations = stations;
   state.stationsAt = Date.now(); // ages in the answer are as of this moment
   renderStations();
 }
@@ -158,7 +164,10 @@ function stationLines(station) {
 }
 
 async function loadSessions() {
-  state.sessions = (await api("GET", "/api/v1/sessions")).data || [];
+  const load = ++state.loads.sessions;
+  const sessions = (await api("GET", "/api/v1/sessions")).data || [];
+  if (load !== state.loads.sessions) return; // a later load answers instead
+  state.sessions = sessions;
   renderSessions();
 }
 
@@ -172,7 +181,9 @@ async function loadMessages() {
     return;
   }
   // The API returns a page of each list at a time (decision 0081); the interface
-  // walks them all and sorts what it shows itself.
+  // walks them all and sorts what it shows itself. A walk takes several requests,
+  // so walks overlap: only the latest started is shown.
+  const load = ++state.loads.messages;
   const inbox = [], outbox = [];
   let next = { inbox: null, outbox: null }, first = true;
   while (first || next.inbox !== null || next.outbox !== null) {
@@ -191,6 +202,7 @@ async function loadMessages() {
     };
     first = false;
   }
+  if (load !== state.loads.messages) return; // a later walk answers instead
   state.outbox = outbox.sort((x, y) => x.id - y.id);
   state.inbox = inbox.sort((x, y) => x.created - y.created || x.id - y.id);
   renderPeers();
@@ -516,7 +528,9 @@ async function send(event) {
     const result = await api("POST", "/api/v1/messages", { to, text }, { "Idempotency-Key": state.draftKey });
     if (result.status === 200 || result.status === 202) {
       state.draftKey = null;
-      $("text").value = "";
+      // Only the message just sent is cleared: what was typed while it was on its
+      // way is the next message, and stays.
+      if ($("text").value === text) $("text").value = "";
       if (!state.peer) {
         $("to").value = "";
         openPeer(to);
