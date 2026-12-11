@@ -64,3 +64,5 @@
     radios of one model, an external hub, an ambiguous card, a root port, devices that are not
     USB); station files with a profile, without one, and with each refusal; the two endpoints
     refused to viewers and users.
+
+*Changed in 0091: `verified_by` names who ran the radio-side procedure in TESTING.md, with the results in `docs/radios/`.*
