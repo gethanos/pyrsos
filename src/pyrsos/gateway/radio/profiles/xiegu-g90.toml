@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Radio profile (Guide 4.1; decision 0084). Not yet verified on real hardware:
-# turnaround_ms and duty_fraction are conservative defaults until measured.
+# Radio profile (Guide 4.1; decision 0084). Verified on real hardware, as recorded in
+# docs/radios/xiegu-g90.md; turnaround_ms and duty_fraction are conservative defaults
+# until measured with a modem.
 name = "Xiegu G90"
 hamlib_model = 3088  # RIG_MODEL_G90
 ptt = "cat"
 serial_speed = 19200
 turnaround_ms = 300
 duty_fraction = 0.3
-verified_by = []
+verified_by = ["SV1TEU"]
 checklist = [
     "CAT runs at 19200 bps over the COMM port, through the Xiegu cable or an interface (DE-19, Digirig)",
     "The radio has no USB sound card: connect an external interface (for example a Digirig or the maker's own) and choose its sound card",

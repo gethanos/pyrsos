@@ -82,6 +82,30 @@ def test_no_shipped_profile_claims_hardware_it_was_not_checked_on() -> None:
         assert profile.verified == bool(profile.verified_by)
 
 
+RADIOS = Path(__file__).resolve().parents[3] / "docs" / "radios"
+
+
+def test_a_verified_profile_has_its_record_and_every_record_its_profile() -> None:
+    # verified_by names who ran the radio-side procedure, and the results are in
+    # docs/radios under the profile ID: a callsign without its record would claim
+    # what nobody can read, a record without its profile verifies nothing.
+    profiles = load_profiles()
+    for profile in profiles.values():
+        record = RADIOS / f"{profile.id}.md"
+        if profile.verified:
+            assert record.is_file(), f"{profile.id} is verified but has no {record.name}"
+            text = record.read_text(encoding="utf-8")
+            for callsign in profile.verified_by:
+                assert f"## {callsign}," in text, f"{record.name} has no section for {callsign}"
+        else:
+            assert not record.exists(), f"{record.name} exists but {profile.id} is not verified"
+    index = (RADIOS / "README.md").read_text(encoding="utf-8")
+    for record in RADIOS.glob("*.md"):
+        if record.name != "README.md":
+            assert record.stem in profiles, f"{record.name} names no profile"
+            assert f"({record.name})" in index, f"README.md does not list {record.name}"
+
+
 def test_profile_files_carry_the_spdx_header() -> None:
     folder = resources.files("pyrsos.gateway.radio").joinpath("profiles")
     files = [f for f in folder.iterdir() if f.name.endswith(".toml")]

@@ -75,7 +75,9 @@ review and testing over the first public test release, 0.1.0, with nothing chang
   watches it, verifies PTT and starts the radio's built-in tuner on the operator's request,
   without a modem yet, tested on a Xiegu G90 into a dummy load.
   Pyrsos does not yet send messages over a real radio. Opening a radio's serial port during
-  setup can still key some interfaces for a moment; see [TESTING.md](TESTING.md).
+  setup can still key some interfaces for a moment; see [TESTING.md](TESTING.md), which also
+  has the procedure for verifying your own radio. Verified radios and their results are in
+  [docs/radios](docs/radios/README.md).
 - **Not yet:** real radios and real modems, crowded bands with many stations, and moving off
   the calling frequency. Those are the next milestones, in the
   [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).

@@ -362,7 +362,7 @@ class Wizard:
             matching = [p for p in self.profiles.values() if p.hamlib_model == model.number]
             for p in matching:
                 state = (
-                    f"verified by {', '.join(p.verified_by)}"
+                    f"verified by {', '.join(p.verified_by)} (docs/radios/{p.id}.md)"
                     if p.verified
                     else "not yet verified on real hardware: its values are defaults"
                 )

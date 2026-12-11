@@ -77,7 +77,8 @@ Answer its questions; it ends with a connection test and writes the file. Please
 - whether the wizard found the radio, paired the right sound card and suggested the right model;
 - the connection test's result;
 - anything in the radio's checklist or the profile's defaults that is wrong for your radio. A
-  profile counts as verified once someone has checked it on real hardware and is named in it.
+  profile counts as verified once someone has run [Verifying your radio](#verifying-your-radio)
+  on it and is named in it.
 
 Paste the wizard's whole output in the report.
 
@@ -138,6 +139,138 @@ radio reads back released.
 
 Please report the radio, how it is connected, the PTT method, the Hamlib version, the whole
 output of the PTT test and what the radio did.
+
+## Verifying your radio
+
+This procedure checks one radio model on real hardware, once, so that operators after you do
+not have to: what the radio does when Pyrsos keys it, releases it, loses it and tunes it. Its
+results become the radio's record in [docs/radios](docs/radios/README.md), and your callsign goes
+into the radio's profile. It takes about an hour. Everything here is on `main`, Linux only.
+
+**What is checked.** The steps record what the radio did; a radio is not failed for what it is.
+A radio that stays in transmit after the program dies, with PTT by CAT, is recorded as such: it
+tells the next operator to prefer RTS or DTR. What fails is the gateway, and only in these
+cases: it transmits without your typed confirmation or tune request, it reports PTT released
+while the radio still transmits, it tunes outside the bands you allowed, or it leaves `rigctld`
+running after it ends. Report any of those as a bug.
+
+**Before you start.**
+
+- A dummy load on the antenna socket, rated for the radio's tuning power, which may be more than
+  its power setting. The radio at its lowest power. Your hand near its power switch.
+- Two terminals on the computer next to the radio, both in the repository:
+  `git pull && uv sync --extra gateway`.
+- A station file from the setup wizard ([Station setup](#station-setup-with-your-radio-on-main-linux)),
+  say `~/pyrsos-station.toml`. Keep its output: it is step 1's result.
+- For each PTT method your radio and interface offer (`rts`, `dtr`, `cat`), a copy of the file
+  with that method, named after it:
+
+  ```bash
+  for m in rts dtr cat; do sed "s/^ptt = .*/ptt = \"$m\"/" ~/pyrsos-station.toml > ~/station-$m.toml; done
+  grep '^ptt' ~/station-*.toml
+  ```
+
+  Steps 2 and 3 run once with each copy whose method your interface offers; below,
+  `~/station-METHOD.toml` stands for the copy of the method being tested.
+
+- Note the radio's firmware version, the Hamlib version (`rigctl --version`), the Pyrsos
+  version (`git rev-parse --short HEAD`), and how the radio is connected (built-in USB, or which
+  interface). `ls -l /dev/serial/by-id/` shows the port.
+
+**1. The wizard.** Whether it found the radio, suggested the right model and sound card, and the
+connection test's result.
+
+**2. The PTT test, for each PTT method.** With `METHOD` replaced, for example `~/station-cat.toml`:
+
+```bash
+uv run python -m pyrsos.gateway.ptt_test ~/station-METHOD.toml; echo "exit $?"
+```
+
+Record whether the radio transmitted for 2 s and returned to receive, and the test's last lines
+and exit status ("PTT released and read back released", `exit 0`).
+
+**3. The program killed while the radio transmits, for each PTT method.** In terminal 1, with
+`METHOD` replaced as in step 2:
+
+```bash
+uv run python -m pyrsos.gateway.ptt_test ~/station-METHOD.toml --seconds 10
+```
+
+Once it says "Keyed." and the radio transmits, in terminal 2:
+
+```bash
+pgrep -af pyrsos.gateway.ptt_test           # the PID on the python line, not the uv line
+kill -9 PID; sleep 1; pgrep -a rigctld
+```
+
+Record whether the radio returned to receive at once, or how long it stayed in transmit and what
+ended it (its time-out timer, or you switching it off). `pgrep -a rigctld` should print nothing.
+
+**4. The USB connection lost while the radio transmits.** With the PTT method you will use. Find
+the USB device the radio's port belongs to: from the port, up the device tree to the first
+directory with a USB vendor ID, which is the radio's own USB device or its interface, never the
+hub above it. In terminal 2, with your port from `ls -l /dev/serial/by-id/`:
+
+```bash
+PORT=/dev/serial/by-id/YOUR-PORT
+DEV=$(readlink -f "/sys/class/tty/$(basename "$(readlink -f "$PORT")")/device")
+while [ "$DEV" != / ] && [ ! -f "$DEV/idVendor" ]; do DEV=$(dirname "$DEV"); done
+echo "$DEV"; cat "$DEV/idVendor" "$DEV/idProduct"
+```
+
+The vendor and product should be those of the radio or its interface (`ls -l /dev/serial/by-id/`
+names them); if `$DEV` is `/` or they are a hub's, stop and report it. Start the test with
+`--seconds 10` in terminal 1, with `~/station-METHOD.toml`, and once it transmits, in terminal 2:
+
+```bash
+echo 0 | sudo tee $DEV/authorized
+```
+
+Record what the radio did and the test's last lines; then `echo 1 | sudo tee $DEV/authorized`
+and check with `ls -l /dev/serial/by-id/` that the port is back. If you can, repeat it by pulling
+the cable instead, and record what the radio did when you plugged it back in.
+
+**5. The gateway.** Start it in terminal 1 and add a token, as in the section above. In
+terminal 2:
+
+```bash
+T=YOUR_TOKEN; H="Authorization: Bearer $T"; U=http://127.0.0.1:8080/api/v1
+curl -s -H "$H" $U/radio; echo
+echo 0 | sudo tee $DEV/authorized; sleep 3; curl -s -H "$H" $U/radio; echo
+echo 1 | sudo tee $DEV/authorized
+for i in $(seq 1 20); do sleep 1; echo "$i $(curl -s -H "$H" $U/radio)"; done
+```
+
+The radio view should say `"answers":true` and `"transmit":"ok"`, then `"answers":false` and
+`radio_fault` without the device, then answer again, with `"transmit":"ok"` only a moment later,
+once PTT reads back released. Stop the gateway with Ctrl-C and record its log.
+
+**6. The tuner, if the radio has one.** For this step, allow only the 20 m band in the station
+file, so that the first request below falls outside it:
+
+```toml
+[tuner]
+kind = "builtin"
+bands = [[14000000, 14350000]]
+```
+
+Start the gateway, and ask for a tune outside that band, on 7.100 MHz, then inside it, on
+14.200 MHz:
+
+```bash
+tune() { curl -s -H "$H" -H 'Content-Type: application/json' -X POST $U/radio/tune -d "{\"frequency_hz\": $1}"; echo; }
+tune 7100000
+tune 14200000; sleep 8; curl -s -H "$H" $U/radio; echo
+```
+
+The first is refused with `band` and nothing transmits; the second sets the dial to 14.200 MHz and
+tunes. Afterwards, list the bands you actually allow. Record
+what the radio did and the gateway's log lines for each, then kill the gateway during a tune, as
+in step 3, and record whether the radio finished its tune. If the gateway refuses to start because
+Hamlib offers no `TUNE` for your radio, record that instead.
+
+**Sending the results.** Open an issue and choose **Radio verification**. Paste each step's output
+and say what the radio did; a step you skipped is fine, say so.
 
 ## Reporting
 
