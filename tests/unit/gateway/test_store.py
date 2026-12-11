@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from pyrsos.apps.im import ImReject, Inbox, Message, encode_message
-from pyrsos.gateway.store import Store, StoreError
+from pyrsos.gateway.store import Store, StoreError, StoreFailed
 from pyrsos.gateway.store.migrations import MIGRATIONS
 from pyrsos.transport.halves import HalfHistory, UsedHalf
 from tests.store_child import MESSAGE, PEER
@@ -203,6 +203,12 @@ def test_a_store_that_fails_mid_use_reports_it() -> None:
         store.load_halves(None)
     with pytest.raises(StoreUnavailable):
         store.save_half(UsedHalf("P", True, 1, None))
+    # Decision 0093: what the API and the outbox use fails as StoreFailed, naming
+    # the operation, never as a bare database error.
+    with pytest.raises(StoreFailed, match="client_by_token"):
+        store.client_by_token("x")
+    with pytest.raises(StoreFailed, match="outbox_page"):
+        store.outbox_page(None, 10)
 
 
 def test_the_inbox_as_a_runtime_record_handler(tmp_path: Path) -> None:
@@ -323,11 +329,10 @@ def test_a_store_that_cannot_delete_keeps_the_half_reserved(tmp_path: Path) -> N
 
 
 def test_an_idempotent_submission_that_fails_stores_nothing(tmp_path: Path) -> None:
-    from pyrsos.apps.im import InboxUnavailable
     from pyrsos.transport.halves import StoreUnavailable
 
     store = Store(tmp_path / "gw.sqlite3")
-    with pytest.raises(InboxUnavailable):  # no such client: the foreign key refuses
+    with pytest.raises(StoreFailed, match="outbox_add_once"):  # no such client
         store.outbox_add_once(99, "k", "P", MESSAGE, None)
     assert store.outbox_all() == []
     store.close()
