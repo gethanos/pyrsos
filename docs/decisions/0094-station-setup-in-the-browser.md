@@ -130,7 +130,7 @@ it must be reachable only by the person at the station.
    asks what the browser asks, the built-in tuner included; the same choices write the same
    file, which a test holds.
 9. **Three stages, each a pull request.**
-   1. Setup mode, the three checks, the code and the claim (points 1 to 3, 7).
+   1. Setup mode, the four checks, the code and the claim (points 1 to 3, 7).
    2. The shared setup module, with the built-in tuner step; the terminal wizard moved onto it;
       the setup endpoints on it, the save and the move to normal operation (points 4 to 6, 8).
    3. The setup pages in the web interface, with a browser test against a gateway in setup
