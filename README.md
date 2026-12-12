@@ -5,6 +5,9 @@
 
 Project homepage: [pyrsos.sv1teu.me](https://pyrsos.sv1teu.me) · By SV1TEU
 
+Pyrsos in ten minutes: [watch the film](https://pyrsos.sv1teu.me/film/), with narration and
+captions in six languages.
+
 Today an HF data application is usually built together with one specific modem, and the hard
 parts (finding stations, sessions, reliable delivery) are written again for each one. Pyrsos
 provides them once, as an open transport any application can use and any openly described
@@ -78,6 +81,8 @@ review and testing over the first public test release, 0.1.0, with nothing chang
   setup can still key some interfaces for a moment; see [TESTING.md](TESTING.md), which also
   has the procedure for verifying your own radio. Verified radios and their results are in
   [docs/radios](docs/radios/README.md).
+  Next: station setup from the browser as well as the terminal
+  ([decision 0094](docs/decisions/0094-station-setup-in-the-browser.md)).
 - **Not yet:** real radios and real modems, crowded bands with many stations, and moving off
   the calling frequency. Those are the next milestones, in the
   [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).
