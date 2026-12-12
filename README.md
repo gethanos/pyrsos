@@ -62,7 +62,7 @@ uv run python -m pyrsos.demo
 ```
 
 The demo is checked on Linux and Windows in CI and should run on macOS. Using Pyrsos with a real
-radio isn't finished yet; it will be supported on Linux first, then on other systems, and it needs
+radio isn't finished yet; it will be supported on Linux first, then on Windows before the field tests, and it needs
 [Hamlib](https://hamlib.github.io/) installed from your distribution.
 
 Open the two addresses it prints, sign in with each token, press **Connect** and write. The

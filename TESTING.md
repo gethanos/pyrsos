@@ -38,7 +38,7 @@ uv run python -m pyrsos.demo --fresh
 ```
 
 If no Python 3.12 or later is installed, uv downloads one for the project. The sections on
-real radios below are for Linux only for now.
+real radios below are for Linux only for now; Windows follows before the field tests.
 
 It prints two addresses (DEMO1 and DEMO2) and a sign-in token for each. Open each address in
 its own browser tab and sign in. Press **Help** in the interface for what everything means.
