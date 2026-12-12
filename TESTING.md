@@ -1,10 +1,13 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # Testing Pyrsos
 
-Thank you for testing. This release is a **simulation**: two Pyrsos gateways run on your
+Thank you for testing. The demo is a **simulation**: two Pyrsos gateways run on your
 computer and talk through the Pyrsos simulator. Nothing is transmitted, and no radio is
 needed. Everything above the radio link is the real software: Pyrsos-IM, the gateway, its
-store, API, events and web interface.
+store, API, events and web interface. The demo is what the 0.1.1 release contains.
+
+The sections after it are for `main` on Linux with a real radio: station setup, the PTT test
+into a dummy load, the gateway next to the radio, and verifying a radio model.
 
 ## Set up
 
@@ -16,6 +19,26 @@ git clone https://github.com/gethanos/pyrsos.git && cd pyrsos
 uv sync --extra gateway
 uv run python -m pyrsos.demo --fresh
 ```
+
+On Windows, use PowerShell. Install git, from [git-scm.com](https://git-scm.com/downloads/win)
+or with `winget install --id Git.Git -e`, and uv:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+Then open a new PowerShell window, so that both are found, and run the commands one per line;
+the `&&` above needs PowerShell 7, and Windows comes with 5.1:
+
+```powershell
+git clone https://github.com/gethanos/pyrsos.git
+cd pyrsos
+uv sync --extra gateway
+uv run python -m pyrsos.demo --fresh
+```
+
+If no Python 3.12 or later is installed, uv downloads one for the project. The sections on
+real radios below are for Linux only for now.
 
 It prints two addresses (DEMO1 and DEMO2) and a sign-in token for each. Open each address in
 its own browser tab and sign in. Press **Help** in the interface for what everything means.
@@ -58,10 +81,10 @@ that. An antenna
 or a dummy load protects the radio from a key-up into an open socket; it does not prevent the
 key-up. The wizard asks you to confirm this before it opens the port; without an antenna or a
 dummy load, go on only if you accept a short key-up. If your radio uses
-hardware handshake and its USB identity does not name it, the wizard also asks whether it is
-connected through an interface that keys the transmitter on RTS. That includes the Yaesu radios
-on their own USB, whose bridge chip interfaces use too. With such an interface the radio would
-transmit for as long as the port is open, so answer no and do not run the test.
+hardware handshake and its USB identity does not name it, the wizard also asks you to confirm
+that the interface does not key the transmitter on RTS. That includes the Yaesu radios on their
+own USB, whose bridge chip interfaces use too. If yours keys on RTS, answer no: the radio would
+transmit for as long as the port is open, and the wizard leaves the port closed.
 
 Connect the radio by USB, or through its interface, switch it on, and from the repository run:
 
@@ -286,8 +309,8 @@ went wrong). Please include:
 Security problems go privately to the maintainer as [SECURITY.md](SECURITY.md) describes, not
 in an issue.
 
-## Not part of this release
+## Not yet
 
-Real radios and modems, many stations on one channel, moving off the calling frequency and any
-transmission on the air. **Do not transmit with Pyrsos software** until field testing and the
+Messages over a real radio (the gateway has no modem yet), many stations on one channel, moving
+off the calling frequency and any transmission on the air. **Do not transmit with Pyrsos software** until field testing and the
 regulatory review are complete.
