@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import random
 import socket
 import subprocess
 import sys
@@ -38,17 +39,32 @@ def now() -> float:
     return CLOCK.monotonic_ms() / 1000
 
 
-def free_pair() -> int:
-    while True:
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            port = int(s.getsockname()[1])
-        with socket.socket() as s:
-            try:
-                s.bind(("127.0.0.1", port + 1))
-            except OSError:
-                continue
-        return port
+# The demo binds its two ports a few seconds after this script checks them, and a free
+# port is not reserved until then. Ports the operating system assigns on its own (port 0,
+# outgoing connections) are the likeliest to be taken in between, so the pair comes from
+# below the default dynamic ranges (Linux 32768 to 60999, macOS and Windows 49152 to
+# 65535; all three can be configured otherwise).
+PAIR_FIRST = range(20000, 32767)  # the pair's second port stays below 32768
+PAIR_TRIES = 200
+
+
+def bindable(port: int) -> bool:
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def free_pair(rng: random.Random | None = None) -> int:
+    """First of two consecutive free ports, both outside the dynamic range."""
+    pick = rng or random.Random()
+    for _ in range(PAIR_TRIES):
+        port = pick.choice(PAIR_FIRST)
+        if bindable(port) and bindable(port + 1):
+            return port
+    raise SystemExit(f"demo smoke: no free pair of ports in {PAIR_TRIES} tries")
 
 
 def call(port: int, token: str, method: str, path: str, body: Any = None, key: str = "") -> Any:
