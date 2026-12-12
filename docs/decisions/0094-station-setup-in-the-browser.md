@@ -1,0 +1,160 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+# 0094 Station setup in the browser
+
+- Task: station setup (Guide 4.1), after the first public release
+- Status: accepted
+- Wire impact: none
+
+## Context
+
+The station is set up by a terminal wizard (decision 0085) that writes the first station
+file; the gateway does not start without one. The station-setup goal is that a radio with
+built-in USB is set up in under five minutes by choosing its model and USB port. Many
+operators also use the gateway through its web interface, and some run it headless, over SSH
+or from scripts; both ways of setting up a station are wanted, without a second
+implementation of either. Setting up in the browser means the
+gateway runs before a station file exists, and a page that can open the radio's port and key
+it must be reachable only by the person at the station.
+
+## Decisions
+
+1. **Setup mode.** The gateway started with a station file path where no file exists starts in
+   setup mode. A file that exists is never replaced: one that does not load refuses start-up
+   as before. In setup mode the gateway:
+   - opens the store at the path the station file will name (beside the station file, as the
+     terminal wizard does) and opens no radio, no modem and no runtime;
+   - listens on 127.0.0.1 only, whatever any option says, on the port given (default 8080);
+   - serves the web interface and the setup endpoints, and answers every other endpoint 503
+     `setup_mode`;
+   - prints on its standard output the address to open and a setup code, and says how to
+     reach it from another machine through an SSH tunnel (`ssh -L 8080:127.0.0.1:8080
+     STATION`).
+2. **Four checks on every setup request.** A setup request is served only when all hold:
+   - the connection comes from a loopback address (127.0.0.0/8 or ::1, either written as an
+     IPv4-mapped IPv6 address), as the socket reports it, never as a header says;
+   - its `Host` header names a loopback host (`127.0.0.1`, `localhost` or `[::1]`, with or
+     without the port), so a web page cannot reach it by renaming its own address to the
+     gateway's;
+   - it carries no `Forwarded`, `X-Forwarded-For` or `X-Real-IP` header, because a request
+     relayed by a proxy on the station is not a request from the person at it;
+   - an `Origin` header, where the browser sends one, is the gateway's own origin (the scheme,
+     loopback host and port it serves), so a page from another site that the operator's
+     browser opens cannot send setup requests to the gateway.
+
+   A request that fails a check answers 403 `setup_local_only` and is logged. The first three
+   checks keep out requests from other machines and from other names; the fourth keeps out
+   other sites in the operator's own browser. Beyond them, nothing that sets up the station
+   rides on what a browser sends by itself: the token travels only in the `Authorization`
+   header, never in a cookie; request bodies must be JSON (`Content-Type:
+   application/json`), which a form on another site cannot send without the browser asking the
+   gateway first; and the gateway sends no CORS headers, so that request is refused.
+3. **The setup code.** Setup mode makes one code of 128 random bits for each run of the
+   gateway and keeps it in memory only; it is printed on standard output with the address
+   and is not written to the gateway's log or to the store. `POST /api/v1/setup/claim` with the code and a client name:
+   - compares the code in constant time, counts a wrong one, consumes a right one and issues
+     the first operator token in one step under one lock, so requests at once are taken one
+     by one: two cannot both claim the code, and wrong codes sent together are each counted;
+   - stores the client like any other (decision 0054): only the token's hash, role operator;
+   - returns the token once. A wrong code answers 403 and is logged; after five wrong codes
+     the code is discarded and claiming needs a restart, which prints a new one. Under a service manager that keeps
+   standard output, the code is as readable as that output; it ends with the run, and is
+   spent once claimed.
+
+   A code that was claimed cannot be claimed again in that run. Without a station file
+   nothing issues tokens but the claim; the token tool needs a station file, as before.
+
+   The claimed token is an ordinary operator token (decision 0054): it does not expire, its
+   hash is all the store keeps, and it is revoked with the token tool once the station file
+   exists. In setup mode it authorizes only the setup endpoints. After setup it authorizes
+   what any operator token does, and no more: no role keys the radio except through the
+   transmit controller's grants.
+4. **What setup can do, and with what.** Every setup endpoint but the claim needs the claimed
+   operator token, besides the checks of point 2. They are the terminal wizard's steps, built
+   on the same code, which moves out of the terminal wizard into a setup module both use:
+   - the installed Hamlib's models, the radio profiles and the discovered radios;
+   - the connection test (read commands only, decision 0085), after the confirmations the
+     terminal wizard asks before opening a port: that opening it can key some interfaces
+     briefly, and for a hardware-handshake model whose USB identity does not name the radio,
+     whether its interface keys on RTS;
+   - the PTT test (decision 0089), with its own confirmations typed by the operator: a dummy
+     load is connected, and the radio may transmit on its frequency for the test's seconds,
+     at most ten; it runs through the transmit controller as `ptt_test.py` does;
+   - the station file: the choices checked and the file shown exactly as it will be written.
+
+   The setup module holds the choices, their defaults and checks, the confirmations, the
+   tests and the station file. The browser and the terminal are two front ends on it: a step
+   added to setup, such as the built-in tuner, is written once there and asked by both. The
+   wizard's logic moves into the module; it is not copied, and the browser does not drive the
+   terminal wizard. Each front end keeps only how it asks and shows.
+
+   One radio operation runs at a time; another answers 409. The radio's port is opened for an
+   operation and closed after it, as in the terminal wizard; setup mode never holds it.
+5. **The choices a radio with built-in USB needs.** The operator chooses the radio found on USB
+   and its model, and enters the station's callsign. The PTT method, the CAT rate and the
+   sound card default to the profile's and to what discovery paired, and are shown for review,
+   not asked. The model's checklist is shown before saving. A built-in tuner is a choice only
+   for a model whose Hamlib caps offer TUNE (decision 0090), with the bands where a tune may
+   transmit; off by default.
+6. **Saving, and leaving setup mode.** `POST /api/v1/setup/save` runs under the lock of radio
+   operations, so one save runs at a time. It writes the station file to a temporary file
+   beside it and flushes it to disk, then creates the station file from it with a hard link,
+   which the operating system refuses if the name exists; a rename is not used, because it
+   replaces a file that exists. The temporary file is removed either way. A file that exists
+   answers 409 and is left as it is. The new file is read back exactly as the gateway reads
+   it; one that does not load is removed and the save answers with its problems.
+
+   A saved file ends setup mode in the same process: the setup endpoints close, and the
+   gateway starts from the file as if started with it. The file keeps the port setup ran on
+   and names the store setup used. The save answers once that start-up has finished:
+   - the gateway runs, and the web interface, still signed in, shows the station; a radio
+     that does not answer or a PTT that is not verified leaves it running with transmission
+     inhibited, as any start-up does (decision 0089);
+   - or start-up refuses, as it would from the command line, for example because the port
+     may not be opened (decision 0085): the save answers with the reason, which the gateway
+     also prints and logs, and the gateway exits with status 1. The saved file stays.
+
+   A gateway whose station file exists never returns to setup mode, whatever happened before.
+   Started again, it starts from that file, or refuses it with the reason, as any gateway
+   does. To set up again, the operator corrects the file, or removes it, or runs the
+   terminal wizard.
+7. **Interruption.** Nothing but the claimed client is stored before the save, and the save
+   either leaves a complete file in place or none. A gateway stopped or killed during setup
+   restarts in setup mode with a new code; the earlier client stays in the store, and the
+   operator can revoke it once the station runs. Killed during the PTT test, the radio is
+   left as the PTT test leaves it (decisions 0087 and 0089): a PTT line drops with the port;
+   PTT keyed by CAT may stay keyed, which the setup says before the test, as the terminal
+   wizard does. Closing the browser loses only the choices not yet saved.
+8. **The terminal wizard stays a full way to set up a station**, for headless stations, SSH
+   sessions, scripts and operators who prefer a terminal; a gateway can be set up and run
+   without a browser. It moves onto the shared setup module with the setup endpoints, and
+   asks what the browser asks, the built-in tuner included; the same choices write the same
+   file, which a test holds.
+9. **Three stages, each a pull request.**
+   1. Setup mode, the three checks, the code and the claim (points 1 to 3, 7).
+   2. The shared setup module, with the built-in tuner step; the terminal wizard moved onto it;
+      the setup endpoints on it, the save and the move to normal operation (points 4 to 6, 8).
+   3. The setup pages in the web interface, with a browser test against a gateway in setup
+      mode on simulated hardware.
+
+   Then a test on the maintainer's station (Xiegu G90 on a Raspberry Pi, through an SSH
+   tunnel): setup from the browser to a running gateway, the connection and PTT tests into a
+   dummy load, and a tune. The G90 connects through an interface cable, not built-in USB, so
+   this test does not show the five-minute goal of station setup. That goal is a separate
+   acceptance test, on a radio with built-in USB, still to be run.
+
+## Done when
+
+- A radio found on USB with a profile is set up in the browser by choosing it, its model and
+  the callsign, and reviewing the rest, with no other question.
+- No setup endpoint but the claim answers without the claimed token, none answers a request
+  that fails a check of point 2, and none opens the radio's port without the confirmations of
+  point 4. Tests send requests at once to the claim and to the save: one claim succeeds and
+  every wrong code is counted; one save succeeds and an existing file is never replaced.
+- A saved file whose start-up is refused leaves the gateway stopped with the reason, and the
+  next start runs from that file, not in setup mode.
+- A setup interrupted at any step leaves either no station file or a complete one, and the
+  gateway restarts in setup mode or from that file.
+- The terminal wizard and the browser ask the same steps, the built-in tuner included, and
+  write the same file for the same choices.
+- The browser test covers the whole setup against simulated hardware, and the station test
+  above has been run and recorded.

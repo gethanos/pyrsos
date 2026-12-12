@@ -131,8 +131,8 @@ Radio configuration belongs to the gateway, never to an application. Application
 | Antenna tuner | Chosen once in the station file: none, or built into the radio and started through Hamlib over the `rigctld` link, with the bands where a tune may transmit; external tuners come later. An operator request starts it, under the transmit controller like any transmission (spec 13.2, 13.3); the radio ends its tune, and PTT read back released completes it. Automatic tuning on a new frequency is not offered (decision 0090) |
 | Hardware adapters | Radio and tuner control sit behind gateway hardware adapters, separate from modem adapters: a modem never knows a tuner exists. v1 ships the `rigctld` adapter; external tuners, rotators and antenna switches can be added later without touching the transport |
 | Connection manager | Owns the radio's serial port, with its lines low from the moment it opens, and relays it to `rigctld` through a pseudo-terminal (decision 0087); reads the radio's frequency at an interval while nothing transmits, drops PTT through the transmit controller the moment the radio stops answering or its port is lost, and reopens the radio by its stable path only to recover, transmission coming back only after PTT reads back released (decision 0089); reports `radio.*` events |
-| Setup wizard | Choose the radio model and its USB port, then: connection test, PTT test into a dummy load, and the model's checklist (radio menu settings, enabling the transmit time-out timer). Guided ALC and level calibration come with the first modem (M7), which brings the transmit audio to calibrate (decision 0088). A manual mode covers unusual stations |
-| API | Extends `/api/v1/radio` with discovered devices, radio profiles and a connection test, all operator-only |
+| Setup wizard | Choose the radio model and its USB port, then: connection test, PTT test into a dummy load, and the model's checklist (radio menu settings, enabling the transmit time-out timer). Guided ALC and level calibration come with the first modem (M7), which brings the transmit audio to calibrate (decision 0088). Setup runs in the browser, from a gateway started without a station file in setup mode, reachable only from the station itself and claimed with a one-time code, or in the terminal wizard, for headless stations, SSH sessions and scripts; both are front ends on one setup module and ask the same steps (decision 0094) |
+| API | Extends `/api/v1/radio` with discovered devices and radio profiles, operator-only; in setup mode, `/api/v1/setup` claims the first operator token, runs the connection and PTT tests and saves the station file (decision 0094) |
 
 Radios without built-in USB audio need an external interface; their serial and audio devices are separate, and the wizard asks for both. Modem audio settings for real link profiles (M7) reuse the same discovery. The first version targets Linux; Windows and macOS discovery follow.
 
@@ -832,6 +832,12 @@ radio, in this order, before M6:
   radio events, and the gateway process for a real station (decision 0089), and the built-in
   tuner started on the operator's request (decision 0090); level calibration
   comes with the first modem (M7), because it needs transmit audio (decision 0088).
+- **Station setup in the browser** (decision 0094), next, in three pull requests: setup mode
+  with its loopback checks, the one-time code and the claim; the setup endpoints on the
+  setup module shared with the terminal wizard, which gains the built-in tuner step for both,
+  the save and the move to normal operation; the setup pages with a browser test on simulated
+  hardware. Then a test on a real station. The terminal wizard stays a full way to set up a
+  station without a browser.
 - **Message history:** a retention period for inbox, outbox and history, chosen after field use;
   pagination is done (decision 0081). The received-UID record keeps its own lifetime: deleting a
   message from the history must never delete its UID.
