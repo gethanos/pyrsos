@@ -20,6 +20,26 @@ uv sync --extra gateway
 uv run python -m pyrsos.demo --fresh
 ```
 
+On Windows, use PowerShell. Install git, from [git-scm.com](https://git-scm.com/downloads/win)
+or with `winget install --id Git.Git -e`, and uv:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+Then open a new PowerShell window, so that both are found, and run the commands one per line;
+the `&&` above needs PowerShell 7, and Windows comes with 5.1:
+
+```powershell
+git clone https://github.com/gethanos/pyrsos.git
+cd pyrsos
+uv sync --extra gateway
+uv run python -m pyrsos.demo --fresh
+```
+
+If no Python 3.12 or later is installed, uv downloads one for the project. The sections on
+real radios below are for Linux only for now.
+
 It prints two addresses (DEMO1 and DEMO2) and a sign-in token for each. Open each address in
 its own browser tab and sign in. Press **Help** in the interface for what everything means.
 
