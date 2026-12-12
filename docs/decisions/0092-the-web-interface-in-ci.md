@@ -17,7 +17,8 @@ all.
 1. **A CI gate runs the browser tests.** Gate 12 installs Playwright from the `browser`
    dependency group, locked in `uv.lock` like every other dependency, installs Chromium with it,
    and runs `tests/e2e` against the demo. `PYRSOS_REQUIRE_BROWSER` makes a missing Playwright
-   fail the gate instead of skipping it; elsewhere the tests still skip without it.
+   fail the gate instead of skipping it; elsewhere the tests skip without it, and when its browser
+   cannot be launched.
    `PYRSOS_BROWSER_CHANNEL=chrome` runs them with an installed Chrome.
 2. **The paging is tested as the interface uses it.** The browser asks the real API for pages of
    two messages, so that the inbox and the outbox each span several pages, and the test checks
