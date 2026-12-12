@@ -3,7 +3,8 @@
 
 Needs Playwright and a browser for it. CI installs both and sets
 PYRSOS_REQUIRE_BROWSER, so that a missing one fails rather than skips;
-elsewhere the tests are skipped without Playwright:
+elsewhere the tests are skipped without Playwright, or when its browser
+cannot be launched (installed with Playwright but never downloaded):
 
     uv sync --extra gateway --group browser && uv run playwright install chromium
     uv run pytest tests/e2e -q
@@ -28,7 +29,14 @@ else:
 
 
 def launch(p: Any) -> Any:
-    return p.chromium.launch(channel=os.environ.get("PYRSOS_BROWSER_CHANNEL") or None)
+    """Chromium, or the channel PYRSOS_BROWSER_CHANNEL names. One that cannot be
+    launched skips the test, unless PYRSOS_REQUIRE_BROWSER asks for a failure."""
+    try:
+        return p.chromium.launch(channel=os.environ.get("PYRSOS_BROWSER_CHANNEL") or None)
+    except sync_api.Error as e:
+        if os.environ.get("PYRSOS_REQUIRE_BROWSER"):
+            raise
+        pytest.skip(f"no browser to launch: {str(e).splitlines()[0]}")
 
 
 def sign_in(page: Any, port: int, token: str) -> None:
@@ -233,3 +241,23 @@ def test_a_send_the_store_failed_goes_again_with_the_same_key(demo) -> None:  # 
         assert sum("QRV?" in line for line in a.locator("#msgs li").all_inner_texts()) == 1
         browser.close()
     assert errors == []
+
+
+class NoBrowser:
+    """Playwright installed, its browser never downloaded."""
+
+    class chromium:  # noqa: N801  (as Playwright names it)
+        @staticmethod
+        def launch(channel: str | None) -> Any:
+            raise sync_api.Error("BrowserType.launch: Executable doesn't exist at /x\nrun it")
+
+
+def test_a_browser_that_cannot_launch_skips_unless_one_is_required(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("PYRSOS_REQUIRE_BROWSER", raising=False)
+    with pytest.raises(pytest.skip.Exception, match="Executable doesn't exist at /x$"):
+        launch(NoBrowser)
+    monkeypatch.setenv("PYRSOS_REQUIRE_BROWSER", "1")
+    with pytest.raises(sync_api.Error):
+        launch(NoBrowser)
