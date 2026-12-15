@@ -6,6 +6,7 @@ tests need no radio and no Hamlib."""
 import argparse
 import asyncio
 import dataclasses
+import subprocess
 import sys
 import tomllib
 from collections.abc import Sequence
@@ -516,6 +517,14 @@ def test_a_card_on_the_radios_own_usb_device_needs_no_hub_note(tmp_path: Path) -
 # ------------------------------------------- the connection test on the owned port
 
 linux = pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only")
+
+
+def test_the_radio_emulator_imports_without_termios() -> None:
+    # The gateway tests run on Windows too and import the emulator, which uses
+    # termios only when a radio is set to one CAT rate.
+    root = Path(__file__).resolve().parents[3]
+    code = "import sys; sys.modules['termios'] = None; import tests.radio_emulator"
+    subprocess.run([sys.executable, "-c", code], cwd=root, check=True)
 
 
 @linux

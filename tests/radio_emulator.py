@@ -11,7 +11,6 @@ from __future__ import annotations
 import contextlib
 import os
 import select
-import termios
 import threading
 
 TS480 = 2028
@@ -46,6 +45,8 @@ class KenwoodRadio:
     def _at_rate(self) -> bool:
         if self.rate is None:
             return True
+        import termios  # POSIX only; this module is imported on Windows too
+
         speed = termios.tcgetattr(self._slave)[5]
         return bool(speed == getattr(termios, f"B{self.rate}"))
 
