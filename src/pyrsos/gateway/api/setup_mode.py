@@ -101,7 +101,6 @@ from pyrsos.gateway.station_setup import (
     profiles_for_model,
     radio_label,
     radio_settings,
-    record_statements,
     report_lines,
     resolve,
     safe_to_open,
@@ -566,10 +565,12 @@ def create_setup_app(setup: SetupMode) -> FastAPI:
     async def save(request: Request, background: BackgroundTasks, _: Client = allowed) -> Any:
         """Creates the station file from every choice (decision 0094, point 6),
         never replacing one, and starts the gateway from it; answers once that
-        start-up has finished. Runs as a radio operation, so one save at a time."""
+        start-up has finished. Start-up opens the radio's port, so the save needs
+        the statements the connection test does. Runs as a radio operation, so one
+        save at a time."""
         given = await body(request, ChoicesIn)
         c, _notes = setup.choices(given)
-        record_statements(c, given.confirmations)
+        _needs_confirmations(c, given.confirmations)
         path, start = setup.station_file, setup.start
         if path is None or start is None:
             raise SetupError("this gateway was not started to save a station file")

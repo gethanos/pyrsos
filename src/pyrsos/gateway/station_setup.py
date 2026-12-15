@@ -340,18 +340,16 @@ def confirmations(c: Choices) -> list[Confirmation]:
     return needed
 
 
-def record_statements(c: Choices, answers: Mapping[str, bool]) -> None:
-    """The operator's statement that the interface does not key on RTS, where
-    it was asked, goes into the station file for the gateway (decision 0085)."""
-    if RTS_CONFIRMATION in confirmations(c) and answers.get(RTS_CONFIRMATION.key) is True:
-        c.rts_keys_transmitter = False
-
-
 def safe_to_open(c: Choices, answers: Mapping[str, bool]) -> bool:
-    """True when every confirmation was answered yes; the statements given are
-    recorded either way."""
-    record_statements(c, answers)
-    return all(answers.get(x.key) is True for x in confirmations(c))
+    """True when every confirmation was answered yes; then the interface
+    statement, where it was asked, goes into the station file for the gateway
+    (decision 0085)."""
+    needed = confirmations(c)
+    if not all(answers.get(x.key) is True for x in needed):
+        return False
+    if RTS_CONFIRMATION in needed:
+        c.rts_keys_transmitter = False
+    return True
 
 
 def radio_settings(c: Choices) -> RadioSettings:

@@ -173,9 +173,10 @@ terminal wizard asks one by one. Endpoints: `GET /api/v1/setup/hamlib`, `/models
 50), `/profiles` and `/radios`; `POST /api/v1/setup/check`, `/connection-test`, `/ptt-test` and
 `/save`. A missing confirmation answers 422 `confirmations_required` naming the ones needed, a
 radio operation while another runs 409 `radio_busy`, a choice setup cannot take 422 with the
-reason, and a setup request after the save 409 `setup_finished`. The PTT test needs its own
-statement that a dummy load is connected, besides the statements before the port opens, and
-keys only on the frequency the operator confirmed. The temporary file of a save is named
+reason, and a setup request after the save 409 `setup_finished`. The connection test, the PTT
+test and the save, whose start-up opens the port, all need the statements asked before the port
+opens. The PTT test also needs its own statement that a dummy load is connected, and keys only
+on the frequency the operator confirmed. The temporary file of a save is named
 `.STATION_FILE.RANDOM.setup-tmp` beside the station file; one left by a killed save is removed
 when the gateway starts. The built-in tuner step is in both front ends; the terminal takes its
 ranges in kHz.*

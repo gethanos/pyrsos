@@ -380,6 +380,9 @@ class Started:
         return SimpleNamespace(started=SimpleNamespace(inhibited=self.inhibited))
 
 
+SAVE = {**IC7300_CHOICES, "confirmations": {"load_connected": True}}
+
+
 def saving(store: Store, tmp_path: Path, start: Started, port: int = 8080) -> SetupMode:
     setup = setup_mode(store, station_file=tmp_path / "station.toml", start=start)
     setup.port = port
@@ -391,7 +394,7 @@ def test_save_writes_the_file_shown_and_starts_from_it(store: Store, tmp_path: P
     setup = saving(store, tmp_path, start)
     c = http(setup)
     shown = post(c, "check", IC7300_CHOICES).json()["file"]
-    r = post(c, "save", IC7300_CHOICES)
+    r = post(c, "save", SAVE)
     assert r.status_code == 200
     path = tmp_path / "station.toml"
     assert r.json() == {"station_file": str(path), "started": True, "inhibited": "ptt_unverified"}
@@ -399,7 +402,7 @@ def test_save_writes_the_file_shown_and_starts_from_it(store: Store, tmp_path: P
     assert start.paths == [path] and setup.finished.is_set()
     # The setup endpoints close; nothing more is set up in this run.
     assert post(c, "check", IC7300_CHOICES).json() == {"detail": "setup_finished"}
-    assert post(c, "save", IC7300_CHOICES).status_code == 409
+    assert post(c, "save", SAVE).status_code == 409
 
 
 def test_the_saved_file_keeps_the_port_and_the_interface_statement(
@@ -419,7 +422,7 @@ def test_the_saved_file_keeps_the_port_and_the_interface_statement(
         "hamlib_model": 1035,
         "ptt": "rts",
         "callsign": "SV1TEU",
-        "confirmations": {"rts_does_not_key": True},
+        "confirmations": {"rts_does_not_key": True, "load_connected": True},
     }
     assert post(c, "save", body).status_code == 200
     config = load_config(tmp_path / "station.toml")
@@ -431,7 +434,7 @@ def test_a_file_that_exists_is_left_and_nothing_starts(store: Store, tmp_path: P
     path.write_text("# mine\n", encoding="utf-8")
     start = Started()
     setup = saving(store, tmp_path, start)
-    r = post(http(setup), "save", IC7300_CHOICES)
+    r = post(http(setup), "save", SAVE)
     assert r.status_code == 409 and "exists" in r.json()["detail"]
     assert path.read_text(encoding="utf-8") == "# mine\n"
     assert start.paths == [] and not setup.finished.is_set() and not setup.saved
@@ -441,7 +444,7 @@ def test_a_start_up_that_refuses_ends_setup_and_keeps_the_file(
     store: Store, tmp_path: Path
 ) -> None:
     setup = saving(store, tmp_path, Started(refuse="the port may not be opened (decision 0085)"))
-    r = post(http(setup), "save", IC7300_CHOICES)
+    r = post(http(setup), "save", SAVE)
     assert r.status_code == 409
     assert r.json()["started"] is False and "decision 0085" in r.json()["detail"]
     assert setup.refused is not None and setup.finished.is_set()
@@ -450,6 +453,30 @@ def test_a_start_up_that_refuses_ends_setup_and_keeps_the_file(
 
 def test_choices_that_cannot_be_saved_write_nothing(store: Store, tmp_path: Path) -> None:
     setup = saving(store, tmp_path, Started())
-    r = post(http(setup), "save", {**IC7300_CHOICES, "callsign": "SV1 TEU"})
+    r = post(http(setup), "save", {**SAVE, "callsign": "SV1 TEU"})
     assert r.status_code == 422
     assert list(tmp_path.glob("station*")) == [] and not setup.saved
+
+
+def test_save_needs_the_statements_made_before_the_port_opens(store: Store, tmp_path: Path) -> None:
+    # Start-up opens the radio's port, so a save without the statements the
+    # connection test needs creates nothing and starts nothing.
+    start = Started()
+    setup = saving(store, tmp_path, start)
+    c = http(setup)
+    generic = {"device": "/dev/ttyUSB3", "hamlib_model": 1035, "ptt": "rts", "callsign": "SV1TEU"}
+    cases = [
+        (IC7300_CHOICES, ["load_connected"]),
+        ({**IC7300_CHOICES, "confirmations": {"load_connected": False}}, ["load_connected"]),
+        ({**generic, "confirmations": {"load_connected": True}}, ["rts_does_not_key"]),
+        (
+            {**generic, "confirmations": {"load_connected": True, "rts_does_not_key": False}},
+            ["rts_does_not_key"],
+        ),
+    ]
+    for body, needed in cases:
+        r = post(c, "save", body)
+        assert r.status_code == 422
+        assert r.json()["detail"] == {"error": "confirmations_required", "needed": needed}
+    assert list(tmp_path.glob("station*")) == []
+    assert start.paths == [] and not setup.saved and not setup.finished.is_set()

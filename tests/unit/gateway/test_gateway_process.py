@@ -410,6 +410,7 @@ def test_setup_in_the_browser_saves_and_the_gateway_runs_on_the_same_port(
                 "ptt": "rts",
                 "serial_speed": 38400,
                 "callsign": "SV1TEU",
+                "confirmations": {"load_connected": True},
             }
             saved = request_json(port, "/api/v1/setup/save", choices, token)
             assert saved["started"] is True and saved["inhibited"] is None
