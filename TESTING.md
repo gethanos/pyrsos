@@ -110,7 +110,8 @@ Answer its questions; it ends with a connection test and writes the file. Please
 
 - the radio and how it is connected (built-in USB, or which interface);
 - the Hamlib version (`rigctl --version`);
-- whether the wizard found the radio, paired the right sound card and suggested the right model;
+- whether the wizard found the radio, paired the right sound card and suggested the right model,
+  and, for a radio with a built-in tuner, whether it asked about the tuner;
 - the connection test's result;
 - anything in the radio's checklist or the profile's defaults that is wrong for your radio. A
   profile counts as verified once someone has run [Verifying your radio](#verifying-your-radio)
@@ -151,8 +152,10 @@ start-up, watches the radio and serves its web interface and API on the address 
 file (`http://127.0.0.1:8080` unless set). It has no modem yet, so it sends and receives nothing:
 sessions and messages answer `no_modem_configured`. Stop it with Ctrl-C.
 
-If the radio has a built-in tuner, the gateway can start it for you. Add to the station file the
-ranges where you allow a tune to transmit, in Hz; the gateway builds in no band plan:
+If the radio has a built-in tuner that Hamlib can start, the gateway can start it for you. The
+wizard asks whether to use it (the default is no) and for the ranges where you allow a tune to
+transmit, in kHz, such as `7000-7200, 14000-14350`; the gateway builds in no band plan. You can
+also write them in the station file yourself, in Hz:
 
 ```toml
 [tuner]

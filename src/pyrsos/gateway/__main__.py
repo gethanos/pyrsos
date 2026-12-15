@@ -65,8 +65,8 @@ from pyrsos.gateway.radio.station import (
     settings,
     station_policy,
 )
-from pyrsos.gateway.setup import STORE_NAME
 from pyrsos.gateway.startup import Started, StartupError, start
+from pyrsos.gateway.station_setup import STORE_NAME
 from pyrsos.gateway.store import Store
 
 SETUP_PORT = 8080

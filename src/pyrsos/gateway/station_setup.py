@@ -1,0 +1,431 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Station setup, shared by its front ends (Guide 4.1; decisions 0084, 0085,
+0090 and 0094).
+
+This module holds what setting up a station decides: the choices, their
+defaults and checks, the confirmations asked before the radio's port is opened,
+the connection test and the station file. The terminal wizard (``setup.py``)
+and the setup endpoints of setup mode (``api/setup_mode.py``) are front ends on
+it: each keeps only how it asks and shows, so a step added here, such as the
+built-in tuner, is asked by both, and the same choices write the same file.
+
+A value that is not acceptable raises ``InvalidChoice``, which a front end
+shows and asks again; ``SetupError`` stops setup with nothing written.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
+
+from pyrsos.codec.callsign import is_canonical
+from pyrsos.gateway.radio.discovery import RadioCandidate, SerialPort, SoundCard
+from pyrsos.gateway.radio.hamlib import Hamlib, HamlibError, HamlibModel, ModelList, SerialCaps
+from pyrsos.gateway.radio.port import Lines, PortError
+from pyrsos.gateway.radio.profiles import PTT_METHODS, SERIAL_SPEEDS, RadioProfile
+from pyrsos.gateway.radio.rigctld import (
+    ConnectionReport,
+    OwnedRadio,
+    RadioSettings,
+    RigctldError,
+    check_connection,
+)
+
+STORE_NAME = "gateway.sqlite3"  # the store beside the station file, unless --store names another
+
+PTT_CAT_NOTE = (
+    "With PTT by CAT, the radio may stay in transmit if the gateway stops while it transmits:"
+    " the gateway cannot guarantee that CAT PTT is released, and the radio's own transmit"
+    " time-out timer, if it has one, may be what remains. If your interface keys the radio on"
+    " RTS or DTR, choose that."
+)
+HUB_NOTE = (
+    "The card was paired because it shares a USB hub with the radio's serial port. On some"
+    " computers, a Raspberry Pi among them, every USB port shares one hub: check that this is"
+    " the radio's sound card."
+)
+NO_CARD_NOTE = "No sound card set: write [audio] in the station file when the modem comes (M7)."
+TUNER_NOTE = (
+    "The radio has a built-in tuner that Hamlib can start. Pyrsos can start it when you ask for"
+    " a tune, within frequency ranges you list; a tune transmits a carrier, so list only ranges"
+    " where you may transmit. It is off unless you choose it (decision 0090)."
+)
+OPENING_NOTES = (
+    "Opening the serial port raises its RTS and DTR lines until the gateway lowers them, at"
+    " once; on some stations even that moment clicks the transmit relay or keys the radio"
+    " briefly. No setting here can prevent that.",
+    "Connect an antenna or a dummy load, so that a key-up never goes into an open antenna"
+    " socket. That protects the radio; it does not prevent the key-up. Without one, go on only"
+    " if you accept a short key-up.",
+)
+NO_PROFILE_CHECKLIST = (
+    "Enable the radio's transmit time-out timer if it has one: the last PTT release path that"
+    " needs no software"
+)
+
+
+class SetupError(Exception):
+    """Setup stops; nothing was written."""
+
+
+class InvalidChoice(ValueError):
+    """A value setup cannot take; the front end says why and asks again."""
+
+
+@dataclass
+class Choices:
+    callsign: str = ""
+    device: str = ""
+    device_name: str | None = None
+    hamlib_model: int = 0
+    profile: RadioProfile | None = None
+    ptt: str = "cat"
+    serial_speed: int | None = None
+    audio: SoundCard | None = None
+    checklist: list[str] = field(default_factory=list)
+    caps: SerialCaps = field(default_factory=lambda: SerialCaps(True))
+    own_usb: bool = False  # the USB identity names the radio: its own port, not an interface
+    rts_keys_transmitter: bool | None = None  # the operator's statement (decision 0085)
+    connected: bool = False  # the connection test passed
+    tuner_bands: tuple[tuple[int, int], ...] = ()  # empty: no built-in tuner (decision 0090)
+
+
+# ------------------------------------------------------------- the radio and its port
+
+
+def radio_label(r: RadioCandidate, profiles: Mapping[str, RadioProfile]) -> str:
+    what = r.usb.product_name or f"USB {r.usb.vendor}:{r.usb.product}"
+    names = [profiles[m].name for m in r.models if m in profiles]
+    audio = f", sound card {r.audio.name}" if r.audio else ", no sound card paired"
+    return f"{what} at USB {r.usb.path}" + (f" ({', '.join(names)})" if names else "") + audio
+
+
+def set_port(c: Choices, port: SerialPort) -> str | None:
+    """The radio's CAT port; a note when its name may change."""
+    c.device, c.device_name = port.id, port.name
+    if not port.stable:
+        return f"{port.id} has no stable name and may change when plugged in again."
+    return None
+
+
+def set_device(c: Choices, device: str) -> None:
+    """A serial device given by hand."""
+    if not device.strip():
+        raise InvalidChoice("no serial device given")
+    c.device, c.device_name = device.strip(), None
+
+
+# ------------------------------------------------------------------------ the model
+
+
+def suggested_profiles(
+    candidate: RadioCandidate | None, profiles: Mapping[str, RadioProfile]
+) -> list[RadioProfile]:
+    return [profiles[m] for m in (candidate.models if candidate else ()) if m in profiles]
+
+
+def profile_label(p: RadioProfile) -> str:
+    return f"{p.name} ({'verified' if p.verified else 'unverified'} profile)"
+
+
+def profile_state(p: RadioProfile) -> str:
+    if p.verified:
+        return f"verified by {', '.join(p.verified_by)} (docs/radios/{p.id}.md)"
+    return "not yet verified on real hardware: its values are defaults"
+
+
+def profiles_for_model(number: int, profiles: Mapping[str, RadioProfile]) -> list[RadioProfile]:
+    return [p for p in profiles.values() if p.hamlib_model == number]
+
+
+def set_model(
+    c: Choices,
+    models: ModelList,
+    candidate: RadioCandidate | None,
+    profile: RadioProfile | None = None,
+    model: HamlibModel | None = None,
+) -> None:
+    """The radio's model: a profile, or a model of the installed Hamlib without
+    one. Sets the model's checklist."""
+    if profile is not None:
+        if models.find(profile.hamlib_model) is None:
+            raise SetupError(
+                f"the installed Hamlib does not know model {profile.hamlib_model} "
+                f"({profile.name}): update Hamlib"
+            )
+        c.profile, c.hamlib_model = profile, profile.hamlib_model
+        c.own_usb = (
+            candidate is not None
+            and profile.id in candidate.models
+            and profile.usb is not None
+            and profile.usb.names_radio
+        )
+        c.checklist = list(profile.checklist)
+        return
+    if model is None:
+        raise InvalidChoice("no model chosen")
+    c.profile, c.hamlib_model, c.own_usb = None, model.number, False
+    c.checklist = [NO_PROFILE_CHECKLIST]
+
+
+# ------------------------------------------------------- PTT, CAT rate and sound card
+
+
+def default_ptt(c: Choices, given: str | None = None) -> str:
+    return given or (c.profile.ptt if c.profile else "cat")
+
+
+def set_ptt(c: Choices, ptt: str) -> str | None:
+    """The PTT method; with PTT by CAT, the note station setup gives (Guide 4,
+    PTT release paths: a hardware PTT line is preferred)."""
+    if ptt not in PTT_METHODS:
+        raise InvalidChoice(f"One of {', '.join(PTT_METHODS)}.")
+    c.ptt = ptt
+    return PTT_CAT_NOTE if ptt == "cat" else None
+
+
+def load_caps(c: Choices, hamlib: Hamlib) -> SerialCaps:
+    try:
+        c.caps = hamlib.caps(c.hamlib_model)
+    except HamlibError as e:
+        raise SetupError(str(e)) from None
+    return c.caps
+
+
+def default_rate(c: Choices, given: int | None = None) -> int | None:
+    """The CAT rate to suggest; None for a model not reached over a serial port."""
+    if not c.caps.serial:
+        return None
+    return given or (c.profile.serial_speed if c.profile else None) or c.caps.rate_max
+
+
+def set_rate(c: Choices, rate: int | None) -> None:
+    if not c.caps.serial:
+        c.serial_speed = None
+        return
+    if rate not in SERIAL_SPEEDS:
+        raise InvalidChoice(f"One of {', '.join(map(str, SERIAL_SPEEDS))}.")
+    c.serial_speed = rate
+    line = f"Set the radio's CAT rate to {rate} bps"
+    c.checklist = [x for x in c.checklist if not x.startswith("Set the radio's CAT rate to ")]
+    if c.profile is None or c.profile.serial_speed is None:
+        c.checklist.insert(0, line)
+
+
+def paired_card(candidate: RadioCandidate | None) -> tuple[SoundCard | None, str | None]:
+    """The sound card discovery paired with the radio, and a note when it was
+    paired through a shared hub rather than the radio's own USB device."""
+    if candidate is None or candidate.audio is None:
+        return None, None
+    card = candidate.audio
+    return card, (HUB_NOTE if card.usb.path != candidate.usb.path else None)
+
+
+def check_callsign(text: str) -> str:
+    callsign = text.strip().upper()
+    if not is_canonical(callsign):
+        raise InvalidChoice("Letters, digits and / only, as on the air.")
+    return callsign
+
+
+# ----------------------------------------------------------- the built-in tuner (0090)
+
+
+def tuner_offered(c: Choices) -> bool:
+    """A built-in tuner is a choice only for a model whose Hamlib caps offer TUNE."""
+    return c.caps.tune
+
+
+def parse_bands_khz(text: str) -> tuple[tuple[int, int], ...]:
+    """Ranges in kHz, such as ``7000-7200, 14000-14350``, as Hz pairs."""
+    bands: list[tuple[int, int]] = []
+    for part in text.replace(";", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        low, sep, high = part.partition("-")
+        try:
+            lo, hi = round(float(low) * 1000), round(float(high) * 1000)
+        except ValueError:
+            raise InvalidChoice(f"{part!r}: a range in kHz, such as 14000-14350") from None
+        bands.append((lo, hi))
+    if not bands:
+        raise InvalidChoice("List at least one range, such as 14000-14350.")
+    return check_bands(bands)
+
+
+def check_bands(bands: Sequence[Sequence[int]]) -> tuple[tuple[int, int], ...]:
+    """The ranges where a tune may transmit, in Hz, as the station file takes them."""
+    checked: list[tuple[int, int]] = []
+    for band in bands:
+        if len(band) != 2 or not all(isinstance(x, int) and not isinstance(x, bool) for x in band):
+            raise InvalidChoice(f"{list(band)!r}: a range is [low, high] in Hz")
+        low, high = band
+        if not 0 < low < high:
+            raise InvalidChoice(f"{low}-{high} Hz: low must be above 0 and below high")
+        checked.append((low, high))
+    if not checked:
+        raise InvalidChoice("List at least one range.")
+    return tuple(checked)
+
+
+def set_tuner(c: Choices, bands: Sequence[Sequence[int]] | None) -> None:
+    """The built-in tuner within ``bands``, or none."""
+    if not bands:
+        c.tuner_bands = ()
+        return
+    if not tuner_offered(c):
+        raise InvalidChoice("Hamlib cannot start this model's tuner (it offers no TUNE operation)")
+    c.tuner_bands = check_bands(bands)
+
+
+# --------------------------------------------- before the port opens, and the test
+
+
+@dataclass(frozen=True)
+class Confirmation:
+    """A statement the operator must make before the port opens; it has no default."""
+
+    key: str
+    question: str
+    explanation: tuple[str, ...] = ()
+
+
+RTS_CONFIRMATION = Confirmation(
+    "rts_does_not_key",
+    "Is this interface one that does not key the transmitter on RTS",
+    (
+        "This model uses hardware handshake: RTS is a flow-control line and stays high while"
+        " the port is open, and Hamlib cannot hold it low.",
+        "Pyrsos cannot tell from the USB identity that this is the radio's own port (a generic"
+        " bridge chip, a port given by hand or a model found by search), so it may be an"
+        " interface. An interface that keys the transmitter on RTS would transmit for as long"
+        " as the port is open.",
+    ),
+)
+LOAD_CONFIRMATION = Confirmation(
+    "load_connected",
+    "Is an antenna or a dummy load connected, or do you accept a short key-up without one",
+)
+
+
+def confirmations(c: Choices) -> list[Confirmation]:
+    """What the operator must confirm before the port opens, in order (decision
+    0085); OPENING_NOTES are shown before them."""
+    needed = []
+    if c.caps.hardware_handshake and not c.own_usb:
+        needed.append(RTS_CONFIRMATION)
+    needed.append(LOAD_CONFIRMATION)
+    return needed
+
+
+def safe_to_open(c: Choices, answers: Mapping[str, bool]) -> bool:
+    """True when every confirmation was answered yes; then the interface
+    statement goes into the station file for the gateway (decision 0085)."""
+    needed = confirmations(c)
+    if not all(answers.get(x.key) is True for x in needed):
+        return False
+    if RTS_CONFIRMATION in needed:
+        c.rts_keys_transmitter = False
+    return True
+
+
+def radio_settings(c: Choices) -> RadioSettings:
+    return RadioSettings(
+        c.hamlib_model,
+        c.device,
+        c.ptt,
+        c.serial_speed,
+        c.caps.hardware_handshake,
+        c.caps.serial,
+    )
+
+
+async def connection_test(settings: RadioSettings, lines: Lines | None = None) -> ConnectionReport:
+    """Opens the radio's port as the gateway owns it, relays it to rigctld, runs
+    the connection test and closes everything again (decision 0087). With PTT
+    on a line, the line must also read low on the port."""
+    radio = OwnedRadio(settings, lines=lines)
+    try:
+        client = await radio.start()
+    except RigctldError as e:
+        return ConnectionReport(False, None, None, None, None, None, (str(e),))
+    try:
+        report = await check_connection(client)
+        if settings.ptt in ("rts", "dtr") and radio.port is not None:
+            try:
+                rts, dtr = radio.port.read_lines()
+            except PortError as e:
+                return replace(report, ok=False, problems=(*report.problems, str(e)))
+            if (rts, dtr)[0 if settings.ptt == "rts" else 1]:
+                problem = f"the {settings.ptt.upper()} line reads high on the port"
+                return replace(report, ok=False, problems=(*report.problems, problem))
+        return report
+    finally:
+        await client.close()
+        await radio.stop()
+
+
+def connection_hint(c: Choices) -> str:
+    rate = f", that the radio's CAT rate is {c.serial_speed} bps" if c.serial_speed else ""
+    return f"Check that the radio is on, the cable and {c.device}{rate}, and the model."
+
+
+def report_lines(report: ConnectionReport) -> list[str]:
+    """What a passed connection test tells the operator."""
+    mode = f", {report.mode}" if report.mode else ""
+    lines = [f"The radio answers: {report.frequency_hz} Hz{mode}, PTT released."]
+    if report.info:
+        lines.append(f"It describes itself as: {report.info}")
+    return lines
+
+
+# ------------------------------------------------------------------- the station file
+
+
+def station_toml(c: Choices, store: str) -> str:
+    """The station file for these choices. Strings are written as TOML basic
+    strings, whose escapes JSON's are a subset of."""
+
+    def q(text: str) -> str:
+        return json.dumps(text, ensure_ascii=False)
+
+    lines = [
+        "# Written by Pyrsos station setup (Guide 4.1). Edit freely;",
+        "# the gateway checks the whole file before it opens anything.",
+        "",
+        "[station]",
+        f"callsign = {q(c.callsign)}",
+        "",
+        "[radio]",
+        'kind = "rigctld"',
+    ]
+    if c.profile is not None:
+        lines.append(f"model = {q(c.profile.id)}  # {c.profile.name}")
+    else:
+        lines.append(f"hamlib_model = {c.hamlib_model}")
+    lines.append(f"ptt = {q(c.ptt)}")
+    if c.serial_speed is not None and (
+        c.profile is None or c.serial_speed != c.profile.serial_speed
+    ):
+        lines.append(f"serial_speed = {c.serial_speed}")
+    if c.rts_keys_transmitter is False:
+        lines.append("rts_keys_transmitter = false  # stated by the operator in setup")
+    serial = f"id = {q(c.device)}" + (
+        "" if c.device_name is None else f", name = {q(c.device_name)}"
+    )
+    lines.append(f"serial = {{ {serial} }}")
+    if c.audio is not None:
+        card = f"{{ id = {q(c.audio.id)}, name = {q(c.audio.name)} }}"
+        lines += ["", "[audio]", f"input = {card}", f"output = {card}"]
+    if c.tuner_bands:
+        bands = ", ".join(f"[{low}, {high}]" for low, high in c.tuner_bands)
+        lines += [
+            "",
+            "[tuner]  # started only when the operator asks, within these ranges (decision 0090)",
+            'kind = "builtin"',
+            f"bands = [{bands}]",
+        ]
+    lines += ["", "[store]", f"path = {q(store)}", ""]
+    return "\n".join(lines)
