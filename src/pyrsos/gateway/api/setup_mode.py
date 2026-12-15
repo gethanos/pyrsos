@@ -13,6 +13,22 @@ host; it carries no ``Forwarded``, ``X-Forwarded-For`` or ``X-Real-IP``; and an
 403 ``setup_local_only`` and is logged. Request bodies must be JSON, and no
 CORS headers are sent.
 
+Every setup endpoint but the claim needs the claimed operator token. They are
+the terminal wizard's steps on the same shared module (``station_setup.py``):
+the installed Hamlib and its models, the radio profiles, the radios found,
+checking a full set of choices (the station file shown exactly as it will be
+written, the notes, the checklist and the confirmations), the connection test
+and the PTT test. The two tests open the radio's port only after the
+confirmations are given, and one radio operation runs at a time: another
+answers 409 ``radio_busy``. The port is opened for an operation and closed
+after it; setup mode never holds it.
+
+Saving (``POST /api/v1/setup/save``) creates the station file, never replacing
+one, reads it back, and starts the gateway from it in the same process, on the
+same port and store, so the token stays valid; the answer comes once that
+start-up has finished, and setup mode then ends. A start-up that refuses ends
+the gateway with status 1 and leaves the saved file.
+
 The setup code (``SetupCode``) is 128 random bits made for each run, kept in
 memory only and printed on standard output, never logged or stored. Claiming
 it issues the first operator token; checking the code, counting a wrong one and
@@ -23,16 +39,30 @@ again.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hmac
 import ipaddress
 import logging
 import secrets
+import tempfile
 import threading
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from pathlib import Path
+from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException, Request, Response, WebSocket
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    WebSocket,
+)
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -42,10 +72,42 @@ from pyrsos.gateway.api.app import (
     STORE_UNAVAILABLE,
     UI_FILES,
     BodyLimit,
+    _profile,
     _ui_file,
 )
-from pyrsos.gateway.api.auth import new_token, token_hash
+from pyrsos.gateway.api.auth import Client, new_token, token_hash
+from pyrsos.gateway.config import ConfigError, GatewayConfig, load_config
 from pyrsos.gateway.logs import LOGGER
+from pyrsos.gateway.ptt_test import ptt_test
+from pyrsos.gateway.radio.discovery import Discovery, discover
+from pyrsos.gateway.radio.hamlib import Hamlib, HamlibError
+from pyrsos.gateway.radio.profiles import RadioProfile, load_profiles
+from pyrsos.gateway.radio.rigctld import ConnectionReport, RadioSettings
+from pyrsos.gateway.startup import StartupError
+from pyrsos.gateway.station_setup import (
+    DUMMY_LOAD_CONFIRMATION,
+    OPENING_NOTES,
+    STORE_NAME,
+    TUNER_NOTE,
+    Choices,
+    InvalidChoice,
+    SetupError,
+    confirmations,
+    connection_hint,
+    connection_test,
+    create_station_file,
+    paired_card,
+    profile_state,
+    profiles_for_model,
+    radio_label,
+    radio_settings,
+    report_lines,
+    resolve,
+    safe_to_open,
+    station_toml,
+    suggested_profiles,
+    tuner_offered,
+)
 from pyrsos.gateway.store import Store, StoreFailed
 
 SETUP_MODE = "setup_mode"
@@ -54,6 +116,11 @@ CODE_WRONG = "setup_code_wrong"
 CODE_GONE = "setup_code_unavailable"  # claimed, or discarded after too many wrong codes
 NAME_TAKEN = "client_name_taken"
 NOT_JSON = "json_required"
+RADIO_BUSY = "radio_busy"
+CONFIRMATIONS_NEEDED = "confirmations_required"
+SETUP_FINISHED = "setup_finished"
+MODELS_SHOWN = 50
+PTT_TEST_MAX_S = 10
 WRONG_CODES_ALLOWED = 5
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
 PROXY_HEADERS = ("forwarded", "x-forwarded-for", "x-real-ip")
@@ -154,6 +221,35 @@ class ClaimIn(BaseModel):
     name: str = Field(min_length=1, max_length=64)
 
 
+class ChoicesIn(BaseModel):
+    """Every choice of setup at once, as the browser sends them (decision 0094,
+    point 5); ``confirmations`` are the statements made before the port opens."""
+
+    model_config = ConfigDict(extra="forbid")
+    device: str = Field(min_length=1, max_length=512)
+    callsign: str = Field(min_length=1, max_length=12)
+    ptt: str = Field(min_length=1, max_length=8)
+    usb_path: str | None = Field(default=None, max_length=256)
+    profile: str | None = Field(default=None, max_length=64)
+    hamlib_model: int | None = Field(default=None, ge=1, strict=True)
+    serial_speed: int | None = Field(default=None, ge=1, strict=True)
+    audio: str | None = Field(default=None, max_length=256)
+    tuner_bands: list[list[int]] | None = Field(default=None, max_length=32)
+    confirmations: dict[str, bool] = Field(default_factory=dict, max_length=8)
+
+
+class PttTestIn(ChoicesIn):
+    """The PTT test's own statements: how long, and the frequency the operator
+    confirmed the radio may transmit on; the test refuses any other."""
+
+    seconds: int = Field(default=2, ge=1, le=PTT_TEST_MAX_S, strict=True)
+    frequency_hz: int = Field(gt=0, le=1_000_000_000, strict=True)
+
+
+Tester = Callable[[RadioSettings], Coroutine[Any, Any, ConnectionReport]]
+PttTester = Callable[..., Coroutine[Any, Any, bool]]
+
+
 @dataclass
 class SetupMode:
     """What the gateway serves in setup mode."""
@@ -161,6 +257,103 @@ class SetupMode:
     store: Store
     port: int
     code: SetupCode = field(default_factory=SetupCode)
+    hamlib: Hamlib = field(default_factory=Hamlib)
+    profiles: Mapping[str, RadioProfile] = field(default_factory=load_profiles)
+    find_devices: Callable[[], Discovery] | None = None
+    tester: Tester = connection_test
+    ptt_tester: PttTester = ptt_test
+    radio: asyncio.Lock = field(default_factory=asyncio.Lock)  # one radio operation at a time
+    # Saving: where the station file goes, and the gateway's start-up from it,
+    # which returns the running gateway or raises StartupError.
+    station_file: Path | None = None
+    start: Callable[[Path], Awaitable[Any]] | None = None
+    finished: asyncio.Event = field(default_factory=asyncio.Event)  # setup mode may end
+    saved: bool = False
+    running: Any = None  # the gateway started from the saved file
+    refused: str | None = None  # why start-up refused it
+
+    @contextlib.asynccontextmanager
+    async def radio_operation(self) -> AsyncIterator[None]:
+        """The one radio operation that may run: 409 radio_busy while another
+        does. Nothing awaits between the check and taking the lock, so two
+        requests cannot both pass the check."""
+        if self.radio.locked():
+            raise HTTPException(409, RADIO_BUSY)
+        async with self.radio:
+            yield
+
+    def found(self) -> Discovery:
+        return (self.find_devices or (lambda: discover(self.profiles)))()
+
+    def choices(self, body: ChoicesIn) -> tuple[Choices, list[str]]:
+        return resolve(
+            self.hamlib,
+            self.profiles,
+            self.found(),
+            device=body.device,
+            callsign=body.callsign,
+            ptt=body.ptt,
+            usb_path=body.usb_path,
+            profile=body.profile,
+            hamlib_model=body.hamlib_model,
+            serial_speed=body.serial_speed,
+            audio=body.audio,
+            tuner_bands=body.tuner_bands,
+        )
+
+
+class Collected:
+    """The PTT test's lines, for the answer; it is never asked anything, since
+    the browser gives its statements before the test starts."""
+
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def say(self, text: str = "") -> None:
+        self.lines.append(text.strip())
+
+    def ask(self, question: str, default: str | None = None) -> str:
+        raise SetupError(f"not answered before the test: {question}")
+
+
+def view(c: Choices, notes: list[str]) -> dict[str, Any]:
+    """A full set of choices, as setup shows it before anything opens."""
+    return {
+        "file": station_toml(c, STORE_NAME),
+        "notes": notes,
+        "checklist": list(c.checklist),
+        "opening_notes": list(OPENING_NOTES),
+        "confirmations": [
+            {"key": x.key, "question": x.question, "explanation": list(x.explanation)}
+            for x in confirmations(c)
+        ],
+        "tuner_offered": tuner_offered(c),
+        "tuner_note": TUNER_NOTE if tuner_offered(c) else None,
+        "ptt_testable": c.ptt in ("cat", "rts", "dtr"),
+        "ptt_confirmation": {
+            "key": DUMMY_LOAD_CONFIRMATION.key,
+            "question": DUMMY_LOAD_CONFIRMATION.question,
+            "explanation": list(DUMMY_LOAD_CONFIRMATION.explanation),
+        },
+    }
+
+
+def _needs_confirmations(c: Choices, given: Mapping[str, bool]) -> None:
+    if not safe_to_open(c, given):
+        needed = [x.key for x in confirmations(c) if given.get(x.key) is not True]
+        raise HTTPException(422, {"error": CONFIRMATIONS_NEEDED, "needed": needed})
+
+
+def _config(c: Choices, profiles: Mapping[str, RadioProfile]) -> GatewayConfig:
+    """The station file these choices write, read as the gateway reads it,
+    without writing the station file itself."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "station.toml"
+        path.write_text(station_toml(c, STORE_NAME), encoding="utf-8")
+        try:
+            return load_config(path, profiles)
+        except ConfigError as e:  # a setup bug: say so plainly
+            raise SetupError(f"the station file does not read back: {e}") from e
 
 
 def _json_body(request: Request) -> None:
@@ -178,6 +371,14 @@ def create_setup_app(setup: SetupMode) -> FastAPI:
         log.error("store failed on %s %s: %s", request.method, request.url.path, exc)
         return JSONResponse(status_code=503, content={"detail": STORE_UNAVAILABLE})
 
+    @app.exception_handler(InvalidChoice)
+    async def invalid_choice(request: Request, exc: InvalidChoice) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+    @app.exception_handler(SetupError)
+    async def setup_error(request: Request, exc: SetupError) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
     @app.middleware("http")
     async def guard(
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
@@ -190,6 +391,8 @@ def create_setup_app(setup: SetupMode) -> FastAPI:
         ):
             log.warning("setup: refused %s %s: %s", request.method, path, why)
             response = JSONResponse(status_code=403, content={"detail": LOCAL_ONLY})
+        elif path.startswith("/api/v1/setup/") and setup.saved:
+            response = JSONResponse(status_code=409, content={"detail": SETUP_FINISHED})
         else:
             response = await call_next(request)
         for name, value in SECURITY_HEADERS.items():
@@ -216,6 +419,180 @@ def create_setup_app(setup: SetupMode) -> FastAPI:
             raise HTTPException(422, detail) from None
         token = setup.code.claim(body.code, body.name, setup.store)
         return {"name": body.name, "role": "operator", "token": token}
+
+    async def operator(authorization: Annotated[str | None, Header()] = None) -> Client:
+        """The claimed token, or any operator token in the store."""
+        scheme, _, token = (authorization or "").partition(" ")
+        found = (
+            setup.store.client_by_token(token_hash(token))
+            if scheme.lower() == "bearer" and token
+            else None
+        )
+        if found is None:
+            raise HTTPException(
+                401, "a valid bearer token is required", {"WWW-Authenticate": "Bearer"}
+            )
+        client = Client(*found)
+        if not client.may("operator"):
+            raise HTTPException(403, "needs the operator role")
+        return client
+
+    allowed = Depends(operator)  # a default, as the annotations here are strings
+
+    async def body(request: Request, model: type[BaseModel]) -> Any:
+        _json_body(request)
+        try:
+            return model.model_validate_json(await request.body())
+        except ValidationError as e:
+            detail = [{k: x[k] for k in ("type", "loc", "msg") if k in x} for x in e.errors()]
+            raise HTTPException(422, detail) from None
+
+    @app.get("/api/v1/setup/hamlib")
+    async def hamlib(_: Client = allowed) -> dict[str, Any]:
+        try:
+            version, models = setup.hamlib.version(), setup.hamlib.models()
+        except HamlibError as e:
+            raise SetupError(str(e)) from None
+        return {"version": version, "models": len(models.models), "unread": len(models.unread)}
+
+    @app.get("/api/v1/setup/models")
+    async def models(
+        q: Annotated[str, Query(min_length=1, max_length=64)], _: Client = allowed
+    ) -> dict[str, Any]:
+        """Models of the installed Hamlib that match every word of ``q``, at most
+        MODELS_SHOWN, each with the Pyrsos profiles for it."""
+        try:
+            found = setup.hamlib.models().search(q)
+        except HamlibError as e:
+            raise SetupError(str(e)) from None
+        return {
+            "matches": len(found),
+            "models": [
+                {
+                    "number": m.number,
+                    "label": m.label,
+                    "status": m.status,
+                    "profiles": [p.id for p in profiles_for_model(m.number, setup.profiles)],
+                }
+                for m in found[:MODELS_SHOWN]
+            ],
+        }
+
+    @app.get("/api/v1/setup/profiles")
+    async def profiles(_: Client = allowed) -> list[dict[str, Any]]:
+        return [{**_profile(p), "state": profile_state(p)} for p in setup.profiles.values()]
+
+    @app.get("/api/v1/setup/radios")
+    async def radios(_: Client = allowed) -> dict[str, Any]:
+        """The radios found on USB, each with its serial ports, the sound card
+        paired with it and the profiles its USB identity suggests."""
+        found = setup.found()
+        shown = []
+        for r in found.radios:
+            card, note = paired_card(r)
+            shown.append(
+                {
+                    "usb_path": r.usb.path,
+                    "label": radio_label(r, setup.profiles),
+                    "ports": [
+                        {"id": p.id, "name": p.name, "interface": p.interface, "stable": p.stable}
+                        for p in r.serial
+                    ],
+                    "audio": None if card is None else card.id,
+                    "audio_note": note,
+                    "profiles": [p.id for p in suggested_profiles(r, setup.profiles)],
+                }
+            )
+        cards = [{"id": c.id, "name": c.name} for c in found.audio]
+        return {"radios": shown, "cards": cards}
+
+    @app.post("/api/v1/setup/check")
+    async def check(request: Request, _: Client = allowed) -> dict[str, Any]:
+        """A full set of choices checked, and the station file they write shown
+        exactly as it will be written; nothing is opened."""
+        c, notes = setup.choices(await body(request, ChoicesIn))
+        return view(c, notes)
+
+    @app.post("/api/v1/setup/connection-test")
+    async def connection(request: Request, _: Client = allowed) -> dict[str, Any]:
+        """The connection test (read commands only, decision 0085), after the
+        confirmations the terminal wizard asks before it opens the port."""
+        given = await body(request, ChoicesIn)
+        c, _notes = setup.choices(given)
+        _needs_confirmations(c, given.confirmations)
+        async with setup.radio_operation():
+            report = await setup.tester(radio_settings(c))
+        log.info("setup: connection test %s", "passed" if report.ok else "failed")
+        return {
+            "ok": report.ok,
+            "frequency_hz": report.frequency_hz,
+            "mode": report.mode,
+            "lines": report_lines(report) if report.ok else list(report.problems),
+            "hint": None if report.ok else connection_hint(c),
+        }
+
+    @app.post("/api/v1/setup/ptt-test")
+    async def ptt(request: Request, _: Client = allowed) -> dict[str, Any]:
+        """The PTT test (decision 0089) through the transmit controller, as
+        ``ptt_test.py`` runs it: its own statement that a dummy load is connected,
+        besides those before the port opens, and the radio keyed only on the
+        frequency the operator confirmed, for at most ten seconds."""
+        given = await body(request, PttTestIn)
+        c, _notes = setup.choices(given)
+        _needs_confirmations(c, given.confirmations)
+        key = DUMMY_LOAD_CONFIRMATION.key
+        if given.confirmations.get(key) is not True:
+            raise HTTPException(422, {"error": CONFIRMATIONS_NEEDED, "needed": [key]})
+        if c.ptt not in ("cat", "rts", "dtr"):
+            raise InvalidChoice(f"PTT by {c.ptt} cannot be keyed or read back by the gateway")
+        config = _config(c, setup.profiles)
+        collected = Collected()
+        async with setup.radio_operation():
+            log.info("setup: PTT test on %d Hz for %d s", given.frequency_hz, given.seconds)
+            released = await setup.ptt_tester(
+                config,
+                collected,
+                given.seconds,
+                True,  # stated: the dummy-load confirmation, checked above
+                setup.hamlib,
+                setup.find_devices,
+                confirm=lambda hz, seconds: hz == given.frequency_hz,
+            )
+        log.info("setup: PTT test %s", "released" if released else "not verified released")
+        return {"released": released, "lines": collected.lines}
+
+    @app.post("/api/v1/setup/save")
+    async def save(request: Request, background: BackgroundTasks, _: Client = allowed) -> Any:
+        """Creates the station file from every choice (decision 0094, point 6),
+        never replacing one, and starts the gateway from it; answers once that
+        start-up has finished. Start-up opens the radio's port, so the save needs
+        the statements the connection test does. Runs as a radio operation, so one
+        save at a time."""
+        given = await body(request, ChoicesIn)
+        c, _notes = setup.choices(given)
+        _needs_confirmations(c, given.confirmations)
+        path, start = setup.station_file, setup.start
+        if path is None or start is None:
+            raise SetupError("this gateway was not started to save a station file")
+        async with setup.radio_operation():
+            create_station_file(path, station_toml(c, STORE_NAME, setup.port), setup.profiles)
+            setup.saved = True  # the setup endpoints close
+            log.info("setup: wrote %s; the gateway starts from it", path)
+            background.add_task(setup.finished.set)  # once the answer is sent
+            try:
+                setup.running = await start(path)
+            except StartupError as e:
+                setup.refused = str(e)
+                log.error("setup: start-up refused %s: %s", path, e)
+                return JSONResponse(
+                    status_code=409,
+                    content={"detail": str(e), "station_file": str(path), "started": False},
+                )
+        return {
+            "station_file": str(path),
+            "started": True,
+            "inhibited": setup.running.started.inhibited,
+        }
 
     @app.websocket("/api/v1/events")
     async def events(ws: WebSocket) -> None:

@@ -626,3 +626,64 @@ def test_the_interface_statement_is_written_for_the_gateway(tmp_path: Path) -> N
     wizard(Operator(["1", "1", "", "", "", "SV1TEU", "y", "n"])).run(ic7300, args())
     assert "rts_keys_transmitter" not in ic7300.read_text(encoding="utf-8")
     assert load_config(ic7300).radio.rts_keys_transmitter is None
+
+
+def hamlib_with_tune(number: str) -> Hamlib:
+    """The installed Hamlib, with model ``number`` able to start its tuner."""
+    caps = {**CAPS, number: CAPS[number] + "VFO Ops: UP DOWN TUNE\n"}
+
+    def answer(argv: Sequence[str]) -> str:
+        if argv[1] == "--version":
+            return "rigctl Hamlib 4.5.5 Apr 05 11:43:08Z 2023 SHA=6eecd3\n"
+        if argv[1] == "-l":
+            return MODELS
+        return caps[argv[2]]
+
+    return Hamlib(answer)
+
+
+def test_the_built_in_tuner_is_asked_for_a_model_that_can_tune(tmp_path: Path) -> None:
+    # Decision 0094, point 5: a choice only where Hamlib offers TUNE, with the
+    # ranges where a tune may transmit; a range that is not one is asked again.
+    op = Operator(
+        ["1", "1", "", "", "y", "14350-14000", "7000-7200, 14000-14350", "", "SV1TEU", "y", "n"]
+    )
+    path = tmp_path / "station.toml"
+    wizard(op, ham=hamlib_with_tune("3073")).run(path, args())
+    config = load_config(path)
+    assert config.tuner.kind == "builtin"
+    assert config.tuner.bands == ((7_000_000, 7_200_000), (14_000_000, 14_350_000))
+    assert any("built-in tuner that Hamlib can start" in line for line in op.said)
+    assert any("low must be above 0 and below high" in line for line in op.said)
+
+
+def test_the_built_in_tuner_is_off_unless_chosen(tmp_path: Path) -> None:
+    op = Operator(["1", "1", "", "", "", "", "SV1TEU", "y", "n"])
+    path = tmp_path / "station.toml"
+    wizard(op, ham=hamlib_with_tune("3073")).run(path, args())
+    assert load_config(path).tuner.kind == "none"
+    assert "[tuner]" not in path.read_text(encoding="utf-8")
+    # A model whose Hamlib caps offer no TUNE is not asked at all.
+    plain = Operator(["1", "1", "", "", "", "SV1TEU", "y", "n"])
+    wizard(plain).run(tmp_path / "plain.toml", args())
+    assert not any("tuner" in q for q in plain.asked)
+
+
+def test_a_scripted_install_never_enables_the_tuner(tmp_path: Path) -> None:
+    path = tmp_path / "station.toml"
+    argv = [str(path), "--yes", "--load-connected", "--serial", "/dev/ttyUSB0"]
+    argv += ["--model", "icom-ic7300", "--callsign", "SV1TEU"]
+    ui = Terminal(yes=True)
+    ham = hamlib_with_tune("3073")
+    assert main(argv, ui, Wizard(ui, ham, load_profiles(), found, Tester())) == 0
+    assert load_config(path).tuner.kind == "none"
+
+
+def test_the_load_statement_before_the_port_opens_is_not_the_ptt_tests(tmp_path: Path) -> None:
+    # --load-connected states an antenna or a dummy load; the PTT test still
+    # asks for a dummy load itself (decision 0089).
+    ptt = PttTester()
+    w = wizard(Operator(["2", "g90", "1", "y", "", "", "y", "sv1teu", "y"]))
+    w.ptt_tester = ptt
+    w.run(tmp_path / "station.toml", args("--load-connected"))
+    assert ptt.calls == [("xiegu-g90", 2, False)]

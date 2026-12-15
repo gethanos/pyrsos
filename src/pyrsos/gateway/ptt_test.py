@@ -51,6 +51,7 @@ from pyrsos.gateway.radio.station import (
     settings,
 )
 from pyrsos.gateway.setup import SetupError, Terminal, Ui, yes_no
+from pyrsos.gateway.station_setup import DUMMY_LOAD_CONFIRMATION
 from pyrsos.gateway.txcontrol import DutyCycle, TxDenied, TxPolicy, TxRequest
 
 MAX_SECONDS = 10
@@ -75,10 +76,14 @@ async def ptt_test(
     hamlib: Hamlib | None = None,
     find_devices: Callable[[], Discovery] | None = None,
     clock: Clock | None = None,
+    confirm: Callable[[int, int], bool] | None = None,
     **radio: Any,
 ) -> bool:
     """Runs the test; True only when PTT read back released. Raises SetupError
-    when it stops before keying."""
+    when it stops before keying. ``confirm(frequency_hz, seconds)`` is the
+    operator's confirmation that the radio may transmit on the frequency it is
+    on; by default it is asked on ``ui``, and setup in the browser gives the
+    frequency the operator confirmed there (decision 0094)."""
     if not 1 <= seconds <= MAX_SECONDS:
         raise SetupError(f"the PTT test lasts 1 to {MAX_SECONDS} seconds")
     r = config.radio
@@ -95,10 +100,11 @@ async def ptt_test(
         raise SetupError(refused)
     name = r.profile.name if r.profile is not None else f"Hamlib model {r.hamlib_model}"
     ui.say(f"PTT test: {name}, PTT by {r.ptt.upper()}, port {r.serial.id}.")
-    ui.say("  The radio will transmit. Set its power low and connect a dummy load.")
+    for line in DUMMY_LOAD_CONFIRMATION.explanation:
+        ui.say(f"  {line}")
     if load_connected:
-        ui.say("  Dummy load: connected (--load-connected).")
-    elif not yes_no(ui, "Is a dummy load connected to the radio's antenna socket", None):
+        ui.say("  Dummy load: connected, as stated.")
+    elif not yes_no(ui, DUMMY_LOAD_CONFIRMATION.question, None):
         raise SetupError("no dummy load: the radio was not opened")
     station = StationRadio(settings(r, caps), clock or SystemClock(), authorizes_nothing(), **radio)
     try:
@@ -108,17 +114,26 @@ async def ptt_test(
             raise SetupError(f"the radio cannot be opened: {e}") from None
         if not ptt.healthy:
             raise SetupError("the radio does not answer: nothing was transmitted")
-        return await _keyed(station, ui, seconds)
+        return await _keyed(station, ui, seconds, confirm or asked_on(ui))
     finally:
         await station.close()  # however it ends; closing the port lowers its lines
 
 
-async def _keyed(station: StationRadio, ui: Ui, seconds: int) -> bool:
+def asked_on(ui: Ui) -> Callable[[int, int], bool]:
+    """The operator's confirmation, typed on ``ui``: no default."""
+    return lambda hz, seconds: yes_no(
+        ui, f"Transmit on this frequency into the dummy load for {seconds} s", None
+    )
+
+
+async def _keyed(
+    station: StationRadio, ui: Ui, seconds: int, confirm: Callable[[int, int], bool]
+) -> bool:
     controller = station.controller
     hz = station.frequency_hz
     assert controller is not None and hz is not None
     ui.say(f"  The radio is on {hz / 1e6:.6f} MHz.")
-    if not yes_no(ui, f"Transmit on this frequency into the dummy load for {seconds} s", None):
+    if not confirm(hz, seconds):
         raise SetupError("not confirmed: nothing was transmitted")
     controller.policy = policy(hz, seconds)
     manager = asyncio.create_task(station.run())  # watches the radio while it transmits

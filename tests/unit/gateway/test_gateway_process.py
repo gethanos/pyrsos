@@ -344,3 +344,92 @@ def test_the_gateway_process_serves_and_stops_on_a_signal(tmp_path: Path) -> Non
         assert "PTT released and verified; the radio answers" in log
         assert "the radio's port is closed" in log
         assert "TX" not in radio.heard
+
+
+def request_json(
+    port: int, path: str, body: dict[str, Any] | None = None, token: str | None = None
+) -> Any:
+    headers = {"Content-Type": "application/json"}
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}",
+        data=None if body is None else json.dumps(body).encode(),
+        headers=headers,
+        method="GET" if body is None else "POST",
+    )
+    with urllib.request.urlopen(request, timeout=30) as answer:
+        return json.loads(answer.read())
+
+
+@needs_hamlib
+def test_setup_in_the_browser_saves_and_the_gateway_runs_on_the_same_port(
+    tmp_path: Path,
+) -> None:
+    # Decision 0094, point 6: from setup mode to a running gateway in the same
+    # process, on the same port and store, the claimed token still valid.
+    port = free_port()
+    path = tmp_path / "station" / "station.toml"
+    with KenwoodRadio() as radio:
+        launcher = (
+            "import sys; import pyrsos.gateway.radio.port as port;"
+            " from tests.radio_emulator import RecordedLines; port.ModemLines = RecordedLines;"
+            " from pyrsos.gateway.__main__ import main; sys.exit(main(sys.argv[1:]))"
+        )
+        gateway = subprocess.Popen(
+            [sys.executable, "-c", launcher, str(path), "--port", str(port)],
+            cwd=Path(__file__).resolve().parents[3],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            env={**os.environ, "PYTHONUNBUFFERED": "1"},
+        )
+        try:
+            assert gateway.stdout is not None
+            code = None
+            for line in gateway.stdout:
+                if "Setup code:" in line:
+                    code = line.split("Setup code:")[1].strip()
+                    break
+            assert code is not None
+            claimed = None
+            for _ in range(150):  # up to about 30 s for the server
+                try:
+                    claimed = request_json(
+                        port, "/api/v1/setup/claim", {"code": code, "name": "op"}
+                    )
+                    break
+                except (urllib.error.URLError, ConnectionError) as e:
+                    assert not isinstance(e, urllib.error.HTTPError), e
+                    time.sleep(0.2)
+            assert claimed is not None
+            token = claimed["token"]
+            choices = {
+                "device": radio.path,
+                "hamlib_model": TS480,
+                "ptt": "rts",
+                "serial_speed": 38400,
+                "callsign": "SV1TEU",
+                "confirmations": {"load_connected": True},
+            }
+            saved = request_json(port, "/api/v1/setup/save", choices, token)
+            assert saved["started"] is True and saved["inhibited"] is None
+            assert f"port = {port}" in path.read_text(encoding="utf-8")
+            status = None
+            for _ in range(150):  # the setup server stops, the gateway's starts
+                try:
+                    status = request_json(port, "/api/v1/status", token=token)
+                    break
+                except (urllib.error.URLError, ConnectionError) as e:
+                    if isinstance(e, urllib.error.HTTPError):
+                        assert e.code == 503, e  # setup mode, not yet the gateway
+                    time.sleep(0.2)
+            assert status is not None and status["modem"] is False
+            assert status["transmit"] == "ok"  # PTT read back released at start-up
+            gateway.send_signal(signal.SIGTERM)
+            assert gateway.wait(15) == 0
+        finally:
+            if gateway.poll() is None:
+                gateway.kill()
+                gateway.wait()
+        assert "TX" not in radio.heard

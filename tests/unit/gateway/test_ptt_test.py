@@ -283,3 +283,42 @@ def test_a_radio_that_does_not_answer_is_not_keyed(tmp_path: Path) -> None:
                 )
             )
         assert "TX" not in radio.heard
+
+
+@needs_hamlib
+def test_a_confirmation_given_beforehand_keys_only_on_its_frequency(tmp_path: Path) -> None:
+    # Setup in the browser (decision 0094) confirms the frequency before the test:
+    # the radio is keyed only where it is on that frequency, and nothing is asked.
+    lines = RecordedLines()
+    with KenwoodRadio() as radio:
+        config = station(tmp_path, radio.path, "rts")
+        elsewhere = Operator([])
+        with pytest.raises(SetupError, match="not confirmed"):
+            run(
+                ptt_test(
+                    config,
+                    elsewhere,
+                    1,
+                    True,
+                    find_devices=nothing_found,
+                    lines=lines,
+                    confirm=lambda hz, seconds: hz == 7_074_000,
+                    **QUICK,
+                )
+            )
+        assert "set rts=True dtr=None" not in lines.log  # nothing keyed
+        here = Operator([])
+        released = run(
+            ptt_test(
+                config,
+                here,
+                1,
+                True,
+                find_devices=nothing_found,
+                lines=lines,
+                confirm=lambda hz, seconds: hz == 14_074_000 and seconds == 1,
+                **QUICK,
+            )
+        )
+        assert released and here.asked == []
+    assert "set rts=True dtr=None" in lines.log and lines.state == (False, False)
