@@ -51,6 +51,7 @@ from pyrsos.gateway.radio.station import (
     settings,
 )
 from pyrsos.gateway.setup import SetupError, Terminal, Ui, yes_no
+from pyrsos.gateway.station_setup import DUMMY_LOAD_CONFIRMATION
 from pyrsos.gateway.txcontrol import DutyCycle, TxDenied, TxPolicy, TxRequest
 
 MAX_SECONDS = 10
@@ -99,10 +100,11 @@ async def ptt_test(
         raise SetupError(refused)
     name = r.profile.name if r.profile is not None else f"Hamlib model {r.hamlib_model}"
     ui.say(f"PTT test: {name}, PTT by {r.ptt.upper()}, port {r.serial.id}.")
-    ui.say("  The radio will transmit. Set its power low and connect a dummy load.")
+    for line in DUMMY_LOAD_CONFIRMATION.explanation:
+        ui.say(f"  {line}")
     if load_connected:
         ui.say("  Dummy load: connected, as stated.")
-    elif not yes_no(ui, "Is a dummy load connected to the radio's antenna socket", None):
+    elif not yes_no(ui, DUMMY_LOAD_CONFIRMATION.question, None):
         raise SetupError("no dummy load: the radio was not opened")
     station = StationRadio(settings(r, caps), clock or SystemClock(), authorizes_nothing(), **radio)
     try:

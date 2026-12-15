@@ -302,7 +302,8 @@ def test_one_radio_operation_at_a_time(store: Store) -> None:
         first.start()
         assert started.wait(10)
         busy = post(c, "connection-test", body)
-        ptt = post(c, "ptt-test", {**body, "frequency_hz": 14074000})
+        both = {"load_connected": True, "dummy_load": True}
+        ptt = post(c, "ptt-test", {**body, "confirmations": both, "frequency_hz": 14074000})
         release.set()
         first.join(10)
     assert (busy.status_code, busy.json()) == (409, {"detail": "radio_busy"})
@@ -313,7 +314,8 @@ def test_one_radio_operation_at_a_time(store: Store) -> None:
 def test_the_ptt_test_keys_only_on_the_frequency_confirmed(store: Store) -> None:
     ptt = PttTester()
     c = http(setup_mode(store, ptt_tester=ptt))
-    body = {**IC7300_CHOICES, "confirmations": {"load_connected": True}, "seconds": 3}
+    given = {"load_connected": True, "dummy_load": True}
+    body = {**IC7300_CHOICES, "confirmations": given, "seconds": 3}
     r = post(c, "ptt-test", {**body, "frequency_hz": 14074000})
     assert r.status_code == 200
     assert r.json() == {"released": True, "lines": ["The radio is on 14.074000 MHz."]}
@@ -328,10 +330,27 @@ def test_the_ptt_test_needs_its_statements(store: Store) -> None:
     ptt = PttTester()
     c = http(setup_mode(store, ptt_tester=ptt))
     assert post(c, "ptt-test", {**IC7300_CHOICES, "frequency_hz": 14074000}).status_code == 422
-    base = {**IC7300_CHOICES, "confirmations": {"load_connected": True}}
+    base = {**IC7300_CHOICES, "confirmations": {"load_connected": True, "dummy_load": True}}
     assert post(c, "ptt-test", base).status_code == 422  # no frequency confirmed
     assert post(c, "ptt-test", {**base, "frequency_hz": 14074000, "seconds": 11}).status_code == 422
     vox = {**base, "ptt": "vox", "frequency_hz": 14074000}
     r = post(c, "ptt-test", vox)
     assert r.status_code == 422 and "cannot be keyed or read back" in r.json()["detail"]
     assert ptt.calls == []
+
+
+def test_the_ptt_test_needs_a_dummy_load_not_just_an_open_port(store: Store) -> None:
+    # The statement before the port opens accepts an antenna, or a short key-up
+    # without either; the PTT test transmits for seconds, so it takes only a
+    # dummy load, stated for itself.
+    ptt = PttTester()
+    c = http(setup_mode(store, ptt_tester=ptt))
+    body = {**IC7300_CHOICES, "frequency_hz": 14074000}
+    for given in ({"load_connected": True}, {"load_connected": True, "dummy_load": False}):
+        r = post(c, "ptt-test", {**body, "confirmations": given})
+        assert r.status_code == 422
+        assert r.json()["detail"] == {"error": "confirmations_required", "needed": ["dummy_load"]}
+    assert ptt.calls == []  # the radio was not opened
+    view = post(c, "check", IC7300_CHOICES).json()
+    assert view["ptt_confirmation"]["key"] == "dummy_load"
+    assert "dummy load" in view["ptt_confirmation"]["question"]

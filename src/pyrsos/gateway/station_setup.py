@@ -314,6 +314,17 @@ LOAD_CONFIRMATION = Confirmation(
 )
 
 
+DUMMY_LOAD_CONFIRMATION = Confirmation(
+    "dummy_load",
+    "Is a dummy load connected to the radio's antenna socket",
+    ("The radio will transmit. Set its power low and connect a dummy load.",),
+)
+"""The PTT test's own statement (decision 0089). Its carrier lasts seconds, so it
+goes into a dummy load, never on the air through an antenna; the statement
+before the port opens, which accepts an antenna or a short key-up without
+either, does not stand for it."""
+
+
 def confirmations(c: Choices) -> list[Confirmation]:
     """What the operator must confirm before the port opens, in order (decision
     0085); OPENING_NOTES are shown before them."""

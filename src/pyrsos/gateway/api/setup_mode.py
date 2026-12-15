@@ -34,13 +34,14 @@ again.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hmac
 import ipaddress
 import logging
 import secrets
 import tempfile
 import threading
-from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any
@@ -67,6 +68,7 @@ from pyrsos.gateway.radio.hamlib import Hamlib, HamlibError
 from pyrsos.gateway.radio.profiles import RadioProfile, load_profiles
 from pyrsos.gateway.radio.rigctld import ConnectionReport, RadioSettings
 from pyrsos.gateway.station_setup import (
+    DUMMY_LOAD_CONFIRMATION,
     OPENING_NOTES,
     STORE_NAME,
     TUNER_NOTE,
@@ -243,6 +245,16 @@ class SetupMode:
     ptt_tester: PttTester = ptt_test
     radio: asyncio.Lock = field(default_factory=asyncio.Lock)  # one radio operation at a time
 
+    @contextlib.asynccontextmanager
+    async def radio_operation(self) -> AsyncIterator[None]:
+        """The one radio operation that may run: 409 radio_busy while another
+        does. Nothing awaits between the check and taking the lock, so two
+        requests cannot both pass the check."""
+        if self.radio.locked():
+            raise HTTPException(409, RADIO_BUSY)
+        async with self.radio:
+            yield
+
     def found(self) -> Discovery:
         return (self.find_devices or (lambda: discover(self.profiles)))()
 
@@ -291,6 +303,11 @@ def view(c: Choices, notes: list[str]) -> dict[str, Any]:
         "tuner_offered": tuner_offered(c),
         "tuner_note": TUNER_NOTE if tuner_offered(c) else None,
         "ptt_testable": c.ptt in ("cat", "rts", "dtr"),
+        "ptt_confirmation": {
+            "key": DUMMY_LOAD_CONFIRMATION.key,
+            "question": DUMMY_LOAD_CONFIRMATION.question,
+            "explanation": list(DUMMY_LOAD_CONFIRMATION.explanation),
+        },
     }
 
 
@@ -474,9 +491,7 @@ def create_setup_app(setup: SetupMode) -> FastAPI:
         given = await body(request, ChoicesIn)
         c, _notes = setup.choices(given)
         _needs_confirmations(c, given.confirmations)
-        if setup.radio.locked():
-            raise HTTPException(409, RADIO_BUSY)
-        async with setup.radio:
+        async with setup.radio_operation():
             report = await setup.tester(radio_settings(c))
         log.info("setup: connection test %s", "passed" if report.ok else "failed")
         return {
@@ -490,24 +505,26 @@ def create_setup_app(setup: SetupMode) -> FastAPI:
     @app.post("/api/v1/setup/ptt-test")
     async def ptt(request: Request, _: Client = allowed) -> dict[str, Any]:
         """The PTT test (decision 0089) through the transmit controller, as
-        ``ptt_test.py`` runs it: a dummy load connected, and the radio keyed only
-        on the frequency the operator confirmed, for at most ten seconds."""
+        ``ptt_test.py`` runs it: its own statement that a dummy load is connected,
+        besides those before the port opens, and the radio keyed only on the
+        frequency the operator confirmed, for at most ten seconds."""
         given = await body(request, PttTestIn)
         c, _notes = setup.choices(given)
         _needs_confirmations(c, given.confirmations)
+        key = DUMMY_LOAD_CONFIRMATION.key
+        if given.confirmations.get(key) is not True:
+            raise HTTPException(422, {"error": CONFIRMATIONS_NEEDED, "needed": [key]})
         if c.ptt not in ("cat", "rts", "dtr"):
             raise InvalidChoice(f"PTT by {c.ptt} cannot be keyed or read back by the gateway")
         config = _config(c, setup.profiles)
-        if setup.radio.locked():
-            raise HTTPException(409, RADIO_BUSY)
         collected = Collected()
-        async with setup.radio:
+        async with setup.radio_operation():
             log.info("setup: PTT test on %d Hz for %d s", given.frequency_hz, given.seconds)
             released = await setup.ptt_tester(
                 config,
                 collected,
                 given.seconds,
-                True,  # the dummy load is the confirmation load_connected
+                True,  # stated: the dummy-load confirmation, checked above
                 setup.hamlib,
                 setup.find_devices,
                 confirm=lambda hz, seconds: hz == given.frequency_hz,

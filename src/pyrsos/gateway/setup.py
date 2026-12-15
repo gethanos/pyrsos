@@ -230,9 +230,9 @@ class Wizard:
 
             tester = ptt_test
         try:
-            released = asyncio.run(
-                tester(config, ui, 2, args.load_connected, self.hamlib, self.find_devices)
-            )
+            # --load-connected states an antenna or a dummy load before the port
+            # opens; the PTT test asks for a dummy load itself (decision 0089).
+            released = asyncio.run(tester(config, ui, 2, False, self.hamlib, self.find_devices))
         except SetupError as e:  # the station file is written: the test only stopped
             ui.say(f"PTT test stopped: {e}")
             return

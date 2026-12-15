@@ -677,3 +677,13 @@ def test_a_scripted_install_never_enables_the_tuner(tmp_path: Path) -> None:
     ham = hamlib_with_tune("3073")
     assert main(argv, ui, Wizard(ui, ham, load_profiles(), found, Tester())) == 0
     assert load_config(path).tuner.kind == "none"
+
+
+def test_the_load_statement_before_the_port_opens_is_not_the_ptt_tests(tmp_path: Path) -> None:
+    # --load-connected states an antenna or a dummy load; the PTT test still
+    # asks for a dummy load itself (decision 0089).
+    ptt = PttTester()
+    w = wizard(Operator(["2", "g90", "1", "y", "", "", "y", "sv1teu", "y"]))
+    w.ptt_tester = ptt
+    w.run(tmp_path / "station.toml", args("--load-connected"))
+    assert ptt.calls == [("xiegu-g90", 2, False)]
