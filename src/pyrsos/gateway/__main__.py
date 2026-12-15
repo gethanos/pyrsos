@@ -25,6 +25,14 @@ PTT test is ``ptt_test.py``).
 
 SIGINT or SIGTERM stops the API, then the connection manager; the radio's port
 is closed, which drops its lines, and the store is closed.
+
+Started with a station file path where no file exists, the gateway runs in
+setup mode instead (decision 0094; ``api/setup_mode.py``): it opens the store
+the station file will name, beside it, listens on 127.0.0.1 only on ``--port``
+(default 8080), prints the address and a one-time setup code, and opens no
+radio. A file that exists is never replaced: one that does not load refuses
+start-up as before. ``--port`` is for setup mode only; a station file names its
+own port.
 """
 
 from __future__ import annotations
@@ -33,6 +41,7 @@ import argparse
 import asyncio
 import contextlib
 import signal
+import socket
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
@@ -41,10 +50,11 @@ from typing import Any
 
 from pyrsos.codec.clock import Clock
 from pyrsos.gateway.api.app import Gateway, create_app
+from pyrsos.gateway.api.setup_mode import SetupMode, announce, create_setup_app
 from pyrsos.gateway.clock import SystemClock
-from pyrsos.gateway.config import GatewayConfig
+from pyrsos.gateway.config import GatewayConfig, LogConfig
 from pyrsos.gateway.events import EventBus
-from pyrsos.gateway.logs import build_info
+from pyrsos.gateway.logs import build_info, setup_logging
 from pyrsos.gateway.radio.discovery import Discovery, discover
 from pyrsos.gateway.radio.hamlib import Hamlib
 from pyrsos.gateway.radio.profiles import load_profiles
@@ -55,7 +65,11 @@ from pyrsos.gateway.radio.station import (
     settings,
     station_policy,
 )
+from pyrsos.gateway.setup import STORE_NAME
 from pyrsos.gateway.startup import Started, StartupError, start
+from pyrsos.gateway.store import Store
+
+SETUP_PORT = 8080
 
 
 @dataclass
@@ -154,10 +168,12 @@ async def open_station(
     return Running(started, station, gateway)
 
 
-async def serve(running: Running) -> None:
-    """The connection manager and the API, until SIGINT or SIGTERM. The gateway
-    takes the signals itself, so that its own shutdown always runs: the web
-    server's handling of them differs between its versions."""
+async def until_signal(
+    app: Any, host: str, port: int, cert: Path | None = None, key: Path | None = None
+) -> None:
+    """Serves ``app`` until SIGINT or SIGTERM. The gateway takes the signals itself,
+    so that its own shutdown always runs: the web server's handling of them differs
+    between its versions."""
     import uvicorn  # part of the gateway extra
 
     class Server(uvicorn.Server):
@@ -165,21 +181,30 @@ async def serve(running: Running) -> None:
         def capture_signals(self) -> Iterator[None]:
             yield  # the signals are the gateway's (below)
 
-    api = running.started.config.api
     server = Server(
         uvicorn.Config(
-            create_app(running.gateway),
-            host=api.listen,
-            port=api.port,
+            app,
+            host=host,
+            port=port,
             log_level="warning",
-            ssl_certfile=None if api.tls_cert is None else str(api.tls_cert),
-            ssl_keyfile=None if api.tls_key is None else str(api.tls_key),
+            ssl_certfile=None if cert is None else str(cert),
+            ssl_keyfile=None if key is None else str(key),
         )
     )
-    log = running.started.logger
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, lambda: setattr(server, "should_exit", True))
+    try:
+        await server.serve()  # returns once a signal asked it to stop
+    finally:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.remove_signal_handler(sig)
+
+
+async def serve(running: Running) -> None:
+    """The connection manager and the API, until SIGINT or SIGTERM."""
+    api = running.started.config.api
+    log = running.started.logger
     manager = asyncio.create_task(running.radio.run())
     log.info(
         "serving on %s:%d; no modem configured: the radio side only (decision 0089)",
@@ -187,17 +212,41 @@ async def serve(running: Running) -> None:
         api.port,
     )
     try:
-        await server.serve()  # returns once a signal asked it to stop
+        await until_signal(
+            create_app(running.gateway), api.listen, api.port, api.tls_cert, api.tls_key
+        )
     finally:
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.remove_signal_handler(sig)
         manager.cancel()
         await asyncio.gather(manager, return_exceptions=True)
         await running.close()
         log.info("stopped; the radio's port is closed")
 
 
-async def run(path: str | Path) -> int:
+async def setup_mode(path: Path, port: int) -> int:
+    """Setup mode until SIGINT or SIGTERM (decision 0094). The code goes to
+    standard output only, never to the log."""
+    log = setup_logging(LogConfig())
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        store = Store(path.parent / STORE_NAME)
+    except OSError as e:
+        print(f"gateway: setup mode cannot open the store beside {path}: {e}", file=sys.stderr)
+        return 1
+    setup = SetupMode(store, port)
+    try:
+        log.info("setup mode on 127.0.0.1:%d: no station file at %s (decision 0094)", port, path)
+        print(announce(setup, socket.gethostname(), str(path)), flush=True)
+        await until_signal(create_setup_app(setup), "127.0.0.1", port)
+    finally:
+        store.close()
+        log.info("setup mode stopped")
+    return 0
+
+
+async def run(path: str | Path, port: int = SETUP_PORT) -> int:
+    path = Path(path)
+    if not (path.exists() or path.is_symlink()):
+        return await setup_mode(path, port)
     try:
         running = await open_station(path)
     except StartupError as e:
@@ -213,8 +262,19 @@ def main(argv: Sequence[str]) -> int:
         description="The Pyrsos gateway for a real station (Guide 4.1, T5.8).",
     )
     p.add_argument("station_file", nargs="?", default="station.toml")
+    p.add_argument(
+        "--port",
+        type=int,
+        help=f"setup mode only (no station file yet): the port on 127.0.0.1, default {SETUP_PORT}",
+    )
     args = p.parse_args(list(argv))
-    return asyncio.run(run(args.station_file))
+    path = Path(args.station_file)
+    if args.port is not None:
+        if path.exists() or path.is_symlink():
+            p.error("--port is for setup mode only; the station file names its own port")
+        if not 1 <= args.port <= 65535:
+            p.error("--port must be between 1 and 65535")
+    return asyncio.run(run(path, args.port or SETUP_PORT))
 
 
 if __name__ == "__main__":  # pragma: no cover

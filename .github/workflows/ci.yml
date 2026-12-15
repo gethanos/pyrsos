@@ -210,6 +210,18 @@ jobs:
         run: uv run pytest tests/unit/demo tests/unit/gateway -p no:cacheprovider
       - name: The real demo, used as a browser would
         run: uv run python tools/ci/demo_smoke.py
+      - name: The one-line setup (tools/try.sh)
+        if: runner.os != 'Windows'
+        env:
+          PYRSOS_DIR: ${{ runner.temp }}/try
+          PYRSOS_NO_DEMO: "1"
+        run: sh tools/try.sh
+      - name: The one-line setup in Windows PowerShell 5.1 (tools/try.ps1)
+        if: runner.os == 'Windows'
+        env:
+          PYRSOS_DIR: ${{ runner.temp }}\try
+          PYRSOS_NO_DEMO: "1"
+        run: powershell -NoProfile -ExecutionPolicy ByPass -File tools/try.ps1
 
   browser:
     name: "12 The web interface in a real browser"

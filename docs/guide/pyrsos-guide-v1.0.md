@@ -832,8 +832,8 @@ radio, in this order, before M6:
   radio events, and the gateway process for a real station (decision 0089), and the built-in
   tuner started on the operator's request (decision 0090); level calibration
   comes with the first modem (M7), because it needs transmit audio (decision 0088).
-- **Station setup in the browser** (decision 0094), next, in three pull requests: setup mode
-  with its loopback checks, the one-time code and the claim; the setup endpoints on the
+- **Station setup in the browser** (decision 0094), in three pull requests: setup mode
+  with its loopback checks, the one-time code and the claim (done); next, the setup endpoints on the
   setup module shared with the terminal wizard, which gains the built-in tuner step for both,
   the save and the move to normal operation; the setup pages with a browser test on simulated
   hardware. Then a test on a real station. The terminal wizard stays a full way to set up a
