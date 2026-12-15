@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The one-line setup scripts (tools/try.sh, tools/try.ps1) update a clone only
 when it has no changes of its own, against a local repository standing in for
-GitHub and a stand-in for uv. try.sh runs where sh does, try.ps1 where
-PowerShell does (GitHub's Ubuntu and Windows runners have both)."""
+GitHub and a stand-in for uv. try.sh runs on Linux and macOS, try.ps1 where
+PowerShell is installed (GitHub's Ubuntu and Windows runners have it)."""
 
 import os
 import shutil
@@ -118,7 +118,10 @@ def run_ps1_through_iex(world: dict[str, Path]) -> subprocess.CompletedProcess[s
 
 
 Runner = Callable[[dict[str, Path]], subprocess.CompletedProcess[str]]
-needs_sh = pytest.mark.skipif(shutil.which("sh") is None, reason="needs sh")
+# try.sh is for Linux and macOS; Windows runs try.ps1, even where Git's sh is installed.
+needs_sh = pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("sh") is None, reason="try.sh is for Linux and macOS"
+)
 needs_ps = pytest.mark.skipif(powershell() is None, reason="needs PowerShell")
 RUNNERS = [
     pytest.param(run_sh, marks=needs_sh, id="try.sh"),
