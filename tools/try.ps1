@@ -49,14 +49,21 @@ function Invoke-PyrsosTry {
 
     if (Test-Path (Join-Path $dir '.git')) {
         $origin = git -C $dir remote get-url origin
-        if ($origin -notlike '*gethanos/pyrsos*') {
+        if ($origin -notmatch 'gethanos[/\\]pyrsos') {
             Fail "$dir is a clone of something else; set PYRSOS_DIR to another directory."
+            return
+        }
+        # A pull fast-forwards over uncommitted changes that do not conflict, so they
+        # are looked for first; files git does not track are the tester's own.
+        $changed = git -C $dir status --porcelain --untracked-files=no
+        if ($LASTEXITCODE -ne 0 -or $changed) {
+            Fail "$dir has changes of its own; update it yourself, or set PYRSOS_DIR to another directory."
             return
         }
         Say "updating $dir"
         git -C $dir pull --ff-only
         if ($LASTEXITCODE -ne 0) {
-            Fail "$dir has changes of its own; update it yourself, or set PYRSOS_DIR to another directory."
+            Fail "$dir has commits of its own; update it yourself, or set PYRSOS_DIR to another directory."
             return
         }
     } elseif (Test-Path $dir) {
@@ -79,12 +86,15 @@ function Invoke-PyrsosTry {
     }
     Say "starting the demo; stop it with Ctrl+C, start it again with: cd $dir; uv run python -m pyrsos.demo"
     uv run python -m pyrsos.demo
-    $script:PyrsosStatus = $LASTEXITCODE
 }
 
 # Output is not captured, so what git, uv and the demo print reaches the window.
-# Run as a file (as CI does), the script exits with the status; run through
-# iex, it leaves the window open.
+# A setup step that fails sets the status; the demo's own ending, Ctrl+C
+# included, does not. Run as a file (as CI does), the script exits with the
+# status. Run through iex, it must not exit, which would close a window the
+# operator pasted it into: a failure ends in an error instead, so the one-line
+# command's powershell -c exits non-zero.
 $script:PyrsosStatus = 0
 Invoke-PyrsosTry
 if ($PSCommandPath) { exit $script:PyrsosStatus }
+if ($script:PyrsosStatus -ne 0) { throw 'pyrsos: setup stopped; see the message above.' }

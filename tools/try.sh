@@ -39,8 +39,13 @@ main() {
         *gethanos/pyrsos*) ;;
         *) fail "$dir is a clone of something else; set PYRSOS_DIR to another directory." ;;
         esac
+        # A pull fast-forwards over uncommitted changes that do not conflict, so they
+        # are looked for first; files git does not track are the tester's own.
+        if [ -n "$(git -C "$dir" status --porcelain --untracked-files=no)" ]; then
+            fail "$dir has changes of its own; update it yourself, or set PYRSOS_DIR to another directory."
+        fi
         say "updating $dir"
-        git -C "$dir" pull --ff-only || fail "$dir has changes of its own; update it yourself, \
+        git -C "$dir" pull --ff-only || fail "$dir has commits of its own; update it yourself, \
 or set PYRSOS_DIR to another directory."
     elif [ -e "$dir" ]; then
         fail "$dir exists and is not a Pyrsos clone; set PYRSOS_DIR to another directory."
