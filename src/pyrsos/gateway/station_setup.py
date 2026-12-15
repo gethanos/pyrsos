@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal
 
 from pyrsos.codec.callsign import is_canonical
-from pyrsos.gateway.radio.discovery import RadioCandidate, SerialPort, SoundCard
+from pyrsos.gateway.radio.discovery import Discovery, RadioCandidate, SerialPort, SoundCard
 from pyrsos.gateway.radio.hamlib import Hamlib, HamlibError, HamlibModel, ModelList, SerialCaps
 from pyrsos.gateway.radio.port import Lines, PortError
 from pyrsos.gateway.radio.profiles import PTT_METHODS, SERIAL_SPEEDS, RadioProfile
@@ -383,6 +383,77 @@ def report_lines(report: ConnectionReport) -> list[str]:
     if report.info:
         lines.append(f"It describes itself as: {report.info}")
     return lines
+
+
+# ------------------------------------------------------------- all choices at once
+
+
+def resolve(
+    hamlib: Hamlib,
+    profiles: Mapping[str, RadioProfile],
+    found: Discovery,
+    *,
+    device: str,
+    callsign: str,
+    ptt: str,
+    usb_path: str | None = None,
+    profile: str | None = None,
+    hamlib_model: int | None = None,
+    serial_speed: int | None = None,
+    audio: str | None = None,
+    tuner_bands: Sequence[Sequence[int]] | None = None,
+) -> tuple[Choices, list[str]]:
+    """The choices a front end gives all at once, as setup in the browser does,
+    through the same steps the terminal wizard asks one by one; the notes those
+    steps give. ``serial_speed`` None takes the default rate; ``audio`` names a
+    sound card found by discovery, None none."""
+    try:
+        models = hamlib.models()
+    except HamlibError as e:
+        raise SetupError(str(e)) from None
+    c, notes = Choices(), []
+    candidate = None
+    if usb_path is not None:
+        candidate = next((r for r in found.radios if r.usb.path == usb_path), None)
+        if candidate is None:
+            raise InvalidChoice(f"no radio or interface found at USB {usb_path}")
+        port = next((p for p in candidate.serial if p.id == device), None)
+        if port is None:
+            raise InvalidChoice(f"{device} is not a serial port of the radio at USB {usb_path}")
+        note = set_port(c, port)
+        if note:
+            notes.append(note)
+    else:
+        set_device(c, device)
+    if (profile is None) == (hamlib_model is None):
+        raise InvalidChoice("choose a radio profile or a Hamlib model, one of them")
+    if profile is not None:
+        chosen = profiles.get(profile)
+        if chosen is None:
+            raise InvalidChoice(f"{profile!r} is not a radio profile")
+        set_model(c, models, candidate, chosen)
+    else:
+        assert hamlib_model is not None
+        model = models.find(hamlib_model)
+        if model is None:
+            raise InvalidChoice(f"the installed Hamlib has no model {hamlib_model}")
+        set_model(c, models, candidate, model=model)
+    note = set_ptt(c, ptt)
+    if note:
+        notes.append(note)
+    load_caps(c, hamlib)
+    set_rate(c, serial_speed or default_rate(c))
+    set_tuner(c, tuner_bands)
+    if audio is not None:
+        card = next((x for x in found.audio if x.id == audio), None)
+        if card is None:
+            raise InvalidChoice(f"no sound card {audio!r} was found")
+        paired, note = paired_card(candidate)
+        if card is paired and note:
+            notes.append(note)
+        c.audio = card
+    c.callsign = check_callsign(callsign)
+    return c, notes
 
 
 # ------------------------------------------------------------------- the station file
