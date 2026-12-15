@@ -82,7 +82,8 @@ Each takes a few minutes. Note what you expected and what happened; both matter.
 
 ## Station setup with your radio (on `main`, Linux)
 
-The setup wizard is on `main`, not in the 0.1.1 release. Its connection test sends only read
+Station setup is on `main`, not in the 0.1.1 release. It runs in the browser or in a terminal;
+both ask the same steps and write the same station file. Its connection test sends only read
 commands: none keys the radio or changes a setting. It needs Hamlib (Arch
 `sudo pacman -S hamlib`, Debian and Ubuntu `sudo apt install libhamlib-utils`, Fedora
 `sudo dnf install hamlib`).
@@ -90,25 +91,50 @@ commands: none keys the radio or changes a setting. It needs Hamlib (Arch
 **Before the test, connect an antenna or a dummy load.** Opening a serial port raises its RTS
 and DTR lines until the gateway lowers them, which it does at once; on some stations even that
 moment clicks the transmit relay or keys the radio briefly. No software setting can prevent
-that. An antenna
-or a dummy load protects the radio from a key-up into an open socket; it does not prevent the
-key-up. The wizard asks you to confirm this before it opens the port; without an antenna or a
-dummy load, go on only if you accept a short key-up. If your radio uses
-hardware handshake and its USB identity does not name it, the wizard also asks you to confirm
-that the interface does not key the transmitter on RTS. That includes the Yaesu radios on their
-own USB, whose bridge chip interfaces use too. If yours keys on RTS, answer no: the radio would
-transmit for as long as the port is open, and the wizard leaves the port closed.
+that. An antenna or a dummy load protects the radio from a key-up into an open socket; it does
+not prevent the key-up. Setup asks you to state that one is connected before it opens a port
+that can key the radio: with PTT on RTS or DTR, or through an interface or adapter, whose wiring
+the gateway cannot see. If your radio uses hardware handshake and its USB identity does not name
+it, setup also asks you to state that the cable does not key the radio on RTS. That includes
+the Yaesu radios on their own USB, whose bridge chip interfaces use too. If yours keys on RTS,
+answer no: the radio would transmit for as long as the port is open, and setup leaves the port
+closed.
 
-Connect the radio by USB, or through its interface, switch it on, and from the repository run:
+Connect the radio by USB, or through its interface, switch it on, and from the repository run
+`git pull && uv sync --extra gateway`. Then set up in one of two ways.
+
+**In the browser.** Start the gateway with a station file that does not exist yet:
 
 ```bash
-git pull && uv sync --extra gateway
+uv run python -m pyrsos.gateway ~/pyrsos-station.toml
+```
+
+With no file there, it starts in setup mode: it opens no radio and listens on this machine only.
+It prints an address, `http://127.0.0.1:8080/` unless you give `--port`, and a setup code. Open
+the address in a browser on the same machine and type the code. From another computer, open an
+SSH tunnel first, as the gateway prints (`ssh -L 8080:127.0.0.1:8080 STATION`), and open the same
+address there. Choose your radio, if more than one was found, and enter your callsign. For a
+radio behind a USB serial adapter or interface cable, type its model under *Which radio?*; for one
+not found at all, use *My radio isn't listed*. Where opening the port can key the radio, tick the
+statement that an antenna or a dummy load is connected. Press **Set up**: the gateway finds the
+CAT rate, takes the PTT method and sound card from the radio's profile and from what it found on
+USB, tests the radio, writes the station file and starts from it on the same address, listing
+each step; the page then becomes the station's own. If the radio does not answer, nothing is
+saved and the page says what to check. To change what the gateway chose, see the station file or run the PTT test
+(see below) first, open **Advanced**.
+
+**In a terminal**, with no gateway running:
+
+```bash
 uv run python -m pyrsos.gateway.setup ~/pyrsos-station.toml
 ```
 
-Answer its questions; it ends with a connection test and writes the file. Please report:
+Answer its questions; it ends with a connection test and writes the file.
 
-- the radio and how it is connected (built-in USB, or which interface);
+Please report:
+
+- the radio and how it is connected (built-in USB, or which interface), and whether you set up
+  in the browser or in a terminal;
 - the Hamlib version (`rigctl --version`);
 - whether the wizard found the radio, paired the right sound card and suggested the right model,
   and, for a radio with a built-in tuner, whether it asked about the tuner;
@@ -117,7 +143,8 @@ Answer its questions; it ends with a connection test and writes the file. Please
   profile counts as verified once someone has run [Verifying your radio](#verifying-your-radio)
   on it and is named in it.
 
-Paste the wizard's whole output in the report.
+In a terminal, paste the wizard's whole output in the report; in the browser, the gateway's
+output and anything the page said that looked wrong.
 
 ## The PTT test and the gateway on your radio (on `main`, Linux)
 

@@ -106,6 +106,9 @@ def test_two_operators_talk_through_the_interface(demo) -> None:  # type: ignore
         a.fill("#token", token_a)
         a.click("#loginform button")
         a.locator("#stream.ok").wait_for(timeout=10_000)
+        # The demo is Pyrsos-IM on the simulator, and says so.
+        assert a.inner_text("#brandname") == "Pyrsos-IM" and a.title() == "Pyrsos-IM · DEMO1"
+        assert "Simulation" in a.inner_text("#foot")
         # Station information (decision 0068): heard, not yet reached, measured.
         a.locator("#stations li", has_text="DEMO2").wait_for(timeout=60_000)
         row = a.locator("#stations li", has_text="DEMO2").inner_text()

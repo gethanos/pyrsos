@@ -20,9 +20,10 @@ import json
 import os
 import re
 import secrets
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 
 from pyrsos.codec.callsign import is_canonical
@@ -35,6 +36,7 @@ from pyrsos.gateway.radio.rigctld import (
     ConnectionReport,
     OwnedRadio,
     RadioSettings,
+    RigctldClient,
     RigctldError,
     check_connection,
 )
@@ -57,14 +59,6 @@ TUNER_NOTE = (
     "The radio has a built-in tuner that Hamlib can start. Pyrsos can start it when you ask for"
     " a tune, within frequency ranges you list; a tune transmits a carrier, so list only ranges"
     " where you may transmit. It is off unless you choose it (decision 0090)."
-)
-OPENING_NOTES = (
-    "Opening the serial port raises its RTS and DTR lines until the gateway lowers them, at"
-    " once; on some stations even that moment clicks the transmit relay or keys the radio"
-    " briefly. No setting here can prevent that.",
-    "Connect an antenna or a dummy load, so that a key-up never goes into an open antenna"
-    " socket. That protects the radio; it does not prevent the key-up. Without one, go on only"
-    " if you accept a short key-up.",
 )
 NO_PROFILE_CHECKLIST = (
     "Enable the radio's transmit time-out timer if it has one: the last PTT release path that"
@@ -213,11 +207,7 @@ def set_rate(c: Choices, rate: int | None) -> None:
         return
     if rate not in SERIAL_SPEEDS:
         raise InvalidChoice(f"One of {', '.join(map(str, SERIAL_SPEEDS))}.")
-    c.serial_speed = rate
-    line = f"Set the radio's CAT rate to {rate} bps"
-    c.checklist = [x for x in c.checklist if not x.startswith("Set the radio's CAT rate to ")]
-    if c.profile is None or c.profile.serial_speed is None:
-        c.checklist.insert(0, line)
+    c.serial_speed = rate  # the connection test shows whether the radio is set to it
 
 
 def paired_card(candidate: RadioCandidate | None) -> tuple[SoundCard | None, str | None]:
@@ -294,56 +284,61 @@ def set_tuner(c: Choices, bands: Sequence[Sequence[int]] | None) -> None:
 
 @dataclass(frozen=True)
 class Confirmation:
-    """A statement the operator must make before the port opens; it has no default."""
+    """A statement the operator must make before the gateway does something it
+    cannot make safe on its own; it has no default. ``question`` is the terminal
+    wizard's, ``statement`` the browser's checkbox, ``why`` the reason, one line."""
 
     key: str
     question: str
-    explanation: tuple[str, ...] = ()
+    statement: str
+    why: str
 
 
-RTS_CONFIRMATION = Confirmation(
-    "rts_does_not_key",
-    "Is this interface one that does not key the transmitter on RTS",
-    (
-        "This model uses hardware handshake: RTS is a flow-control line and stays high while"
-        " the port is open, and Hamlib cannot hold it low.",
-        "Pyrsos cannot tell from the USB identity that this is the radio's own port (a generic"
-        " bridge chip, a port given by hand or a model found by search), so it may be an"
-        " interface. An interface that keys the transmitter on RTS would transmit for as long"
-        " as the port is open.",
-    ),
-)
 LOAD_CONFIRMATION = Confirmation(
     "load_connected",
-    "Is an antenna or a dummy load connected, or do you accept a short key-up without one",
+    "Is an antenna or a dummy load connected",
+    "Antenna or dummy load connected",
+    "Opening the radio's port can key it for a moment.",
 )
-
-
+RTS_CONFIRMATION = Confirmation(
+    "rts_does_not_key",
+    "Is this a cable that does not key the radio on RTS",
+    "This cable does not key the radio on RTS",
+    "This model holds RTS high while its port is open: a cable that keys on RTS would"
+    " transmit the whole time.",
+)
 DUMMY_LOAD_CONFIRMATION = Confirmation(
     "dummy_load",
     "Is a dummy load connected to the radio's antenna socket",
-    ("The radio will transmit. Set its power low and connect a dummy load.",),
+    "Dummy load connected, radio power set low",
+    "The radio will transmit. Set its power low and connect a dummy load.",
 )
 """The PTT test's own statement (decision 0089). Its carrier lasts seconds, so it
 goes into a dummy load, never on the air through an antenna; the statement
-before the port opens, which accepts an antenna or a short key-up without
-either, does not stand for it."""
+before the port opens does not stand for it."""
 
 
 def confirmations(c: Choices) -> list[Confirmation]:
-    """What the operator must confirm before the port opens, in order (decision
-    0085); OPENING_NOTES are shown before them."""
+    """What the operator must state before the port opens, in order (decisions
+    0085, 0094). Opening a port raises RTS and DTR until the gateway lowers them:
+    that keys the radio for a moment when PTT is on one of those lines, and may
+    when the port is an interface's rather than the radio's own, since the
+    gateway cannot see how an interface is wired. A model with hardware
+    handshake holds RTS high the whole time the port is open. A radio on its own
+    USB port with PTT by CAT needs no statement."""
     needed = []
     if c.caps.hardware_handshake and not c.own_usb:
         needed.append(RTS_CONFIRMATION)
-    needed.append(LOAD_CONFIRMATION)
+    if c.ptt in ("rts", "dtr") or not c.own_usb:
+        needed.append(LOAD_CONFIRMATION)
     return needed
 
 
 def safe_to_open(c: Choices, answers: Mapping[str, bool]) -> bool:
     """True when every confirmation was answered yes; then the interface
     statement, where it was asked, goes into the station file for the gateway
-    (decision 0085)."""
+    (decision 0085). The gateway checks this before it opens the port, whatever
+    a front end showed."""
     needed = confirmations(c)
     if not all(answers.get(x.key) is True for x in needed):
         return False
@@ -363,34 +358,87 @@ def radio_settings(c: Choices) -> RadioSettings:
     )
 
 
-async def connection_test(settings: RadioSettings, lines: Lines | None = None) -> ConnectionReport:
+def candidate_rates(c: Choices) -> list[int]:
+    """The CAT rates to try for a radio whose rate the operator did not give:
+    the profile's, or Hamlib's, first, then every other rate the model takes,
+    fastest first."""
+    first = default_rate(c)
+    if first is None:
+        return []
+    low, high = c.caps.rate_min or 0, c.caps.rate_max or max(SERIAL_SPEEDS)
+    rest = sorted((r for r in SERIAL_SPEEDS if low <= r <= high and r != first), reverse=True)
+    return [first, *rest]
+
+
+async def connection_test(
+    settings: RadioSettings, lines: Lines | None = None, rates: Sequence[int] = ()
+) -> ConnectionReport:
     """Opens the radio's port as the gateway owns it, relays it to rigctld, runs
-    the connection test and closes everything again (decision 0087). With PTT
-    on a line, the line must also read low on the port."""
-    radio = OwnedRadio(settings, lines=lines)
+    the connection test and closes everything again (decision 0087).
+
+    With ``rates``, the radio's CAT rate is found: the port is opened once at the
+    first, and the test runs at each in turn, only the open port's rate changing,
+    until the radio answers; the report names that rate (decision 0094). Opening
+    a port can key a radio for a moment, so it is never opened again for a rate."""
+    first = rates[0] if rates else settings.serial_speed
+    radio = OwnedRadio(replace(settings, serial_speed=first), lines=lines)
+    starts: list[tuple[int | None, Callable[[], Awaitable[RigctldClient]]]] = [
+        (first, radio.start_rigctld),
+        *((rate, partial(radio.at_rate, rate)) for rate in rates[1:]),
+    ]
     try:
-        client = await radio.start()
-    except RigctldError as e:
-        return ConnectionReport(False, None, None, None, None, None, (str(e),))
-    try:
-        report = await check_connection(client)
-        if settings.ptt in ("rts", "dtr") and radio.port is not None:
+        try:
+            radio.open()
+        except RigctldError as e:
+            return _failed(str(e))
+        report = _failed("the connection test did not run")
+        for rate, start in starts:
             try:
-                rts, dtr = radio.port.read_lines()
-            except PortError as e:
-                return replace(report, ok=False, problems=(*report.problems, str(e)))
-            if (rts, dtr)[0 if settings.ptt == "rts" else 1]:
-                problem = f"the {settings.ptt.upper()} line reads high on the port"
-                return replace(report, ok=False, problems=(*report.problems, problem))
+                client = await start()
+            except RigctldError as e:
+                report = _failed(str(e))
+                continue
+            try:
+                report = await _checked(radio, client)
+            finally:
+                await client.close()
+            if report.frequency_hz is not None:  # it answers at this rate, passed or not
+                return replace(report, serial_speed=rate)
+        if len(starts) > 1:
+            listed = ", ".join(map(str, rates))
+            return _failed(f"the radio did not answer at any CAT rate it takes ({listed} bps)")
         return report
     finally:
-        await client.close()
         await radio.stop()
 
 
-def connection_hint(c: Choices) -> str:
-    rate = f", that the radio's CAT rate is {c.serial_speed} bps" if c.serial_speed else ""
-    return f"Check that the radio is on, the cable and {c.device}{rate}, and the model."
+def _failed(problem: str) -> ConnectionReport:
+    return ConnectionReport(False, None, None, None, None, None, (problem,))
+
+
+async def _checked(radio: OwnedRadio, client: RigctldClient) -> ConnectionReport:
+    """The connection test on a started radio; with PTT on a line, the line must
+    also read low on the port."""
+    settings = radio.settings
+    report = await check_connection(client)
+    if settings.ptt in ("rts", "dtr") and radio.port is not None:
+        try:
+            rts, dtr = radio.port.read_lines()
+        except PortError as e:
+            return replace(report, ok=False, problems=(*report.problems, str(e)))
+        if (rts, dtr)[0 if settings.ptt == "rts" else 1]:
+            problem = f"the {settings.ptt.upper()} line reads high on the port"
+            return replace(report, ok=False, problems=(*report.problems, problem))
+    return report
+
+
+def connection_hint(c: Choices, rate_found: bool = False) -> str:
+    """What to check when the radio does not answer, in one line: the radio by
+    name, its port, and the CAT rate only where the operator gave it, since
+    otherwise the gateway tried every rate the model takes."""
+    name = c.profile.name if c.profile is not None else "radio"
+    rate = "" if rate_found or not c.serial_speed else f", set to {c.serial_speed} bps"
+    return f"Check that the {name} is on and its CAT cable is in {c.device}{rate}."
 
 
 def report_lines(report: ConnectionReport) -> list[str]:

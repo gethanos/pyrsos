@@ -323,7 +323,8 @@ def test_the_announcement_names_address_code_and_tunnel(setup: SetupMode) -> Non
     assert "http://127.0.0.1:8080/" in text
     assert setup.code.shown() in text
     assert "ssh -L 8080:127.0.0.1:8080 hamrasp" in text
-    assert "python -m pyrsos.gateway.setup station.toml" in text  # until stage 3
+    assert "python -m pyrsos.gateway.setup station.toml" in text  # the other way (0094, 8)
+    assert "not finished" not in text
 
 
 # --------------------------------------------- when the gateway enters setup mode

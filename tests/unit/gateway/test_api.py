@@ -108,6 +108,7 @@ def test_state_endpoints(api: Api) -> None:
         "ok",
     )
     assert status["modem"] is True  # a station with a modem (decision 0089)
+    assert status["radio"] == "sim"  # the page names itself for it (decision 0094)
     api.gw.inhibited = lambda: "ptt_stuck"
     assert api.http.get("/api/v1/radio", headers=viewer).json() == {
         "kind": "sim",

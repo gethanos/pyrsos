@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The gateway's web interface (T5.7; decision 0059). Plain JavaScript, no
-// external resources. Rules it keeps:
+// external resources. It names itself for what it serves: Pyrsos-IM in the demo,
+// two stations talking through the simulator; the Pyrsos gateway on a real radio
+// and in setup mode, where it is the station's own page. Rules it keeps:
 // - the access token lives in sessionStorage for this tab only, and never in a
 //   URL, the page, a log line or the event state;
 // - everything a user or another station wrote is shown with textContent, never
@@ -9,6 +11,10 @@
 //   retry after a lost connection never sends it twice (G01);
 // - the event stream is resumed with the run and the last sequence number, and a
 //   "resync" reloads everything from the REST API (decision 0058).
+// A gateway in setup mode (decision 0094) answers every other endpoint with
+// "setup_mode": the page then shows setup instead of signing in. Setup asks
+// what the terminal wizard asks, from the gateway's own setup endpoints, which
+// check every choice; the page only collects them and shows the answers.
 "use strict";
 
 const TOKEN_KEY = "pyrsos.token";
@@ -38,7 +44,18 @@ const state = {
   socket: null,
   retryMs: 1000,
   reloadTimer: null,
+  mode: "station", // or "setup", while the gateway has no station file
 };
+
+// The name the page goes by: Pyrsos-IM in the demo, the Pyrsos gateway on a real
+// radio and in setup; the footer and the help's last line say the demo only there.
+function named(name, callsign) {
+  const demo = name === "Pyrsos-IM";
+  $("brandname").textContent = name;
+  document.title = callsign ? name + " · " + callsign : name; // two stations, two tabs: tell them apart
+  $("foot").textContent = demo ? "Simulation and local use. Not on the air." : "Local use. Not on the air.";
+  $("helpdemo").hidden = !demo;
+}
 
 function token() {
   return sessionStorage.getItem(TOKEN_KEY);
@@ -93,7 +110,8 @@ function signOut(message) {
   sessionStorage.removeItem(TOKEN_KEY);
   if (state.socket) state.socket.close();
   state.socket = null;
-  showLogin(message);
+  if (state.mode === "setup") showClaim(message);
+  else showLogin(message);
 }
 
 async function start() {
@@ -118,7 +136,7 @@ async function reloadAll(status) {
   state.role = s.you.role;
   state.callsign = s.callsign;
   $("call").textContent = s.callsign;
-  document.title = "Pyrsos-IM · " + s.callsign; // two stations, two tabs: tell them apart
+  named(s.radio === "sim" ? "Pyrsos-IM" : "Pyrsos gateway", s.callsign);
   const transmit = $("transmit");
   transmit.hidden = false;
   transmit.textContent = s.transmit === "ok" ? "Transmit ready" : "Transmit inhibited: " + s.transmit;
@@ -571,6 +589,554 @@ function newMessage() {
   $("to").focus();
 }
 
+// -------------------------------------------------------------------- setup
+//
+// Setup asks only what the gateway cannot find: which radio, where its USB
+// identity does not say, and the callsign (decision 0094). One radio found is
+// chosen already; a USB serial adapter asks which radio is behind it; with none
+// found, the page says so. "My radio isn't listed" opens the port and the model
+// by hand. "Set up" tests the radio, finding its CAT rate, saves the station file
+// and starts the station, listing each step once it is done. The gateway checks
+// every choice and refuses to open the port before the statements it needs; the
+// page only collects them. What the gateway chooses itself is under Advanced.
+
+const setup = {
+  radios: [],
+  cards: [],
+  profiles: {}, // by ID
+  options: { ptt_methods: [], serial_speeds: [] },
+  models: [], // what "Which radio?" lists: suggestions, then a search's matches
+  manual: false, // "My radio isn't listed"
+  view: null, // the gateway's answer to the choices as they are now
+  report: null, // the last connection test that passed, for the PTT test
+  rate: null, // the CAT rate the gateway found the radio at
+  timer: null,
+  searchTimer: null,
+};
+
+const SETUP_ERRORS = {
+  setup_code_wrong: "That code is not right. Type it as the gateway printed it.",
+  setup_code_unavailable: "That code was used, or discarded after wrong ones: restart the gateway for a new code.",
+  client_name_taken: "That name is in use: choose another.",
+  setup_local_only: "Setup works only from the station itself, or through an SSH tunnel to it.",
+  setup_finished: "The station file is saved; setup is over.",
+  radio_busy: "The radio is busy with another test. Wait for it to end.",
+};
+
+function setupDetail(result) {
+  const d = result.data && result.data.detail;
+  if (typeof d === "string" && SETUP_ERRORS[d]) return SETUP_ERRORS[d];
+  if (d && d.error === "confirmations_required") return "Tick the statement above first.";
+  if (Array.isArray(d)) return "Some values are missing or not valid.";
+  return detail(result);
+}
+
+function hideAll() {
+  for (const id of ["login", "app", "claim", "setup"]) $(id).hidden = true;
+  for (const id of ["signout", "helpbutton", "transmit", "stream"]) $(id).hidden = true;
+}
+
+function showClaim(message) {
+  hideAll();
+  named("Pyrsos gateway setup", "");
+  $("claim").hidden = false;
+  $("claimerror").textContent = message || "";
+  $("code").focus();
+}
+
+function options(select, items, chosen) {
+  select.replaceChildren(
+    ...items.map(([value, text]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = text;
+      option.selected = value === chosen;
+      return option;
+    }),
+  );
+}
+
+function listInto(id, lines, className) {
+  $(id).replaceChildren(
+    ...lines.map((line) => {
+      const item = document.createElement("li");
+      item.textContent = line;
+      if (className) item.className = className;
+      return item;
+    }),
+  );
+}
+
+async function claim(event) {
+  event.preventDefault();
+  const body = { code: $("code").value.trim(), name: $("clientname").value.trim() };
+  const result = await api("POST", "/api/v1/setup/claim", body).catch(() => null);
+  if (!result) {
+    $("claimerror").textContent = "The gateway did not answer.";
+    return;
+  }
+  if (result.status !== 200) {
+    $("claimerror").textContent = setupDetail(result);
+    return;
+  }
+  sessionStorage.setItem(TOKEN_KEY, result.data.token);
+  $("code").value = "";
+  showSetup();
+}
+
+async function showSetup() {
+  const [opts, profiles] = await Promise.all([
+    api("GET", "/api/v1/setup/options"),
+    api("GET", "/api/v1/setup/profiles"),
+  ]).catch(() => [null, null]);
+  if (!opts || opts.status !== 200) {
+    if (opts) showClaim(setupDetail(opts));
+    return;
+  }
+  hideAll();
+  named("Pyrsos gateway setup", "");
+  $("setup").hidden = false;
+  setup.options = opts.data;
+  setup.profiles = {};
+  for (const p of profiles.status === 200 ? profiles.data : []) setup.profiles[p.id] = p;
+  options($("ptt"), setup.options.ptt_methods.map((m) => [m, m.toUpperCase()]), "cat");
+  options($("rate"), [["", "Found by the gateway"], ...setup.options.serial_speeds.map((r) => [String(r), r + " bps"])], "");
+  await loadRadios();
+  $("callsign").focus();
+}
+
+async function loadRadios() {
+  const result = await api("GET", "/api/v1/setup/radios").catch(() => null);
+  setup.radios = result && result.status === 200 ? result.data.radios : [];
+  setup.cards = result && result.status === 200 ? result.data.cards : [];
+  options($("card"), [["", "None for now"], ...setup.cards.map((c) => [c.id, c.name + " (" + c.id + ")"])], "");
+  renderRadios();
+}
+
+// A radio as the list names it: the model where its USB identity names it, the
+// adapter's product otherwise; its USB position and device tell two apart.
+function radioName(r) {
+  const profile = r.identified ? setup.profiles[r.profiles[0]] : null;
+  const where = "USB " + r.usb_path + (r.ports.length ? ", " + r.ports[0].device : "");
+  return (profile ? profile.name : r.product) + " (" + where + ")";
+}
+
+function renderRadios() {
+  const found = setup.radios.length > 0;
+  options($("radio"), setup.radios.map((r) => [r.usb_path, radioName(r)]), found ? setup.radios[0].usb_path : "");
+  const ports = setup.radios.flatMap((r) => r.ports.map((p) => [p.id, p.device + " (" + r.product + ")"]));
+  options($("port"), [...ports, ["", "Another device: type its path"]], ports.length ? ports[0][0] : "");
+  $("radio").hidden = setup.manual || !found;
+  $("noradio").hidden = setup.manual || found;
+  $("manual").hidden = !setup.manual;
+  $("radiolabel").textContent = setup.manual ? "Serial port" : "Radio";
+  $("radiolabel").htmlFor = setup.manual ? "port" : "radio";
+  $("notlisted").hidden = setup.manual && !found;
+  $("notlisted").textContent = setup.manual ? "Use a radio the gateway found" : "My radio isn't listed";
+  radioChanged();
+}
+
+function notListed() {
+  setup.manual = !setup.manual;
+  renderRadios();
+}
+
+// The radio found on USB that the choice points at: the one chosen, or by hand,
+// the one whose port was chosen; none for a device typed in.
+function chosenRadio() {
+  if (setup.manual) return setup.radios.find((r) => r.ports.some((p) => p.id === $("port").value)) || null;
+  return setup.radios.find((r) => r.usb_path === $("radio").value) || null;
+}
+
+function chosenPort() {
+  if (!setup.manual) return $("radioport").value;
+  return $("port").value || $("device").value.trim();
+}
+
+function identified() {
+  const radio = chosenRadio();
+  return !setup.manual && !!radio && radio.identified;
+}
+
+function radioChanged() {
+  const radio = chosenRadio();
+  const ports = !setup.manual && radio ? radio.ports : [];
+  options($("radioport"), ports.map((p) => [p.id, p.device + (p.stable ? "" : " (its name may change)")]), ports.length ? ports[0].id : "");
+  $("radioport").hidden = $("radioportlabel").hidden = ports.length < 2;
+  $("device").hidden = !setup.manual || $("port").value !== "";
+  $("modelpick").hidden = identified() || (!setup.manual && !radio);
+  // The radios its USB identity suggests come first, before any search.
+  setup.models = (radio ? radio.profiles : []).map((id) => {
+    const p = setup.profiles[id];
+    return { number: p.hamlib_model, label: p.name, profiles: [id] };
+  });
+  $("searchtext").value = "";
+  renderModels("");
+  $("card").value = radio && radio.audio ? radio.audio : "";
+  modelChanged();
+}
+
+function renderModels(count) {
+  options($("found"), setup.models.map((m, i) => [String(i), m.label]), setup.models.length === 1 ? "0" : "");
+  $("found").size = Math.min(Math.max(setup.models.length, 2), 5);
+  $("foundcount").textContent = count;
+}
+
+function chosenModel() {
+  return $("found").value === "" ? null : setup.models[Number($("found").value)];
+}
+
+function chosenProfile() {
+  const radio = chosenRadio();
+  if (identified()) return setup.profiles[radio.profiles[0]];
+  const model = chosenModel();
+  return model && model.profiles.length ? setup.profiles[model.profiles[0]] : null;
+}
+
+function modelChanged() {
+  const profile = chosenProfile();
+  $("ptt").value = profile ? profile.ptt : "cat";
+  changed();
+}
+
+async function search() {
+  const text = $("searchtext").value.trim();
+  if (!text) return;
+  const result = await api("GET", "/api/v1/setup/models?q=" + encodeURIComponent(text));
+  if (text !== $("searchtext").value.trim()) return; // typed on since
+  setup.models = result.status === 200 ? result.data.models : [];
+  renderModels(
+    result.status !== 200 ? setupDetail(result)
+    : !setup.models.length ? "No radio matches."
+    : result.data.matches > setup.models.length ? result.data.matches + " match; the first " + setup.models.length + " are shown."
+    : "",
+  );
+  modelChanged();
+}
+
+function searchSoon() {
+  clearTimeout(setup.searchTimer);
+  setup.searchTimer = setTimeout(search, 300);
+}
+
+function addRange() {
+  const row = document.createElement("div");
+  row.className = "inline range";
+  for (const label of ["From kHz", "to kHz"]) {
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = "1";
+    input.step = "0.001";
+    input.placeholder = label;
+    input.setAttribute("aria-label", label);
+    row.append(input);
+  }
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "btn ghost small";
+  remove.textContent = "Remove";
+  remove.addEventListener("click", () => {
+    row.remove();
+    changed();
+  });
+  row.append(remove);
+  $("ranges").append(row);
+}
+
+// Every choice at once, as the setup endpoints take them. The gateway checks
+// them; this only collects them. The CAT rate is the one chosen under Advanced,
+// else the one the gateway found; with neither, the gateway finds it.
+function collect(extra) {
+  const radio = chosenRadio();
+  const body = {
+    device: chosenPort(),
+    callsign: $("callsign").value.trim(),
+    ptt: $("ptt").value,
+    confirmations: {},
+  };
+  if (radio) body.usb_path = radio.usb_path;
+  const profile = chosenProfile();
+  const model = chosenModel();
+  if (profile) body.profile = profile.id;
+  else if (model) body.hamlib_model = model.number;
+  const rate = $("rate").value ? Number($("rate").value) : setup.rate;
+  if (rate) body.serial_speed = rate;
+  if ($("card").value) body.audio = $("card").value;
+  if (!$("tuner").hidden && $("tuneron").checked) {
+    body.tuner_bands = [...$("ranges").children].map((row) =>
+      [...row.querySelectorAll("input")].map((input) => Math.round(Number(input.value) * 1000)),
+    );
+  }
+  for (const box of $("statements").querySelectorAll("input[data-key]")) {
+    body.confirmations[box.dataset.key] = box.checked;
+  }
+  return { ...body, ...(extra || {}) };
+}
+
+function clearOutcome() {
+  $("setuperror").textContent = "";
+  listInto("progress", []);
+  $("setupbutton").hidden = false;
+}
+
+// A change to any choice: the gateway is asked again, a little later, for the
+// statements, the file and the checklist; a test run before no longer counts.
+function changed() {
+  setup.report = null;
+  setup.rate = null;
+  pttFrequency();
+  clearOutcome();
+  clearTimeout(setup.timer);
+  setup.timer = setTimeout(() => {
+    if ($("callsign").value.trim()) refresh(); // a check needs every choice
+  }, 300);
+}
+
+// The gateway's answer to the choices as they are now. Its errors are shown
+// by "Set up".
+async function refresh() {
+  const result = await api("POST", "/api/v1/setup/check", collect()).catch(() => null);
+  if (result && result.status === 200) show(result.data);
+  return result;
+}
+
+function statement(c, checked, onChange) {
+  const label = document.createElement("label");
+  label.className = "check";
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.dataset.key = c.key;
+  input.checked = checked;
+  input.addEventListener("change", onChange);
+  const text = document.createElement("span");
+  const why = document.createElement("small");
+  why.textContent = c.why;
+  text.append(c.statement, why);
+  label.append(input, text);
+  return label;
+}
+
+function show(view) {
+  setup.view = view;
+  const ticked = {};
+  for (const box of $("statements").querySelectorAll("input[data-key]")) ticked[box.dataset.key] = box.checked;
+  $("statements").replaceChildren(...view.confirmations.map((c) => statement(c, !!ticked[c.key], refreshFile)));
+  listInto("checklist", view.checklist);
+  $("onradio").hidden = !view.checklist.length;
+  listInto("notes", view.notes);
+  $("tuner").hidden = !view.tuner_offered;
+  $("tunernote").textContent = view.tuner_note || "";
+  if (view.tuner_offered && !$("ranges").children.length) addRange();
+  $("pttnote").textContent = view.ptt_confirmation.why;
+  $("dummyloadtext").textContent = view.ptt_confirmation.statement;
+  $("file").textContent = view.file;
+}
+
+// A statement or a found rate can change the file.
+async function refreshFile() {
+  const result = await api("POST", "/api/v1/setup/check", collect()).catch(() => null);
+  if (result && result.status === 200) $("file").textContent = result.data.file;
+}
+
+function step(text) {
+  const item = document.createElement("li");
+  item.textContent = text;
+  $("progress").append(item);
+  return item;
+}
+
+function done(item, text, className) {
+  item.textContent = text;
+  item.className = className;
+}
+
+// What must be in place before anything opens the port; an error, or null.
+async function ready() {
+  if (!setup.manual && !setup.radios.length) return "No radio found. Check the USB cable and that the radio is on.";
+  if (setup.manual && !chosenPort()) return "Choose the serial port, or type its path.";
+  if (!$("modelpick").hidden && !chosenModel()) return "Choose which radio it is.";
+  const checked = await refresh();
+  if (!checked || checked.status !== 200) return checked ? setupDetail(checked) : "The gateway did not answer.";
+  const given = collect().confirmations;
+  if (setup.view.confirmations.some((c) => !given[c.key])) return "Tick the statement above first.";
+  return null;
+}
+
+async function setUp(event) {
+  event.preventDefault();
+  clearTimeout(setup.timer);
+  clearOutcome();
+  const problem = await ready();
+  if (problem) {
+    $("setuperror").textContent = problem;
+    return;
+  }
+  // The button gives way to the checklist; it comes back if a step fails.
+  $("setupbutton").hidden = true;
+  const cat = step("Finding the radio on CAT; its rate can take a minute...");
+  const result = await api("POST", "/api/v1/setup/connection-test", collect()).catch(() => null);
+  if (!result || result.status !== 200) {
+    done(cat, result ? setupDetail(result) : "The gateway did not answer.", "bad");
+    $("setupbutton").hidden = false;
+    return;
+  }
+  const r = result.data;
+  if (!r.ok) {
+    done(cat, "Radio does not answer on CAT", "bad");
+    cat.title = r.lines.join("; ");
+    const more = setup.view.checklist.length ? " The radio's instructions are under Advanced." : "";
+    $("setuperror").textContent = r.hint + more;
+    $("setupbutton").hidden = false;
+    return;
+  }
+  setup.report = r;
+  setup.rate = r.serial_speed;
+  pttFrequency();
+  done(cat, "Radio answers on CAT" + (r.serial_speed ? " (" + r.serial_speed + " bps)" : ""), "ok");
+  await refreshFile(); // with the rate found: the file the save writes
+  if (!(await saveAndStart())) $("setupbutton").hidden = false;
+}
+
+// The PTT method and the sound card as they will be saved: what the profile
+// gives and discovery paired, or what was set under Advanced. A card paired
+// through a shared USB hub is a match only where it is the one the radio's
+// profile names; otherwise the page says to check it.
+function chosenLines(body) {
+  const radio = chosenRadio();
+  const profile = chosenProfile();
+  const own = profile && profile.ptt === body.ptt ? "" : ", set under Advanced";
+  step("PTT method selected (" + body.ptt.toUpperCase() + own + ")").className = "ok";
+  const card = setup.cards.find((c) => c.id === body.audio);
+  const named = !!(card && profile && profile.audio_name && card.product === profile.audio_name);
+  if (!card) step("No matching USB audio device found: choose one under Advanced").className = "warn";
+  else if (!radio || radio.audio !== card.id) step("Sound card selected (" + card.name + ", set under Advanced)").className = "ok";
+  else if (radio.audio_note && !named) step("Sound card " + card.name + " shares a USB hub with the radio: check it under Advanced").className = "warn";
+  else step("Matching USB audio device found (" + card.name + ")").className = "ok";
+}
+
+// Saves and starts; true once the station runs.
+async function saveAndStart() {
+  const body = collect();
+  chosenLines(body);
+  const saving = step("Saving the station...");
+  const result = await api("POST", "/api/v1/setup/save", body).catch(() => null);
+  if (!result || result.status !== 200) {
+    const r = (result && result.data) || {};
+    if (r.started === false) {
+      done(saving, "Station saved (" + r.station_file + ")", "ok");
+      $("setuperror").textContent =
+        "The gateway did not start from it: " + r.detail +
+        " It has stopped. Correct or remove the file, and start the gateway again.";
+    } else {
+      done(saving, result ? setupDetail(result) : "The gateway did not answer.", "bad");
+    }
+    return false;
+  }
+  done(saving, "Station saved (" + result.data.station_file + ")", "ok");
+  const running = step("Starting...");
+  if (!(await untilStation())) {
+    done(running, "The station did not answer. Reload this page.", "bad");
+    return false;
+  }
+  done(running, "Station running", "ok");
+  state.mode = "station";
+  hideAll();
+  start();
+  return true;
+}
+
+async function saveAnyway() {
+  clearOutcome();
+  const problem = await ready();
+  if (problem) {
+    $("setuperror").textContent = problem;
+    return;
+  }
+  $("setupbutton").hidden = true;
+  $("saveanyway").disabled = true;
+  try {
+    if (!(await saveAndStart())) $("setupbutton").hidden = false;
+  } finally {
+    $("saveanyway").disabled = false;
+  }
+}
+
+// The setup server stops and the gateway's starts on the same port.
+async function untilStation() {
+  for (let tries = 0; tries < 120; tries++) {
+    const result = await api("GET", "/api/v1/status").catch(() => null);
+    if (result && result.status === 200) return true;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  return false;
+}
+
+// The PTT test, under Advanced: it needs the frequency the radio is on, which a
+// connection test reads, and the operator's confirmation of it.
+function pttFrequency() {
+  const report = setup.report;
+  $("frequencyok").checked = false;
+  $("frequencyok").disabled = $("pttbutton").disabled = !report;
+  $("frequencytext").textContent = report
+    ? "Transmit on " + (report.frequency_hz / 1e6).toFixed(6) + " MHz into the dummy load for " + $("seconds").value + " s"
+    : "Read the radio's frequency first.";
+}
+
+async function readFrequency() {
+  const problem = await ready();
+  if (problem) {
+    listInto("pttresult", [problem], "bad");
+    return;
+  }
+  const result = await api("POST", "/api/v1/setup/connection-test", collect());
+  if (result.status !== 200 || !result.data.ok) {
+    listInto("pttresult", [result.status === 200 ? result.data.lines.join("; ") : setupDetail(result)], "bad");
+    return;
+  }
+  setup.report = result.data;
+  setup.rate = result.data.serial_speed;
+  listInto("pttresult", []);
+  pttFrequency();
+  refreshFile();
+}
+
+async function pttTest() {
+  if (!$("frequencyok").checked) {
+    listInto("pttresult", ["Tick that the radio may transmit on its frequency first."], "bad");
+    return;
+  }
+  const body = collect({ seconds: Number($("seconds").value), frequency_hz: setup.report.frequency_hz });
+  body.confirmations[setup.view.ptt_confirmation.key] = $("dummyload").checked;
+  $("pttbutton").disabled = true;
+  listInto("pttresult", ["The radio transmits now: watch its transmit indicator."]);
+  try {
+    const result = await api("POST", "/api/v1/setup/ptt-test", body);
+    if (result.status !== 200) {
+      listInto("pttresult", [setupDetail(result)], "bad");
+      return;
+    }
+    listInto("pttresult", result.data.lines, result.data.released ? "ok" : "bad");
+  } finally {
+    $("pttbutton").disabled = false;
+  }
+}
+
+// Whether the gateway is in setup mode: it then answers "setup_mode" to anything
+// but setup, before it looks at a token.
+async function begin() {
+  const probe = await fetch("/api/v1/status", { cache: "no-store" }).catch(() => null);
+  let reason = null;
+  if (probe && probe.status === 503) reason = ((await probe.json().catch(() => null)) || {}).detail;
+  if (reason === "setup_mode") {
+    state.mode = "setup";
+    if (token()) showSetup();
+    else showClaim("");
+    return;
+  }
+  if (token()) start();
+  else showLogin("");
+}
+
 // --------------------------------------------------------------------- wire
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -601,6 +1167,29 @@ document.addEventListener("DOMContentLoaded", () => {
   setInterval(() => {
     if (!$("app").hidden) loadStations(); // new measurements and stations
   }, 60000);
-  if (token()) start();
-  else showLogin("");
+  $("claimform").addEventListener("submit", claim);
+  $("setupform").addEventListener("submit", setUp);
+  for (const id of ["radio", "port"]) $(id).addEventListener("change", radioChanged);
+  for (const id of ["callsign", "device", "radioport", "ptt", "rate", "card", "tuneron", "ranges"]) {
+    $(id).addEventListener("input", changed);
+  }
+  $("found").addEventListener("change", modelChanged);
+  $("searchtext").addEventListener("input", searchSoon);
+  $("searchtext").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") e.preventDefault(); // the search runs as you type
+  });
+  $("notlisted").addEventListener("click", notListed);
+  $("advancedtoggle").addEventListener("click", () => {
+    $("advanced").open = !$("advanced").open;
+  });
+  $("retry").addEventListener("click", loadRadios);
+  $("tuneron").addEventListener("change", () => {
+    $("tunerranges").hidden = !$("tuneron").checked;
+  });
+  $("addrange").addEventListener("click", addRange);
+  $("saveanyway").addEventListener("click", saveAnyway);
+  $("readfrequency").addEventListener("click", readFrequency);
+  $("pttbutton").addEventListener("click", pttTest);
+  $("seconds").addEventListener("input", pttFrequency);
+  begin();
 });

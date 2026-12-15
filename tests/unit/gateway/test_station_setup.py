@@ -2,6 +2,7 @@
 """Station setup's shared module (decision 0094, points 4, 5 and 8): the choices,
 their checks and the station file, as both front ends use them."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -96,8 +97,8 @@ def test_ptt_rate_and_callsign_are_checked() -> None:
     c.caps = SerialCaps(True, 4800, 115200)
     assert default_rate(c) == 115200
     set_rate(c, 115200)
-    set_rate(c, 19200)  # asked again: one checklist line, the last rate
-    assert [x for x in c.checklist if "CAT rate" in x] == ["Set the radio's CAT rate to 19200 bps"]
+    set_rate(c, 19200)  # asked again: the last rate; the connection test finds it wrong
+    assert c.serial_speed == 19200 and not any("CAT rate" in x for x in c.checklist)
     with pytest.raises(InvalidChoice):
         set_rate(c, 12345)
     assert check_callsign(" sv1teu ") == "SV1TEU"
@@ -106,8 +107,13 @@ def test_ptt_rate_and_callsign_are_checked() -> None:
 
 
 def test_the_confirmations_before_the_port_opens() -> None:
-    own = Choices(caps=SerialCaps(True, hardware_handshake=True), own_usb=True)
-    assert confirmations(own) == [LOAD_CONFIRMATION]
+    # The radio's own USB port: a statement only with PTT on one of its lines.
+    own = Choices(caps=SerialCaps(True, hardware_handshake=True), own_usb=True, ptt="cat")
+    assert confirmations(own) == []
+    for line in ("rts", "dtr"):
+        assert confirmations(replace(own, ptt=line)) == [LOAD_CONFIRMATION]
+    # An interface's port: its wiring is unknown, so always, whatever the PTT.
+    assert confirmations(Choices(ptt="cat")) == [LOAD_CONFIRMATION]
     generic = Choices(caps=SerialCaps(True, hardware_handshake=True))
     assert confirmations(generic) == [RTS_CONFIRMATION, LOAD_CONFIRMATION]
     assert not safe_to_open(generic, {"load_connected": True})

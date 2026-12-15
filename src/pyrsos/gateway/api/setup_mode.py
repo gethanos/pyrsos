@@ -47,10 +47,10 @@ import logging
 import secrets
 import tempfile
 import threading
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Protocol
 
 from fastapi import (
     BackgroundTasks,
@@ -81,17 +81,18 @@ from pyrsos.gateway.logs import LOGGER
 from pyrsos.gateway.ptt_test import ptt_test
 from pyrsos.gateway.radio.discovery import Discovery, discover
 from pyrsos.gateway.radio.hamlib import Hamlib, HamlibError
-from pyrsos.gateway.radio.profiles import RadioProfile, load_profiles
+from pyrsos.gateway.radio.profiles import PTT_METHODS, SERIAL_SPEEDS, RadioProfile, load_profiles
 from pyrsos.gateway.radio.rigctld import ConnectionReport, RadioSettings
 from pyrsos.gateway.startup import StartupError
 from pyrsos.gateway.station_setup import (
     DUMMY_LOAD_CONFIRMATION,
-    OPENING_NOTES,
     STORE_NAME,
     TUNER_NOTE,
     Choices,
+    Confirmation,
     InvalidChoice,
     SetupError,
+    candidate_rates,
     confirmations,
     connection_hint,
     connection_test,
@@ -246,7 +247,14 @@ class PttTestIn(ChoicesIn):
     frequency_hz: int = Field(gt=0, le=1_000_000_000, strict=True)
 
 
-Tester = Callable[[RadioSettings], Coroutine[Any, Any, ConnectionReport]]
+class Tester(Protocol):
+    """The connection test, ``station_setup.connection_test`` or a stand-in."""
+
+    async def __call__(
+        self, settings: RadioSettings, *, rates: Sequence[int] = ()
+    ) -> ConnectionReport: ...
+
+
 PttTester = Callable[..., Coroutine[Any, Any, bool]]
 
 
@@ -316,25 +324,22 @@ class Collected:
         raise SetupError(f"not answered before the test: {question}")
 
 
-def view(c: Choices, notes: list[str]) -> dict[str, Any]:
-    """A full set of choices, as setup shows it before anything opens."""
+def _shown(x: Confirmation) -> dict[str, str]:
+    return {"key": x.key, "statement": x.statement, "why": x.why}
+
+
+def view(c: Choices, notes: list[str], port: int) -> dict[str, Any]:
+    """A full set of choices, as setup shows it before anything opens; the file
+    as the save writes it, with the port setup runs on."""
     return {
-        "file": station_toml(c, STORE_NAME),
+        "file": station_toml(c, STORE_NAME, port),
         "notes": notes,
         "checklist": list(c.checklist),
-        "opening_notes": list(OPENING_NOTES),
-        "confirmations": [
-            {"key": x.key, "question": x.question, "explanation": list(x.explanation)}
-            for x in confirmations(c)
-        ],
+        "confirmations": [_shown(x) for x in confirmations(c)],
         "tuner_offered": tuner_offered(c),
         "tuner_note": TUNER_NOTE if tuner_offered(c) else None,
         "ptt_testable": c.ptt in ("cat", "rts", "dtr"),
-        "ptt_confirmation": {
-            "key": DUMMY_LOAD_CONFIRMATION.key,
-            "question": DUMMY_LOAD_CONFIRMATION.question,
-            "explanation": list(DUMMY_LOAD_CONFIRMATION.explanation),
-        },
+        "ptt_confirmation": _shown(DUMMY_LOAD_CONFIRMATION),
     }
 
 
@@ -478,6 +483,12 @@ def create_setup_app(setup: SetupMode) -> FastAPI:
             ],
         }
 
+    @app.get("/api/v1/setup/options")
+    async def options(_: Client = allowed) -> dict[str, Any]:
+        """The PTT methods and CAT rates setup takes, so a front end offers no
+        other."""
+        return {"ptt_methods": list(PTT_METHODS), "serial_speeds": list(SERIAL_SPEEDS)}
+
     @app.get("/api/v1/setup/profiles")
     async def profiles(_: Client = allowed) -> list[dict[str, Any]]:
         return [{**_profile(p), "state": profile_state(p)} for p in setup.profiles.values()]
@@ -485,50 +496,70 @@ def create_setup_app(setup: SetupMode) -> FastAPI:
     @app.get("/api/v1/setup/radios")
     async def radios(_: Client = allowed) -> dict[str, Any]:
         """The radios found on USB, each with its serial ports, the sound card
-        paired with it and the profiles its USB identity suggests."""
+        paired with it and the profiles its USB identity suggests; ``identified``
+        when that identity names the radio itself, not a bridge chip that
+        interfaces use too (decision 0085)."""
         found = setup.found()
         shown = []
         for r in found.radios:
             card, note = paired_card(r)
+            suggested = suggested_profiles(r, setup.profiles)
             shown.append(
                 {
                     "usb_path": r.usb.path,
                     "label": radio_label(r, setup.profiles),
+                    "product": r.usb.product_name or f"USB {r.usb.vendor}:{r.usb.product}",
+                    "identified": bool(
+                        suggested and suggested[0].usb is not None and suggested[0].usb.names_radio
+                    ),
                     "ports": [
-                        {"id": p.id, "name": p.name, "interface": p.interface, "stable": p.stable}
+                        {
+                            "id": p.id,
+                            "device": p.device,
+                            "name": p.name,
+                            "interface": p.interface,
+                            "stable": p.stable,
+                        }
                         for p in r.serial
                     ],
                     "audio": None if card is None else card.id,
                     "audio_note": note,
-                    "profiles": [p.id for p in suggested_profiles(r, setup.profiles)],
+                    "profiles": [p.id for p in suggested],
                 }
             )
-        cards = [{"id": c.id, "name": c.name} for c in found.audio]
+        cards = [{"id": c.id, "name": c.name, "product": c.usb.product_name} for c in found.audio]
         return {"radios": shown, "cards": cards}
 
     @app.post("/api/v1/setup/check")
     async def check(request: Request, _: Client = allowed) -> dict[str, Any]:
         """A full set of choices checked, and the station file they write shown
         exactly as it will be written; nothing is opened."""
-        c, notes = setup.choices(await body(request, ChoicesIn))
-        return view(c, notes)
+        given = await body(request, ChoicesIn)
+        c, notes = setup.choices(given)
+        safe_to_open(c, given.confirmations)  # the statements given go into the file shown
+        return view(c, notes, setup.port)
 
     @app.post("/api/v1/setup/connection-test")
     async def connection(request: Request, _: Client = allowed) -> dict[str, Any]:
         """The connection test (read commands only, decision 0085), after the
-        confirmations the terminal wizard asks before it opens the port."""
+        confirmations the terminal wizard asks before it opens the port. Without
+        a CAT rate given, the gateway finds it, the port opened once, and
+        answers it as ``serial_speed`` (decision 0094); a failed test answers
+        what to check."""
         given = await body(request, ChoicesIn)
         c, _notes = setup.choices(given)
         _needs_confirmations(c, given.confirmations)
+        rates = candidate_rates(c) if given.serial_speed is None else []
         async with setup.radio_operation():
-            report = await setup.tester(radio_settings(c))
+            report = await setup.tester(radio_settings(c), rates=rates)
         log.info("setup: connection test %s", "passed" if report.ok else "failed")
         return {
             "ok": report.ok,
             "frequency_hz": report.frequency_hz,
             "mode": report.mode,
+            "serial_speed": report.serial_speed if rates else c.serial_speed,
             "lines": report_lines(report) if report.ok else list(report.problems),
-            "hint": None if report.ok else connection_hint(c),
+            "hint": None if report.ok else connection_hint(c, rate_found=bool(rates)),
         }
 
     @app.post("/api/v1/setup/ptt-test")
@@ -602,18 +633,17 @@ def create_setup_app(setup: SetupMode) -> FastAPI:
 
 
 def announce(setup: SetupMode, hostname: str, station_file: str) -> str:
-    """What setup mode prints on standard output: the address, the code, and the
-    way in from another machine. Printed, never logged. Until the setup pages are
-    in the web interface (decision 0094, stage 3), it also names the terminal
-    wizard, which sets up the station today."""
+    """What setup mode prints on standard output: the address, the code, the way
+    in from another machine, and the terminal wizard, which sets up a station as
+    well (decision 0094, point 8). Printed, never logged."""
     p = setup.port
     return (
         "Setup mode: no station file yet.\n"
-        "  Setting up in the browser is not finished yet. Set up the station with the\n"
-        f"  terminal wizard: python -m pyrsos.gateway.setup {station_file}\n"
-        f"  Open http://127.0.0.1:{p}/ in a browser on this machine.\n"
+        f"  Open http://127.0.0.1:{p}/ in a browser on this machine and type the setup code.\n"
         f"  Setup code: {setup.code.shown()}\n"
         "  From another machine, open an SSH tunnel and use the same address there:\n"
         f"    ssh -L {p}:127.0.0.1:{p} {hostname}\n"
         "  The code works once, in this run only.\n"
+        "  Or set up in a terminal instead, with the gateway stopped:\n"
+        f"    python -m pyrsos.gateway.setup {station_file}\n"
     )

@@ -62,7 +62,6 @@ from pyrsos.gateway.radio.profiles import (
 from pyrsos.gateway.radio.rigctld import ConnectionReport, RadioSettings
 from pyrsos.gateway.station_setup import (
     NO_CARD_NOTE,
-    OPENING_NOTES,
     STORE_NAME,
     TUNER_NOTE,
     Choices,
@@ -423,18 +422,13 @@ class Wizard:
         """The confirmations asked before anything opens the serial port; False
         when the operator declines one, and then the port stays closed."""
         ui = self.ui
-        ui.say("")
-        ui.say("Before the connection test:")
-        for note in OPENING_NOTES:
-            ui.say(f"  {note}")
         answers: dict[str, bool] = {}
         for confirmation in confirmations(c):
             if confirmation.key == "load_connected" and args.load_connected:
                 ui.say("  Antenna or dummy load: connected (--load-connected).")
                 answers[confirmation.key] = True
                 continue
-            for line in confirmation.explanation:
-                ui.say(f"  {line}")
+            ui.say(f"  {confirmation.why}")
             answers[confirmation.key] = yes_no(ui, confirmation.question, None)
             if not answers[confirmation.key]:
                 return False

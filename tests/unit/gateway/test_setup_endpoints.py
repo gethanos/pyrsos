@@ -3,7 +3,7 @@
 points 4, 5 and 8), with stand-ins for Hamlib, discovery and both tests."""
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -180,9 +180,9 @@ def test_the_browser_and_the_terminal_write_the_same_file(store: Store, tmp_path
         Tester(),
     ).run(path, parse_args([str(path)]))
     assert view["file"] == path.read_text(encoding="utf-8")
-    assert view["checklist"][0] == "Set the radio's CAT rate to 115200 bps"
+    assert view["checklist"][0] == "SET > Connectors > DATA MOD: USB"
     assert [x["key"] for x in view["confirmations"]] == ["load_connected"]
-    assert view["opening_notes"] and view["ptt_testable"] and not view["tuner_offered"]
+    assert view["ptt_testable"] and not view["tuner_offered"]
 
 
 def test_a_radio_through_an_interface_with_its_notes(store: Store) -> None:
@@ -271,26 +271,85 @@ def test_a_declined_rts_statement_keeps_the_port_closed(store: Store) -> None:
     assert tester.settings == []
 
 
+def test_the_gateway_finds_the_cat_rate(store: Store) -> None:
+    # Decision 0094: the operator is not asked the CAT rate. The gateway tries
+    # the profile's, or Hamlib's, then every rate the model takes, fastest first,
+    # and answers the one the radio answered at; a rate given is the only one.
+    tester = Tester()
+    c = http(setup_mode(store, tester=tester))
+    given = {**IC7300_CHOICES, "confirmations": {"load_connected": True}}
+    found = post(c, "connection-test", given).json()
+    assert tester.rates[0] == [115200, 57600, 38400, 19200, 9600, 4800]
+    assert found["ok"] and found["serial_speed"] == 115200
+    fixed = post(c, "connection-test", {**given, "serial_speed": 19200}).json()
+    assert tester.rates[1] == [] and fixed["serial_speed"] == 19200
+
+
 def test_a_failed_connection_test_says_what_to_check(store: Store) -> None:
     report = ConnectionReport(False, None, None, None, None, None, ("rigctld did not answer",))
     c = http(setup_mode(store, tester=Tester(report)))
-    r = post(c, "connection-test", {**IC7300_CHOICES, "confirmations": {"load_connected": True}})
-    body = r.json()
+    given = {**IC7300_CHOICES, "confirmations": {"load_connected": True}}
+    body = post(c, "connection-test", given).json()
     assert not body["ok"] and body["lines"] == ["rigctld did not answer"]
-    assert "115200 bps" in body["hint"]
+    assert (
+        body["hint"]
+        == f"Check that the Icom IC-7300 is on and its CAT cable is in {IC7300_PORT.id}."
+    )
+    body = post(c, "connection-test", {**given, "serial_speed": 115200}).json()
+    assert body["hint"].endswith(", set to 115200 bps.")  # the rate given, not found
+
+
+def test_a_radio_on_its_own_usb_with_ptt_by_cat_needs_no_statement(store: Store) -> None:
+    # Nothing on the radio's own USB port keys it when the port opens, unless PTT
+    # is on one of its lines.
+    tester = Tester()
+    c = http(setup_mode(store, tester=tester))
+    by_cat = {**IC7300_CHOICES, "ptt": "cat"}
+    assert post(c, "check", by_cat).json()["confirmations"] == []
+    assert post(c, "connection-test", by_cat).json()["ok"]
+    assert len(tester.settings) == 1
+
+
+def test_an_interface_needs_the_statement_whatever_the_ptt(store: Store) -> None:
+    # The gateway cannot see how an interface is wired: its lines may key the
+    # radio when the port opens, even with PTT by CAT. The gateway refuses to
+    # open the port, or to save, without the statement, whatever a page showed.
+    tester = Tester()
+    c = http(setup_mode(store, tester=tester))
+    g90 = {
+        "usb_path": DIGIRIG.path,
+        "device": DIGIRIG_PORT.id,
+        "profile": "xiegu-g90",
+        "ptt": "cat",
+        "callsign": "SV1TEU",
+    }
+    view = post(c, "check", g90).json()
+    assert view["confirmations"] == [
+        {
+            "key": "load_connected",
+            "statement": "Antenna or dummy load connected",
+            "why": "Opening the radio's port can key it for a moment.",
+        }
+    ]
+    for endpoint in ("connection-test", "save"):
+        r = post(c, endpoint, g90)
+        assert r.status_code == 422 and r.json()["detail"]["needed"] == ["load_connected"]
+    assert tester.settings == []
 
 
 def test_one_radio_operation_at_a_time(store: Store) -> None:
     started, release = threading.Event(), threading.Event()
 
     class Slow(Tester):
-        async def __call__(self, settings: RadioSettings) -> ConnectionReport:
+        async def __call__(
+            self, settings: RadioSettings, *, rates: Sequence[int] = ()
+        ) -> ConnectionReport:
             import asyncio
 
             started.set()
             while not release.is_set():
                 await asyncio.sleep(0.01)
-            return await super().__call__(settings)
+            return await super().__call__(settings, rates=rates)
 
     setup = setup_mode(store, tester=Slow())
     body = {**IC7300_CHOICES, "confirmations": {"load_connected": True}}
@@ -353,7 +412,7 @@ def test_the_ptt_test_needs_a_dummy_load_not_just_an_open_port(store: Store) -> 
     assert ptt.calls == []  # the radio was not opened
     view = post(c, "check", IC7300_CHOICES).json()
     assert view["ptt_confirmation"]["key"] == "dummy_load"
-    assert "dummy load" in view["ptt_confirmation"]["question"]
+    assert "Dummy load" in view["ptt_confirmation"]["statement"]
 
 
 # ----------------------------------------------------------- saving, and after it
@@ -424,7 +483,10 @@ def test_the_saved_file_keeps_the_port_and_the_interface_statement(
         "callsign": "SV1TEU",
         "confirmations": {"rts_does_not_key": True, "load_connected": True},
     }
+    shown = post(c, "check", body).json()["file"]
     assert post(c, "save", body).status_code == 200
+    # The file shown is the file written, the port and the statement included.
+    assert (tmp_path / "station.toml").read_text(encoding="utf-8") == shown
     config = load_config(tmp_path / "station.toml")
     assert config.api.port == 8099 and config.radio.rts_keys_transmitter is False
 

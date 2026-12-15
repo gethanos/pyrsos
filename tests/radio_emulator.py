@@ -3,21 +3,24 @@
 end of a pseudo-terminal, so tests can run Hamlib's real rigctld (model 2028)
 against it without hardware. It answers what Hamlib asks when it opens the
 radio and for frequency, mode and PTT, starts a tune of ``tune_s`` seconds when
-asked, and records every command it hears."""
+asked, and records every command it hears. With ``rate``, it answers only while
+its port is set to that CAT rate, as a radio set to one rate does."""
 
 from __future__ import annotations
 
 import contextlib
 import os
 import select
+import termios
 import threading
 
 TS480 = 2028
 
 
 class KenwoodRadio:
-    def __init__(self) -> None:
+    def __init__(self, rate: int | None = None) -> None:
         self.master, self._slave = os.openpty()
+        self.rate = rate
         self.path = os.ttyname(self._slave)  # what the gateway opens as the radio's port
         self.frequency = "00014074000"
         self.mode = "2"  # USB
@@ -40,7 +43,15 @@ class KenwoodRadio:
             with contextlib.suppress(OSError):
                 os.close(fd)
 
+    def _at_rate(self) -> bool:
+        if self.rate is None:
+            return True
+        speed = termios.tcgetattr(self._slave)[5]
+        return bool(speed == getattr(termios, f"B{self.rate}"))
+
     def _answer(self, command: str) -> str | None:
+        if not self._at_rate():
+            return None  # at another rate the radio hears noise, and keeps quiet
         name, arg = command[:2], command[2:]
         if name == "TX":
             self.transmitting = True
