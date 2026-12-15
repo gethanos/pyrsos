@@ -49,7 +49,11 @@ def test_bands_in_khz() -> None:
         (14_000_000, 14_350_000),
     )
     assert parse_bands_khz("3500.5-3600;") == ((3_500_500, 3_600_000),)
-    for bad in ("", " , ", "14000", "14350-14000", "a-b", "0-100"):
+    assert parse_bands_khz("14000.001-14000.002") == ((14_000_001, 14_000_002),)
+    bad_ones = ("", " , ", "14000", "14350-14000", "a-b", "0-100", "1e3-2e3", "-5-10")
+    # numbers that float() reads but are no frequency, or overflow when rounded
+    bad_ones += ("1e309-2e309", "inf-1", "7000-inf", "nan-5", "7000-7200.0001", "1_000-2_000")
+    for bad in bad_ones:
         with pytest.raises(InvalidChoice):
             parse_bands_khz(bad)
 

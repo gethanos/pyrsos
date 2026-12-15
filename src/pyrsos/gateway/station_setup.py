@@ -16,8 +16,10 @@ shows and asks again; ``SetupError`` stops setup with nothing written.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from decimal import Decimal
 
 from pyrsos.codec.callsign import is_canonical
 from pyrsos.gateway.radio.discovery import RadioCandidate, SerialPort, SoundCard
@@ -237,19 +239,21 @@ def tuner_offered(c: Choices) -> bool:
     return c.caps.tune
 
 
+KHZ = re.compile(r"\d{1,9}(?:\.\d{1,3})?")  # kHz with at most Hz resolution
+
+
 def parse_bands_khz(text: str) -> tuple[tuple[int, int], ...]:
-    """Ranges in kHz, such as ``7000-7200, 14000-14350``, as Hz pairs."""
+    """Ranges in kHz, such as ``7000-7200, 14000-14350``, as Hz pairs. Only plain
+    decimal numbers are taken: no exponent, sign, infinity or NaN."""
     bands: list[tuple[int, int]] = []
     for part in text.replace(";", ",").split(","):
         part = part.strip()
         if not part:
             continue
-        low, sep, high = part.partition("-")
-        try:
-            lo, hi = round(float(low) * 1000), round(float(high) * 1000)
-        except ValueError:
-            raise InvalidChoice(f"{part!r}: a range in kHz, such as 14000-14350") from None
-        bands.append((lo, hi))
+        low, _, high = (x.strip() for x in part.partition("-"))
+        if not (KHZ.fullmatch(low) and KHZ.fullmatch(high)):
+            raise InvalidChoice(f"{part!r}: a range in kHz, such as 14000-14350")
+        bands.append((int(Decimal(low) * 1000), int(Decimal(high) * 1000)))
     if not bands:
         raise InvalidChoice("List at least one range, such as 14000-14350.")
     return check_bands(bands)
