@@ -23,6 +23,12 @@ confirmations are given, and one radio operation runs at a time: another
 answers 409 ``radio_busy``. The port is opened for an operation and closed
 after it; setup mode never holds it.
 
+Saving (``POST /api/v1/setup/save``) creates the station file, never replacing
+one, reads it back, and starts the gateway from it in the same process, on the
+same port and store, so the token stays valid; the answer comes once that
+start-up has finished, and setup mode then ends. A start-up that refuses ends
+the gateway with status 1 and leaves the saved file.
+
 The setup code (``SetupCode``) is 128 random bits made for each run, kept in
 memory only and printed on standard output, never logged or stored. Claiming
 it issues the first operator token; checking the code, counting a wrong one and
@@ -46,7 +52,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, WebSocket
+from fastapi import (
+    BackgroundTasks,
+    Depends,
+    FastAPI,
+    Header,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    WebSocket,
+)
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -67,6 +83,7 @@ from pyrsos.gateway.radio.discovery import Discovery, discover
 from pyrsos.gateway.radio.hamlib import Hamlib, HamlibError
 from pyrsos.gateway.radio.profiles import RadioProfile, load_profiles
 from pyrsos.gateway.radio.rigctld import ConnectionReport, RadioSettings
+from pyrsos.gateway.startup import StartupError
 from pyrsos.gateway.station_setup import (
     DUMMY_LOAD_CONFIRMATION,
     OPENING_NOTES,
@@ -78,11 +95,13 @@ from pyrsos.gateway.station_setup import (
     confirmations,
     connection_hint,
     connection_test,
+    create_station_file,
     paired_card,
     profile_state,
     profiles_for_model,
     radio_label,
     radio_settings,
+    record_statements,
     report_lines,
     resolve,
     safe_to_open,
@@ -100,6 +119,7 @@ NAME_TAKEN = "client_name_taken"
 NOT_JSON = "json_required"
 RADIO_BUSY = "radio_busy"
 CONFIRMATIONS_NEEDED = "confirmations_required"
+SETUP_FINISHED = "setup_finished"
 MODELS_SHOWN = 50
 PTT_TEST_MAX_S = 10
 WRONG_CODES_ALLOWED = 5
@@ -244,6 +264,14 @@ class SetupMode:
     tester: Tester = connection_test
     ptt_tester: PttTester = ptt_test
     radio: asyncio.Lock = field(default_factory=asyncio.Lock)  # one radio operation at a time
+    # Saving: where the station file goes, and the gateway's start-up from it,
+    # which returns the running gateway or raises StartupError.
+    station_file: Path | None = None
+    start: Callable[[Path], Awaitable[Any]] | None = None
+    finished: asyncio.Event = field(default_factory=asyncio.Event)  # setup mode may end
+    saved: bool = False
+    running: Any = None  # the gateway started from the saved file
+    refused: str | None = None  # why start-up refused it
 
     @contextlib.asynccontextmanager
     async def radio_operation(self) -> AsyncIterator[None]:
@@ -364,6 +392,8 @@ def create_setup_app(setup: SetupMode) -> FastAPI:
         ):
             log.warning("setup: refused %s %s: %s", request.method, path, why)
             response = JSONResponse(status_code=403, content={"detail": LOCAL_ONLY})
+        elif path.startswith("/api/v1/setup/") and setup.saved:
+            response = JSONResponse(status_code=409, content={"detail": SETUP_FINISHED})
         else:
             response = await call_next(request)
         for name, value in SECURITY_HEADERS.items():
@@ -531,6 +561,37 @@ def create_setup_app(setup: SetupMode) -> FastAPI:
             )
         log.info("setup: PTT test %s", "released" if released else "not verified released")
         return {"released": released, "lines": collected.lines}
+
+    @app.post("/api/v1/setup/save")
+    async def save(request: Request, background: BackgroundTasks, _: Client = allowed) -> Any:
+        """Creates the station file from every choice (decision 0094, point 6),
+        never replacing one, and starts the gateway from it; answers once that
+        start-up has finished. Runs as a radio operation, so one save at a time."""
+        given = await body(request, ChoicesIn)
+        c, _notes = setup.choices(given)
+        record_statements(c, given.confirmations)
+        path, start = setup.station_file, setup.start
+        if path is None or start is None:
+            raise SetupError("this gateway was not started to save a station file")
+        async with setup.radio_operation():
+            create_station_file(path, station_toml(c, STORE_NAME, setup.port), setup.profiles)
+            setup.saved = True  # the setup endpoints close
+            log.info("setup: wrote %s; the gateway starts from it", path)
+            background.add_task(setup.finished.set)  # once the answer is sent
+            try:
+                setup.running = await start(path)
+            except StartupError as e:
+                setup.refused = str(e)
+                log.error("setup: start-up refused %s: %s", path, e)
+                return JSONResponse(
+                    status_code=409,
+                    content={"detail": str(e), "station_file": str(path), "started": False},
+                )
+        return {
+            "station_file": str(path),
+            "started": True,
+            "inhibited": setup.running.started.inhibited,
+        }
 
     @app.websocket("/api/v1/events")
     async def events(ws: WebSocket) -> None:

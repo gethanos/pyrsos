@@ -16,12 +16,15 @@ from pyrsos.gateway.station_setup import (
     Choices,
     InvalidChoice,
     SetupError,
+    StationFileExists,
     check_bands,
     check_callsign,
     confirmations,
+    create_station_file,
     default_rate,
     paired_card,
     parse_bands_khz,
+    remove_stale_temporaries,
     safe_to_open,
     set_model,
     set_ptt,
@@ -143,3 +146,49 @@ def test_the_same_choices_write_the_same_file_and_it_reads_back(tmp_path: Path) 
     assert config.tuner.kind == "builtin"
     assert config.tuner.bands == ((14_000_000, 14_350_000), (7_000_000, 7_200_000))
     assert config.radio.serial_speed == 115200 and config.radio.ptt == "rts"
+
+
+# ------------------------------------------------- creating the station file (0094)
+
+
+def ic7300_file(port: int = 8080) -> str:
+    c = Choices(callsign="SV1TEU", device="/dev/serial/by-id/usb-x")
+    set_model(c, models(3073), None, PROFILES["icom-ic7300"])
+    c.caps = SerialCaps(True, 4800, 115200)
+    set_ptt(c, "rts")
+    set_rate(c, 115200)
+    return station_toml(c, "gateway.sqlite3", port)
+
+
+def test_a_station_file_is_created_never_replaced(tmp_path: Path) -> None:
+    path = tmp_path / "station.toml"
+    config = create_station_file(path, ic7300_file(), PROFILES)
+    assert config.radio.model == "icom-ic7300" and config.api.port == 8080
+    assert "[api]" not in path.read_text(encoding="utf-8")
+    first = path.read_text(encoding="utf-8")
+    with pytest.raises(StationFileExists):
+        create_station_file(path, ic7300_file(8099), PROFILES)
+    assert path.read_text(encoding="utf-8") == first  # left as it is
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["station.toml"]  # no temporary left
+
+
+def test_the_port_setup_ran_on_is_kept(tmp_path: Path) -> None:
+    config = create_station_file(tmp_path / "station.toml", ic7300_file(8099), PROFILES)
+    assert config.api.port == 8099
+
+
+def test_a_file_that_does_not_read_back_is_removed(tmp_path: Path) -> None:
+    path = tmp_path / "station.toml"
+    with pytest.raises(SetupError, match="did not read back and was removed"):
+        create_station_file(path, "[station]\ncallsign = 5\n", PROFILES)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_what_a_killed_save_left_is_removed(tmp_path: Path) -> None:
+    path = tmp_path / "station.toml"
+    left = tmp_path / ".station.toml.0a1b2c3d4e5f.setup-tmp"
+    left.write_text("half", encoding="utf-8")
+    other = tmp_path / ".other.toml.0a1b2c3d4e5f.setup-tmp"
+    other.write_text("not ours", encoding="utf-8")
+    assert remove_stale_temporaries(path) == [left]
+    assert not left.exists() and other.exists()

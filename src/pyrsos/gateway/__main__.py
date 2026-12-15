@@ -66,7 +66,7 @@ from pyrsos.gateway.radio.station import (
     station_policy,
 )
 from pyrsos.gateway.startup import Started, StartupError, start
-from pyrsos.gateway.station_setup import STORE_NAME
+from pyrsos.gateway.station_setup import STORE_NAME, remove_stale_temporaries
 from pyrsos.gateway.store import Store
 
 SETUP_PORT = 8080
@@ -169,11 +169,16 @@ async def open_station(
 
 
 async def until_signal(
-    app: Any, host: str, port: int, cert: Path | None = None, key: Path | None = None
+    app: Any,
+    host: str,
+    port: int,
+    cert: Path | None = None,
+    key: Path | None = None,
+    stop: asyncio.Event | None = None,
 ) -> None:
-    """Serves ``app`` until SIGINT or SIGTERM. The gateway takes the signals itself,
-    so that its own shutdown always runs: the web server's handling of them differs
-    between its versions."""
+    """Serves ``app`` until SIGINT or SIGTERM, or until ``stop`` is set. The
+    gateway takes the signals itself, so that its own shutdown always runs: the
+    web server's handling of them differs between its versions."""
     import uvicorn  # part of the gateway extra
 
     class Server(uvicorn.Server):
@@ -194,11 +199,20 @@ async def until_signal(
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, lambda: setattr(server, "should_exit", True))
+
+    async def stopped(event: asyncio.Event) -> None:
+        await event.wait()
+        server.should_exit = True
+
+    watch = None if stop is None else asyncio.create_task(stopped(stop))
     try:
-        await server.serve()  # returns once a signal asked it to stop
+        await server.serve()  # returns once asked to stop
     finally:
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.remove_signal_handler(sig)
+        if watch is not None:
+            watch.cancel()
+            await asyncio.gather(watch, return_exceptions=True)
 
 
 async def serve(running: Running) -> None:
@@ -223,8 +237,10 @@ async def serve(running: Running) -> None:
 
 
 async def setup_mode(path: Path, port: int) -> int:
-    """Setup mode until SIGINT or SIGTERM (decision 0094). The code goes to
-    standard output only, never to the log."""
+    """Setup mode until SIGINT or SIGTERM, or until a station file is saved
+    (decision 0094); then the gateway runs from that file on the same port, or
+    ends with status 1 when its start-up refuses it. The code goes to standard
+    output only, never to the log."""
     log = setup_logging(LogConfig())
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -232,19 +248,27 @@ async def setup_mode(path: Path, port: int) -> int:
     except OSError as e:
         print(f"gateway: setup mode cannot open the store beside {path}: {e}", file=sys.stderr)
         return 1
-    setup = SetupMode(store, port)
+    setup = SetupMode(store, port, station_file=path, start=open_station)
     try:
         log.info("setup mode on 127.0.0.1:%d: no station file at %s (decision 0094)", port, path)
         print(announce(setup, socket.gethostname(), str(path)), flush=True)
-        await until_signal(create_setup_app(setup), "127.0.0.1", port)
+        await until_signal(create_setup_app(setup), "127.0.0.1", port, stop=setup.finished)
     finally:
         store.close()
-        log.info("setup mode stopped")
+    if setup.running is not None:
+        await serve(setup.running)
+        return 0
+    if setup.refused is not None:
+        print(f"gateway: {setup.refused}", file=sys.stderr)
+        return 1
+    log.info("setup mode stopped")
     return 0
 
 
 async def run(path: str | Path, port: int = SETUP_PORT) -> int:
     path = Path(path)
+    for leftover in remove_stale_temporaries(path):
+        print(f"gateway: removed {leftover}, left by a save that did not finish", file=sys.stderr)
     if not (path.exists() or path.is_symlink()):
         return await setup_mode(path, port)
     try:

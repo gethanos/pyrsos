@@ -165,3 +165,17 @@ name in use 409 `client_name_taken` without spending the code, and a body that i
 `json_required`; the event stream closes with 1013 in setup mode; `--port` sets setup mode's
 port and is refused with a station file. Until stage 3 the announcement also names the terminal
 wizard.*
+
+*Stage 2 implemented (`gateway/station_setup.py`, `gateway/api/setup_mode.py`): the shared
+module holds the choices, their checks, the confirmations, the connection test, the station
+file and its creation, and `resolve()` takes the choices the browser sends through the steps the
+terminal wizard asks one by one. Endpoints: `GET /api/v1/setup/hamlib`, `/models?q=` (at most
+50), `/profiles` and `/radios`; `POST /api/v1/setup/check`, `/connection-test`, `/ptt-test` and
+`/save`. A missing confirmation answers 422 `confirmations_required` naming the ones needed, a
+radio operation while another runs 409 `radio_busy`, a choice setup cannot take 422 with the
+reason, and a setup request after the save 409 `setup_finished`. The PTT test needs its own
+statement that a dummy load is connected, besides the statements before the port opens, and
+keys only on the frequency the operator confirmed. The temporary file of a save is named
+`.STATION_FILE.RANDOM.setup-tmp` beside the station file; one left by a killed save is removed
+when the gateway starts. The built-in tuner step is in both front ends; the terminal takes its
+ranges in kHz.*

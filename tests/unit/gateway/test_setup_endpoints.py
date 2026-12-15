@@ -354,3 +354,102 @@ def test_the_ptt_test_needs_a_dummy_load_not_just_an_open_port(store: Store) -> 
     view = post(c, "check", IC7300_CHOICES).json()
     assert view["ptt_confirmation"]["key"] == "dummy_load"
     assert "dummy load" in view["ptt_confirmation"]["question"]
+
+
+# ----------------------------------------------------------- saving, and after it
+
+
+class Started:
+    """A stand-in for the gateway's start-up from the saved file."""
+
+    __test__ = False
+
+    def __init__(self, refuse: str | None = None, inhibited: str | None = None) -> None:
+        self.refuse, self.inhibited = refuse, inhibited
+        self.paths: list[Path] = []
+
+    async def __call__(self, path: Path) -> Any:
+        from types import SimpleNamespace
+
+        from pyrsos.gateway.startup import StartupError
+
+        self.paths.append(path)
+        assert path.exists()  # start-up reads the file that was saved
+        if self.refuse is not None:
+            raise StartupError(self.refuse)
+        return SimpleNamespace(started=SimpleNamespace(inhibited=self.inhibited))
+
+
+def saving(store: Store, tmp_path: Path, start: Started, port: int = 8080) -> SetupMode:
+    setup = setup_mode(store, station_file=tmp_path / "station.toml", start=start)
+    setup.port = port
+    return setup
+
+
+def test_save_writes_the_file_shown_and_starts_from_it(store: Store, tmp_path: Path) -> None:
+    start = Started(inhibited="ptt_unverified")
+    setup = saving(store, tmp_path, start)
+    c = http(setup)
+    shown = post(c, "check", IC7300_CHOICES).json()["file"]
+    r = post(c, "save", IC7300_CHOICES)
+    assert r.status_code == 200
+    path = tmp_path / "station.toml"
+    assert r.json() == {"station_file": str(path), "started": True, "inhibited": "ptt_unverified"}
+    assert path.read_text(encoding="utf-8") == shown
+    assert start.paths == [path] and setup.finished.is_set()
+    # The setup endpoints close; nothing more is set up in this run.
+    assert post(c, "check", IC7300_CHOICES).json() == {"detail": "setup_finished"}
+    assert post(c, "save", IC7300_CHOICES).status_code == 409
+
+
+def test_the_saved_file_keeps_the_port_and_the_interface_statement(
+    store: Store, tmp_path: Path
+) -> None:
+    from pyrsos.gateway.config import load_config
+
+    setup = saving(store, tmp_path, Started(), port=8099)
+    c = TestClient(
+        create_setup_app(setup),
+        base_url="http://127.0.0.1:8099",
+        client=("127.0.0.1", 5000),
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    body = {
+        "device": "/dev/ttyUSB3",
+        "hamlib_model": 1035,
+        "ptt": "rts",
+        "callsign": "SV1TEU",
+        "confirmations": {"rts_does_not_key": True},
+    }
+    assert post(c, "save", body).status_code == 200
+    config = load_config(tmp_path / "station.toml")
+    assert config.api.port == 8099 and config.radio.rts_keys_transmitter is False
+
+
+def test_a_file_that_exists_is_left_and_nothing_starts(store: Store, tmp_path: Path) -> None:
+    path = tmp_path / "station.toml"
+    path.write_text("# mine\n", encoding="utf-8")
+    start = Started()
+    setup = saving(store, tmp_path, start)
+    r = post(http(setup), "save", IC7300_CHOICES)
+    assert r.status_code == 409 and "exists" in r.json()["detail"]
+    assert path.read_text(encoding="utf-8") == "# mine\n"
+    assert start.paths == [] and not setup.finished.is_set() and not setup.saved
+
+
+def test_a_start_up_that_refuses_ends_setup_and_keeps_the_file(
+    store: Store, tmp_path: Path
+) -> None:
+    setup = saving(store, tmp_path, Started(refuse="the port may not be opened (decision 0085)"))
+    r = post(http(setup), "save", IC7300_CHOICES)
+    assert r.status_code == 409
+    assert r.json()["started"] is False and "decision 0085" in r.json()["detail"]
+    assert setup.refused is not None and setup.finished.is_set()
+    assert (tmp_path / "station.toml").exists()
+
+
+def test_choices_that_cannot_be_saved_write_nothing(store: Store, tmp_path: Path) -> None:
+    setup = saving(store, tmp_path, Started())
+    r = post(http(setup), "save", {**IC7300_CHOICES, "callsign": "SV1 TEU"})
+    assert r.status_code == 422
+    assert list(tmp_path.glob("station*")) == [] and not setup.saved

@@ -15,13 +15,18 @@ shows and asks again; ``SetupError`` stops setup with nothing written.
 
 from __future__ import annotations
 
+import glob
 import json
+import os
 import re
+import secrets
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
+from pathlib import Path
 
 from pyrsos.codec.callsign import is_canonical
+from pyrsos.gateway.config import ConfigError, GatewayConfig, load_config
 from pyrsos.gateway.radio.discovery import Discovery, RadioCandidate, SerialPort, SoundCard
 from pyrsos.gateway.radio.hamlib import Hamlib, HamlibError, HamlibModel, ModelList, SerialCaps
 from pyrsos.gateway.radio.port import Lines, PortError
@@ -335,15 +340,18 @@ def confirmations(c: Choices) -> list[Confirmation]:
     return needed
 
 
-def safe_to_open(c: Choices, answers: Mapping[str, bool]) -> bool:
-    """True when every confirmation was answered yes; then the interface
-    statement goes into the station file for the gateway (decision 0085)."""
-    needed = confirmations(c)
-    if not all(answers.get(x.key) is True for x in needed):
-        return False
-    if RTS_CONFIRMATION in needed:
+def record_statements(c: Choices, answers: Mapping[str, bool]) -> None:
+    """The operator's statement that the interface does not key on RTS, where
+    it was asked, goes into the station file for the gateway (decision 0085)."""
+    if RTS_CONFIRMATION in confirmations(c) and answers.get(RTS_CONFIRMATION.key) is True:
         c.rts_keys_transmitter = False
-    return True
+
+
+def safe_to_open(c: Choices, answers: Mapping[str, bool]) -> bool:
+    """True when every confirmation was answered yes; the statements given are
+    recorded either way."""
+    record_statements(c, answers)
+    return all(answers.get(x.key) is True for x in confirmations(c))
 
 
 def radio_settings(c: Choices) -> RadioSettings:
@@ -470,9 +478,14 @@ def resolve(
 # ------------------------------------------------------------------- the station file
 
 
-def station_toml(c: Choices, store: str) -> str:
-    """The station file for these choices. Strings are written as TOML basic
-    strings, whose escapes JSON's are a subset of."""
+DEFAULT_PORT = 8080  # the API's port when the station file names none
+
+
+def station_toml(c: Choices, store: str, port: int = DEFAULT_PORT) -> str:
+    """The station file for these choices; ``port`` is the API's, written only
+    when it is not the default, as setup in the browser keeps the port it ran on
+    (decision 0094). Strings are written as TOML basic strings, whose escapes
+    JSON's are a subset of."""
 
     def q(text: str) -> str:
         return json.dumps(text, ensure_ascii=False)
@@ -513,5 +526,74 @@ def station_toml(c: Choices, store: str) -> str:
             'kind = "builtin"',
             f"bands = [{bands}]",
         ]
+    if port != DEFAULT_PORT:
+        lines += ["", "[api]", f"port = {port}"]
     lines += ["", "[store]", f"path = {q(store)}", ""]
     return "\n".join(lines)
+
+
+# -------------------------------------------- creating the station file (decision 0094)
+
+TEMPORARY = ".setup-tmp"  # the suffix of a station file being saved
+
+
+class StationFileExists(SetupError):
+    """A station file exists where setup would save one; it is left as it is."""
+
+
+def _temporary(path: Path) -> Path:
+    return path.with_name(f".{path.name}.{secrets.token_hex(6)}{TEMPORARY}")
+
+
+def remove_stale_temporaries(path: Path) -> list[Path]:
+    """Removes what a save killed part-way left beside ``path``; returns them."""
+    stale = list(path.parent.glob(f".{glob.escape(path.name)}.*{TEMPORARY}"))
+    for leftover in stale:
+        leftover.unlink(missing_ok=True)
+    return stale
+
+
+def _sync_folder(folder: Path) -> None:
+    """Flushes the folder's entries to disk where the system can (Linux and
+    macOS); Windows does not open a folder as a file."""
+    try:
+        fd = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass  # a file system that cannot flush a folder
+    finally:
+        os.close(fd)
+
+
+def create_station_file(
+    path: Path, text: str, profiles: Mapping[str, RadioProfile]
+) -> GatewayConfig:
+    """Creates the station file ``path`` with ``text`` and reads it back exactly
+    as the gateway reads it. The text goes to a temporary file beside it, flushed
+    to disk, and the station file is created from that with a hard link, which
+    the system refuses where the name exists; a rename would replace a file that
+    exists. The temporary file is removed either way, so a complete file is in
+    place, or none. A file that does not read back is removed."""
+    temporary = _temporary(path)
+    try:
+        with temporary.open("x", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
+            raise StationFileExists(f"{path} exists: it was left as it is") from None
+        except OSError as e:
+            raise SetupError(f"{path} cannot be created: {e}") from None
+    finally:
+        temporary.unlink(missing_ok=True)
+    _sync_folder(path.parent)
+    try:
+        return load_config(path, profiles)
+    except ConfigError as e:  # a setup bug: say so plainly
+        path.unlink(missing_ok=True)
+        raise SetupError(f"the station file did not read back and was removed: {e}") from e
