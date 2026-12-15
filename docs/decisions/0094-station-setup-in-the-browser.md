@@ -158,3 +158,10 @@ it must be reachable only by the person at the station.
   write the same file for the same choices.
 - The browser test covers the whole setup against simulated hardware, and the station test
   above has been run and recorded.
+
+*Stage 1 implemented (`gateway/api/setup_mode.py`): besides 403 `setup_local_only`, a wrong code
+answers 403 `setup_code_wrong`, a claimed or discarded one 403 `setup_code_unavailable`, a client
+name in use 409 `client_name_taken` without spending the code, and a body that is not JSON 415
+`json_required`; the event stream closes with 1013 in setup mode; `--port` sets setup mode's
+port and is refused with a station file. Until stage 3 the announcement also names the terminal
+wizard.*

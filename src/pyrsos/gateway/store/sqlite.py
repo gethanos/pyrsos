@@ -346,6 +346,14 @@ class Store:
         return None if row is None else (int(row[0]), str(row[1]), str(row[2]))
 
     @_serialized
+    def client_by_name(self, name: str) -> tuple[int, str, str] | None:
+        """(id, name, role) of the client with this name, revoked or not, or None."""
+        row = self.db.execute(
+            "SELECT id, name, role FROM api_client WHERE name = ?", (name,)
+        ).fetchone()
+        return None if row is None else (int(row[0]), str(row[1]), str(row[2]))
+
+    @_serialized
     def client_revoke(self, name: str) -> bool:
         """The client's token stops working; its past submissions stay attributed."""
         cur = self.db.execute(

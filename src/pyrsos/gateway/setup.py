@@ -65,6 +65,8 @@ from pyrsos.gateway.radio.rigctld import (
     check_connection,
 )
 
+STORE_NAME = "gateway.sqlite3"  # the store beside the station file, unless --store names another
+
 
 class SetupError(Exception):
     """The wizard stops; nothing was written."""
@@ -561,7 +563,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--hamlib-model", type=int, help="a Hamlib model number")
     p.add_argument("--ptt", choices=PTT_METHODS)
     p.add_argument("--serial-speed", type=int, choices=SERIAL_SPEEDS)
-    p.add_argument("--store", default="gateway.sqlite3", help="relative to the station file")
+    p.add_argument("--store", default=STORE_NAME, help="relative to the station file")
     p.add_argument("--no-test", action="store_true", help="skip the connection test")
     p.add_argument(
         "--load-connected",
