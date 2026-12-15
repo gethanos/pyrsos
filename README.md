@@ -35,8 +35,29 @@ with the other two; the [homepage](https://pyrsos.sv1teu.me) explains the ideas 
 ## Try it: two stations on one computer
 
 The demo runs Pyrsos-IM, the first application on Pyrsos, on two gateways, DEMO1 and DEMO2, each with its own store and web interface,
-linked by the simulator. Nothing is transmitted and no radio is needed. You need git,
-[uv](https://docs.astral.sh/uv/) and Python 3.12 or later, which uv downloads if it is missing.
+linked by the simulator. Nothing is transmitted and no radio is needed.
+
+One line sets it up and starts it. On Linux or macOS, in a terminal:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.ps1 | iex"
+```
+
+It installs [uv](https://docs.astral.sh/uv/) if it is missing (on Windows also git, with
+winget), clones Pyrsos into `pyrsos` in your home directory, installs it and starts the demo.
+Run the same line again to update. On Linux it needs git, which it asks you to install if it is
+missing. To read a script before running it, open its address in a browser:
+[try.sh](tools/try.sh), [try.ps1](tools/try.ps1).
+
+### Step by step
+
+You need git, [uv](https://docs.astral.sh/uv/) and Python 3.12 or later, which uv downloads if it is missing.
 
 ```bash
 git clone https://github.com/gethanos/pyrsos.git && cd pyrsos

@@ -11,8 +11,21 @@ into a dummy load, the gateway next to the radio, and verifying a radio model.
 
 ## Set up
 
-You need Python 3.12 or later, [uv](https://docs.astral.sh/uv/) and git. The demo is checked
-on Linux and Windows and should run on macOS too.
+The quickest way is one line, which installs what is missing, clones Pyrsos into `pyrsos` in
+your home directory and starts the demo; run it again to update. On Linux or macOS:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.ps1 | iex"
+```
+
+Or step by step: you need Python 3.12 or later, [uv](https://docs.astral.sh/uv/) and git. The
+demo is checked on Linux and Windows and should run on macOS too.
 
 ```bash
 git clone https://github.com/gethanos/pyrsos.git && cd pyrsos
