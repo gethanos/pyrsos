@@ -69,9 +69,13 @@ def test_the_page_carries_its_own_help() -> None:
         assert text in page
 
 
-def test_the_interface_is_named_for_the_application_it_is() -> None:
-    # The page is Pyrsos-IM, one application on Pyrsos, not the project itself.
+def test_the_interface_is_named_for_what_it_serves() -> None:
+    # Pyrsos-IM in the demo, two stations talking through the simulator; the Pyrsos
+    # gateway on a real radio and in setup mode, where the page is the station's
+    # own. The demo's footer and help line are not shown on a real station.
     page = resources.files("pyrsos.gateway.ui").joinpath("index.html").read_text(encoding="utf-8")
     script = resources.files("pyrsos.gateway.ui").joinpath("app.js").read_text(encoding="utf-8")
-    assert "<title>Pyrsos-IM</title>" in page and "</svg>Pyrsos-IM</span>" in page
-    assert 'document.title = "Pyrsos-IM · " + s.callsign' in script
+    assert "<title>Pyrsos-IM</title>" in page and '<span id="brandname">Pyrsos-IM</span>' in page
+    assert 'named(s.radio === "sim" ? "Pyrsos-IM" : "Pyrsos gateway", s.callsign)' in script
+    assert script.count('named("Pyrsos gateway setup", "")') == 2  # the claim and setup
+    assert '$("helpdemo").hidden = !demo' in script

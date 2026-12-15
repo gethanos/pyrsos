@@ -180,3 +180,35 @@ on the frequency the operator confirmed. The temporary file of a save is named
 `.STATION_FILE.RANDOM.setup-tmp` beside the station file; one left by a killed save is removed
 when the gateway starts. The built-in tuner step is in both front ends; the terminal takes its
 ranges in kHz.*
+
+*Stage 3 implemented (`gateway/ui/`): a page that finds the gateway in setup mode asks for the
+setup code instead of a token. Setup then asks only what the gateway cannot find: the radio and
+the callsign. The radios found on USB are listed by the model where their USB identity names it,
+otherwise by the adapter's product, each with its USB position and device; one found is chosen
+already. A USB serial adapter asks which radio is behind it, with a search as the operator
+types; with none found, the page says so and offers a retry. "My radio isn't listed" opens the
+serial port, or a device path typed in, and the model. The statement that an antenna or a dummy
+load is connected is asked only where opening the port can key the radio: PTT on RTS or DTR, or a
+port that is not the radio's own USB port, since the gateway cannot see how an interface is
+wired; the gateway refuses to open the port or save without it. The one button, Set up, gives
+way to a checklist of each step once done: the radio answering on CAT, with the rate found, the
+PTT method, the sound card, the station saved, the station running. A sound card paired through
+a shared USB hub is reported as one to check unless it is the one the radio's profile names. A
+failed test stops before anything is saved, with one line on what to check, and the button
+returns. The connection test finds the
+CAT rate when none is given: the port is opened once, at the profile's rate or Hamlib's, and only
+its rate changes between tries (`SerialPort.set_speed`, `OwnedRadio.at_rate`), so a line that
+keys the radio is not raised again for each rate; the answer names the rate found, and the
+save writes it. Overrides (port, PTT method, CAT rate, sound card, built-in tuner), the radio's
+instructions, the station file exactly as the save writes it, the PTT test and saving without a
+passed test are under Advanced, closed by default. The station's locator is not part of setup. `GET /api/v1/setup/options` gives the PTT
+methods and CAT rates, so the page offers no others. Setting the radio's data mode is left to
+M7, when the modem can verify it. The setup-mode announcement names the
+browser and, as the other way, the terminal wizard. The page names itself for what it serves:
+Pyrsos-IM in the demo, the Pyrsos gateway on a real radio and in setup mode, from the radio kind
+`/api/v1/status` now gives (`radio`, "sim" or "rigctld"); the demo's footer and the help's line
+about the simulator show in the demo only. The browser tests (`tests/e2e/test_setup_browser.py`)
+set up the gateway's own process against an emulated Kenwood TS-480 set to a rate its profile
+does not name, through Hamlib's real `rigctld`, from the code to the running station, and, on
+stand-ins, the three ways a radio is found: named by its USB identity, behind an adapter, and
+not found. The test on a real station remains.*

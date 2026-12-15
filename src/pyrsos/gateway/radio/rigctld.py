@@ -38,7 +38,7 @@ import signal
 import socket
 import sys
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from pyrsos.gateway.radio.hamlib import INSTALL, RIGCTLD
 from pyrsos.gateway.radio.port import Lines, PortError, Relay, SerialPort
@@ -312,41 +312,81 @@ class OwnedRadio:
         self.port: SerialPort | None = None
         self.relay: Relay | None = None
         self.process: RigctldProcess | None = None
+        self._device = settings.device  # what rigctld opens: the relay's, for a serial port
 
     async def start(self) -> RigctldClient:
-        s = self.settings
-        device = s.device
         try:
-            if s.serial:
-                if s.serial_speed is None:
-                    raise RigctldError("the CAT rate is needed to open the radio's port")
-                self.port = SerialPort(device, s.serial_speed, s.hardware_handshake, self._lines)
-                self.port.open()
-                self.relay = Relay(self.port, self.on_lost)
-                device = self.relay.start()
-            self.process = RigctldProcess(
-                RigctldSettings(
-                    s.hamlib_model, device, s.ptt, s.serial_speed, free_port(), s.serial
-                ),
-                program=self._program,
-            )
-            client = await self.process.start()
-            # PTT is read back from the radio, never from Hamlib's cache (decision
-            # 0088). A Hamlib without the setting refuses it; the readback's
-            # settling period is longer than its default cache.
-            try:
-                await client.command("set_cache", "0")
-            except RigctldError as e:
-                if e.code is None:  # no answer: the connection is gone
-                    raise
-            return client
-        except BaseException as e:
+            self.open()
+            return await self.start_rigctld()
+        except BaseException:
             # A failure or a cancellation: what was started is stopped, the port
             # closed (its lines drop) and rigctld ended, before it goes on.
             await self.stop()
-            if isinstance(e, PortError):
-                raise RigctldError(str(e)) from None
             raise
+
+    def open(self) -> None:
+        """Opens the radio's port with its lines low and ``HUPCL`` set, and starts
+        the relay rigctld will use; raises RigctldError, leaving nothing open. A
+        model not reached over a serial port has nothing to open."""
+        s = self.settings
+        if not s.serial:
+            return
+        if s.serial_speed is None:
+            raise RigctldError("the CAT rate is needed to open the radio's port")
+        port = SerialPort(s.device, s.serial_speed, s.hardware_handshake, self._lines)
+        try:
+            port.open()
+        except PortError as e:
+            raise RigctldError(str(e)) from None
+        self.port = port
+        self.relay = Relay(port, self.on_lost)
+        self._device = self.relay.start()
+
+    async def at_rate(self, speed: int) -> RigctldClient:
+        """The radio at another CAT rate: ``rigctld`` is stopped, the open port
+        set to ``speed`` and ``rigctld`` started again on the relay, which held
+        its far end. The port stays open, so its lines do not move; finding a
+        radio's rate never opens the port again (decision 0094). Raises
+        RigctldError, leaving the port open for the next rate."""
+        if self.port is None or self.relay is None:
+            raise RigctldError("the radio's port is not open")
+        process, self.process = self.process, None
+        if process is not None:
+            await process.stop()
+        try:
+            self.port.set_speed(speed)
+        except PortError as e:
+            raise RigctldError(str(e)) from None
+        self.settings = replace(self.settings, serial_speed=speed)
+        return await self.start_rigctld()
+
+    async def start_rigctld(self) -> RigctldClient:
+        """``rigctld`` on the open port's relay, or on the device itself for a
+        model not reached over a serial port; stopped again if it fails."""
+        s = self.settings
+        process = RigctldProcess(
+            RigctldSettings(
+                s.hamlib_model, self._device, s.ptt, s.serial_speed, free_port(), s.serial
+            ),
+            program=self._program,
+        )
+        self.process = process
+        try:
+            client = await process.start()
+        except BaseException:
+            self.process = None
+            await process.stop()
+            raise
+        # PTT is read back from the radio, never from Hamlib's cache (decision
+        # 0088). A Hamlib without the setting refuses it; the readback's
+        # settling period is longer than its default cache.
+        try:
+            await client.command("set_cache", "0")
+        except RigctldError as e:
+            if e.code is None:  # no answer: the connection is gone
+                await client.close()
+                raise
+        return client
 
     async def stop(self) -> None:
         process, self.process = self.process, None
@@ -369,6 +409,7 @@ class ConnectionReport:
     ptt_keyed: bool | None  # None: the radio cannot report it
     info: str | None
     problems: tuple[str, ...]
+    serial_speed: int | None = None  # the CAT rate the radio answered at, where it was found
 
 
 async def check_connection(client: RigctldClient) -> ConnectionReport:

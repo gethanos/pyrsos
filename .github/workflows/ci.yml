@@ -234,12 +234,15 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: "3.12"
+      - name: Hamlib, for station setup against the emulated radio (decision 0094)
+        run: sudo apt-get update && sudo apt-get install -y libhamlib-utils
       - run: uv sync --extra gateway --group browser
       - name: Chromium for Playwright
         run: uv run playwright install --with-deps chromium
-      - name: The interface against the demo, its messages paged
+      - name: The interface against the demo, its messages paged, and station setup
         env:
           PYRSOS_REQUIRE_BROWSER: "1" # a missing browser fails instead of skipping
+          PYRSOS_REQUIRE_HAMLIB: "1" # and a missing Hamlib too
         run: uv run --extra gateway --group browser pytest tests/e2e -p no:cacheprovider
 
   gates:

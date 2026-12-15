@@ -140,6 +140,15 @@ class SerialPort:
             raise PortError(f"{self.path} is not open")
         return self.fd
 
+    def set_speed(self, speed: int) -> None:
+        """Another rate on the open port, set up as at opening. The port is not
+        closed and opened again, so its lines do not move (decision 0094)."""
+        try:
+            configure(self._fd(), speed, self.hardware_handshake)
+        except (OSError, termios.error) as e:
+            raise PortError(f"{self.path}: the rate cannot be set: {e}") from None
+        self.speed = speed
+
     def set_lines(self, rts: bool | None = None, dtr: bool | None = None) -> None:
         try:
             self.lines.set(self._fd(), rts, dtr)

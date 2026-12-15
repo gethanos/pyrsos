@@ -100,8 +100,7 @@ async def ptt_test(
         raise SetupError(refused)
     name = r.profile.name if r.profile is not None else f"Hamlib model {r.hamlib_model}"
     ui.say(f"PTT test: {name}, PTT by {r.ptt.upper()}, port {r.serial.id}.")
-    for line in DUMMY_LOAD_CONFIRMATION.explanation:
-        ui.say(f"  {line}")
+    ui.say(f"  {DUMMY_LOAD_CONFIRMATION.why}")
     if load_connected:
         ui.say("  Dummy load: connected, as stated.")
     elif not yes_no(ui, DUMMY_LOAD_CONFIRMATION.question, None):

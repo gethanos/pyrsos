@@ -5,6 +5,8 @@ tests need no radio and no Hamlib."""
 
 import argparse
 import asyncio
+import dataclasses
+import subprocess
 import sys
 import tomllib
 from collections.abc import Sequence
@@ -114,9 +116,7 @@ def found() -> Discovery:
     )
 
 
-LOAD_QUESTION = (
-    "Is an antenna or a dummy load connected, or do you accept a short key-up without one (y/n)"
-)
+LOAD_QUESTION = "Is an antenna or a dummy load connected (y/n)"
 
 
 class Operator:
@@ -139,14 +139,23 @@ class Operator:
 
 
 class Tester:
-    __test__ = False  # a stand-in for the connection test, not a test class
+    """A stand-in for the connection test: a radio that answers ``report``, and,
+    where rates are tried, at the first."""
+
+    __test__ = False  # not a test class
 
     def __init__(self, report: ConnectionReport | None = None) -> None:
         self.report = report or ConnectionReport(True, 7074000, "PKTUSB", 3000, False, None, ())
         self.settings: list[RadioSettings] = []
+        self.rates: list[list[int]] = []
 
-    async def __call__(self, settings: RadioSettings) -> ConnectionReport:
+    async def __call__(
+        self, settings: RadioSettings, *, rates: Sequence[int] = ()
+    ) -> ConnectionReport:
         self.settings.append(settings)
+        self.rates.append(list(rates))
+        if rates and self.report.frequency_hz is not None:
+            return dataclasses.replace(self.report, serial_speed=rates[0])
         return self.report
 
 
@@ -210,7 +219,7 @@ def test_an_ic7300_found_on_usb(tmp_path: Path) -> None:
         115200,  # the profile names none: Hamlib's rate, written out
     )
     assert config.radio.serial is not None and config.radio.serial.name == "IC-7300 02038316"
-    assert c.checklist[0] == "Set the radio's CAT rate to 115200 bps"
+    assert c.checklist[0] == "SET > Connectors > DATA MOD: USB"  # the profile's, no rate line
     assert any("1. Icom IC-7300 (unverified profile)" in line for line in op.said)
 
 
@@ -221,8 +230,7 @@ def test_a_radio_without_a_profile(tmp_path: Path) -> None:
     config = load_config(path)
     assert (config.radio.model, config.radio.hamlib_model, config.radio.ptt) == (None, 9999, "dtr")
     assert config.radio.serial_speed == 4800 and config.audio.input is None
-    assert c.checklist[0] == "Set the radio's CAT rate to 4800 bps"
-    assert any("time-out timer" in line for line in c.checklist)
+    assert len(c.checklist) == 1 and "time-out timer" in c.checklist[0]
 
 
 def test_a_declined_profile_leaves_the_hamlib_model(tmp_path: Path) -> None:
@@ -270,7 +278,7 @@ def test_a_failed_connection_test_writes_nothing_unless_the_operator_says_so(
     op = Operator(["1", "1", "", "", "", "SV1TEU", "y", "y"])
     wizard(op, failing).run(path, args())
     assert path.exists() and "  no answer" in op.said
-    assert any("CAT rate is 115200 bps" in line for line in op.said)
+    assert any("set to 115200 bps" in line for line in op.said)
 
 
 def test_an_existing_file_is_kept_without_force(tmp_path: Path) -> None:
@@ -374,7 +382,7 @@ def test_declining_the_antenna_question_leaves_the_port_closed(tmp_path: Path) -
     with pytest.raises(SetupError, match="before the connection test; nothing was written"):
         wizard(op, tester).run(path, args())
     assert tester.settings == [] and not path.exists()  # rigctld never started
-    assert any("it does not prevent the key-up" in line for line in op.said)
+    assert "Opening the radio's port can key it for a moment." in [x.strip() for x in op.said]
     op = Operator(["1", "1", "", "", "", "SV1TEU", "n", "y"])
     wizard(op, tester).run(path, args())
     assert tester.settings == [] and path.exists()
@@ -400,8 +408,8 @@ def test_hardware_handshake_through_an_interface_needs_its_own_confirmation(
             tmp_path / "s.toml", args("--serial", "/dev/ttyUSB3", "--model", "yaesu-ft991a")
         )
     assert tester.settings == []
-    assert any("would transmit for as long as the port is open" in line for line in op.said)
-    assert op.asked[-2] == "Is this interface one that does not key the transmitter on RTS (y/n)"
+    assert any("would transmit the whole time" in line for line in op.said)
+    assert op.asked[-2] == "Is this a cable that does not key the radio on RTS (y/n)"
 
 
 def test_a_yaesu_on_a_generic_bridge_chip_is_asked_about_an_interface(tmp_path: Path) -> None:
@@ -423,7 +431,7 @@ def test_a_yaesu_on_a_generic_bridge_chip_is_asked_about_an_interface(tmp_path: 
     w.run(tmp_path / "s.toml", args())
     (s,) = tester.settings
     assert (s.hamlib_model, s.device, s.hardware_handshake) == (1035, enhanced.id, True)
-    assert "Is this interface one that does not key the transmitter on RTS (y/n)" in op.asked
+    assert "Is this a cable that does not key the radio on RTS (y/n)" in op.asked
 
 
 def test_a_radio_named_by_its_own_usb_identity_is_not_asked_about_an_interface(
@@ -511,6 +519,14 @@ def test_a_card_on_the_radios_own_usb_device_needs_no_hub_note(tmp_path: Path) -
 linux = pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only")
 
 
+def test_the_radio_emulator_imports_without_termios() -> None:
+    # The gateway tests run on Windows too and import the emulator, which uses
+    # termios only when a radio is set to one CAT rate.
+    root = Path(__file__).resolve().parents[3]
+    code = "import sys; sys.modules['termios'] = None; import tests.radio_emulator"
+    subprocess.run([sys.executable, "-c", code], cwd=root, check=True)
+
+
 @linux
 @needs_hamlib
 def test_the_connection_test_runs_through_the_gateways_port() -> None:
@@ -523,6 +539,29 @@ def test_the_connection_test_runs_through_the_gateways_port() -> None:
         assert report.ok and report.frequency_hz == 14_074_000, report.problems
         assert lines.log == ["lower"]  # lowered at opening, never raised
         assert "TX" not in radio.heard
+
+
+@linux
+@needs_hamlib
+def test_the_cat_rate_is_found_with_the_port_opened_once() -> None:
+    # Decision 0094: a radio set to 9600 bps, tried from 19200 down. The port is
+    # opened, and its lines lowered, once; only its rate changes between tries,
+    # so a cable that keys on RTS is not keyed again for each rate.
+    from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines, held_here
+
+    with KenwoodRadio(rate=9600) as radio:
+        own = held_here(radio.path)  # the emulator's own end
+        lines = RecordedLines()
+        settings = RadioSettings(TS480, radio.path, "rts", None)
+        report = asyncio.run(connection_test(settings, lines, rates=[19200, 9600, 4800]))
+        assert report.ok and report.serial_speed == 9600, report.problems
+        assert lines.log == ["lower"]
+        assert held_here(radio.path) == own  # closed again
+        missed = asyncio.run(connection_test(settings, RecordedLines(), rates=[38400, 19200]))
+        assert not missed.ok and missed.serial_speed is None
+        assert missed.problems == (
+            "the radio did not answer at any CAT rate it takes (38400, 19200 bps)",
+        )
 
 
 @linux

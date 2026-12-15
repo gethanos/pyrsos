@@ -11,7 +11,7 @@
 </head>
 <body>
 <header class="bar">
-  <span class="brand"><svg viewBox="0 0 20 24" aria-hidden="true"><path d="M10 1c2 4 6 7 6 12a6 6 0 0 1-12 0c0-3 2-5 3-7 .8 2 2 3 3 3-.7-3-.7-5 0-8z"/></svg>Pyrsos-IM</span>
+  <span class="brand"><svg viewBox="0 0 20 24" aria-hidden="true"><path d="M10 1c2 4 6 7 6 12a6 6 0 0 1-12 0c0-3 2-5 3-7 .8 2 2 3 3 3-.7-3-.7-5 0-8z"/></svg><span id="brandname">Pyrsos-IM</span></span>
   <span class="call" id="call"></span>
   <span class="pill" id="transmit" hidden></span>
   <span class="pill" id="stream" hidden></span>
@@ -28,6 +28,105 @@
       <input id="token" type="password" spellcheck="false" required>
       <button class="btn primary" type="submit">Sign in</button>
       <p class="error" id="loginerror" role="alert"></p>
+    </form>
+  </section>
+
+  <section class="setup" id="claim" hidden>
+    <h1>Set up this station</h1>
+    <p class="muted">This gateway has no station file yet. Type the setup code it printed in its terminal when it started. The code works once.</p>
+    <form id="claimform" autocomplete="off">
+      <label for="code">Setup code</label>
+      <input id="code" spellcheck="false" required>
+      <label for="clientname">A name for this browser</label>
+      <input id="clientname" value="browser" maxlength="64" required>
+      <button class="btn primary" type="submit">Continue</button>
+      <p class="error" id="claimerror" role="alert"></p>
+    </form>
+  </section>
+
+  <section class="setup" id="setup" hidden>
+    <h1>Set up this station</h1>
+    <p class="muted">Choose your radio and enter your callsign. The gateway does the rest.</p>
+    <form id="setupform" autocomplete="off">
+      <div class="row">
+        <label for="radio" id="radiolabel">Radio</label>
+        <div class="value">
+          <select id="radio"></select>
+          <div id="noradio" hidden>
+            <span>No radio found.</span>
+            <button class="btn ghost small" id="retry" type="button">Retry</button>
+          </div>
+          <div id="manual" hidden>
+            <select id="port"></select>
+            <input id="device" spellcheck="false" placeholder="/dev/serial/by-id/..." aria-label="Serial device" hidden>
+          </div>
+        </div>
+      </div>
+      <div class="row" id="modelpick" hidden>
+        <label for="searchtext">Which radio?</label>
+        <div class="value">
+          <input id="searchtext" placeholder="for example: xiegu g90" spellcheck="false">
+          <select id="found" size="2" aria-label="Radios found"></select>
+          <p class="muted small" id="foundcount"></p>
+        </div>
+      </div>
+      <div class="row">
+        <label for="callsign">Callsign</label>
+        <input id="callsign" maxlength="12" spellcheck="false" required>
+      </div>
+      <div class="row">
+        <span></span>
+        <div class="value">
+          <div id="statements"></div>
+          <button class="btn primary" id="setupbutton" type="submit">Set up</button>
+          <ul class="steps" id="progress"></ul>
+          <p class="error" id="setuperror" role="alert"></p>
+        </div>
+      </div>
+      <div class="setupfoot">
+        <button class="link" id="notlisted" type="button">My radio isn't listed</button>
+        <button class="link" id="advancedtoggle" type="button" aria-controls="advanced">Advanced</button>
+      </div>
+
+      <details id="advanced">
+        <summary>Advanced</summary>
+        <p class="muted small">The gateway chooses these itself. Change them only if your station differs.</p>
+        <label for="radioport" id="radioportlabel">CAT port</label>
+        <select id="radioport"></select>
+        <label for="ptt">PTT method</label>
+        <select id="ptt"></select>
+        <label for="rate">CAT rate</label>
+        <select id="rate"></select>
+        <label for="card">Sound card</label>
+        <select id="card"></select>
+        <div id="tuner" hidden>
+          <p class="muted small" id="tunernote"></p>
+          <label class="check"><input type="checkbox" id="tuneron"> Use the radio's built-in tuner through Pyrsos</label>
+          <div id="tunerranges" hidden>
+            <p class="muted small">Ranges where a tune may transmit, in kHz.</p>
+            <div id="ranges"></div>
+            <button class="btn ghost small" id="addrange" type="button">+ Range</button>
+          </div>
+        </div>
+        <div id="onradio" hidden>
+          <h3>Radio instructions</h3>
+          <ul class="notes" id="checklist"></ul>
+        </div>
+        <ul class="notes" id="notes"></ul>
+        <h3>The station file, as it will be written</h3>
+        <pre class="file" id="file"></pre>
+        <h3>PTT test</h3>
+        <p class="muted small" id="pttnote"></p>
+        <label class="check"><input type="checkbox" id="dummyload"> <span id="dummyloadtext"></span></label>
+        <label for="seconds">Seconds, 1 to 10</label>
+        <input id="seconds" type="number" min="1" max="10" value="2">
+        <button class="btn ghost" id="readfrequency" type="button">Read the radio's frequency</button>
+        <label class="check"><input type="checkbox" id="frequencyok" disabled> <span id="frequencytext"></span></label>
+        <button class="btn ghost" id="pttbutton" type="button" disabled>Run the PTT test</button>
+        <ul class="result" id="pttresult"></ul>
+        <h3>Save without a passed connection test</h3>
+        <button class="btn ghost" id="saveanyway" type="button">Save the station file anyway</button>
+      </details>
     </form>
   </section>
 
@@ -106,8 +205,8 @@
   </dl>
   <h3>Signing out</h3>
   <p>Signing out closes this page only. The station keeps running: its sessions stay open and it keeps receiving messages, which are here when you sign in again.</p>
-  <p class="muted small">This is the Pyrsos-IM demo, running on the Pyrsos simulator: both stations run on this computer, and nothing is transmitted.</p>
+  <p class="muted small" id="helpdemo">This is the Pyrsos-IM demo, running on the Pyrsos simulator: both stations run on this computer, and nothing is transmitted.</p>
 </dialog>
-<footer class="foot">Simulation and local use. Not on the air.</footer>
+<footer class="foot" id="foot">Simulation and local use. Not on the air.</footer>
 </body>
 </html>

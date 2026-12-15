@@ -344,6 +344,7 @@ def create_app(gw: Gateway) -> FastAPI:
             "commit": gw.commit,
             "transmit": gw.inhibited() or "ok",
             "modem": rt is not None,
+            "radio": gw.config.radio.kind,  # "sim" in the demo, "rigctld" on a real radio
             "sessions": len(open_sessions),
             "you": {"name": c.name, "role": c.role},
         }

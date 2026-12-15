@@ -737,7 +737,7 @@ A scenario is a Python function of a seed: it builds the stations and their conf
 9. The Rust codec (`rust/pyrsos-codec`, T0.4): `cargo fmt --check`, `cargo clippy -D warnings`, every golden vector, and agreement with the Python codec on 20,000 mutated frames (`tools/codec_diff.py`).
 10. The `gateway` extra installs on its own in a clean environment and its modules import (decision 0055).
 11. The demo works on Linux and Windows: its tests and the gateway's pass, and `tools/ci/demo_smoke.py` runs the real demo as a browser would (pages, event streams, a session, a message delivered and announced) (decision 0067).
-12. The web interface in a real browser: `tests/e2e` drives the interface's JavaScript in Chromium against the demo, two operators talking and the messages read page by page, and fails rather than skips if the browser is missing (decision 0092).
+12. The web interface in a real browser: `tests/e2e` drives the interface's JavaScript in Chromium against the demo, two operators talking and the messages read page by page, and against the gateway in setup mode, a station set up against an emulated radio through Hamlib's real `rigctld`; it fails rather than skips if the browser or Hamlib is missing (decisions 0092, 0094).
 
 The nightly workflow runs the long checks, each test with a 2-hour limit (decision 0061): 100,000 fuzzed inputs per decoder, the session scenarios over 2,000 seeds, the record scenario over 2,000, the M5 scenario over 200, and 500,000 mutated frames through both codecs.
 
@@ -835,8 +835,8 @@ radio, in this order, before M6:
 - **Station setup in the browser** (decision 0094), in three pull requests: setup mode
   with its loopback checks, the one-time code and the claim (done); the setup endpoints on the
   setup module shared with the terminal wizard, which gains the built-in tuner step for both,
-  the save and the move to normal operation (done); next, the setup pages with a browser test on simulated
-  hardware. Then a test on a real station. The terminal wizard stays a full way to set up a
+  the save and the move to normal operation (done); the setup pages with a browser test on simulated
+  hardware (done). Next, a test on a real station. The terminal wizard stays a full way to set up a
   station without a browser.
 - **Message history:** a retention period for inbox, outbox and history, chosen after field use;
   pagination is done (decision 0081). The received-UID record keeps its own lifetime: deleting a

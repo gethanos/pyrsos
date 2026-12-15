@@ -103,8 +103,8 @@ review and testing over the first public test release, 0.1.0, with nothing chang
   every night on 500,000 altered frames; every decoder is fuzzed every night; every session
   and record scenario passes thousands of simulated runs; the whole two-gateway path passes
   200.
-- **In progress on `main`:** station setup for real radios on Linux: a setup wizard that finds
-  the radio on USB, offers every model the installed Hamlib supports, with profiles for common
+- **In progress on `main`:** station setup for real radios on Linux, in the browser or in a
+  terminal, which finds the radio on USB, offers every model the installed Hamlib supports, with profiles for common
   Icom, Yaesu, Kenwood, Xiegu and Elecraft radios, tests the connection and writes the station
   file; a PTT test into a dummy load; and the gateway running next to a real radio, which
   watches it, verifies PTT and starts the radio's built-in tuner on the operator's request,
@@ -113,9 +113,9 @@ review and testing over the first public test release, 0.1.0, with nothing chang
   setup can still key some interfaces for a moment; see [TESTING.md](TESTING.md), which also
   has the procedure for verifying your own radio. Verified radios and their results are in
   [docs/radios](docs/radios/README.md).
-  Next: station setup from the browser as well as the terminal
-  ([decision 0094](docs/decisions/0094-station-setup-in-the-browser.md)).
-- **Not yet:** real radios and real modems, crowded bands with many stations, and moving off
+  Setup in the browser ([decision 0094](docs/decisions/0094-station-setup-in-the-browser.md))
+  is tested against an emulated radio, not yet on a real station.
+- **Not yet:** messages over a real radio, real modems, crowded bands with many stations, and moving off
   the calling frequency. Those are the next milestones, in the
   [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).
 
