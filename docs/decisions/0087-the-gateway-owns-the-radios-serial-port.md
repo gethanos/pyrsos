@@ -63,6 +63,7 @@ hardware, but not while `rigctld` owns the port.
 already holds, and names it from `/proc`; that check names a holder where it can, and is not
 what keeps others out. Right after lowering RTS and DTR it takes the port for exclusive use
 (`TIOCEXCL`), so a later open by another program fails, and a port that cannot be taken is
-refused. It gives exclusive use up when it closes the port, also after a failed opening, so
+refused. A process that opened the port between the first look and `TIOCEXCL` keeps its
+descriptor, so the gateway looks again once no other can come, and refuses the port then. It gives exclusive use up when it closes the port, also after a failed opening, so
 recovery and setup's tests open it again as before. A process run as root is not stopped by it.
 `rigctld`, the relay and the transmit controller are unchanged.*

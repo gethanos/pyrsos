@@ -292,8 +292,8 @@ def exclusive(path: str) -> bool:
         os.close(fd)
 
 
-def test_a_port_another_process_holds_is_refused_with_its_name(radio_end: Any) -> None:
-    path = radio_end[1]
+def hold(path: str) -> subprocess.Popen[str]:
+    """Another process with the port open, until killed."""
     holder = subprocess.Popen(
         [
             sys.executable,
@@ -305,8 +305,14 @@ def test_a_port_another_process_holds_is_refused_with_its_name(radio_end: Any) -
         stdout=subprocess.PIPE,
         text=True,
     )
+    assert holder.stdout is not None and holder.stdout.readline().strip() == "held"
+    return holder
+
+
+def test_a_port_another_process_holds_is_refused_with_its_name(radio_end: Any) -> None:
+    path = radio_end[1]
+    holder = hold(path)
     try:
-        assert holder.stdout is not None and holder.stdout.readline().strip() == "held"
         port = SerialPort(path, 19200, lines=RecordedLines([]))
         with pytest.raises(PortError, match=rf"in use by \S+ \(PID {holder.pid}\)"):
             port.open()
@@ -316,6 +322,34 @@ def test_a_port_another_process_holds_is_refused_with_its_name(radio_end: Any) -
         holder.wait()
     port.open()  # once it is gone, the port opens
     port.close()
+
+
+def test_a_process_that_opened_the_port_before_exclusive_use_is_refused(
+    radio_end: Any,
+) -> None:
+    # Exclusive use keeps out only later openings: a process that opened the port
+    # between the first look and TIOCEXCL keeps its descriptor, so the gateway
+    # looks again once no other can come, and refuses the port.
+    path = radio_end[1]
+    holders: list[subprocess.Popen[str]] = []
+
+    class Racing(RecordedLines):
+        def lower(self, fd: int) -> None:
+            super().lower(fd)
+            holders.append(hold(path))  # opens it after the first look
+
+    port = SerialPort(path, 19200, lines=Racing([]))
+    try:
+        with pytest.raises(PortError) as refused:
+            port.open()
+        [holder] = holders
+        assert "in use by" in str(refused.value) and f"(PID {holder.pid})" in str(refused.value)
+        assert port.fd is None
+        assert not exclusive(path)  # given up again
+    finally:
+        for holder in holders:
+            holder.kill()
+            holder.wait()
 
 
 def test_no_other_program_opens_the_port_while_the_gateway_holds_it(radio_end: Any) -> None:

@@ -162,8 +162,9 @@ class SerialPort:
 
     def open(self) -> None:
         """Refuses a port another process holds, opens it, lowers RTS and DTR as
-        the first action, takes it for exclusive use, sets it up and confirms
-        ``HUPCL``; raises PortError, leaving nothing open."""
+        the first action, takes it for exclusive use, refuses it if another
+        process opened it in between, sets it up and confirms ``HUPCL``; raises
+        PortError, leaving nothing open."""
         holder = holder_of(self.path)
         if holder is not None:
             raise PortError(f"{self.path} is in use by {holder}; close that program first")
@@ -176,6 +177,11 @@ class SerialPort:
         try:
             self.lines.lower(fd)  # the kernel raised both lines on open
             fcntl.ioctl(fd, termios.TIOCEXCL)  # no other program opens it now
+            # One that opened it since the first look keeps its descriptor: looked
+            # for again, now that no other can come.
+            holder = holder_of(self.path)
+            if holder is not None:
+                raise PortError(f"{self.path} is in use by {holder}; close that program first")
             configure(fd, self.speed, self.hardware_handshake)
             if not hupcl_on(fd):
                 raise PortError(f"{self.path}: HUPCL did not stay set")
