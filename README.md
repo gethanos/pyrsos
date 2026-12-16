@@ -32,12 +32,35 @@ with the other two; the [homepage](https://pyrsos.sv1teu.me) explains the ideas 
 
 *Pyrsos-IM, the first application built on Pyrsos, in the simulation demo. Nothing is transmitted.*
 
-## Try it: two stations on one computer
+## Try it
 
-The demo runs Pyrsos-IM, the first application on Pyrsos, on two gateways, DEMO1 and DEMO2, each with its own store and web interface,
-linked by the simulator. Nothing is transmitted and no radio is needed.
+One line installs Pyrsos and starts it. Run the same line again to update.
 
-One line sets it up and starts it. On Linux or macOS, in a terminal:
+### With a radio: set up a station (Linux)
+
+Read [TESTING.md](TESTING.md) first: it explains what setup does to the radio and how to report
+your results. Connect the radio by USB, switch it on and connect an antenna or a dummy load. Install
+[Hamlib](https://hamlib.github.io/) from your distribution (`sudo apt install libhamlib-utils`
+on Debian, Ubuntu and Raspberry Pi OS, `sudo dnf install hamlib` on Fedora,
+`sudo pacman -S hamlib` on Arch). Then, in a terminal:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh -s station
+```
+
+It starts the gateway in setup mode and prints an address and a setup code. Open the address in
+a browser on the same computer, or through the SSH tunnel it shows, type the code, choose your
+radio, enter your callsign and press **Set up**. The gateway tests the radio and starts the
+station, which keeps its settings in `~/pyrsos-station.toml`; the same line starts it from then
+on. There is no modem yet, so the station controls the radio but sends no messages over the air.
+
+### Without a radio: two stations on one computer
+
+If you have no radio at hand, or want to see Pyrsos-IM at work first, the demo runs the
+messaging application on two gateways, DEMO1 and DEMO2, each with its own store and web
+interface, linked by the simulator. Nothing is transmitted.
+
+On Linux or macOS, in a terminal:
 
 ```bash
 curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh
@@ -49,11 +72,13 @@ On Windows, in PowerShell:
 powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.ps1 | iex"
 ```
 
-It installs [uv](https://docs.astral.sh/uv/) if it is missing (on Windows also git, with
-winget), clones Pyrsos into `pyrsos` in your home directory, installs it and starts the demo.
-Run the same line again to update. On Linux it needs git, which it asks you to install if it is
-missing. To read a script before running it, open its address in a browser:
-[try.sh](tools/try.sh), [try.ps1](tools/try.ps1).
+Open the two addresses it prints, sign in with each token, press **Connect** and write. The
+interface's **Help** explains the rest.
+
+Both lines install [uv](https://docs.astral.sh/uv/) if it is missing (on Windows also git, with
+winget), and clone Pyrsos into `pyrsos` in your home directory. On Linux they need git, which
+they ask you to install if it is missing. To read a script before running it, open its address
+in a browser: [try.sh](tools/try.sh), [try.ps1](tools/try.ps1).
 
 ### Step by step
 
@@ -62,7 +87,8 @@ You need git, [uv](https://docs.astral.sh/uv/) and Python 3.12 or later, which u
 ```bash
 git clone https://github.com/gethanos/pyrsos.git && cd pyrsos
 uv sync --extra gateway
-uv run python -m pyrsos.demo
+uv run python -m pyrsos.demo                              # the demo
+uv run python -m pyrsos.gateway ~/pyrsos-station.toml     # or a station with a real radio
 ```
 
 On Windows, use PowerShell. Install git, from [git-scm.com](https://git-scm.com/downloads/win)
@@ -82,14 +108,10 @@ uv sync --extra gateway
 uv run python -m pyrsos.demo
 ```
 
-The demo is checked on Linux and Windows in CI and should run on macOS. Using Pyrsos with a real
-radio isn't finished yet; it will be supported on Linux first, then on Windows before the field tests, and it needs
-[Hamlib](https://hamlib.github.io/) installed from your distribution.
-
-Open the two addresses it prints, sign in with each token, press **Connect** and write. The
-interface's **Help** explains the rest. `--loss 0.2` makes the simulated band lose a fifth of
-all bursts, to watch retries at work; `--fresh` starts with empty stores. [TESTING.md](TESTING.md) has
-things to try and how to report what you find.
+The demo is checked on Linux and Windows in CI and should run on macOS. A station with a real
+radio runs on Linux for now; Windows follows before the field tests. In the demo, `--loss 0.2`
+makes the simulated band lose a fifth of all bursts, to watch retries at work; `--fresh` starts
+with empty stores. [TESTING.md](TESTING.md) has things to try and how to report what you find.
 
 ## Where it stands
 

@@ -202,7 +202,10 @@ keys the radio is not raised again for each rate; the answer names the rate foun
 save writes it. Overrides (port, PTT method, CAT rate, sound card, built-in tuner), the radio's
 instructions, the station file exactly as the save writes it, the PTT test and saving without a
 passed test are under Advanced, closed by default. The station's locator is not part of setup. `GET /api/v1/setup/options` gives the PTT
-methods and CAT rates, so the page offers no others. Setting the radio's data mode is left to
+methods and CAT rates, so the page offers no others. Once the station runs, the page opens
+Status, beside Help: the radio, whether it answers, its CAT port and rate, the PTT method, the
+sound card, the tuner, the modem and whether the station may transmit, from `GET
+/api/v1/radio`, which gives the port, rate, PTT method and sound card for it. Setting the radio's data mode is left to
 M7, when the modem can verify it. The setup-mode announcement names the
 browser and, as the other way, the terminal wizard. The page names itself for what it serves:
 Pyrsos-IM in the demo, the Pyrsos gateway on a real radio and in setup mode, from the radio kind

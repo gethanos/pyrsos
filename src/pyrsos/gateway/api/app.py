@@ -351,13 +351,21 @@ def create_app(gw: Gateway) -> FastAPI:
 
     @app.get("/api/v1/radio")
     async def radio(c: Viewer) -> dict[str, Any]:
+        """The radio as the station file sets it up, and as it is now: what the
+        page's Status shows (decision 0094)."""
         r = gw.config.radio
+        audio = gw.config.audio
         return {
             "kind": r.kind,
             "model": r.model,
             "name": None if r.profile is None else r.profile.name,
             "hamlib_model": r.hamlib_model,
             "verified": None if r.profile is None else r.profile.verified,
+            "verified_by": [] if r.profile is None else list(r.profile.verified_by),
+            "port": None if r.serial is None else (r.serial.name or r.serial.id),
+            "serial_speed": r.serial_speed,
+            "ptt": r.ptt,
+            "audio": None if audio.input is None else (audio.input.name or audio.input.id),
             "answers": gw.radio_answers(),
             "transmit": gw.inhibited() or "ok",
             "tuner": gw.config.tuner.kind,

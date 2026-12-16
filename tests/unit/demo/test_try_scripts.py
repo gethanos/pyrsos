@@ -2,7 +2,8 @@
 """The one-line setup scripts (tools/try.sh, tools/try.ps1) update a clone only
 when it has no changes of its own, against a local repository standing in for
 GitHub and a stand-in for uv. try.sh runs on Linux and macOS, try.ps1 where
-PowerShell is installed (GitHub's Ubuntu and Windows runners have it)."""
+PowerShell is installed (GitHub's Ubuntu and Windows runners have it). try.sh
+also sets up a station with a real radio, on Linux."""
 
 import os
 import shutil
@@ -58,7 +59,7 @@ def environment(world: dict[str, Path]) -> dict[str, str]:
         **os.environ,
         "PATH": f"{world['bin']}{os.pathsep}{os.environ['PATH']}",
         "PYRSOS_DIR": str(world["clone"]),
-        "PYRSOS_NO_DEMO": "1",
+        "PYRSOS_NO_START": "1",
         "HOME": str(world["home"]),
     }
 
@@ -67,10 +68,22 @@ def powershell() -> str | None:
     return shutil.which("pwsh") or shutil.which("powershell")
 
 
-def run_sh(world: dict[str, Path]) -> subprocess.CompletedProcess[str]:
+def run_sh(
+    world: dict[str, Path],
+    *args: str,
+    path: str | None = None,
+    cwd: Path | None = None,
+    **extra: str,
+) -> subprocess.CompletedProcess[str]:
+    env = {**environment(world), **extra}
+    if path is not None:
+        env["PATH"] = path
+    sh = shutil.which("sh")
+    assert sh is not None
     return subprocess.run(
-        ["sh", str(ROOT / "tools" / "try.sh")],
-        env=environment(world),
+        [sh, str(ROOT / "tools" / "try.sh"), *args],
+        env=env,
+        cwd=cwd,
         capture_output=True,
         text=True,
         timeout=120,
@@ -167,4 +180,65 @@ def test_a_commit_of_its_own_stops_the_update(world: dict[str, Path], run: Runne
     done = run(world)
     assert done.returncode != 0, done.stdout + done.stderr
     assert "commits of its own" in done.stdout + done.stderr
+    assert not (world["clone"] / "b.txt").exists()
+
+
+# ------------------------------------------------- a station with a real radio
+
+linux_sh = pytest.mark.skipif(
+    sys.platform != "linux" or shutil.which("sh") is None, reason="a real radio is Linux only"
+)
+
+
+@linux_sh
+def test_station_installs_and_names_the_gateway_with_its_station_file(
+    world: dict[str, Path],
+) -> None:
+    rigctld = world["bin"] / "rigctld"  # Hamlib, as far as the script looks
+    rigctld.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    rigctld.chmod(0o755)
+    done = run_sh(world, "station")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (world["clone"] / "b.txt").exists()
+    station = world["home"] / "pyrsos-station.toml"
+    assert f"uv run python -m pyrsos.gateway {station}" in done.stdout
+
+
+@linux_sh
+def test_a_station_file_named_relatively_is_named_from_where_the_line_runs(
+    world: dict[str, Path], tmp_path: Path
+) -> None:
+    # The gateway starts in the clone; a relative PYRSOS_STATION still means the
+    # file beside the operator, not one in the clone.
+    rigctld = world["bin"] / "rigctld"
+    rigctld.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    rigctld.chmod(0o755)
+    here = tmp_path / "here"
+    here.mkdir()
+    done = run_sh(world, "station", cwd=here, PYRSOS_STATION="mine.toml")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"pyrsos.gateway {here / 'mine.toml'}" in done.stdout
+
+
+@linux_sh
+def test_station_without_hamlib_stops_before_anything_is_installed(
+    world: dict[str, Path], tmp_path: Path
+) -> None:
+    # Only what the script looks with before it fails: no rigctld on the path.
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    for tool in ("uname", "id"):
+        found = shutil.which(tool)
+        assert found is not None
+        (bare / tool).symlink_to(found)
+    done = run_sh(world, "station", path=str(bare))
+    assert done.returncode != 0
+    assert "Hamlib is needed" in done.stderr and "libhamlib-utils" in done.stderr
+    assert not (world["clone"] / "b.txt").exists()  # nothing pulled
+
+
+@needs_sh
+def test_an_unknown_choice_stops(world: dict[str, Path]) -> None:
+    done = run_sh(world, "stations")
+    assert done.returncode != 0 and "unknown choice 'stations'" in done.stderr
     assert not (world["clone"] / "b.txt").exists()

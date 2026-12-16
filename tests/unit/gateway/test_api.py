@@ -116,6 +116,11 @@ def test_state_endpoints(api: Api) -> None:
         "name": None,
         "hamlib_model": None,
         "verified": None,
+        "verified_by": [],
+        "port": None,
+        "serial_speed": None,
+        "ptt": "cat",
+        "audio": None,
         "answers": None,  # a simulated station: no radio is watched
         "transmit": "ptt_stuck",
         "tuner": "none",

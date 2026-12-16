@@ -83,8 +83,9 @@ Each takes a few minutes. Note what you expected and what happened; both matter.
 ## Station setup with your radio (on `main`, Linux)
 
 Station setup is on `main`, not in the 0.1.1 release. It runs in the browser or in a terminal;
-both ask the same steps and write the same station file. Its connection test sends only read
-commands: none keys the radio or changes a setting. It needs Hamlib (Arch
+both ask the same steps and write the same station file. Its connection test sends only CAT read
+commands: none of them keys the radio or changes a setting. Opening the radio's serial port is
+another matter, as the next paragraph explains. It needs Hamlib (Arch
 `sudo pacman -S hamlib`, Debian and Ubuntu `sudo apt install libhamlib-utils`, Fedora
 `sudo dnf install hamlib`).
 
@@ -109,6 +110,12 @@ Connect the radio by USB, or through its interface, switch it on, and from the r
 uv run python -m pyrsos.gateway ~/pyrsos-station.toml
 ```
 
+Or install, update and start it in one line, from anywhere:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh -s station
+```
+
 With no file there, it starts in setup mode: it opens no radio and listens on this machine only.
 It prints an address, `http://127.0.0.1:8080/` unless you give `--port`, and a setup code. Open
 the address in a browser on the same machine and type the code. From another computer, open an
@@ -119,9 +126,12 @@ not found at all, use *My radio isn't listed*. Where opening the port can key th
 statement that an antenna or a dummy load is connected. Press **Set up**: the gateway finds the
 CAT rate, takes the PTT method and sound card from the radio's profile and from what it found on
 USB, tests the radio, writes the station file and starts from it on the same address, listing
-each step; the page then becomes the station's own. If the radio does not answer, nothing is
-saved and the page says what to check. To change what the gateway chose, see the station file or run the PTT test
-(see below) first, open **Advanced**.
+each step; the page then becomes the station's own and opens **Status**, which shows the radio,
+its CAT port and rate, the PTT method, the sound card and the tuner, as the gateway runs them;
+**Status** beside **Help** opens it again. It has no modem yet, so the page says so and offers no
+message to send. If the radio does not answer, nothing is saved and the page says what
+to check. To change what the gateway chose, see the station file or run the PTT test (see
+below) first, open **Advanced**.
 
 **In a terminal**, with no gateway running:
 

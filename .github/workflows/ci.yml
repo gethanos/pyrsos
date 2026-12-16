@@ -214,13 +214,13 @@ jobs:
         if: runner.os != 'Windows'
         env:
           PYRSOS_DIR: ${{ runner.temp }}/try
-          PYRSOS_NO_DEMO: "1"
+          PYRSOS_NO_START: "1"
         run: sh tools/try.sh
       - name: The one-line setup in Windows PowerShell 5.1 (tools/try.ps1)
         if: runner.os == 'Windows'
         env:
           PYRSOS_DIR: ${{ runner.temp }}\try
-          PYRSOS_NO_DEMO: "1"
+          PYRSOS_NO_START: "1"
         run: powershell -NoProfile -ExecutionPolicy ByPass -File tools/try.ps1
 
   browser:

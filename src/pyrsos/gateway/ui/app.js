@@ -30,6 +30,7 @@ const STATES = {
 const state = {
   role: null,
   callsign: "",
+  modem: true, // false: a station that controls the radio only (decision 0089)
   stations: [],
   sessions: [],
   outbox: [],
@@ -99,6 +100,7 @@ function showLogin(message) {
   $("login").hidden = false;
   $("signout").hidden = true;
   $("helpbutton").hidden = true;
+  $("statusbutton").hidden = true;
   $("transmit").hidden = true;
   $("stream").hidden = true;
   $("call").textContent = "";
@@ -124,8 +126,44 @@ async function start() {
   $("app").hidden = false;
   $("signout").hidden = false;
   $("helpbutton").hidden = false;
+  $("statusbutton").hidden = false;
   await reloadAll(result);
   openStream();
+}
+
+// ------------------------------------------------------------------- status
+
+// The gateway as it runs: the radio and how it is reached, the sound card, the
+// modem and whether it may transmit, from the gateway each time it is opened.
+async function showStatus() {
+  const [radio, status] = await Promise.all([api("GET", "/api/v1/radio"), api("GET", "/api/v1/status")]);
+  if (radio.status !== 200 || status.status !== 200) return;
+  const r = radio.data, s = status.data;
+  const rows = [];
+  if (r.kind === "sim") {
+    rows.push(["Radio", "Simulated: nothing is transmitted"]);
+  } else {
+    const verified = r.verified ? "verified by " + r.verified_by.join(", ") : "unverified profile";
+    rows.push(["Radio", r.name ? r.name + " (" + verified + ")" : "Hamlib model " + r.hamlib_model]);
+    rows.push(["CAT", r.answers === null ? "Not checked yet" : r.answers ? "The radio answers" : "The radio does not answer"]);
+    rows.push(["CAT port", (r.port || "none") + (r.serial_speed ? ", " + r.serial_speed + " bps" : "")]);
+    rows.push(["PTT", r.ptt.toUpperCase()]);
+    rows.push(["Sound card", r.audio || "None yet"]);
+    rows.push(["Tuner", r.tuner === "builtin" ? "The radio's built-in tuner" : "None"]);
+  }
+  rows.push(["Modem", s.modem ? "Configured" : "None yet: no messages over the radio"]);
+  rows.push(["Transmit", r.transmit === "ok" ? "Ready" : "Inhibited: " + r.transmit]);
+  rows.push(["Gateway", s.version + (s.commit ? " (" + s.commit + ")" : "")]);
+  $("statuslist").replaceChildren(
+    ...rows.flatMap(([term, text]) => {
+      const dt = document.createElement("dt");
+      dt.textContent = term;
+      const dd = document.createElement("dd");
+      dd.textContent = text;
+      return [dt, dd];
+    }),
+  );
+  if (!$("status").open) $("status").showModal();
 }
 
 // -------------------------------------------------------------------- state
@@ -135,13 +173,18 @@ async function reloadAll(status) {
   const s = status.data;
   state.role = s.you.role;
   state.callsign = s.callsign;
+  // Without a modem the station controls the radio only (decision 0089): no
+  // session opens and no message is sent, so the page offers neither.
+  state.modem = s.modem;
+  $("nomodem").hidden = s.modem;
+  $("newmsg").hidden = state.role === "viewer" || !s.modem;
   $("call").textContent = s.callsign;
   named(s.radio === "sim" ? "Pyrsos-IM" : "Pyrsos gateway", s.callsign);
   const transmit = $("transmit");
   transmit.hidden = false;
   transmit.textContent = s.transmit === "ok" ? "Transmit ready" : "Transmit inhibited: " + s.transmit;
   transmit.className = "pill " + (s.transmit === "ok" ? "ok" : "bad");
-  $("connectform").hidden = state.role !== "operator";
+  $("connectform").hidden = state.role !== "operator" || !s.modem;
   await Promise.all([loadStations(), loadSessions(), loadMessages()]);
 }
 
@@ -354,13 +397,15 @@ function renderStations() {
       text.title = "Open the conversation with " + call;
       text.addEventListener("click", () => openPeer(call));
     }
-    if (state.role === "operator") {
+    if (state.role === "operator" && state.modem) {
       if (session) parts.push(button("Close", (b) => closeSession(session.id, b)));
       else parts.push(button("Connect", () => connect(call)));
     }
     list.append(item(parts));
   }
-  $("nostations").hidden = calls.size > 0;
+  // Without a modem nothing is heard: the page says why the list stays empty.
+  $("nostations").hidden = calls.size > 0 || !state.modem;
+  $("nostationsmodem").hidden = calls.size > 0 || state.modem;
   $("stationcount").textContent = calls.size ? String(calls.size) : "";
 }
 
@@ -426,7 +471,7 @@ function renderPeers() {
     });
     list.append(li);
   }
-  $("nopeers").hidden = all.length > 0 || state.role === "viewer";
+  $("nopeers").hidden = all.length > 0 || state.role === "viewer" || !state.modem;
 }
 
 function openPeer(peer) {
@@ -456,6 +501,8 @@ function renderPeerState() {
     $("peerstate").textContent = "Connected";
   } else if (session) {
     $("peerstate").textContent = sessionLabel(session) + "…";
+  } else if (!state.modem) {
+    $("peerstate").textContent = "No modem: no session can open";
   } else {
     // A message waits for a session; only an operator opens one (decision 0060).
     $("peerstate").textContent = "No session: messages wait until one opens";
@@ -475,8 +522,8 @@ function renderThread() {
   const list = $("msgs");
   list.replaceChildren();
   const composing = state.peer !== null || !$("to").hidden;
-  $("compose").hidden = state.role === "viewer" || !composing;
-  $("start").hidden = state.peer !== null || !$("to").hidden || state.role === "viewer";
+  $("compose").hidden = state.role === "viewer" || !state.modem || !composing;
+  $("start").hidden = state.peer !== null || !$("to").hidden || state.role === "viewer" || !state.modem;
   $("peer").classList.toggle("plain", !state.peer);
   if (!state.peer) {
     $("peer").textContent = $("to").hidden ? "Choose a conversation" : "New message";
@@ -633,7 +680,7 @@ function setupDetail(result) {
 
 function hideAll() {
   for (const id of ["login", "app", "claim", "setup"]) $(id).hidden = true;
-  for (const id of ["signout", "helpbutton", "transmit", "stream"]) $(id).hidden = true;
+  for (const id of ["signout", "helpbutton", "statusbutton", "transmit", "stream"]) $(id).hidden = true;
 }
 
 function showClaim(message) {
@@ -1041,7 +1088,8 @@ async function saveAndStart() {
   done(running, "Station running", "ok");
   state.mode = "station";
   hideAll();
-  start();
+  await start();
+  showStatus(); // what setup did, on the station's own page
   return true;
 }
 
@@ -1151,6 +1199,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("connectform").addEventListener("submit", connectFromForm);
   $("newmsg").addEventListener("click", newMessage);
   $("helpbutton").addEventListener("click", () => $("help").showModal());
+  $("statusbutton").addEventListener("click", showStatus);
+  $("statusclose").addEventListener("click", () => $("status").close());
   $("helpclose").addEventListener("click", () => $("help").close());
   $("peerconnect").addEventListener("click", () => {
     if (state.peer) connect(state.peer);
