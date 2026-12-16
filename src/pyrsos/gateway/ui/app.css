@@ -85,7 +85,8 @@ textarea{resize:vertical}
 
 /* help (decision 0062) */
 .link+.link{margin-left:14px}
-#helpbutton{margin-left:auto}
+#statusbutton{margin-left:auto}
+#statusbutton+#helpbutton{margin-left:14px}
 #helpbutton+#signout{margin-left:14px}
 .nomodem{margin:24px auto 0;max-width:520px;padding:14px 18px;border:1px dashed var(--line);border-radius:14px;color:var(--muted)}
 .nomodem[hidden]{display:none}

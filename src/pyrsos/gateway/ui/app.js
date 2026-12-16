@@ -100,6 +100,7 @@ function showLogin(message) {
   $("login").hidden = false;
   $("signout").hidden = true;
   $("helpbutton").hidden = true;
+  $("statusbutton").hidden = true;
   $("transmit").hidden = true;
   $("stream").hidden = true;
   $("call").textContent = "";
@@ -125,8 +126,44 @@ async function start() {
   $("app").hidden = false;
   $("signout").hidden = false;
   $("helpbutton").hidden = false;
+  $("statusbutton").hidden = false;
   await reloadAll(result);
   openStream();
+}
+
+// ------------------------------------------------------------------- status
+
+// The gateway as it runs: the radio and how it is reached, the sound card, the
+// modem and whether it may transmit, from the gateway each time it is opened.
+async function showStatus() {
+  const [radio, status] = await Promise.all([api("GET", "/api/v1/radio"), api("GET", "/api/v1/status")]);
+  if (radio.status !== 200 || status.status !== 200) return;
+  const r = radio.data, s = status.data;
+  const rows = [];
+  if (r.kind === "sim") {
+    rows.push(["Radio", "Simulated: nothing is transmitted"]);
+  } else {
+    const verified = r.verified ? "verified by " + r.verified_by.join(", ") : "unverified profile";
+    rows.push(["Radio", r.name ? r.name + " (" + verified + ")" : "Hamlib model " + r.hamlib_model]);
+    rows.push(["CAT", r.answers === null ? "Not checked yet" : r.answers ? "The radio answers" : "The radio does not answer"]);
+    rows.push(["CAT port", (r.port || "none") + (r.serial_speed ? ", " + r.serial_speed + " bps" : "")]);
+    rows.push(["PTT", r.ptt.toUpperCase()]);
+    rows.push(["Sound card", r.audio || "None yet"]);
+    rows.push(["Tuner", r.tuner === "builtin" ? "The radio's built-in tuner" : "None"]);
+  }
+  rows.push(["Modem", s.modem ? "Configured" : "None yet: no messages over the radio"]);
+  rows.push(["Transmit", r.transmit === "ok" ? "Ready" : "Inhibited: " + r.transmit]);
+  rows.push(["Gateway", s.version + (s.commit ? " (" + s.commit + ")" : "")]);
+  $("statuslist").replaceChildren(
+    ...rows.flatMap(([term, text]) => {
+      const dt = document.createElement("dt");
+      dt.textContent = term;
+      const dd = document.createElement("dd");
+      dd.textContent = text;
+      return [dt, dd];
+    }),
+  );
+  if (!$("status").open) $("status").showModal();
 }
 
 // -------------------------------------------------------------------- state
@@ -641,7 +678,7 @@ function setupDetail(result) {
 
 function hideAll() {
   for (const id of ["login", "app", "claim", "setup"]) $(id).hidden = true;
-  for (const id of ["signout", "helpbutton", "transmit", "stream"]) $(id).hidden = true;
+  for (const id of ["signout", "helpbutton", "statusbutton", "transmit", "stream"]) $(id).hidden = true;
 }
 
 function showClaim(message) {
@@ -1049,7 +1086,8 @@ async function saveAndStart() {
   done(running, "Station running", "ok");
   state.mode = "station";
   hideAll();
-  start();
+  await start();
+  showStatus(); // what setup did, on the station's own page
   return true;
 }
 
@@ -1159,6 +1197,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("connectform").addEventListener("submit", connectFromForm);
   $("newmsg").addEventListener("click", newMessage);
   $("helpbutton").addEventListener("click", () => $("help").showModal());
+  $("statusbutton").addEventListener("click", showStatus);
+  $("statusclose").addEventListener("click", () => $("status").close());
   $("helpclose").addEventListener("click", () => $("help").close());
   $("peerconnect").addEventListener("click", () => {
     if (state.peer) connect(state.peer);

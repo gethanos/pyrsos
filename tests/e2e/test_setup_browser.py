@@ -152,6 +152,21 @@ def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
                 assert page.inner_text("#brandname") == "Pyrsos gateway"
                 assert page.title() == "Pyrsos gateway · SV1TEU"
                 assert page.locator("#helpdemo").is_hidden()
+                # What setup did stays readable: the station's Status opens once,
+                # from the gateway, and again from the header.
+                page.locator("#status[open]").wait_for(timeout=10_000)
+                status = page.inner_text("#statuslist")
+                for line in (
+                    "Kenwood TS-480 (unverified profile)",
+                    "38400 bps",
+                    "PTT\nRTS",
+                    "None yet: no messages over the radio",
+                ):
+                    assert line in status, status
+                page.click("#statusclose")
+                page.click("#statusbutton")
+                page.locator("#status[open]").wait_for(timeout=10_000)
+                page.click("#statusclose")
                 # No modem yet: the page says so, and offers no session or message
                 # to send, rather than an error when one is tried.
                 page.locator("#nomodem", has_text="No modem yet").wait_for(timeout=10_000)

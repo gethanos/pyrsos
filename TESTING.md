@@ -125,8 +125,10 @@ not found at all, use *My radio isn't listed*. Where opening the port can key th
 statement that an antenna or a dummy load is connected. Press **Set up**: the gateway finds the
 CAT rate, takes the PTT method and sound card from the radio's profile and from what it found on
 USB, tests the radio, writes the station file and starts from it on the same address, listing
-each step; the page then becomes the station's own. It has no modem yet, so it says so and
-offers no message to send. If the radio does not answer, nothing is saved and the page says what
+each step; the page then becomes the station's own and opens **Status**, which shows the radio,
+its CAT port and rate, the PTT method, the sound card and the tuner, as the gateway runs them;
+**Status** beside **Help** opens it again. It has no modem yet, so the page says so and offers no
+message to send. If the radio does not answer, nothing is saved and the page says what
 to check. To change what the gateway chose, see the station file or run the PTT test (see
 below) first, open **Advanced**.
 

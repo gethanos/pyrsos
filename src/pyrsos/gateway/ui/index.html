@@ -15,6 +15,7 @@
   <span class="call" id="call"></span>
   <span class="pill" id="transmit" hidden></span>
   <span class="pill" id="stream" hidden></span>
+  <button class="link" id="statusbutton" type="button" hidden>Status</button>
   <button class="link" id="helpbutton" type="button" hidden>Help</button>
   <button class="link" id="signout" type="button" hidden>Sign out</button>
 </header>
@@ -187,6 +188,10 @@
     </section>
   </div>
 </main>
+<dialog class="help" id="status" aria-labelledby="statustitle">
+  <header><h2 id="statustitle">Gateway status</h2><button class="link" id="statusclose" type="button">Close</button></header>
+  <dl id="statuslist"></dl>
+</dialog>
 <dialog class="help" id="help" aria-labelledby="helptitle">
   <header><h2 id="helptitle">How this works</h2><button class="link" id="helpclose" type="button">Close</button></header>
   <h3>Stations</h3>
