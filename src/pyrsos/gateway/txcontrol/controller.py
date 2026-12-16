@@ -59,7 +59,9 @@ into one the gateway lifts by itself. Between the two, ``emergency_stop`` stays
 once set. ``recover()``, with no grant, nothing in flight and the radio healthy,
 releases PTT again by the most direct path, then reads it back as
 ``recovered()`` does; released, the inhibit is lifted, whatever its reason; read
-keyed, the fault path runs again as ``ptt_stuck``. The readback counts as in
+keyed, the fault path runs again as ``ptt_stuck``, except after a tune past its
+limit, where ``tune_overrun`` stays, as for ``recovered()``: the radio may still
+be finishing its tune. The readback counts as in
 flight, so nothing keys and no second recovery starts while it runs.
 
 **A station without a modem.** The adapter's latch holds keying until the
@@ -494,8 +496,10 @@ class TxController:
     async def recover(self) -> str:
         """The operator's recovery (decision 0096): "ok" once the inhibit is lifted,
         else why not: ``not_inhibited``, ``radio_busy``, ``radio_unhealthy``,
-        ``ptt_stuck`` (PTT read keyed: the fault path again) or ``ptt_unverified``
-        (no readback, or a fault during it: the inhibit stays)."""
+        ``ptt_stuck`` (PTT read keyed: the fault path again), ``tune_in_progress``
+        (PTT read keyed after a tune past its limit: ``tune_overrun`` stays, as
+        the radio ends its tune) or ``ptt_unverified`` (no readback, or a fault
+        during it: the inhibit stays)."""
         if self.inhibited is None:
             return "not_inhibited"
         if self._grant is not None or self._in_flight:
@@ -518,8 +522,9 @@ class TxController:
         if self._faults != faults:
             return "ptt_unverified"
         if not released:
-            if self.inhibited != "tune_overrun":
-                self._drop("ptt_stuck")
+            if self.inhibited == "tune_overrun":
+                return "tune_in_progress"  # the radio ends its tune (decision 0090)
+            self._drop("ptt_stuck")
             return "ptt_stuck"
         self.inhibited = None
         self.log.append((self._now(), "recovered"))

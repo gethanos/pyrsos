@@ -54,7 +54,10 @@ Two further facts from the code:
    3. PTT is read back as `recovered()` reads it: settle, confirmation window, and no fault
       during the readback.
    4. Released: the inhibit is lifted; answer 200 `{"transmit": "ok", "cleared": REASON}`.
-      Read keyed: the fault path again as `ptt_stuck` (held); answer 409 `ptt_stuck`. Readback
+      Read keyed: the fault path again as `ptt_stuck` (held); answer 409 `ptt_stuck`. After a
+      tune past its limit, read keyed: `tune_overrun` stays, since the radio may still be
+      finishing its tune (0090) and the inhibit holds while PTT reads keyed; answer 409
+      `tune_in_progress`. Readback
       failed or timed out, or a fault during it: the inhibit stays, a held one with its reason,
       any other as `ptt_unverified`, as after any failed readback; answer 409 `ptt_unverified`.
 5. **No transmission during recovery.** The inhibit stays latched until the readback has

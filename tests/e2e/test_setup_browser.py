@@ -168,7 +168,9 @@ def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
                 page.locator("#status[open]").wait_for(timeout=10_000)
                 assert page.is_hidden("#statusactions")  # nothing to recover
                 page.click("#statusclose")
-                # Stop, then the operator's recovery (decision 0096).
+                # Stop, then the operator's recovery (decision 0096). The event
+                # stream is shut first: the page shows what the answers say.
+                page.evaluate("state.socket.onclose = null; state.socket.close()")
                 page.click("#stopbutton")
                 page.locator("#transmit", has_text="emergency_stop").wait_for(timeout=10_000)
                 page.click("#statusbutton")

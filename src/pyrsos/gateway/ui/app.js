@@ -173,6 +173,7 @@ const RECOVERY_REFUSED = {
   radio_busy: "The radio is busy. Try again in a moment.",
   radio_unhealthy: "The radio does not answer. Check it and its cable first.",
   ptt_stuck: "PTT still reads keyed. Check the radio, then recover again.",
+  tune_in_progress: "The radio is still finishing its tune. Transmitting is allowed again once it ends.",
   ptt_unverified: "PTT could not be read back. Try again.",
 };
 
@@ -196,7 +197,7 @@ async function recoverTransmit() {
       result && result.status === 200 ? "Recovered: transmitting is allowed again."
       : !result ? "The gateway did not answer."
       : RECOVERY_REFUSED[d] || detail(result);
-    await showStatus();
+    await Promise.all([reloadAll(), showStatus()]); // the header's transmit state too
   } finally {
     $("recoverbutton").disabled = false;
   }

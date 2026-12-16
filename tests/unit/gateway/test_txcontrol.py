@@ -920,6 +920,10 @@ def test_a_tune_past_the_key_down_limit_is_an_overrun_the_radio_ends() -> None:
     assert ("tuned" not in [what for _, what in ctl.log]) and radio.tune_reads > 0
     assert not recovered(ctl)  # the radio is still tuning
     assert ctl.inhibited == "tune_overrun"
+    # The operator's recovery while it tunes says so and leaves tune_overrun,
+    # which the gateway lifts once the tune ends (decisions 0090, 0096).
+    assert recover(ctl) == "tune_in_progress"
+    assert ctl.inhibited == "tune_overrun"
     radio.tune_reads = 0  # its tune ends
     assert recovered(ctl) and ctl.inhibited is None
 
