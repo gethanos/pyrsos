@@ -69,9 +69,13 @@ def powershell() -> str | None:
 
 
 def run_sh(
-    world: dict[str, Path], *args: str, path: str | None = None
+    world: dict[str, Path],
+    *args: str,
+    path: str | None = None,
+    cwd: Path | None = None,
+    **extra: str,
 ) -> subprocess.CompletedProcess[str]:
-    env = environment(world)
+    env = {**environment(world), **extra}
     if path is not None:
         env["PATH"] = path
     sh = shutil.which("sh")
@@ -79,6 +83,7 @@ def run_sh(
     return subprocess.run(
         [sh, str(ROOT / "tools" / "try.sh"), *args],
         env=env,
+        cwd=cwd,
         capture_output=True,
         text=True,
         timeout=120,
@@ -197,6 +202,22 @@ def test_station_installs_and_names_the_gateway_with_its_station_file(
     assert (world["clone"] / "b.txt").exists()
     station = world["home"] / "pyrsos-station.toml"
     assert f"uv run python -m pyrsos.gateway {station}" in done.stdout
+
+
+@linux_sh
+def test_a_station_file_named_relatively_is_named_from_where_the_line_runs(
+    world: dict[str, Path], tmp_path: Path
+) -> None:
+    # The gateway starts in the clone; a relative PYRSOS_STATION still means the
+    # file beside the operator, not one in the clone.
+    rigctld = world["bin"] / "rigctld"
+    rigctld.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    rigctld.chmod(0o755)
+    here = tmp_path / "here"
+    here.mkdir()
+    done = run_sh(world, "station", cwd=here, PYRSOS_STATION="mine.toml")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"pyrsos.gateway {here / 'mine.toml'}" in done.stdout
 
 
 @linux_sh

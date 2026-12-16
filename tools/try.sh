@@ -43,6 +43,10 @@ main() {
     repo=https://github.com/gethanos/pyrsos.git
     dir=${PYRSOS_DIR:-"$HOME/pyrsos"}
     station=${PYRSOS_STATION:-"$HOME/pyrsos-station.toml"}
+    case "$station" in
+    /*) ;;
+    *) station="$PWD/$station" ;; # named from here; the gateway starts in the clone
+    esac
     case "${1:-demo}" in
     demo) mode=demo ;;
     station)
