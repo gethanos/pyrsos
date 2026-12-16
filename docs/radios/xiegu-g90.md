@@ -31,3 +31,16 @@ Profile `xiegu-g90`, Hamlib model 3088.
 - With the tuner switched off, the radio's tune switches it on, as its TUNE key does.
 - Not measured: turnaround and duty cycle (they need a modem), other operating modes, an antenna
   with a poor match.
+
+## SV1TEU, 2026-12-16: setup in the browser
+
+- Station as above: Raspberry Pi, Hamlib 4.6.2, the CH340 cable at USB 1-1.3.4 behind the hub
+  at 1-1.3; a C-Media USB sound card at 1-1.3.1 on the same hub. Pyrsos: `main` at 78750ff,
+  started with `tools/try.sh station`, set up through an SSH tunnel.
+- The radio was found as a USB serial adapter; the CH340 does not name the radio, so the model
+  was chosen under "Which radio?" as Xiegu G90. Advanced was not used.
+- The opening statement was asked (the cable is not the radio's own USB). The transmit relay
+  clicked once when Set up opened the port; no transmission was seen.
+- The gateway found the CAT rate, 19200 bps, and paired the C-Media card as the only sound card
+  on the cable's hub. PTT by CAT, the profile's. The station started without a modem; its Status
+  read: the radio answers, PTT CAT, tuner none, transmit ready.

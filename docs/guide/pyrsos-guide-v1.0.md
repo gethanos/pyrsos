@@ -836,8 +836,8 @@ radio, in this order, before M6:
   with its loopback checks, the one-time code and the claim (done); the setup endpoints on the
   setup module shared with the terminal wizard, which gains the built-in tuner step for both,
   the save and the move to normal operation (done); the setup pages with a browser test on simulated
-  hardware (done). Next, a test on a real station. The terminal wizard stays a full way to set up a
-  station without a browser.
+  hardware (done); a test on a real station, the Xiegu G90 (done, docs/radios/xiegu-g90.md). The
+  terminal wizard stays a full way to set up a station without a browser.
 - **Message history:** a retention period for inbox, outbox and history, chosen after field use;
   pagination is done (decision 0081). The received-UID record keeps its own lifetime: deleting a
   message from the history must never delete its UID.
