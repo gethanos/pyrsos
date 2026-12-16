@@ -4,22 +4,29 @@ it: printed on standard output, for the operator at the terminal."""
 
 from __future__ import annotations
 
-from pyrsos.gateway.config import ApiConfig
+from pyrsos.gateway.config import ApiConfig, loopback
 
-LOCAL = ("127.0.0.1", "localhost", "::1")
+WILDCARD = ("", "0.0.0.0", "::")  # every address of this machine
 
 
 def reach(api: ApiConfig, hostname: str) -> list[str]:
-    """Lines naming the page's address and, for a gateway that listens on this
-    machine only, the SSH tunnel from another one."""
+    """Lines naming the page's address: on this machine only, its own address
+    and the SSH tunnel from another machine; on every address, the machine's
+    name; on one address, that address."""
     scheme = "https" if api.tls_cert is not None else "http"
-    if api.listen in LOCAL:
+    if loopback(api.listen):
+        host = _in_url(api.listen)
         return [
-            f"Open {scheme}://127.0.0.1:{api.port}/ in a browser on this machine.",
+            f"Open {scheme}://{host}:{api.port}/ in a browser on this machine.",
             "From another machine, open an SSH tunnel first and use the same address there:",
-            f"  ssh -L {api.port}:127.0.0.1:{api.port} {hostname}",
+            f"  ssh -L {api.port}:{host}:{api.port} {hostname}",
         ]
-    return [f"Open {scheme}://{hostname}:{api.port}/ in a browser."]
+    host = hostname if api.listen in WILDCARD else _in_url(api.listen)
+    return [f"Open {scheme}://{host}:{api.port}/ in a browser."]
+
+
+def _in_url(host: str) -> str:
+    return f"[{host}]" if ":" in host else host
 
 
 def token_command(station_file: str, name: str = "NAME") -> str:

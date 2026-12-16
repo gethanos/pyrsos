@@ -585,8 +585,6 @@ def test_the_event_stream_closes_try_again_on_a_failing_store(
 
 
 def test_the_running_gateway_says_where_its_page_is_and_how_to_sign_in(tmp_path: Path) -> None:
-    from dataclasses import replace
-
     from pyrsos.gateway.__main__ import running_note
     from pyrsos.gateway.config import load_config
 
@@ -600,7 +598,26 @@ def test_the_running_gateway_says_where_its_page_is_and_how_to_sign_in(tmp_path:
     assert "Open http://127.0.0.1:8080/ in a browser on this machine." in note
     assert "ssh -L 8080:127.0.0.1:8080 hamrasp" in note
     assert f"uv run python -m pyrsos.gateway.tokens {station} add NAME operator" in note
-    # Listening beyond this machine: the address by name, no tunnel.
-    wide = replace(config, api=replace(config.api, listen="0.0.0.0"))
-    note = running_note(wide, "hamrasp")
-    assert "Open http://hamrasp:8080/ in a browser." in note and "ssh -L" not in note
+
+
+def test_the_page_is_named_by_the_address_the_gateway_listens_on() -> None:
+    # On this machine only: that address, and the tunnel to it. On every address:
+    # the machine's name. On one other address: that address, which another
+    # machine reaches, rather than a name it may not resolve.
+    from pathlib import Path
+
+    from pyrsos.gateway.config import ApiConfig
+    from pyrsos.gateway.reach import reach
+
+    def lines(listen: str, tls: bool = False) -> list[str]:
+        cert = Path("cert.pem") if tls else None
+        return reach(ApiConfig(listen=listen, port=8443, tls_cert=cert, tls_key=cert), "hamrasp")
+
+    assert lines("127.0.0.2")[0] == "Open http://127.0.0.2:8443/ in a browser on this machine."
+    assert lines("127.0.0.2")[2] == "  ssh -L 8443:127.0.0.2:8443 hamrasp"
+    assert lines("::1")[0] == "Open http://[::1]:8443/ in a browser on this machine."
+    assert lines("localhost")[2] == "  ssh -L 8443:localhost:8443 hamrasp"
+    for wildcard in ("0.0.0.0", "::"):
+        assert lines(wildcard, tls=True) == ["Open https://hamrasp:8443/ in a browser."]
+    assert lines("192.168.1.199", tls=True) == ["Open https://192.168.1.199:8443/ in a browser."]
+    assert lines("fd00::7", tls=True) == ["Open https://[fd00::7]:8443/ in a browser."]
