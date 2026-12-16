@@ -446,10 +446,11 @@ def test_the_controller_on_a_real_rigctld_ends_cuts_and_inhibits() -> None:
             assert ctl.inhibited == "ptt_stuck"  # the radio still transmits
             with pytest.raises(TxDenied):
                 await ctl.request(req)
-            assert not await ctl.recovered()
+            assert await ctl.recover() == "ptt_stuck"  # still transmitting
             radio.stuck = False
             radio.transmitting = False  # the operator switched it off and on
-            assert await ctl.recovered()
+            assert not await ctl.recovered()  # held for the operator (decision 0096)
+            assert await ctl.recover() == "ok"
         finally:
             await client.close()
             await o.stop()

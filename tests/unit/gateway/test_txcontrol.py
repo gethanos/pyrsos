@@ -80,12 +80,16 @@ def test_duty_validation() -> None:
 
 
 def setup(
-    *, fraction: float = 1.0, listen_ms: int = 0, quiet_since: int = -1_000_000
+    *,
+    fraction: float = 1.0,
+    listen_ms: int = 0,
+    quiet_since: int = -1_000_000,
+    radio: SimRadio | None = None,
 ) -> tuple[Simulation, SimRadio, TxController]:
     """A controller whose busy detector last reported the channel quiet at
     ``quiet_since`` (decision 0078)."""
     sim = Simulation(1)
-    radio = SimRadio()
+    radio = radio if radio is not None else SimRadio()
     policy = TxPolicy(frozenset({1}), {1: (BAND,)}, DutyCycle(10_000, fraction, 60_000), listen_ms)
     clock = sim.add_station("A").clock
     ctl = TxController(clock, sim, radio, policy)
@@ -105,6 +109,10 @@ async def transmit(ctl: TxController, req: TxRequest = REQ) -> None:
 
 def recovered(ctl: TxController) -> bool:
     return asyncio.run(ctl.recovered())
+
+
+def recover(ctl: TxController) -> str:
+    return asyncio.run(ctl.recover())
 
 
 def denied(ctl: TxController, req: TxRequest = REQ) -> str:
@@ -240,7 +248,8 @@ def test_stuck_ptt_is_released_hard_and_inhibits() -> None:
     assert not radio.keyed  # dropped by the direct path
     assert ctl.inhibited == "ptt_stuck"
     assert denied(ctl) == "inhibited"
-    assert recovered(ctl)
+    assert not recovered(ctl)  # held for the operator (decision 0096)
+    assert recover(ctl) == "ok"
     asyncio.run(transmit(ctl))
 
 
@@ -289,7 +298,8 @@ def test_emergency_stop_and_unhealthy_radio() -> None:
     asyncio.run(stopped())
     assert ctl.inhibited == "emergency_stop"
     asyncio.run(ctl.emergency_stop())  # again, with nothing keyed
-    assert recovered(ctl)
+    assert not recovered(ctl)  # held for the operator (decision 0096)
+    assert recover(ctl) == "ok"
     radio.healthy = False
     assert denied(ctl) == "radio_unhealthy"
     radio.healthy, radio.keyed = True, True  # keyed by something else
@@ -661,19 +671,102 @@ def test_a_fault_during_the_recovery_readback_keeps_the_inhibit() -> None:
     async def go() -> None:
         radio = SlowRadio()
         ctl = loop_controller(radio)
-        await ctl.emergency_stop()
-        for fault in ("radio_fault", "emergency_stop"):
+        ctl.radio_fault()
+        for fault in ("radio_fault", "ptt_unverified"):
             radio.readback_gate.clear()
             recovering = asyncio.ensure_future(ctl.recovered())
             await asyncio.sleep(0.05)
-            if fault == "radio_fault":
-                ctl.radio_fault()  # during the recovery's readback
-            else:
-                await ctl.emergency_stop()
+            ctl.inhibit(fault)  # during the recovery's readback
             radio.readback_gate.set()
             assert not await recovering  # the readback said released, but too early
             assert ctl.inhibited == fault
         assert await ctl.recovered()  # a readback begun after the faults decides
+
+    asyncio.run(go())
+
+
+def test_a_fault_during_the_operators_recovery_keeps_the_held_inhibit() -> None:
+    async def go() -> None:
+        radio = SlowRadio()
+        ctl = loop_controller(radio)
+        await ctl.emergency_stop()
+        for fault in ("radio_fault", "emergency_stop"):
+            radio.readback_gate.clear()
+            recovering = asyncio.ensure_future(ctl.recover())
+            await asyncio.sleep(0.05)
+            ctl.inhibit(fault)  # during the recovery's readback
+            radio.readback_gate.set()
+            assert await recovering == "ptt_unverified"
+            assert ctl.inhibited == "emergency_stop"  # held, whatever came after
+        assert await ctl.recover() == "ok"
+
+    asyncio.run(go())
+
+
+def test_a_held_inhibit_keeps_its_reason_over_a_later_fault() -> None:
+    # Decision 0096: a later fault does all the fault path does, but an inhibit
+    # held for the operator is never turned into one the gateway lifts itself.
+    _, radio, ctl = setup()
+    asyncio.run(ctl.emergency_stop())
+    radio.healthy = False
+    ctl.radio_fault()
+    assert ctl.inhibited == "emergency_stop"
+    assert ("radio_fault while inhibited emergency_stop") in [w for _, w in ctl.log]
+    radio.healthy = True
+    assert not recovered(ctl)  # the gateway's own recovery leaves it
+    assert ctl.inhibited == "emergency_stop"
+    _, radio, ctl = setup()
+    radio.stuck = True
+    asyncio.run(transmit(ctl))
+    assert ctl.inhibited == "ptt_stuck"
+    ctl.radio_fault()
+    assert ctl.inhibited == "ptt_stuck"  # held over a fault the gateway lifts
+    asyncio.run(ctl.emergency_stop())
+    assert ctl.inhibited == "emergency_stop"  # the operator's stop goes over it
+    ctl.inhibit("ptt_stuck")
+    assert ctl.inhibited == "emergency_stop"  # and stays
+
+
+class NoRelease(SimRadio):
+    """A radio whose direct release does not take: a stuck relay."""
+
+    def release(self) -> None:
+        pass
+
+
+def test_the_operators_recovery_refuses_without_touching_the_inhibit() -> None:
+    _, radio, ctl = setup()
+    assert recover(ctl) == "not_inhibited"
+    asyncio.run(ctl.emergency_stop())
+    radio.healthy = False
+    assert recover(ctl) == "radio_unhealthy"
+    assert ctl.inhibited == "emergency_stop"
+    radio.healthy = True
+    radio.keyed = True  # keyed by something else since the stop
+    assert recover(ctl) == "ok"  # released again first, then read back
+    assert not radio.keyed and ctl.inhibited is None
+    asyncio.run(transmit(ctl))
+    # A release that does not take: PTT reads keyed, the fault path runs again.
+    _, radio, ctl = setup(radio=NoRelease())
+    asyncio.run(ctl.emergency_stop())
+    radio.keyed = True
+    assert recover(ctl) == "ptt_stuck"
+    assert ctl.inhibited == "emergency_stop"  # the stop stays over ptt_stuck
+
+
+def test_nothing_keys_and_no_second_recovery_starts_while_one_runs() -> None:
+    async def go() -> None:
+        radio = SlowRadio()
+        ctl = loop_controller(radio)
+        await ctl.emergency_stop()
+        radio.readback_gate.clear()
+        recovering = asyncio.ensure_future(ctl.recover())
+        await asyncio.sleep(0.05)
+        assert await ctl.recover() == "radio_busy"
+        with pytest.raises(TxDenied):
+            await ctl.request(REQ)  # still inhibited until the readback passes
+        radio.readback_gate.set()
+        assert await recovering == "ok"
 
     asyncio.run(go())
 
@@ -826,6 +919,10 @@ def test_a_tune_past_the_key_down_limit_is_an_overrun_the_radio_ends() -> None:
     assert ctl.inhibited == "tune_overrun" and ctl.idle
     assert ("tuned" not in [what for _, what in ctl.log]) and radio.tune_reads > 0
     assert not recovered(ctl)  # the radio is still tuning
+    assert ctl.inhibited == "tune_overrun"
+    # The operator's recovery while it tunes says so and leaves tune_overrun,
+    # which the gateway lifts once the tune ends (decisions 0090, 0096).
+    assert recover(ctl) == "tune_in_progress"
     assert ctl.inhibited == "tune_overrun"
     radio.tune_reads = 0  # its tune ends
     assert recovered(ctl) and ctl.inhibited is None

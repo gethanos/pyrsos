@@ -51,6 +51,19 @@ until ``recovered()``, with nothing in flight, finds the radio healthy and PTT
 read back released, and no fault has taken the fault path while that readback
 ran: a readback begun before a fault says nothing about the radio after it.
 
+**Held for the operator** (decision 0096): ``ptt_stuck`` and ``emergency_stop``
+are lifted only by ``recover()``, the operator's recovery, never by
+``recovered()``. A fault taking the fault path while one is latched does all the
+fault path does but leaves the latched reason: a held inhibit is never turned
+into one the gateway lifts by itself. Between the two, ``emergency_stop`` stays
+once set. ``recover()``, with no grant, nothing in flight and the radio healthy,
+releases PTT again by the most direct path, then reads it back as
+``recovered()`` does; released, the inhibit is lifted, whatever its reason; read
+keyed, the fault path runs again as ``ptt_stuck``, except after a tune past its
+limit, where ``tune_overrun`` stays, as for ``recovered()``: the radio may still
+be finishing its tune. The readback counts as in
+flight, so nothing keys and no second recovery starts while it runs.
+
 **A station without a modem.** The adapter's latch holds keying until the
 modem says it is ready (spec 13.3). A station with no modem configured has no
 adapter to wait for and no channel assessment to make: what it keys, such as
@@ -77,6 +90,10 @@ from typing import TYPE_CHECKING, Any, Protocol
 from pyrsos.codec.clock import Clock
 from pyrsos.gateway.txcontrol.dutycycle import DutyCycle
 from pyrsos.gateway.txcontrol.interface import Ptt, TxDenied, TxRequest
+
+# Inhibits only the operator lifts (decision 0096); the rest the gateway lifts once
+# the radio answers and PTT reads back released.
+HELD = frozenset({"ptt_stuck", "emergency_stop"})
 
 
 class Scheduler(Protocol):
@@ -445,9 +462,13 @@ class TxController:
         so no failure of the release itself can leave the controller able to key
         (decision 0071)."""
         now = self._now()
-        self.inhibited = reason
+        held = self.inhibited
+        if held == "emergency_stop" or (held in HELD and reason not in HELD):
+            self.log.append((now, f"{reason} while inhibited {held}"))
+        else:
+            self.inhibited = reason
+            self.log.append((now, f"inhibited {reason}"))
         self._faults += 1
-        self.log.append((now, f"inhibited {reason}"))
         grant, self._grant = self._grant, None
         if grant is not None:
             if grant.keyed_at is not None and grant.ended_at is None:
@@ -464,23 +485,50 @@ class TxController:
         unkeyed, with no grant holding the radio and nothing in flight: what those
         still do decides first. A fault during the readback keeps the inhibit; a
         readback that finds PTT keyed takes the fault path, as ``ptt_stuck``, except
-        after a tune past its limit, which the radio may still be finishing."""
+        after a tune past its limit, which the radio may still be finishing. An
+        inhibit held for the operator is left to ``recover()``."""
+        if self.inhibited in HELD:
+            return False
         if self._grant is not None or self._in_flight or not self.radio.healthy:
             return False
+        return await self._read_back_and_lift() == "ok"
+
+    async def recover(self) -> str:
+        """The operator's recovery (decision 0096): "ok" once the inhibit is lifted,
+        else why not: ``not_inhibited``, ``radio_busy``, ``radio_unhealthy``,
+        ``ptt_stuck`` (PTT read keyed: the fault path again), ``tune_in_progress``
+        (PTT read keyed after a tune past its limit: ``tune_overrun`` stays, as
+        the radio ends its tune) or ``ptt_unverified`` (no readback, or a fault
+        during it: the inhibit stays)."""
+        if self.inhibited is None:
+            return "not_inhibited"
+        if self._grant is not None or self._in_flight:
+            return "radio_busy"
+        if not self.radio.healthy:
+            return "radio_unhealthy"
+        try:
+            self.radio.release()  # again: the operator may have corrected a cause
+        except Exception as e:  # the readback says whether it took
+            self.log.append((self._now(), f"direct PTT release failed: {e}"))
+        return await self._read_back_and_lift()
+
+    async def _read_back_and_lift(self) -> str:
+        """PTT read back; lifts the inhibit if released with no fault meanwhile."""
         faults = self._faults
         try:
             released = await self._radio_op("PTT read-back", self.radio.released)
         except Exception:
-            return False  # cannot verify: stays inhibited
+            return "ptt_unverified"  # cannot verify: stays inhibited
         if self._faults != faults:
-            return False
+            return "ptt_unverified"
         if not released:
-            if self.inhibited != "tune_overrun":
-                self._drop("ptt_stuck")
-            return False
+            if self.inhibited == "tune_overrun":
+                return "tune_in_progress"  # the radio ends its tune (decision 0090)
+            self._drop("ptt_stuck")
+            return "ptt_stuck"
         self.inhibited = None
         self.log.append((self._now(), "recovered"))
-        return True
+        return "ok"
 
     def _now(self) -> int:
         return self.clock.monotonic_ms()

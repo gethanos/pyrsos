@@ -101,6 +101,7 @@ function showLogin(message) {
   $("signout").hidden = true;
   $("helpbutton").hidden = true;
   $("statusbutton").hidden = true;
+  $("stopbutton").hidden = true;
   $("transmit").hidden = true;
   $("stream").hidden = true;
   $("call").textContent = "";
@@ -154,6 +155,7 @@ async function showStatus() {
   rows.push(["Modem", s.modem ? "Configured" : "None yet: no messages over the radio"]);
   rows.push(["Transmit", r.transmit === "ok" ? "Ready" : "Inhibited: " + r.transmit]);
   rows.push(["Gateway", s.version + (s.commit ? " (" + s.commit + ")" : "")]);
+  $("statusactions").hidden = r.kind === "sim" || r.transmit === "ok" || s.you.role !== "operator";
   $("statuslist").replaceChildren(
     ...rows.flatMap(([term, text]) => {
       const dt = document.createElement("dt");
@@ -164,6 +166,41 @@ async function showStatus() {
     }),
   );
   if (!$("status").open) $("status").showModal();
+}
+
+const RECOVERY_REFUSED = {
+  not_inhibited: "Nothing to recover: transmitting is allowed.",
+  radio_busy: "The radio is busy. Try again in a moment.",
+  radio_unhealthy: "The radio does not answer. Check it and its cable first.",
+  ptt_stuck: "PTT still reads keyed. Check the radio, then recover again.",
+  tune_in_progress: "The radio is still finishing its tune. Transmitting is allowed again once it ends.",
+  ptt_unverified: "PTT could not be read back. Try again.",
+};
+
+async function stopTransmitting() {
+  const result = await api("POST", "/api/v1/radio/stop").catch(() => null);
+  if (!result || result.status !== 200) {
+    $("transmit").textContent = "Stop refused: " + (result ? detail(result) : "the gateway did not answer");
+    $("transmit").className = "pill bad";
+    return;
+  }
+  await reloadAll();
+}
+
+async function recoverTransmit() {
+  $("recoverbutton").disabled = true;
+  $("statusresult").textContent = "Reading PTT back from the radio...";
+  try {
+    const result = await api("POST", "/api/v1/radio/recover").catch(() => null);
+    const d = result && result.data && result.data.detail;
+    $("statusresult").textContent =
+      result && result.status === 200 ? "Recovered: transmitting is allowed again."
+      : !result ? "The gateway did not answer."
+      : RECOVERY_REFUSED[d] || detail(result);
+    await Promise.all([reloadAll(), showStatus()]); // the header's transmit state too
+  } finally {
+    $("recoverbutton").disabled = false;
+  }
 }
 
 // -------------------------------------------------------------------- state
@@ -180,6 +217,9 @@ async function reloadAll(status) {
   $("newmsg").hidden = state.role === "viewer" || !s.modem;
   $("call").textContent = s.callsign;
   named(s.radio === "sim" ? "Pyrsos-IM" : "Pyrsos gateway", s.callsign);
+  // Stopping is for any user or operator of a real radio; recovery is the
+  // operator's, in Status (decision 0096).
+  $("stopbutton").hidden = s.radio !== "rigctld" || state.role === "viewer";
   const transmit = $("transmit");
   transmit.hidden = false;
   transmit.textContent = s.transmit === "ok" ? "Transmit ready" : "Transmit inhibited: " + s.transmit;
@@ -680,7 +720,7 @@ function setupDetail(result) {
 
 function hideAll() {
   for (const id of ["login", "app", "claim", "setup"]) $(id).hidden = true;
-  for (const id of ["signout", "helpbutton", "statusbutton", "transmit", "stream"]) $(id).hidden = true;
+  for (const id of ["signout", "helpbutton", "statusbutton", "stopbutton", "transmit", "stream"]) $(id).hidden = true;
 }
 
 function showClaim(message) {
@@ -1199,7 +1239,12 @@ document.addEventListener("DOMContentLoaded", () => {
   $("connectform").addEventListener("submit", connectFromForm);
   $("newmsg").addEventListener("click", newMessage);
   $("helpbutton").addEventListener("click", () => $("help").showModal());
-  $("statusbutton").addEventListener("click", showStatus);
+  $("statusbutton").addEventListener("click", () => {
+    $("statusresult").textContent = "";
+    showStatus();
+  });
+  $("stopbutton").addEventListener("click", stopTransmitting);
+  $("recoverbutton").addEventListener("click", recoverTransmit);
   $("statusclose").addEventListener("click", () => $("status").close());
   $("helpclose").addEventListener("click", () => $("help").close());
   $("peerconnect").addEventListener("click", () => {

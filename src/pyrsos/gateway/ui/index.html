@@ -14,6 +14,7 @@
   <span class="brand"><svg viewBox="0 0 20 24" aria-hidden="true"><path d="M10 1c2 4 6 7 6 12a6 6 0 0 1-12 0c0-3 2-5 3-7 .8 2 2 3 3 3-.7-3-.7-5 0-8z"/></svg><span id="brandname">Pyrsos-IM</span></span>
   <span class="call" id="call"></span>
   <span class="pill" id="transmit" hidden></span>
+  <button class="btn stop small" id="stopbutton" type="button" hidden title="Stop any transmission now">Stop</button>
   <span class="pill" id="stream" hidden></span>
   <button class="link" id="statusbutton" type="button" hidden>Status</button>
   <button class="link" id="helpbutton" type="button" hidden>Help</button>
@@ -192,6 +193,11 @@
 <dialog class="help" id="status" aria-labelledby="statustitle">
   <header><h2 id="statustitle">Gateway status</h2><button class="link" id="statusclose" type="button">Close</button></header>
   <dl id="statuslist"></dl>
+  <p class="statusactions" id="statusactions" hidden>
+    <button class="btn ghost small" id="recoverbutton" type="button">Recover</button>
+    <span class="muted small">Check the radio first. Transmitting is allowed again once PTT reads back released.</span>
+  </p>
+  <p class="small" id="statusresult" role="status"></p>
 </dialog>
 <dialog class="help" id="help" aria-labelledby="helptitle">
   <header><h2 id="helptitle">How this works</h2><button class="link" id="helpclose" type="button">Close</button></header>

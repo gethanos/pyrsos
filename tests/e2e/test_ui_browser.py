@@ -110,6 +110,7 @@ def test_two_operators_talk_through_the_interface(demo) -> None:  # type: ignore
         assert a.inner_text("#brandname") == "Pyrsos-IM" and a.title() == "Pyrsos-IM · DEMO1"
         assert "Simulation" in a.inner_text("#foot")
         assert a.is_hidden("#nomodem")  # the demo has a modem: messaging is offered
+        assert a.is_hidden("#stopbutton")  # no real radio to stop
         a.click("#statusbutton")
         a.locator("#status[open]").wait_for(timeout=10_000)  # filled from the gateway first
         assert "Simulated: nothing is transmitted" in a.inner_text("#statuslist")

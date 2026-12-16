@@ -148,6 +148,8 @@ async def open_station(
         clock=clock,
         radio_answers=lambda: ptt.healthy,
         tune=station.tune if started.config.tuner.kind == "builtin" else None,
+        stop=controller.emergency_stop,
+        recover=controller.recover,
     )
     log = started.logger
 

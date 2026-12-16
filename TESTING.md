@@ -136,6 +136,11 @@ message to send. If the radio does not answer, nothing is saved and the page say
 to check. To change what the gateway chose, see the station file or run the PTT test (see
 below) first, open **Advanced**.
 
+**Stop and recover.** On the station's page, **Stop** ends any transmission at once and
+keeps the station from transmitting. An operator lifts that, and a stuck PTT, in **Status**
+with **Recover**, after checking the radio: the gateway releases PTT again and allows
+transmitting only once PTT reads back released.
+
 **In a terminal**, with no gateway running:
 
 ```bash
