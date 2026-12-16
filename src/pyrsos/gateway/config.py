@@ -298,7 +298,7 @@ def load_config(
         r.number("api", "submissions_per_minute", int, 1, 600, 20),
         r.number("api", "max_queued", int, 1, 10_000, 100),
     )
-    if not _loopback(api.listen) and (api.tls_cert is None or api.tls_key is None):
+    if not loopback(api.listen) and (api.tls_cert is None or api.tls_key is None):
         # Spec 13.2: remote access needs explicit configuration, TLS and authentication.
         r.problems.append(
             f"api.listen {api.listen!r} is not local: api.tls_cert and api.tls_key are required"
@@ -400,7 +400,8 @@ def _radio(r: _Reader, profiles: Mapping[str, RadioProfile] | None) -> RadioConf
     return RadioConfig(kind, model, ptt, serial, hamlib, profile, speed, rts_keys)
 
 
-def _loopback(host: str) -> bool:
+def loopback(host: str) -> bool:
+    """Whether the API listens on this machine only."""
     try:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:

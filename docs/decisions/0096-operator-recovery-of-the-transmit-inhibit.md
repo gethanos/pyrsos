@@ -83,6 +83,11 @@ Two further facts from the code:
    the page are the operator's. The demo, on the simulator, offers neither (409 `no_radio`).
 10. **Start-up.** A `ptt_stuck` found by start-up's PTT check is held like any other and
    recovered the same way, without a restart.
+11. **The radio back under a held inhibit.** The radio's fault, in the log and the events,
+    clears only once PTT is verified released, which under a held inhibit is the operator's
+    recovery. So that the operator knows the radio answers again, the log says it once:
+    "the radio answers again; transmission stays inhibited (REASON) until an operator
+    recovers it".
 
 ## Evidence
 
@@ -95,5 +100,8 @@ Two further facts from the code:
 - API tests: the roles, the answers and the events in order, with who made each.
 - A browser test on the gateway's own process against the emulated radio: Stop, then Recover
   in Status, back to "Transmit ready".
-- On the G90 into a dummy load, still to run: a stop, then a recovery; a recovery refused
-  with the radio switched off (`radio_unhealthy`).
+- On the G90 station of 0086, on 2026-12-16: a stop from the page, then a recovery. A second
+  stop, the radio switched off (a radio fault), a recovery refused as `radio_unhealthy`; the
+  radio switched on again: the stop stayed held, with no "radio fault cleared" until the
+  operator recovered, about three minutes later, which cleared both. The log said nothing in
+  between that the radio answered again; the line of point 11 was added for that.

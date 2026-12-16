@@ -2,6 +2,7 @@
 """Transmit controller (Guide 6.6, spec 13.3)."""
 
 from pyrsos.gateway.txcontrol.controller import (
+    HELD,
     Grant,
     LoopScheduler,
     Scheduler,
@@ -21,6 +22,7 @@ from pyrsos.gateway.txcontrol.sim import SimRadio
 
 __all__ = [
     "DUTY_WINDOW_MS",
+    "HELD",
     "DutyCycle",
     "Grant",
     "LoopScheduler",

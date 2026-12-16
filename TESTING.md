@@ -132,14 +132,18 @@ USB, tests the radio, writes the station file and starts from it on the same add
 each step; the page then becomes the station's own and opens **Status**, which shows the radio,
 its CAT port and rate, the PTT method, the sound card and the tuner, as the gateway runs them;
 **Status** beside **Help** opens it again. It has no modem yet, so the page says so and offers no
-message to send. If the radio does not answer, nothing is saved and the page says what
+message to send. The page stays signed in until you close the browser; to sign in again, or
+from another browser, make a token as in [the gateway](#the-ptt-test-and-the-gateway-on-your-radio-on-main-linux)
+section below. If the radio does not answer, nothing is saved and the page says what
 to check. To change what the gateway chose, see the station file or run the PTT test (see
 below) first, open **Advanced**.
 
 **Stop and recover.** On the station's page, **Stop** ends any transmission at once and
 keeps the station from transmitting. An operator lifts that, and a stuck PTT, in **Status**
 with **Recover**, after checking the radio: the gateway releases PTT again and allows
-transmitting only once PTT reads back released.
+transmitting only once PTT reads back released. If the radio was off or lost meanwhile, wait
+for the gateway's "the radio answers again" line first; until then Recover says the radio does
+not answer.
 
 **In a terminal**, with no gateway running:
 
@@ -192,9 +196,10 @@ uv run python -m pyrsos.gateway.tokens ~/pyrsos-station.toml add me operator
 uv run python -m pyrsos.gateway ~/pyrsos-station.toml
 ```
 
-The first command prints a sign-in token once. The gateway releases PTT and reads it back at
-start-up, watches the radio and serves its web interface and API on the address in the station
-file (`http://127.0.0.1:8080` unless set). It has no modem yet, so it sends and receives nothing:
+The first command prints a sign-in token once, with how to use it. The gateway releases PTT and
+reads it back at start-up, watches the radio and serves its web interface and API on the address
+in the station file (`http://127.0.0.1:8080` unless set); once running, it prints that address,
+the SSH tunnel to reach it from another machine, and how to get a token. It has no modem yet, so it sends and receives nothing:
 sessions and messages answer `no_modem_configured`. Stop it with Ctrl-C.
 
 If the radio has a built-in tuner that Hamlib can start, the gateway can start it for you. The
@@ -363,9 +368,10 @@ went wrong). Please include:
 
 - the version: the output of `git rev-parse --short HEAD`;
 - your system (`Linux`, `Windows 11`, `macOS 15`…) and Python version (`uv run python -V`);
-- the command you started the demo with;
+- the command you started the demo or the gateway with;
 - what you did, what you expected, what happened;
-- the demo's terminal output, and a screenshot if it helps.
+- its terminal output, and a screenshot if it helps; with a radio, also the radio, how it is
+  connected and the Hamlib version (`rigctl --version`).
 
 Security problems go privately to the maintainer as [SECURITY.md](SECURITY.md) describes, not
 in an issue.

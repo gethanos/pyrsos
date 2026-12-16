@@ -53,6 +53,12 @@ a browser on the same computer, or through the SSH tunnel it shows, type the cod
 radio, enter your callsign and press **Set up**. The gateway tests the radio and starts the
 station, which keeps its settings in `~/pyrsos-station.toml`; the same line starts it from then
 on. There is no modem yet, so the station controls the radio but sends no messages over the air.
+To sign in again later, or from another browser, make a sign-in token, with a name of your
+choice:
+
+```bash
+cd ~/pyrsos && uv run python -m pyrsos.gateway.tokens ~/pyrsos-station.toml add laptop operator
+```
 
 ### Without a radio: two stations on one computer
 

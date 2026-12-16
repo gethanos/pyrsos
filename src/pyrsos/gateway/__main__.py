@@ -65,6 +65,7 @@ from pyrsos.gateway.radio.station import (
     settings,
     station_policy,
 )
+from pyrsos.gateway.reach import reach, token_command
 from pyrsos.gateway.startup import Started, StartupError, start
 from pyrsos.gateway.station_setup import STORE_NAME, remove_stale_temporaries
 from pyrsos.gateway.store import Store
@@ -217,6 +218,20 @@ async def until_signal(
             await asyncio.gather(watch, return_exceptions=True)
 
 
+def running_note(config: GatewayConfig, hostname: str) -> str:
+    """What the gateway prints on standard output once it serves: where its page
+    is, and how to get a sign-in token. Printed, never logged."""
+    station_file = str(config.source) if config.source is not None else "STATION_FILE"
+    lines = [
+        f"The Pyrsos gateway for {config.callsign} is running.",
+        *(f"  {line}" for line in reach(config.api, hostname)),
+        "  Sign in with your token. No token yet? In another terminal:",
+        f"    {token_command(station_file)}",
+        "  Stop the gateway with Ctrl+C.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 async def serve(running: Running) -> None:
     """The connection manager and the API, until SIGINT or SIGTERM."""
     api = running.started.config.api
@@ -227,6 +242,7 @@ async def serve(running: Running) -> None:
         api.listen,
         api.port,
     )
+    print(running_note(running.started.config, socket.gethostname()), flush=True)
     try:
         await until_signal(
             create_app(running.gateway), api.listen, api.port, api.tls_cert, api.tls_key

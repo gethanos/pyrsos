@@ -227,6 +227,41 @@ def test_an_emergency_stop_is_not_lifted_by_the_connection_manager(tmp_path: Pat
         run(lambda: go(emulated))
 
 
+def test_the_log_says_the_radio_is_back_while_a_stop_is_held(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Decision 0096: the radio's fault stays until PTT is verified, which a held
+    # stop leaves to the operator's recovery; the log says once that the radio
+    # answers again, so the operator knows to recover.
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, interval_s=0.05, first_pause_s=0.05)
+        s.plug(emulated)
+        await s.radio.open()
+        manager = asyncio.create_task(s.radio.run())
+        controller = s.radio.controller
+        assert controller is not None and s.radio.owned is not None
+        try:
+            await controller.emergency_stop()
+            process = s.radio.owned.process
+            assert process is not None and process._process is not None
+            process._process.kill()  # rigctld dies: a radio fault, then a reopening
+            await until(lambda: "the radio answers again" in caplog.text)
+            await asyncio.sleep(0.3)  # more healthy reads: said once
+            assert caplog.text.count("the radio answers again") == 1
+            assert "inhibited (emergency_stop) until an operator recovers it" in caplog.text
+            assert s.events == [(FAULT, None)] and controller.inhibited == "emergency_stop"
+            assert await controller.recover() == "ok"
+            await until(lambda: len(s.events) == 2)  # verified: the fault clears
+        finally:
+            manager.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await manager
+
+    caplog.set_level(logging.INFO, logger="test")
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
 def test_an_unverified_ptt_is_lifted_after_its_readback_but_a_stuck_one_is_not(
     tmp_path: Path,
 ) -> None:
