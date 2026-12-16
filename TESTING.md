@@ -83,8 +83,9 @@ Each takes a few minutes. Note what you expected and what happened; both matter.
 ## Station setup with your radio (on `main`, Linux)
 
 Station setup is on `main`, not in the 0.1.1 release. It runs in the browser or in a terminal;
-both ask the same steps and write the same station file. Its connection test sends only read
-commands: none keys the radio or changes a setting. It needs Hamlib (Arch
+both ask the same steps and write the same station file. Its connection test sends only CAT read
+commands: none of them keys the radio or changes a setting. Opening the radio's serial port is
+another matter, as the next paragraph explains. It needs Hamlib (Arch
 `sudo pacman -S hamlib`, Debian and Ubuntu `sudo apt install libhamlib-utils`, Fedora
 `sudo dnf install hamlib`).
 

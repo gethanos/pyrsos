@@ -172,6 +172,8 @@ def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
                 page.locator("#nomodem", has_text="No modem yet").wait_for(timeout=10_000)
                 for offered in ("#newmsg", "#compose", "#connectform", "#start", "#nopeers"):
                     assert page.is_hidden(offered), offered
+                assert page.is_hidden("#nostations")  # nothing can be heard yet, and why
+                assert page.is_visible("#nostationsmodem")
                 assert page.is_hidden("#setup")
                 assert "pyr_" not in str(page.context.storage_state())
                 browser.close()

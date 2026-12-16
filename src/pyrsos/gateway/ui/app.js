@@ -403,7 +403,9 @@ function renderStations() {
     }
     list.append(item(parts));
   }
-  $("nostations").hidden = calls.size > 0;
+  // Without a modem nothing is heard: the page says why the list stays empty.
+  $("nostations").hidden = calls.size > 0 || !state.modem;
+  $("nostationsmodem").hidden = calls.size > 0 || state.modem;
   $("stationcount").textContent = calls.size ? String(calls.size) : "";
 }
 
