@@ -9,18 +9,23 @@ its port is set to that CAT rate, as a radio set to one rate does."""
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import select
 import threading
+import time
 
 TS480 = 2028
 
 
 class KenwoodRadio:
     def __init__(self, rate: int | None = None) -> None:
-        self.master, self._slave = os.openpty()
+        # Only the gateway holds the far end, as it holds a radio's port: the
+        # emulator keeps the near end alone, and the far end stays openable.
+        self.master, slave = os.openpty()
+        self.path = os.ttyname(slave)  # what the gateway opens as the radio's port
+        os.close(slave)
         self.rate = rate
-        self.path = os.ttyname(self._slave)  # what the gateway opens as the radio's port
         self.frequency = "00014074000"
         self.mode = "2"  # USB
         self.transmitting = False
@@ -38,16 +43,15 @@ class KenwoodRadio:
     def __exit__(self, *exc: object) -> None:
         self._stop.set()
         self._thread.join(2)
-        for fd in (self.master, self._slave):
-            with contextlib.suppress(OSError):
-                os.close(fd)
+        with contextlib.suppress(OSError):
+            os.close(self.master)
 
     def _at_rate(self) -> bool:
         if self.rate is None:
             return True
         import termios  # POSIX only; this module is imported on Windows too
 
-        speed = termios.tcgetattr(self._slave)[5]
+        speed = termios.tcgetattr(self.master)[5]
         return bool(speed == getattr(termios, f"B{self.rate}"))
 
     def _answer(self, command: str) -> str | None:
@@ -98,8 +102,11 @@ class KenwoodRadio:
                 continue
             try:
                 buffer += os.read(self.master, 1024)
-            except OSError:
-                return
+            except OSError as e:
+                if e.errno != errno.EIO:
+                    return
+                time.sleep(0.05)  # nothing holds the far end: the port is closed
+                continue
             while b";" in buffer:
                 raw, _, buffer = buffer.partition(b";")
                 command = raw.decode("ascii", errors="replace")
