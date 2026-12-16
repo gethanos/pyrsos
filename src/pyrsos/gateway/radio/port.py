@@ -15,6 +15,10 @@ the gateway keeps the port and its lines:
   the port, also when the gateway process ends without warning. Hamlib clears
   ``HUPCL`` on the ports it opens; owning the port is what keeps it.
 - **PTT on a line is keyed here**, by the transmit controller, never by Hamlib.
+- **No other program opens it.** Before opening, the gateway refuses a port that
+  another process already holds and names it; once open, it takes the port for
+  exclusive use (``TIOCEXCL``), so a later open by another program fails, until
+  the gateway closes it. A process run as root is not stopped by it.
 
 Linux only, like discovery (decision 0084): the pseudo-terminal and the line
 controls are POSIX and Linux interfaces.
@@ -24,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import os
 import sys
 from collections.abc import Callable
@@ -99,6 +104,46 @@ def hupcl_on(fd: int) -> bool:
     return bool(termios.tcgetattr(fd)[2] & termios.HUPCL)
 
 
+def _release(fd: int) -> None:
+    """Gives up exclusive use and closes the descriptor. Exclusive use stays with
+    the device while anything else holds it open, so it is given up first."""
+    with contextlib.suppress(OSError):  # a device already gone: nothing to give up
+        fcntl.ioctl(fd, termios.TIOCNXCL)
+    with contextlib.suppress(OSError):
+        os.close(fd)
+
+
+def holder_of(path: str, proc: str = "/proc") -> str | None:
+    """Another process that has the device at ``path`` open, as "NAME (PID n)",
+    or None. Read from ``/proc``; a process whose descriptors this user may not
+    read is not seen, so this names a holder where it can and exclusive use
+    (``TIOCEXCL``) is what keeps others out."""
+    device = os.path.realpath(path)
+    me = str(os.getpid())
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit() and p != me]
+    except OSError:
+        return None
+    for pid in pids:
+        try:
+            fds = os.listdir(f"{proc}/{pid}/fd")
+        except OSError:  # gone, or not this user's to read
+            continue
+        for fd in fds:
+            try:
+                if os.readlink(f"{proc}/{pid}/fd/{fd}") != device:
+                    continue
+            except OSError:
+                continue
+            try:
+                with open(f"{proc}/{pid}/comm", encoding="utf-8") as f:
+                    name = f.read().strip()
+            except OSError:
+                name = "a process"
+            return f"{name} (PID {pid})"
+    return None
+
+
 class SerialPort:
     """The radio's physical serial port, as the gateway holds it."""
 
@@ -116,22 +161,35 @@ class SerialPort:
         self.fd: int | None = None
 
     def open(self) -> None:
-        """Opens the port, lowers RTS and DTR as the first action, sets it up and
-        confirms ``HUPCL``; raises PortError, leaving nothing open."""
+        """Refuses a port another process holds, opens it, lowers RTS and DTR as
+        the first action, takes it for exclusive use, refuses it if another
+        process opened it in between, sets it up and confirms ``HUPCL``; raises
+        PortError, leaving nothing open."""
+        holder = holder_of(self.path)
+        if holder is not None:
+            raise PortError(f"{self.path} is in use by {holder}; close that program first")
         try:
             fd = os.open(self.path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         except OSError as e:
+            if e.errno == errno.EBUSY:
+                raise PortError(f"{self.path} is held by another program for its own use") from None
             raise PortError(f"{self.path} cannot be opened: {e.strerror or e}") from None
         try:
             self.lines.lower(fd)  # the kernel raised both lines on open
+            fcntl.ioctl(fd, termios.TIOCEXCL)  # no other program opens it now
+            # One that opened it since the first look keeps its descriptor: looked
+            # for again, now that no other can come.
+            holder = holder_of(self.path)
+            if holder is not None:
+                raise PortError(f"{self.path} is in use by {holder}; close that program first")
             configure(fd, self.speed, self.hardware_handshake)
             if not hupcl_on(fd):
                 raise PortError(f"{self.path}: HUPCL did not stay set")
         except (OSError, termios.error) as e:
-            os.close(fd)
+            _release(fd)
             raise PortError(f"{self.path} cannot be set up: {e}") from None
         except PortError:
-            os.close(fd)
+            _release(fd)
             raise
         self.fd = fd
 
@@ -165,8 +223,7 @@ class SerialPort:
         """Closes the port; with HUPCL the driver lowers RTS and DTR."""
         fd, self.fd = self.fd, None
         if fd is not None:
-            with contextlib.suppress(OSError):  # a device already gone: nothing to close
-                os.close(fd)
+            _release(fd)
 
 
 class _Pipe:

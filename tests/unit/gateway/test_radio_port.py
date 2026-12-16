@@ -8,6 +8,7 @@ checked on a station."""
 import asyncio
 import contextlib
 import os
+import subprocess
 import sys
 from collections.abc import Callable, Coroutine
 from typing import Any
@@ -19,6 +20,7 @@ from tests.radio_emulator import RecordedLines
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only")
 
 if sys.platform == "linux":
+    import fcntl
     import termios
 
     from pyrsos.gateway.radio import port as port_module
@@ -269,3 +271,129 @@ def test_a_failed_write_to_the_radio_ends_the_relay_once(
 
     run(go)
     assert len(lost) == 1 and "radio's port failed" in lost[0]
+
+
+# ------------------------------------------------------------- the port is the gateway's
+
+TIOCGEXCL = 0x80045440  # Linux: whether a terminal is held for exclusive use
+
+
+def held_exclusively(fd: int) -> bool:
+    return int.from_bytes(fcntl.ioctl(fd, TIOCGEXCL, b"\0\0\0\0"), sys.byteorder) != 0
+
+
+def exclusive(path: str) -> bool:
+    """Through a descriptor of its own: so only while the port is not exclusive,
+    or as root."""
+    fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+    try:
+        return held_exclusively(fd)
+    finally:
+        os.close(fd)
+
+
+def hold(path: str) -> subprocess.Popen[str]:
+    """Another process with the port open, until killed."""
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import os, sys, time; os.open(sys.argv[1], os.O_RDWR | os.O_NOCTTY);"
+            " print('held', flush=True); time.sleep(30)",
+            path,
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert holder.stdout is not None and holder.stdout.readline().strip() == "held"
+    return holder
+
+
+def test_a_port_another_process_holds_is_refused_with_its_name(radio_end: Any) -> None:
+    path = radio_end[1]
+    holder = hold(path)
+    try:
+        port = SerialPort(path, 19200, lines=RecordedLines([]))
+        with pytest.raises(PortError, match=rf"in use by \S+ \(PID {holder.pid}\)"):
+            port.open()
+        assert port.fd is None  # nothing opened
+    finally:
+        holder.kill()
+        holder.wait()
+    port.open()  # once it is gone, the port opens
+    port.close()
+
+
+def test_a_process_that_opened_the_port_before_exclusive_use_is_refused(
+    radio_end: Any,
+) -> None:
+    # Exclusive use keeps out only later openings: a process that opened the port
+    # between the first look and TIOCEXCL keeps its descriptor, so the gateway
+    # looks again once no other can come, and refuses the port.
+    path = radio_end[1]
+    holders: list[subprocess.Popen[str]] = []
+
+    class Racing(RecordedLines):
+        def lower(self, fd: int) -> None:
+            super().lower(fd)
+            holders.append(hold(path))  # opens it after the first look
+
+    port = SerialPort(path, 19200, lines=Racing([]))
+    try:
+        with pytest.raises(PortError) as refused:
+            port.open()
+        [holder] = holders
+        assert "in use by" in str(refused.value) and f"(PID {holder.pid})" in str(refused.value)
+        assert port.fd is None
+        assert not exclusive(path)  # given up again
+    finally:
+        for holder in holders:
+            holder.kill()
+            holder.wait()
+
+
+def test_no_other_program_opens_the_port_while_the_gateway_holds_it(radio_end: Any) -> None:
+    path = radio_end[1]
+    port = SerialPort(path, 19200, lines=RecordedLines([]))
+    port.open()
+    try:
+        assert port.fd is not None and held_exclusively(port.fd)
+        if os.geteuid() != 0:  # root is not stopped by exclusive use
+            with pytest.raises(OSError) as refused:
+                os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+            assert refused.value.errno == 16  # EBUSY
+    finally:
+        port.close()
+
+
+def test_exclusive_use_ends_with_the_port_and_it_opens_again(
+    radio_end: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Recovery and setup's tests close the port and open it again: closing gives
+    # up exclusive use, also when an opening fails part way.
+    path = radio_end[1]
+    port = SerialPort(path, 19200, lines=RecordedLines([]))
+    port.open()
+    port.close()
+    assert not exclusive(path)
+    port.open()
+    port.close()
+    monkeypatch.setattr(port_module, "hupcl_on", lambda fd: False)
+    with pytest.raises(PortError, match="HUPCL"):
+        port.open()
+    assert not exclusive(path)
+
+
+def test_exclusive_use_comes_after_the_lines_are_lowered(radio_end: Any) -> None:
+    # Lowering RTS and DTR stays the first action on the open port (decision 0087).
+    calls: list[str] = []
+
+    class Watching(RecordedLines):
+        def lower(self, fd: int) -> None:
+            calls.append("lower, exclusive=" + str(exclusive(radio_end[1])))
+            super().lower(fd)
+
+    port = SerialPort(radio_end[1], 19200, lines=Watching([]))
+    port.open()
+    port.close()
+    assert calls == ["lower, exclusive=False"]

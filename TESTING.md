@@ -101,6 +101,9 @@ the Yaesu radios on their own USB, whose bridge chip interfaces use too. If your
 answer no: the radio would transmit for as long as the port is open, and setup leaves the port
 closed.
 
+Close any other program that uses the radio's serial port: the gateway refuses a port another
+program holds, and names it, and while the gateway runs no other program can open it.
+
 Connect the radio by USB, or through its interface, switch it on, and from the repository run
 `git pull && uv sync --extra gateway`. Then set up in one of two ways.
 
