@@ -61,6 +61,7 @@ from pyrsos.gateway.radio.port import Lines, PortError
 from pyrsos.gateway.radio.ptt import RadioPtt
 from pyrsos.gateway.radio.rigctld import OwnedRadio, RadioSettings, RigctldError
 from pyrsos.gateway.txcontrol import (
+    HELD,
     DutyCycle,
     Grant,
     LoopScheduler,
@@ -162,6 +163,7 @@ class StationRadio:
         self.clock = clock
         self.policy = policy
         self.faults = faults
+        self._told_held = False  # said once that the radio answers while a stop is held
         self.interval_s = interval_s
         self.first_pause_s = first_pause_s
         self.max_pause_s = max_pause_s
@@ -269,6 +271,7 @@ class StationRadio:
         self.ptt.healthy = True
 
     def _unhealthy(self, reason: str) -> None:
+        self._told_held = False
         if self.ptt is not None:
             self.ptt.healthy = False
         if self.faults is not None:
@@ -295,8 +298,21 @@ class StationRadio:
             await self._read_health()
             if self.controller.inhibited in HEALTH_INHIBITS and self.controller.idle:
                 await self.controller.recovered()  # lifted only if PTT reads back released
-            if self.controller.inhibited is None and self.faults is not None:
+            held = self.controller.inhibited
+            if self.faults is None:
+                continue
+            if held is None:
                 self.faults.clear(FAULT)  # answering, and PTT verified released
+            elif held in HELD and FAULT in self.faults.active and not self._told_held:
+                # The fault stays until PTT is verified, which for an inhibit held
+                # for the operator is the operator's recovery (decision 0096): said
+                # once, so the log shows the radio is back.
+                self._told_held = True
+                self.faults.logger.info(
+                    "the radio answers again; transmission stays inhibited (%s)"
+                    " until an operator recovers it",
+                    held,
+                )
 
     async def run(self) -> None:
         """The connection manager, until cancelled; the radio is closed on the way
