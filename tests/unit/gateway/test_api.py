@@ -43,6 +43,8 @@ ROUTES = [
     ("GET", "/api/v1/messages"),
     ("POST", "/api/v1/messages"),
     ("POST", "/api/v1/radio/tune"),
+    ("POST", "/api/v1/radio/stop"),
+    ("POST", "/api/v1/radio/recover"),
 ]
 
 
@@ -439,6 +441,52 @@ def test_a_tune_is_the_operators_names_a_frequency_and_never_runs_during_a_sessi
     r = api.http.post("/api/v1/radio/tune", headers=operator, json=body)
     assert (r.status_code, r.json()) == (409, {"detail": "session_active"})
     assert asked == [14_200_000]
+
+
+def test_a_user_stops_transmitting_and_only_an_operator_recovers(api: Api) -> None:
+    # Decision 0096: the stop is the controller's emergency stop, for a user or an
+    # operator; recovery is the operator's and lifts the inhibit only once PTT
+    # reads back released; every attempt is published with who made it.
+    import asyncio
+
+    from tests.unit.gateway.test_txcontrol import setup
+
+    viewer, user, operator = api.h("viewer"), api.h("user"), api.h("operator")
+    assert api.http.post("/api/v1/radio/stop", headers=user).json() == {"detail": "no_radio"}
+    assert api.http.post("/api/v1/radio/recover", headers=operator).json() == {"detail": "no_radio"}
+    _, radio, ctl = setup()
+    api.gw.stop, api.gw.recover = ctl.emergency_stop, ctl.recover
+    api.gw.inhibited = lambda: ctl.inhibited
+    published: list[tuple[str, dict[str, Any]]] = []
+    publish = api.gw.events.publish
+    api.gw.events.publish = lambda t, d: published.append((t, d)) or publish(t, d)  # type: ignore[method-assign]
+
+    assert api.http.post("/api/v1/radio/stop", headers=viewer).status_code == 403
+    r = api.http.post("/api/v1/radio/stop", headers=user)
+    assert (r.status_code, r.json()) == (200, {"transmit": "emergency_stop"})
+    assert ctl.inhibited == "emergency_stop" and not radio.keyed
+    assert not asyncio.run(ctl.recovered())  # held for the operator
+
+    assert api.http.post("/api/v1/radio/recover", headers=user).status_code == 403
+    radio.healthy = False
+    r = api.http.post("/api/v1/radio/recover", headers=operator)
+    assert (r.status_code, r.json()) == (409, {"detail": "radio_unhealthy"})
+    assert ctl.inhibited == "emergency_stop"
+    radio.healthy = True
+    r = api.http.post("/api/v1/radio/recover", headers=operator)
+    assert (r.status_code, r.json()) == (200, {"transmit": "ok", "cleared": "emergency_stop"})
+    assert ctl.inhibited is None
+    r = api.http.post("/api/v1/radio/recover", headers=operator)
+    assert (r.status_code, r.json()) == (409, {"detail": "not_inhibited"})
+
+    kinds = [(t, d.get("refusal"), d.get("reason")) for t, d in published]
+    assert kinds == [
+        ("radio.stopped", None, None),
+        ("radio.recovery_refused", "radio_unhealthy", "emergency_stop"),
+        ("radio.inhibit_cleared", None, "emergency_stop"),
+        ("radio.recovery_refused", "not_inhibited", None),
+    ]
+    assert all(d["by"] for _, d in published)
 
 
 class FailingDb:

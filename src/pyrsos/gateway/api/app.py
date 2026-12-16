@@ -100,6 +100,10 @@ class Gateway:
     # Starts a tune on the radio's built-in tuner; None without one (decision 0090).
     # Raises TxDenied when the controller refuses it.
     tune: Callable[[int], Awaitable[Any]] | None = None
+    # The transmit controller's emergency stop and the operator's recovery
+    # (decision 0096); None where no real radio is controlled.
+    stop: Callable[[], Awaitable[None]] | None = None
+    recover: Callable[[], Awaitable[str]] | None = None
     _recent: dict[int, deque[int]] = field(default_factory=dict)
 
     def now(self) -> int:
@@ -386,6 +390,37 @@ def create_app(gw: Gateway) -> FastAPI:
         except TxDenied as e:
             raise HTTPException(409, e.reason) from None
         return {"frequency_hz": body.frequency_hz, "state": "tuning"}
+
+    @app.post("/api/v1/radio/stop")
+    async def stop(c: User) -> dict[str, Any]:
+        """Stops any transmission at once and inhibits transmitting until an
+        operator recovers it: the controller's emergency stop (decision 0096)."""
+        if gw.stop is None:
+            raise HTTPException(409, "no_radio")
+        await gw.stop()
+        log.warning("transmission stopped by %s", c.name)
+        gw.events.publish("radio.stopped", {"by": c.name})
+        return {"transmit": gw.inhibited() or "ok"}
+
+    @app.post("/api/v1/radio/recover")
+    async def recover(c: Operator) -> dict[str, Any]:
+        """Lifts the transmit inhibit once PTT is released again and read back
+        released, with the radio healthy; refused with why otherwise (decision
+        0096)."""
+        if gw.recover is None:
+            raise HTTPException(409, "no_radio")
+        reason = gw.inhibited()
+        result = await gw.recover()
+        if result == "ok":
+            log.info("transmit inhibit %s cleared by %s", reason, c.name)
+            gw.events.publish("radio.inhibit_cleared", {"reason": reason, "by": c.name})
+            return {"transmit": "ok", "cleared": reason}
+        now = gw.inhibited()
+        log.warning("recovery by %s refused: %s (inhibit %s)", c.name, result, now)
+        gw.events.publish(
+            "radio.recovery_refused", {"reason": now, "refusal": result, "by": c.name}
+        )
+        raise HTTPException(409, result)
 
     @app.get("/api/v1/radio/profiles")
     async def radio_profiles(c: Operator) -> list[dict[str, Any]]:
