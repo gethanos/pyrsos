@@ -30,6 +30,7 @@ const STATES = {
 const state = {
   role: null,
   callsign: "",
+  modem: true, // false: a station that controls the radio only (decision 0089)
   stations: [],
   sessions: [],
   outbox: [],
@@ -135,13 +136,18 @@ async function reloadAll(status) {
   const s = status.data;
   state.role = s.you.role;
   state.callsign = s.callsign;
+  // Without a modem the station controls the radio only (decision 0089): no
+  // session opens and no message is sent, so the page offers neither.
+  state.modem = s.modem;
+  $("nomodem").hidden = s.modem;
+  $("newmsg").hidden = state.role === "viewer" || !s.modem;
   $("call").textContent = s.callsign;
   named(s.radio === "sim" ? "Pyrsos-IM" : "Pyrsos gateway", s.callsign);
   const transmit = $("transmit");
   transmit.hidden = false;
   transmit.textContent = s.transmit === "ok" ? "Transmit ready" : "Transmit inhibited: " + s.transmit;
   transmit.className = "pill " + (s.transmit === "ok" ? "ok" : "bad");
-  $("connectform").hidden = state.role !== "operator";
+  $("connectform").hidden = state.role !== "operator" || !s.modem;
   await Promise.all([loadStations(), loadSessions(), loadMessages()]);
 }
 
@@ -354,7 +360,7 @@ function renderStations() {
       text.title = "Open the conversation with " + call;
       text.addEventListener("click", () => openPeer(call));
     }
-    if (state.role === "operator") {
+    if (state.role === "operator" && state.modem) {
       if (session) parts.push(button("Close", (b) => closeSession(session.id, b)));
       else parts.push(button("Connect", () => connect(call)));
     }
@@ -426,7 +432,7 @@ function renderPeers() {
     });
     list.append(li);
   }
-  $("nopeers").hidden = all.length > 0 || state.role === "viewer";
+  $("nopeers").hidden = all.length > 0 || state.role === "viewer" || !state.modem;
 }
 
 function openPeer(peer) {
@@ -456,6 +462,8 @@ function renderPeerState() {
     $("peerstate").textContent = "Connected";
   } else if (session) {
     $("peerstate").textContent = sessionLabel(session) + "…";
+  } else if (!state.modem) {
+    $("peerstate").textContent = "No modem: no session can open";
   } else {
     // A message waits for a session; only an operator opens one (decision 0060).
     $("peerstate").textContent = "No session: messages wait until one opens";
@@ -475,8 +483,8 @@ function renderThread() {
   const list = $("msgs");
   list.replaceChildren();
   const composing = state.peer !== null || !$("to").hidden;
-  $("compose").hidden = state.role === "viewer" || !composing;
-  $("start").hidden = state.peer !== null || !$("to").hidden || state.role === "viewer";
+  $("compose").hidden = state.role === "viewer" || !state.modem || !composing;
+  $("start").hidden = state.peer !== null || !$("to").hidden || state.role === "viewer" || !state.modem;
   $("peer").classList.toggle("plain", !state.peer);
   if (!state.peer) {
     $("peer").textContent = $("to").hidden ? "Choose a conversation" : "New message";

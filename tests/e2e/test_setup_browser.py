@@ -152,6 +152,11 @@ def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
                 assert page.inner_text("#brandname") == "Pyrsos gateway"
                 assert page.title() == "Pyrsos gateway · SV1TEU"
                 assert page.locator("#helpdemo").is_hidden()
+                # No modem yet: the page says so, and offers no session or message
+                # to send, rather than an error when one is tried.
+                page.locator("#nomodem", has_text="No modem yet").wait_for(timeout=10_000)
+                for offered in ("#newmsg", "#compose", "#connectform", "#start", "#nopeers"):
+                    assert page.is_hidden(offered), offered
                 assert page.is_hidden("#setup")
                 assert "pyr_" not in str(page.context.storage_state())
                 browser.close()

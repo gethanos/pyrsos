@@ -87,6 +87,8 @@ textarea{resize:vertical}
 .link+.link{margin-left:14px}
 #helpbutton{margin-left:auto}
 #helpbutton+#signout{margin-left:14px}
+.nomodem{margin:24px auto 0;max-width:520px;padding:14px 18px;border:1px dashed var(--line);border-radius:14px;color:var(--muted)}
+.nomodem[hidden]{display:none}
 .start{margin:24px auto 0;max-width:520px;padding:18px 22px;border:1px solid var(--line);border-radius:14px;background:color-mix(in srgb,var(--panel) 60%,transparent)}
 .start h3{margin:0 0 8px;font-size:17px}
 .start ol{margin:0 0 10px;padding-left:20px;display:grid;gap:6px}
