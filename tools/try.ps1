@@ -6,7 +6,7 @@
 # Installs git with winget if it is missing, and uv with its own installer from
 # astral.sh; clones Pyrsos into $HOME\pyrsos or updates that clone, installs it
 # and starts the demo. Run it again to update. PYRSOS_DIR names another
-# directory; PYRSOS_NO_DEMO=1 stops before the demo starts. It runs on Windows
+# directory; PYRSOS_NO_START=1 stops before the demo starts. It runs on Windows
 # PowerShell 5.1, which Windows comes with, and on PowerShell 7.
 
 function Invoke-PyrsosTry {
@@ -80,7 +80,7 @@ function Invoke-PyrsosTry {
     if ($LASTEXITCODE -ne 0) { Fail 'installing Pyrsos failed'; return }
     $commit = git rev-parse --short=12 HEAD
     Say "installed version $commit in $dir"
-    if ($env:PYRSOS_NO_DEMO -eq '1') {
+    if ($env:PYRSOS_NO_START -eq '1') {
         Say "start the demo with: cd $dir; uv run python -m pyrsos.demo"
         return
     }

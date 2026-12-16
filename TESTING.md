@@ -109,6 +109,12 @@ Connect the radio by USB, or through its interface, switch it on, and from the r
 uv run python -m pyrsos.gateway ~/pyrsos-station.toml
 ```
 
+Or install, update and start it in one line, from anywhere:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh -s station
+```
+
 With no file there, it starts in setup mode: it opens no radio and listens on this machine only.
 It prints an address, `http://127.0.0.1:8080/` unless you give `--port`, and a setup code. Open
 the address in a browser on the same machine and type the code. From another computer, open an
