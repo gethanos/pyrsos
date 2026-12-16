@@ -132,7 +132,8 @@ review and testing over the first public test release, 0.1.0, with nothing chang
   - Profiles for common Icom, Yaesu, Kenwood, Xiegu and Elecraft radios, and every model Hamlib
     supports.
   - The gateway running next to a real radio, with PTT control, a PTT test into a dummy load and
-    the built-in tuner, on a Xiegu G90. No modem yet, so no messages over the radio.
+    the built-in tuner, on a Xiegu G90, which was also set up in the browser. No modem yet, so no
+    messages over the radio.
   - Before connecting a radio, read [TESTING.md](TESTING.md). Verified radios are in
     [docs/radios](docs/radios/README.md).
 - **Not yet:** messages over a real radio, real modems, crowded bands with many stations, and
