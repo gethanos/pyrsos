@@ -66,4 +66,7 @@ what keeps others out. Right after lowering RTS and DTR it takes the port for ex
 refused. A process that opened the port between the first look and `TIOCEXCL` keeps its
 descriptor, so the gateway looks again once no other can come, and refuses the port then. It gives exclusive use up when it closes the port, also after a failed opening, so
 recovery and setup's tests open it again as before. A process run as root is not stopped by it.
-`rigctld`, the relay and the transmit controller are unchanged.*
+`rigctld`, the relay and the transmit controller are unchanged. Checked on the Xiegu G90 station
+of 0086 on 2026-12-16: with another process holding the port, the gateway refused to start and
+named it; without it, the station started; while the station ran, a second opening by the same
+user failed with "Device or resource busy"; after the gateway stopped, the port opened again.*
