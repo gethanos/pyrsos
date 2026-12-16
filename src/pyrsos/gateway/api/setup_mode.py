@@ -645,5 +645,5 @@ def announce(setup: SetupMode, hostname: str, station_file: str) -> str:
         f"    ssh -L {p}:127.0.0.1:{p} {hostname}\n"
         "  The code works once, in this run only.\n"
         "  Or set up in a terminal instead, with the gateway stopped:\n"
-        f"    python -m pyrsos.gateway.setup {station_file}\n"
+        f"    uv run python -m pyrsos.gateway.setup {station_file}\n"
     )

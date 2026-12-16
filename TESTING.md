@@ -196,9 +196,10 @@ uv run python -m pyrsos.gateway.tokens ~/pyrsos-station.toml add me operator
 uv run python -m pyrsos.gateway ~/pyrsos-station.toml
 ```
 
-The first command prints a sign-in token once. The gateway releases PTT and reads it back at
-start-up, watches the radio and serves its web interface and API on the address in the station
-file (`http://127.0.0.1:8080` unless set). It has no modem yet, so it sends and receives nothing:
+The first command prints a sign-in token once, with how to use it. The gateway releases PTT and
+reads it back at start-up, watches the radio and serves its web interface and API on the address
+in the station file (`http://127.0.0.1:8080` unless set); once running, it prints that address,
+the SSH tunnel to reach it from another machine, and how to get a token. It has no modem yet, so it sends and receives nothing:
 sessions and messages answer `no_modem_configured`. Stop it with Ctrl-C.
 
 If the radio has a built-in tuner that Hamlib can start, the gateway can start it for you. The

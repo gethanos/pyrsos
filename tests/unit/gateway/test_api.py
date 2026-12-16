@@ -201,10 +201,22 @@ def test_the_token_tool(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
         f'[station]\ncallsign = "{A}"\n[radio]\nkind = "sim"\n[store]\npath = "a.sqlite3"\n'
     )
     assert tokens([str(station), "add", "browser", "user"]) == 0
-    token = capsys.readouterr().out.strip()
+    printed = capsys.readouterr()
+    token = printed.out.strip()  # the token alone, for scripts
+    assert token.startswith("pyr_") and "\n" not in token
+    # What it is and how to use it, for the operator at the terminal.
+    assert f"The sign-in token for browser (user) at {A}" in printed.err
+    assert "Open http://127.0.0.1:8080/ in a browser on this machine." in printed.err
+    assert "ssh -L 8080:127.0.0.1:8080" in printed.err
+    assert f"tokens {station} revoke browser" in printed.err
     with Store(tmp_path / "a.sqlite3") as store:
         assert store.client_by_token(token_hash(token))[1:] == ("browser", "user")  # type: ignore[index]
+    # A name in use: said so, with the way out, and nothing stored.
+    assert tokens([str(station), "add", "browser", "operator"]) == 1
+    printed = capsys.readouterr()
+    assert printed.out == "" and "a sign-in named browser exists already" in printed.err
     assert tokens([str(station), "revoke", "browser"]) == 0
+    assert "Revoked the sign-in token for browser." in capsys.readouterr().err
     with Store(tmp_path / "a.sqlite3") as store:
         assert store.client_by_token(token_hash(token)) is None
     assert tokens([str(station), "revoke", "nobody"]) == 1
@@ -570,3 +582,25 @@ def test_the_event_stream_closes_try_again_on_a_failing_store(
         with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
     assert (closed.value.code, closed.value.reason) == (1013, "store_unavailable")
+
+
+def test_the_running_gateway_says_where_its_page_is_and_how_to_sign_in(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from pyrsos.gateway.__main__ import running_note
+    from pyrsos.gateway.config import load_config
+
+    station = tmp_path / "station.toml"
+    station.write_text(
+        f'[station]\ncallsign = "{A}"\n[radio]\nkind = "sim"\n[store]\npath = "a.sqlite3"\n'
+    )
+    config = load_config(station)
+    note = running_note(config, "hamrasp")
+    assert note.startswith(f"The Pyrsos gateway for {A} is running.")
+    assert "Open http://127.0.0.1:8080/ in a browser on this machine." in note
+    assert "ssh -L 8080:127.0.0.1:8080 hamrasp" in note
+    assert f"uv run python -m pyrsos.gateway.tokens {station} add NAME operator" in note
+    # Listening beyond this machine: the address by name, no tunnel.
+    wide = replace(config, api=replace(config.api, listen="0.0.0.0"))
+    note = running_note(wide, "hamrasp")
+    assert "Open http://hamrasp:8080/ in a browser." in note and "ssh -L" not in note
