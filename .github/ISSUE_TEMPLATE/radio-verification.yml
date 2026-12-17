@@ -42,7 +42,7 @@ body:
   - type: textarea
     id: wizard
     attributes:
-      label: 1. The wizard
+      label: 1. Setup
       description: Its whole output, and whether it found the radio and suggested the right model.
       render: text
   - type: textarea
