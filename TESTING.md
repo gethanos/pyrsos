@@ -60,13 +60,13 @@ You need Hamlib: Arch `sudo pacman -S hamlib`, Debian and Ubuntu
 `sudo apt install libhamlib-utils`, Fedora `sudo dnf install hamlib`.
 
 **Connect an antenna or a dummy load first.** Opening a serial port raises its RTS and DTR lines
-until the gateway lowers them, at once; on some stations even that moment keys the radio, and no
-setting can prevent it. So setup asks you to confirm the load before it opens a port that can key
-the radio: with PTT on RTS or DTR, or through an interface or adapter, whose wiring the gateway
-cannot see. For a radio with hardware handshake that its USB identity does not name, including
-Yaesu radios on their own USB, setup also asks you to confirm that the cable does not key the radio
-on RTS. If it does, answer no: the radio would transmit for as long as the port is open, and setup
-leaves the port closed.
+for a moment, before the gateway lowers them; on some stations that moment is enough to key the
+radio, and no setting can prevent it. So setup asks you to confirm the load before it opens a port
+that can key the radio: one with PTT on RTS or DTR, or one behind an interface or adapter, since
+the gateway cannot see how those are wired. For a radio with hardware handshake that its USB
+identity does not name, including Yaesu radios on their own USB, setup also asks you to confirm
+that the cable does not key the radio on RTS. If it does, answer no: the radio would transmit for
+as long as the port is open, and setup leaves the port closed.
 
 Close any other program that uses the radio's serial port, connect the radio and switch it on.
 Then start setup:
