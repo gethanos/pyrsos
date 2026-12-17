@@ -37,17 +37,19 @@ own browser tab and sign in. **Help** in the interface explains everything on th
 Note what you expected and what happened; both matter.
 
 1. **First contact.** Wait until each station appears under *Stations* (about half a minute).
-   Press **Connect** on DEMO1, write to DEMO2, reply from DEMO2.
+   It should say heard, no two-way contact yet, with an SNR. Press **Connect** on DEMO1, write
+   to DEMO2, reply from DEMO2.
 2. **A message before a session.** Restart with `--fresh` and write from DEMO1 to DEMO2 before
-   connecting. It should wait, then go out when you connect.
+   connecting. It should say *Queued, waiting for a session*, then go out when you connect.
 3. **Close in the middle.** Send a long message and press **Close** while it is *Sending*.
-   Connect again: it should end *Delivered*, and arrive once.
+   Connect again: it should go through *Waiting to retry* to *Delivered*, and arrive once.
 4. **A poor band.** Restart with `--loss 0.2` and send several messages both ways. Every message
    should end *Delivered*, and arrive once.
 5. **Restarts.** Stop the demo (Ctrl+C) mid-conversation and start it again *without* `--fresh`:
    the conversation should still be there, and anything unsent should go once you connect.
-6. **A station that is not there.** Under *Call a station*, connect to `Q9ZZ`. The call should
-   end in a reported failure, while other sessions keep working.
+6. **A station that is not there.** Under *Call a station*, connect to `Q9ZZ`. It should say
+   *Never heard* and *Calling*, and end in a reported failure, while other sessions keep
+   working.
 7. **Signed out.** Sign out of DEMO1 and write to it from DEMO2. Sign in again: the message should
    be there.
 8. **Text.** Greek, emoji, long lines, empty lines: what you send should arrive exactly.
@@ -80,7 +82,9 @@ Without a browser, the terminal wizard does the same:
 `uv run python -m pyrsos.gateway.setup ~/pyrsos-station.toml`, from the `pyrsos` directory.
 
 **Stop** on the station's page ends any transmission at once and keeps the station from
-transmitting until an operator presses **Recover** in **Status**.
+transmitting until an operator presses **Recover** in **Status**, after checking the radio. If the
+radio was off or lost meanwhile, wait for the gateway's "the radio answers again" line first;
+until then Recover says the radio does not answer.
 
 Please report the radio, how it is connected, the Hamlib version (`rigctl --version`), whether
 setup found the radio and the right sound card, and anything that looked wrong, with the
