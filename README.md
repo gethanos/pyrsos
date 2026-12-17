@@ -121,8 +121,8 @@ with empty stores. [TESTING.md](TESTING.md) has things to try and how to report 
 
 ## Where it stands
 
-The latest release is [0.1.1](docs/releases/v0.1.1.md), still for simulation only: fixes from
-review and testing over the first public test release, 0.1.0, with nothing changed on the air.
+The latest release is [0.2.0](docs/releases/v0.2.0.md): Pyrsos now runs next to a real radio,
+on Linux. There is no modem yet, so nothing is sent over the air.
 
 - **Works, in simulation:** the protocol's transport (sessions, reliable records, datagrams,
   flow control, recovery), Pyrsos-IM messaging between two gateways with a web interface and
@@ -131,17 +131,18 @@ review and testing over the first public test release, 0.1.0, with nothing chang
   every night on 500,000 altered frames; every decoder is fuzzed every night; every session
   and record scenario passes thousands of simulated runs; the whole two-gateway path passes
   200.
-- **In progress on `main`, Linux first:**
+- **With a real radio, on Linux; Windows follows before the field tests:**
   - Station setup in the browser ([decision 0094](docs/decisions/0094-station-setup-in-the-browser.md))
     or in a terminal: choose the radio, enter the callsign, press Set up. The gateway handles
     CAT, PTT and audio, tests the radio and starts the station.
-  - Profiles for common Icom, Yaesu, Kenwood, Xiegu and Elecraft radios, and every model Hamlib
-    supports.
-  - The gateway running next to a real radio, with PTT control, a PTT test into a dummy load and
-    the built-in tuner, on a Xiegu G90, which was also set up in the browser. No modem yet, so no
-    messages over the radio.
-  - Before connecting a radio, read [TESTING.md](TESTING.md). Verified radios are in
-    [docs/radios](docs/radios/README.md).
+  - 23 profiles for Icom, Yaesu, Kenwood, Xiegu and Elecraft radios; any other radio Hamlib
+    supports can be chosen by hand.
+  - The gateway keeps the radio's port to itself, controls PTT and checks its release, with a
+    PTT test into a dummy load, the built-in tuner, a Stop for users and operators and a Recover
+    for operators.
+  - Verified on hardware so far: the Xiegu G90, which was also set up in the browser. Verified
+    radios are in [docs/radios](docs/radios/README.md); before connecting yours, read
+    [TESTING.md](TESTING.md).
 - **Not yet:** messages over a real radio, real modems, crowded bands with many stations, and
   moving off the calling frequency. Those are the next milestones, in the
   [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).

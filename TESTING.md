@@ -4,10 +4,10 @@
 Thank you for testing. The demo is a **simulation**: two Pyrsos gateways run on your
 computer and talk through the Pyrsos simulator. Nothing is transmitted, and no radio is
 needed. Everything above the radio link is the real software: Pyrsos-IM, the gateway, its
-store, API, events and web interface. The demo is what the 0.1.1 release contains.
+store, API, events and web interface.
 
-The sections after it are for `main` on Linux with a real radio: station setup, the PTT test
-into a dummy load, the gateway next to the radio, and verifying a radio model.
+The sections after it are for a real radio, on Linux: station setup, the PTT test into a dummy
+load, the gateway next to the radio, and verifying a radio model.
 
 ## Set up
 
@@ -80,12 +80,12 @@ Each takes a few minutes. Note what you expected and what happened; both matter.
    the message should be there.
 8. **Text.** Greek, emoji, long lines, empty lines: what you send should arrive exactly.
 
-## Station setup with your radio (on `main`, Linux)
+## Station setup with your radio (Linux)
 
-Station setup is on `main`, not in the 0.1.1 release. It runs in the browser or in a terminal;
-both ask the same steps and write the same station file. Its connection test sends only CAT read
-commands: none of them keys the radio or changes a setting. Opening the radio's serial port is
-another matter, as the next paragraph explains. It needs Hamlib (Arch
+Station setup runs in the browser or in a terminal; both ask the same steps and write the same
+station file. Its connection test sends only CAT read commands: none of them keys the radio or
+changes a setting. Opening the radio's serial port is another matter, as the next paragraph
+explains. It needs Hamlib (Arch
 `sudo pacman -S hamlib`, Debian and Ubuntu `sudo apt install libhamlib-utils`, Fedora
 `sudo dnf install hamlib`).
 
@@ -133,7 +133,7 @@ each step; the page then becomes the station's own and opens **Status**, which s
 its CAT port and rate, the PTT method, the sound card and the tuner, as the gateway runs them;
 **Status** beside **Help** opens it again. It has no modem yet, so the page says so and offers no
 message to send. The page stays signed in until you close the browser; to sign in again, or
-from another browser, make a token as in [the gateway](#the-ptt-test-and-the-gateway-on-your-radio-on-main-linux)
+from another browser, make a token as in [the gateway](#the-ptt-test-and-the-gateway-on-your-radio-linux)
 section below. If the radio does not answer, nothing is saved and the page says what
 to check. To change what the gateway chose, see the station file or run the PTT test (see
 below) first, open **Advanced**.
@@ -168,7 +168,7 @@ Please report:
 In a terminal, paste the wizard's whole output in the report; in the browser, the gateway's
 output and anything the page said that looked wrong.
 
-## The PTT test and the gateway on your radio (on `main`, Linux)
+## The PTT test and the gateway on your radio (Linux)
 
 **The PTT test transmits.** Set the radio to its lowest power, connect a dummy load to its antenna
 socket, and enable the radio's transmit time-out timer if it has one. The test asks you to type
@@ -234,7 +234,7 @@ output of the PTT test and what the radio did.
 This procedure checks one radio model on real hardware, once, so that operators after you do
 not have to: what the radio does when Pyrsos keys it, releases it, loses it and tunes it. Its
 results become the radio's record in [docs/radios](docs/radios/README.md), and your callsign goes
-into the radio's profile. It takes about an hour. Everything here is on `main`, Linux only.
+into the radio's profile. It takes about an hour. It runs on Linux for now.
 
 **What is checked.** The steps record what the radio did; a radio is not failed for what it is.
 A radio that stays in transmit after the program dies, with PTT by CAT, is recorded as such: it
@@ -249,7 +249,7 @@ running after it ends. Report any of those as a bug.
   its power setting. The radio at its lowest power. Your hand near its power switch.
 - Two terminals on the computer next to the radio, both in the repository:
   `git pull && uv sync --extra gateway`.
-- A station file from the setup wizard ([Station setup](#station-setup-with-your-radio-on-main-linux)),
+- A station file from the setup wizard ([Station setup](#station-setup-with-your-radio-linux)),
   say `~/pyrsos-station.toml`. Keep its output: it is step 1's result.
 - For each PTT method your radio and interface offer (`rts`, `dtr`, `cat`), a copy of the file
   with that method, named after it:
