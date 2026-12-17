@@ -59,10 +59,14 @@ Note what you expected and what happened; both matter.
 You need Hamlib: Arch `sudo pacman -S hamlib`, Debian and Ubuntu
 `sudo apt install libhamlib-utils`, Fedora `sudo dnf install hamlib`.
 
-**Connect an antenna or a dummy load first.** On some stations, opening the radio's serial port
-keys the radio for a moment, and no setting can prevent it. Setup asks you to confirm the load
-before it opens such a port, and, for some radios, that the cable does not key the radio on RTS;
-if it does, answer no, and setup leaves the port closed.
+**Connect an antenna or a dummy load first.** Opening a serial port raises its RTS and DTR lines
+for a moment, before the gateway lowers them; on some stations that moment is enough to key the
+radio, and no setting can prevent it. So setup asks you to confirm the load before it opens a port
+that can key the radio: one with PTT on RTS or DTR, or one behind an interface or adapter, since
+the gateway cannot see how those are wired. For a radio with hardware handshake that its USB
+identity does not name, including Yaesu radios on their own USB, setup also asks you to confirm
+that the cable does not key the radio on RTS. If it does, answer no: the radio would transmit for
+as long as the port is open, and setup leaves the port closed.
 
 Close any other program that uses the radio's serial port, connect the radio and switch it on.
 Then start setup:
@@ -102,15 +106,16 @@ uv run python -m pyrsos.gateway.ptt_test ~/pyrsos-station.toml
 It asks you to confirm the dummy load and transmits for 2 seconds on the frequency shown. It
 should end with "PTT released and read back released".
 
-With PTT by CAT, a radio may stay in transmit if the program dies while keyed; only its time-out
-timer or its power switch ends it. If your cable keys the radio on RTS, prefer `ptt = "rts"` in
-the station file.
+If the program dies while the radio transmits: with PTT on RTS or DTR, the line drops when the
+program ends, however it ends, and the radio returns to receive. With PTT by CAT, nothing on the
+computer can unkey the radio once the program is gone; only its time-out timer or its power switch
+ends it. If your cable keys the radio on RTS, prefer `ptt = "rts"` in the station file.
 
-To run the gateway again later, and to make a sign-in token:
+To make a sign-in token, and to run the gateway again later (it runs until Ctrl-C):
 
 ```bash
-uv run python -m pyrsos.gateway ~/pyrsos-station.toml
 uv run python -m pyrsos.gateway.tokens ~/pyrsos-station.toml add me operator
+uv run python -m pyrsos.gateway ~/pyrsos-station.toml
 ```
 
 Each prints what to open and how. The gateway has no modem yet, so it sends no messages.
@@ -205,9 +210,14 @@ in terminal 1, and once it transmits, in terminal 2:
 echo 0 | sudo tee $DEV/authorized
 ```
 
-Record what the radio did and the test's last lines, then `echo 1 | sudo tee $DEV/authorized`.
+Record what the radio did and the test's last lines, then reconnect it and check that the port is
+back:
 
-**5. The gateway.** Start it in terminal 1 and make a token. In terminal 2:
+```bash
+echo 1 | sudo tee $DEV/authorized; sleep 2; ls -l /dev/serial/by-id/
+```
+
+**5. The gateway.** Make a token, then start the gateway in terminal 1. In terminal 2:
 
 ```bash
 T=YOUR_TOKEN; H="Authorization: Bearer $T"; U=http://127.0.0.1:8080/api/v1
