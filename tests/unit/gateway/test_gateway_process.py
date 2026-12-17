@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from pyrsos.gateway.__main__ import main as gateway_main
 from pyrsos.gateway.__main__ import open_station
 from pyrsos.gateway.api.app import create_app
 from pyrsos.gateway.api.auth import new_token, token_hash
@@ -80,6 +81,15 @@ def run(coro: Any) -> Any:
 
 
 @needs_hamlib
+def test_the_help_says_what_the_station_file_is(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as done:
+        gateway_main(["--help"])
+    assert done.value.code == 0
+    text = " ".join(capsys.readouterr().out.split())
+    assert "station_file the station file; where it does not exist yet, setup mode" in text
+    assert "(default: station.toml)" in text
+
+
 def test_start_up_interrupted_after_the_radio_opened_closes_it(tmp_path: Path) -> None:
     # Ctrl-C during start-up's PTT readback, the radio already open: the port is
     # closed and rigctld ended, not left behind with the process stopping.
