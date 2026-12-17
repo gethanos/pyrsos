@@ -303,7 +303,12 @@ def main(argv: Sequence[str]) -> int:
         prog="python -m pyrsos.gateway",
         description="The Pyrsos gateway for a real station (Guide 4.1, T5.8).",
     )
-    p.add_argument("station_file", nargs="?", default="station.toml")
+    p.add_argument(
+        "station_file",
+        nargs="?",
+        default="station.toml",
+        help="the station file; where it does not exist yet, setup mode (default: station.toml)",
+    )
     p.add_argument(
         "--port",
         type=int,

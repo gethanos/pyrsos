@@ -224,6 +224,32 @@ def test_the_token_tool(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
     assert tokens([str(station)]) == 2
 
 
+def test_the_token_tool_refuses_extra_words_and_a_broken_station_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    station = tmp_path / "station.toml"
+    station.write_text(
+        f'[station]\ncallsign = "{A}"\n[radio]\nkind = "sim"\n[store]\npath = "a.sqlite3"\n'
+    )
+    assert tokens([str(station), "add", "browser", "user"]) == 0
+    capsys.readouterr()
+    # An extra word is a mistake to show, not to ignore: nothing is revoked or added.
+    assert tokens([str(station), "revoke", "browser", "now"]) == 2
+    assert tokens([str(station), "add", "other", "user", "now"]) == 2
+    assert "usage: tokens STATION_FILE" in capsys.readouterr().err
+    with Store(tmp_path / "a.sqlite3") as store:
+        assert store.client_by_name("browser") is not None
+        assert store.client_by_name("other") is None
+    # A missing or broken station file: one line saying so, no traceback.
+    missing = tmp_path / "none.toml"
+    assert tokens([str(missing), "add", "browser", "user"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith(f"tokens: {missing}:") and "Traceback" not in err
+    station.write_text("[station\n")
+    assert tokens([str(station), "revoke", "browser"]) == 1
+    assert capsys.readouterr().err.startswith(f"tokens: {station}:")
+
+
 def test_a_repeated_session_request_returns_the_session_it_opened(api: Api) -> None:
     operator = api.h("operator")
     first = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B})

@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from pyrsos.gateway.__main__ import main as gateway_main
 from pyrsos.gateway.__main__ import open_station
 from pyrsos.gateway.api.app import create_app
 from pyrsos.gateway.api.auth import new_token, token_hash
@@ -77,6 +78,15 @@ port = {port}
 
 def run(coro: Any) -> Any:
     return asyncio.run(coro)
+
+
+def test_the_help_says_what_the_station_file_is(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as done:
+        gateway_main(["--help"])
+    assert done.value.code == 0
+    text = " ".join(capsys.readouterr().out.split())
+    assert "station_file the station file; where it does not exist yet, setup mode" in text
+    assert "(default: station.toml)" in text
 
 
 @needs_hamlib
