@@ -119,11 +119,9 @@ Or install, update and start it in one line, from anywhere:
 curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh -s station
 ```
 
-With no file there, it starts in setup mode: it opens no radio and listens on this machine only.
-It prints an address, `http://127.0.0.1:8080/` unless you give `--port`, and a setup code. Open
-the address in a browser on the same machine and type the code. From another computer, open an
-SSH tunnel first, as the gateway prints (`ssh -L 8080:127.0.0.1:8080 STATION`), and open the same
-address there. Choose your radio, if more than one was found, and enter your callsign. For a
+With no file there, it starts in setup mode and prints an address and a setup code. Open the
+address in a browser and type the code. Choose your radio, if more than one was found, and enter
+your callsign. For a
 radio behind a USB serial adapter or interface cable, type its model under *Which radio?*; for one
 not found at all, use *My radio isn't listed*. Where opening the port can key the radio, tick the
 statement that an antenna or a dummy load is connected. Press **Set up**: the gateway finds the
