@@ -80,7 +80,6 @@ def run(coro: Any) -> Any:
     return asyncio.run(coro)
 
 
-@needs_hamlib
 def test_the_help_says_what_the_station_file_is(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as done:
         gateway_main(["--help"])
@@ -90,6 +89,7 @@ def test_the_help_says_what_the_station_file_is(capsys: pytest.CaptureFixture[st
     assert "(default: station.toml)" in text
 
 
+@needs_hamlib
 def test_start_up_interrupted_after_the_radio_opened_closes_it(tmp_path: Path) -> None:
     # Ctrl-C during start-up's PTT readback, the radio already open: the port is
     # closed and rigctld ended, not left behind with the process stopping.
