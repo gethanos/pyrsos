@@ -120,8 +120,9 @@ runtime sends while a transaction runs. The lifecycle is repeated in the docstri
 10. **What is sent during `Phase.QSY`.** The runtime holds a session's own frames while it
     recovers (decision 0071), and RESUME passes only because it is a discovery-envelope frame. QSY
     frames are session-envelope frames (spec 12.2), so `Phase.QSY` is not a held phase like
-    LINK_RECOVERY: in it the QSY frames (0x40 to 0x44), and LINK_PROBE and LINK_PROBE_REPLY carrying
-    the transition ID, go out, and every other frame of the session waits, kept. The initiator
+    LINK_RECOVERY: in it the QSY frames (0x40 to 0x44), LINK_PROBE and LINK_PROBE_REPLY carrying the
+    transition ID, and DISCONNECT and DISCONNECT_ACK go out, and every other frame of the session
+    waits, kept. The initiator
     quiesces before the phase changes, so its outstanding records can still be acknowledged; the
     responder enters the phase when it accepts.
 11. **Hand-offs.** Both machines end with `QsyEnded`: connected (on the new frequency after a
@@ -145,17 +146,37 @@ runtime sends while a transaction runs. The lifecycle is repeated in the docstri
 15. **A frame and a timeout at the same instant.** The simulator runs same-time actions in a
     fixed order (decision 0021), so a run reproduces. Either order is safe: a probe reply arriving
     as the confirmation window ends either completes the rendezvous or sends both stations back
-    through RESUME cause 1. Tests cover both orders.
+    through RESUME cause 1. Tests cover both orders. RESUME is sent on the discovery frequency, so
+    a responder still at its rendezvous does not hear it; it meets it after its own window has
+    ended and it has returned. That is safe because the initiator's recovery outlasts the
+    responder's stay: both use the same confirmation window, and the responder's instant is within
+    the relative timing bound of the initiator's, so the responder is back at most the bound plus
+    its settle time after the initiator has begun recovering. The initiator's RESUME attempts span
+    the recovery budget (180 s in simulation), far longer than the bound and the settle margin
+    (2 s each). This assumes both stations meet the timing condition under which they offered QSY
+    (point 2). After a successful
+    rendezvous the initiator's first frame is a LINK_PROBE with POLL, at once; if the responder
+    has already returned, the initiator's recovery on the working frequency fails, the session
+    closes, and both are back on the discovery frequency within the recovery budget (point 19).
 16. **One radio, one moving session.** A QSY moves the station's radio. A station proposes QSY
     only when the session is its only one, and as responder rejects with reason 3 when it has
     another. While any session is in `Phase.QSY`, or the station is off the discovery frequency,
-    it opens and accepts no other session.
+    it opens and accepts no other session; a session request it hears off the discovery frequency
+    is ignored, since answering it would be a discovery frame there (point 19).
 17. **Silence while retuning.** While a retune is pending or settling, and once stranded
     (point 7), the runtime sends nothing from the station, not only from the session. The
     simulator refuses a transmission during settling (decision 0099), so a fault here fails a test.
-18. **Closing during QSY.** A local disconnect before the move ends the transaction and
-    disconnects on the current frequency; after the move it disconnects on the working frequency.
-    Pending timers and actions are cancelled, and frames of a closed session are dropped. A
+18. **Closing during QSY.** A local disconnect before any COMMIT has reached TX completion (or,
+    at the responder, before a COMMIT has fixed its instant) ends the transaction and disconnects
+    on the current frequency. After that the move is committed (point 4): the disconnect waits
+    until the transaction ends, then goes out on the working frequency after a successful
+    rendezvous, or through the recovery path after a failed one, so the two stations are never
+    left on different frequencies by it. A DISCONNECT received during `Phase.QSY` is answered with
+    DISCONNECT_ACK and ends the transaction at once, without a move: a station sends DISCONNECT
+    only before it is committed, so the peer that sent it stays on the current frequency. This
+    holds even for an initiator whose COMMIT is already on the air: the responder disconnected
+    before that COMMIT fixed anything, and a COMMIT for its closed session is ignored. Pending
+    timers and actions are cancelled, and frames of a closed session are dropped. A
     restarted station starts on the discovery frequency.
 19. **Back to the discovery frequency.** When the moved session closes, for any reason, including
     a recovery that ends without it, the station retunes to the discovery frequency and sends
