@@ -28,7 +28,10 @@
 5. **Determinism.** Each path has its own `random.Random`, seeded from the
    channel seed and the path's endpoints. The same seed gives the same
    deliveries, and adding a station or path never changes another path.
-   Transmissions on a path may not go back in time.
+   Transmissions on a path may not go back in time. *Corrected in 0097: a path's
+   conditions no longer depend on the traffic sent through it; its fading
+   timeline has its own stream, and each burst's effects are keyed by the seed,
+   the path and the burst's send time.*
 6. **Statistical tests** use fixed seeds and tolerances from the sampling
    error: binomial counts within five standard deviations, and fading
    averages within 5 % (loss share) and 2 % (loss run length, including

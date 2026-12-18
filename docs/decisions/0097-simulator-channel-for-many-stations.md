@@ -43,10 +43,17 @@ what it leaves out.
 7. **When it is decided.** A collision is decided when the arrival ends. Every burst that can
    overlap it was sent no later than its own arrival started, so the runner has already handed it
    to the channel by then, and the result depends only on the seed.
-8. **No new randomness.** Collision and capture draw no random numbers. Every path keeps its own
-   stream, so two-station scenarios, where only deafness can stop an arrival, give the same
-   captures as before for the same seed.
-9. **Captures.** A collided arrival is written to the `.pyrcap` capture as a `collided` record,
+8. **No randomness in collisions.** Collision and capture draw no random numbers.
+9. **Conditions do not depend on traffic.** A path's conditions at a given moment are the same
+   whatever else is sent, so that runs compared on the same seed (with and without QSY, M6)
+   differ only in what the protocol does. Each path's fading timeline is drawn from its own
+   stream and depends only on time. Each burst's own effects (independent loss, jitter,
+   reordering, duplication and the signal-to-noise spread) are drawn from a value keyed by the
+   seed, the path and the burst's send time, not from a stream consumed in the order bursts are
+   sent. This replaces the per-path streams of decision 0020 point 5: runs stay reproducible for
+   a seed, but captures made before this change are not reproduced byte for byte, and the
+   scenarios' invariants are run again on the new model.
+10. **Captures.** A collided arrival is written to the `.pyrcap` capture as a `collided` record,
    with the sender, the frame and the senders of the arrivals it overlapped. This adds a record
    kind, so the capture format becomes version 2; version 1 captures still read.
 
