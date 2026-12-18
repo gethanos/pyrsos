@@ -50,7 +50,9 @@ what it leaves out.
    stream and depends only on time. Each burst's own effects (independent loss, jitter,
    reordering, duplication and the signal-to-noise spread) are drawn from a value keyed by the
    seed, the path and the burst's send time, not from a stream consumed in the order bursts are
-   sent. This replaces the per-path streams of decision 0020 point 5: runs stay reproducible for
+   sent. The send time identifies a burst on its path, since a station sends one burst at a
+   time; the channel refuses a second burst on a path at the same send time, and a duplicate
+   copy comes from its original's draw. This replaces the per-path streams of decision 0020 point 5: runs stay reproducible for
    a seed, but captures made before this change are not reproduced byte for byte, and the
    scenarios' invariants are run again on the new model.
 10. **Captures.** A collided arrival is written to the `.pyrcap` capture as a `collided` record,
