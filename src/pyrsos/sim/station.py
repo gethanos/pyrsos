@@ -289,7 +289,7 @@ class SimAdapter:
             # Lost to overlapping arrivals: sensed, not decoded (decision 0097).
             if isinstance(burst, DataBurst):
                 for frame in burst.frames:
-                    self._record("collided", frame, burst.mode, delivery.src, reception.overlapped)
+                    self._record("collided", frame, burst.mode, delivery.src, reception.lost_to)
             self._emit(RxFailure(None, self.clock.monotonic_ms()))
             return
         if isinstance(burst, RateBurst):
@@ -327,7 +327,7 @@ class SimAdapter:
         frame: bytes,
         mode: int,
         peer: str | None = None,
-        overlapped: tuple[str, ...] = (),
+        lost_to: tuple[str, ...] = (),
     ) -> None:
         record: dict[str, object] = {
             "t": self.sim.now_ms,
@@ -339,8 +339,8 @@ class SimAdapter:
         }
         if peer is not None:
             record["from"] = peer
-        if overlapped:
-            record["with"] = list(overlapped)
+        if lost_to:
+            record["with"] = list(lost_to)
         self.sim.capture.add(**record)
 
     def _emit(self, event: AdapterEvent) -> None:

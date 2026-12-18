@@ -40,3 +40,6 @@ station's frequency; whatever composes a simulated station drives it.
    is sensed from the next one on.
 6. **Captures** get a `tune` record when a station retunes, with the new dial and the settle
    time. Capture format version 2 has no release yet, so the record joins version 2.
+7. **Lost-to senders.** A `collided` record's `with`, and `Reception.lost_to` (named `overlapped`
+   before), name the senders whose overlapping arrivals the burst did not beat by the capture
+   margin, not every sender it overlapped (decisions 0097 point 10, 0098 point 3).

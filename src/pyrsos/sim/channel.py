@@ -147,7 +147,7 @@ class Fate(Enum):
 @dataclass(frozen=True, slots=True)
 class Reception:
     fate: Fate
-    overlapped: tuple[str, ...] = ()  # senders of the arrivals it collided with
+    lost_to: tuple[str, ...] = ()  # senders of the overlapping arrivals it did not beat
 
 
 @dataclass(slots=True)

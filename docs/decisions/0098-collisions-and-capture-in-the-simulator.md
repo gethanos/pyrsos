@@ -24,7 +24,8 @@ the note needed refining, and settled how the model is exposed to the simulated 
    by their sender and send time.
 3. **Reception.** `Channel.reception(delivery)` decides, once the arrival has ended, whether the
    receiver heard it, was deaf to it, or lost it in a collision, with the senders of the arrivals
-   it overlapped. `PathModel.audible` declares a path not audible; `Channel.capture_margin_db` is
+   it overlapped. *Corrected in 0099: the senders it lost to, those whose overlapping arrivals
+   it did not beat by the capture margin; the field is `Reception.lost_to`.* `PathModel.audible` declares a path not audible; `Channel.capture_margin_db` is
    the capture margin, 6 dB by default. The channel keeps every transmission and arrival
    until `forget_before` drops them, and the runner does not call it yet, so a run's checks
    grow with its length; the long many-station runs of T6.6 call it with a bound taken from

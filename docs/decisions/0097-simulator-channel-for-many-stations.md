@@ -59,7 +59,8 @@ what it leaves out.
    scenarios' invariants are run again on the new model.
 10. **Captures.** A collided arrival is written to the `.pyrcap` capture as a `collided` record,
    with the sender, the frame and the senders of the arrivals it overlapped. This adds a record
-   kind, so the capture format becomes version 2; version 1 captures still read.
+   kind, so the capture format becomes version 2; version 1 captures still read. *Corrected in
+   0099: `with` names the senders it lost to, not every sender it overlapped.*
 
 ## Not modelled
 

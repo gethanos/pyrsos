@@ -3,7 +3,7 @@
 
 A capture starts with a header line and has one record per frame a station
 sent or received, missed because it was transmitting (``deaf``), or lost to
-overlapping arrivals (``collided``, with the senders it overlapped), and one
+overlapping arrivals (``collided``, with the senders it lost to), and one
 record each time a station retunes (``tune``, with the dial and settle time):
 
     {"pyrcap": 2, "seed": 7, "profile": "8001/1"}
