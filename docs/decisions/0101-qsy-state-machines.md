@@ -101,30 +101,32 @@ runtime sends while a transaction runs. The lifecycle is repeated in the docstri
    its own; the operator retunes it, and the sessions end through their liveness rules meanwhile.
 8. **Candidate checks, in one order on both sides.** Each candidate is checked, in the order the
    initiator listed them, until its first failure: reachable without a tuning carrier (decision
-   0100), else reason 3; permitted by the band plan, the operator's permission and the cross-band
-   rule (spec 12.1), else reason 1; not known to be occupied, else reason 2. Occupancy comes only
-   from the station's own recent observations of that frequency; with none it is unknown, which is
-   not occupied, and the transmit controller's listen-before-transmit still applies on the new
-   frequency (spec 13.3). The initiator proposes only candidates that pass all three for itself.
-   The responder first checks for an operator decision where one is required (declined: reason 4),
-   then selects the first candidate that passes all three for itself. When none does, it rejects
-   with the reason every candidate failed with if they all failed with the same one, and otherwise
-   with reason 0 (no suitable candidate). Checking reachability first keeps decision 0100: a station
-   with nothing reachable always answers reason 3.
+   0100), else reason 3; then permitted by the band plan, the operator's permission and the
+   cross-band rule (spec 12.1), else reason 1. The initiator proposes only candidates that pass
+   both for itself. The responder selects the first candidate that passes both for itself; when
+   none does, it rejects with the reason every candidate failed with if they all failed with the
+   same one, and otherwise with reason 0 (no suitable candidate). Checking reachability first
+   keeps decision 0100: a station with nothing reachable always answers reason 3. Two checks of
+   spec 12.2 wait for what they need. Occupancy (reason 2) needs the station's own observations of
+   other frequencies, which no station keeps yet; until then nothing counts as occupied, and when
+   observations exist an unknown frequency still does not count as occupied, while the transmit
+   controller's listen-before-transmit applies on the new frequency either way (spec 13.3). An
+   operator's decision on a proposal (reason 4) needs an interface for it, which does not exist;
+   until then a station that offers QSY accepts proposals by these checks alone. The reasons keep
+   their meanings from spec 12.2.
 9. **Duplicates and conflicts (spec 12.4).** A transport retry is a new frame with a new sequence
    number and goes through these rules; a link-level repeat with the same sequence number arrives as
    a duplicate (decision 0076) and goes through them too, without restarting any timer or window.
    Same transition ID and candidates: the cached ACCEPT or REJECT again. Same ID, other candidates:
    QSY_REJECT reason 5. An older ID: discarded. A new ID while a transaction is active (ACCEPTED,
    WAIT, RETUNING, RENDEZVOUS, RETURNING): QSY_REJECT reason 6. A repeated COMMIT: the row in WAIT.
-10. **What is sent during `Phase.QSY`.** The runtime holds a session's own frames while it
-    recovers (decision 0071), and RESUME passes only because it is a discovery-envelope frame. QSY
-    frames are session-envelope frames (spec 12.2), so `Phase.QSY` is not a held phase like
-    LINK_RECOVERY: in it the QSY frames (0x40 to 0x44), LINK_PROBE and LINK_PROBE_REPLY carrying the
-    transition ID, and DISCONNECT and DISCONNECT_ACK go out, and every other frame of the session
-    waits, kept. The initiator
-    quiesces before the phase changes, so its outstanding records can still be acknowledged; the
-    responder enters the phase when it accepts.
+10. **What is sent during `Phase.QSY`.** The runtime holds a session's own frames while it recovers
+    (decision 0071), and RESUME passes only because it is a discovery-envelope frame. QSY frames are
+    session-envelope frames (spec 12.2), so `Phase.QSY` is not a held phase like LINK_RECOVERY: in
+    it the QSY frames (0x40 to 0x44), LINK_PROBE and LINK_PROBE_REPLY carrying the transition ID,
+    and DISCONNECT_ACK go out, and every other frame of the session waits, kept; DISCONNECT is never
+    sent in it (point 18). The initiator quiesces before the phase changes, so its outstanding
+    records can still be acknowledged; the responder enters the phase when it accepts.
 11. **Hand-offs.** Both machines end with `QsyEnded`: connected (on the new frequency after a
     rendezvous, or on the old one when there was no move), recovery (back on the discovery frequency
     after a failed rendezvous: the initiator sends RESUME cause 1, the responder waits passively,
@@ -166,23 +168,17 @@ runtime sends while a transaction runs. The lifecycle is repeated in the docstri
 17. **Silence while retuning.** While a retune is pending or settling, and once stranded
     (point 7), the runtime sends nothing from the station, not only from the session. The
     simulator refuses a transmission during settling (decision 0099), so a fault here fails a test.
-18. **Closing during QSY.** A local disconnect before any COMMIT has reached TX completion (or,
-    at the responder, before a COMMIT has fixed its instant) ends the transaction and disconnects
-    on the current frequency. After that the move is committed (point 4): the disconnect waits
-    until the transaction ends, then goes out on the working frequency after a successful
-    rendezvous, or through the recovery path after a failed one, so the two stations are never
-    left on different frequencies by it. A DISCONNECT received during `Phase.QSY` is answered with
-    DISCONNECT_ACK and ends the transaction at once, without a move: a station sends DISCONNECT
-    only before it is committed, so the peer that sent it stays on the current frequency. This
-    holds even for an initiator whose COMMIT is already on the air: the responder disconnected
-    before that COMMIT fixed anything, and a COMMIT for its closed session is ignored. The
-    initiator decides when the operator disconnects: if no COMMIT completion has reached it by
-    then, it cancels and sends DISCONNECT, and a completion reported later, for a COMMIT that was
-    already on the air, is stale (point 13) and moves nothing. A responder that fixed its instant
-    from that COMMIT then receives the DISCONNECT and stays too, so both remain on the current
-    frequency. Deferring a received DISCONNECT instead would move that responder alone. Pending
-    timers and actions are cancelled, and frames of a closed session are dropped. A
-    restarted station starts on the discovery frequency.
+18. **Closing during QSY.** A station never sends DISCONNECT while in `Phase.QSY`: a local
+    disconnect there waits until the transaction ends, then goes out on whichever frequency the
+    session is on, or through recovery. A local disconnect while the initiator quiesces, before
+    PROPOSE is sent, ends the transaction, which has sent nothing yet, and disconnects as usual.
+    A received DISCONNECT closes the session at once, with DISCONNECT_ACK and no move, in any
+    phase. That is safe in every order of frames: whoever sent it was not in `Phase.QSY` when it
+    did, so a responder that sent it had not accepted and an initiator that sent it had not
+    proposed, and no COMMIT exists that anyone could act on. This covers a DISCONNECT that crosses
+    a PROPOSE, and one that arrives after a PROPOSE sent later. Pending timers and actions are
+    cancelled, and frames of a closed session are dropped. A restarted station starts on the
+    discovery frequency.
 19. **Back to the discovery frequency.** When the moved session closes, for any reason, including
     a recovery that ends without it, the station retunes to the discovery frequency and sends
     nothing until it has settled there. Recovery itself stays on the working frequency (spec 8.3):

@@ -82,12 +82,12 @@ Candidate checks
 In the initiator's order, each candidate until its first failure: reachable
 without a tuning carrier (decision 0100), else reason 3; permitted by the band
 plan, the operator's permission and the cross-band rule (spec 12.1), else
-reason 1; not known to be occupied, else reason 2 (no recent observation of the
-frequency means unknown, which is not occupied). The initiator proposes only
-candidates that pass all three for itself. The responder answers reason 4 when
-an operator decision is required and declined; otherwise it selects the first
-candidate that passes all three for itself, and if none does, rejects with the
-reason all candidates failed with when it is the same, else reason 0.
+reason 1. The initiator proposes only candidates that pass both for itself; the
+responder selects the first that passes both for itself, and if none does,
+rejects with the reason all candidates failed with when it is the same, else
+reason 0. Occupancy (reason 2) and an operator's decision (reason 4) wait for
+station observations and an interface for them; until then nothing counts as
+occupied and a station accepts by these checks alone.
 
 Duplicates and conflicts (spec 12.4)
 ------------------------------------
@@ -103,10 +103,10 @@ What is sent
 ------------
 
 During ``Phase.QSY`` the runtime sends the QSY frames (0x40 to 0x44),
-LINK_PROBE and LINK_PROBE_REPLY carrying the transition ID, and DISCONNECT and
-DISCONNECT_ACK; every other frame of the session waits, kept. Both machines end
-with ``QsyEnded``: connected, recovery or stranded. After a failed QSY there is
-no automatic second attempt.
+LINK_PROBE and LINK_PROBE_REPLY carrying the transition ID, and DISCONNECT_ACK;
+every other frame of the session waits, kept, and DISCONNECT is never sent.
+Both machines end with ``QsyEnded``: connected, recovery or stranded. After a
+failed QSY there is no automatic second attempt.
 
 Station rules (decision 0101 points 13 to 19)
 ---------------------------------------------
@@ -122,16 +122,11 @@ the station is off the discovery frequency, no other session opens, and a
 request heard off the discovery frequency is ignored. Nothing at all is sent
 from the station while a retune is pending or settling, or once stranded.
 
-A local disconnect before any COMMIT is on the air (at the responder, before
-its instant is fixed) ends the transaction and disconnects on the current
-frequency; after that the move is committed, and the disconnect waits for the
-transaction to end, then goes out on the working frequency or through recovery.
-A DISCONNECT received during ``Phase.QSY`` is answered with DISCONNECT_ACK and
-ends the transaction at once, without a move: a station sends one only before
-it is committed, so the peer stays on the current frequency. The initiator
-decides when the operator disconnects: a COMMIT completion reported after that
-is stale and moves nothing, and a responder that fixed an instant from that
-COMMIT stays on receiving the DISCONNECT. When the moved session closes, for
-any reason, the station retunes to the discovery frequency and is silent until
-settled; recovery itself stays on the working frequency. Off the discovery
-frequency the station sends no discovery frames."""
+A station never sends DISCONNECT in ``Phase.QSY``: a local disconnect waits
+until the transaction ends (during quiescing, before PROPOSE, it ends the
+transaction and disconnects as usual). A received DISCONNECT closes the session
+at once, with DISCONNECT_ACK and no move: its sender was not in ``Phase.QSY``,
+so it had not accepted or proposed, and no COMMIT exists. When the moved
+session closes, for any reason, the station retunes to the discovery frequency
+and is silent until settled; recovery itself stays on the working frequency.
+Off the discovery frequency the station sends no discovery frames."""
