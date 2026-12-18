@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Frame captures as JSON Lines, ``.pyrcap`` (Guide 2, 7.2; T2.5, T6.1).
+"""Frame captures as JSON Lines, ``.pyrcap`` (Guide 2, 7.2; T2.5, T6.1, T6.2).
 
 A capture starts with a header line and has one record per frame a station
 sent or received, missed because it was transmitting (``deaf``), or lost to
-overlapping arrivals (``collided``, with the senders it overlapped):
+overlapping arrivals (``collided``, with the senders it lost to), and one
+record each time a station retunes (``tune``, with the dial and settle time):
 
     {"pyrcap": 2, "seed": 7, "profile": "8001/1"}
     {"t": 600, "station": "A", "clock": 600, "dir": "tx", "mode": 0, "frame": "01"}
@@ -11,8 +12,8 @@ overlapping arrivals (``collided``, with the senders it overlapped):
     {"t": 2450, "station": "B", "clock": 2451, "dir": "collided", "mode": 0, "from": "A",
      "with": ["C"], "frame": "01"}
 
-Version 2 added ``collided`` (decision 0097); version 1 captures still read,
-and keep their version when written again.
+Version 2 added ``collided`` and ``tune`` (decisions 0097, 0099); version 1
+captures still read, and keep their version when written again.
 
 ``t`` is true time and exists only in simulator captures; ``clock`` is the
 station's own clock, the only time a field capture has. Keys are written
@@ -27,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 FORMAT_VERSION = 2
-_DIRECTIONS = {1: ("tx", "rx", "deaf"), 2: ("tx", "rx", "deaf", "collided")}
+_DIRECTIONS = {1: ("tx", "rx", "deaf"), 2: ("tx", "rx", "deaf", "collided", "tune")}
 
 
 @dataclass(slots=True)

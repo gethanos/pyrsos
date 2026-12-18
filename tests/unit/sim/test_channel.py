@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Channel models: statistics within tolerance, determinism, half-duplex,
-collisions and capture (T2.4, T6.1).
+collisions and capture, frequencies and retuning (T2.4, T6.1, T6.2).
 
 Every test uses a fixed seed, so results never change between runs; the
 tolerances say how far a correct model may stray from its expectation and
@@ -11,7 +11,15 @@ import math
 
 import pytest
 
-from pyrsos.sim.channel import Channel, Delivery, Fate, GilbertElliott, PathModel, Reception
+from pyrsos.sim.channel import (
+    DISCOVERY_HZ,
+    Channel,
+    Delivery,
+    Fate,
+    GilbertElliott,
+    PathModel,
+    Reception,
+)
 
 B = b"\x00\x00\x01\x00\x01x"
 
@@ -389,3 +397,92 @@ def test_fading_depends_on_time_only() -> None:
     dense = outcomes(channel(fading, seed=9, stations=("A", "B", "C")), times, extra=True)
     assert {t: bool(ds) for t, ds in dense.items()} == {t: bool(ds) for t, ds in sparse.items()}
     assert any(sparse.values()) and not all(sparse.values())
+
+
+# --------------------------------------------------- frequencies (decision 0099)
+
+F2 = 7_150_000
+
+
+def test_stations_start_on_the_discovery_frequency_and_bursts_carry_the_dial() -> None:
+    ch = channel(PathModel())
+    assert ch.dial_at("A", 0) == ch.dial_at("B", 99_000) == DISCOVERY_HZ
+    (d,) = ch.transmit("A", B, 0, 100)
+    assert d.dial_hz == DISCOVERY_HZ and heard(ch, d)
+    ch.tune("A", F2, 1_000, 0)
+    (d2,) = ch.transmit("A", B, 2_000, 2_100)
+    assert d2.dial_hz == F2
+
+
+def test_a_burst_on_another_frequency_does_not_exist_for_the_receiver() -> None:
+    ch = channel(PathModel())
+    ch.tune("A", F2, 0, 0)
+    (d,) = ch.transmit("A", B, 1_000, 1_100)
+    assert ch.reception(d) == Reception(Fate.OFF_FREQUENCY)
+    ch.tune("B", F2, 2_000, 0)
+    (d2,) = ch.transmit("A", B, 3_000, 3_100)
+    assert heard(ch, d2)
+
+
+def test_nothing_is_heard_while_settling_or_across_a_retune() -> None:
+    ch = channel(PathModel())
+    ch.tune("B", DISCOVERY_HZ, 1_000, 500)  # same dial, but settling until 1500
+    (during,) = ch.transmit("A", B, 1_200, 1_300)
+    (straddling,) = ch.transmit("A", B, 1_400, 1_600)
+    assert ch.reception(during).fate is Fate.OFF_FREQUENCY
+    assert ch.reception(straddling).fate is Fate.OFF_FREQUENCY
+    ch.tune("B", DISCOVERY_HZ, 1_700, 300)
+    (after,) = ch.transmit("A", B, 2_000, 2_050)
+    assert heard(ch, after)  # settled exactly at its start
+    (long,) = ch.transmit("A", B, 3_000, 4_000)
+    ch.tune("B", DISCOVERY_HZ, 3_500, 0)  # retuning mid-arrival loses it
+    assert ch.reception(long).fate is Fate.OFF_FREQUENCY
+
+
+def test_only_bursts_on_the_same_frequency_collide() -> None:
+    ch = channel(PathModel(), stations=("A", "B", "C"))
+    ch.tune("C", F2, 0, 0)
+    ch.set_path("A", "B", PathModel(snr_db=5.0))
+    ch.set_path("C", "B", PathModel(snr_db=30.0))
+    (a,) = [d for d in ch.transmit("A", B, 1_000, 2_000) if d.dst == "B"]
+    (c,) = [d for d in ch.transmit("C", B, 1_500, 2_500) if d.dst == "B"]
+    assert heard(ch, a)  # C is far stronger, but on another frequency
+    assert ch.reception(c).fate is Fate.OFF_FREQUENCY
+
+
+def test_transmitting_on_another_frequency_is_not_deafness_to_this_one() -> None:
+    # The receiver's own transmission is checked only for arrivals on its dial.
+    ch = channel(PathModel())
+    ch.tune("A", F2, 0, 0)
+    (d,) = ch.transmit("A", B, 1_000, 2_000)
+    ch.transmit("B", B, 1_500, 1_600)
+    assert ch.reception(d) == Reception(Fate.OFF_FREQUENCY)
+
+
+def test_retuning_faults_are_refused() -> None:
+    ch = channel(PathModel())
+    ch.tune("A", F2, 1_000, 500)
+    with pytest.raises(ValueError, match="while it settles"):
+        ch.transmit("A", B, 1_499, 1_600)
+    ch.transmit("A", B, 2_000, 3_000)
+    with pytest.raises(ValueError, match="during its own transmission"):
+        ch.tune("A", DISCOVERY_HZ, 2_500, 0)
+    with pytest.raises(ValueError, match="before its last retune"):
+        ch.tune("A", DISCOVERY_HZ, 900, 0)
+    with pytest.raises(ValueError, match="out of range"):
+        ch.tune("A", 0, 4_000, 0)
+    with pytest.raises(ValueError, match="out of range"):
+        ch.tune("A", F2, 4_000, -1)
+    with pytest.raises(ValueError, match="unknown station"):
+        ch.tune("Z", F2, 4_000, 0)
+
+
+def test_a_burst_the_receiver_cannot_hear_still_interferes_on_its_frequency() -> None:
+    # C's burst began before B settled, so B cannot hear it, but its signal is on
+    # B's frequency and destroys A's burst there (decision 0099 point 4).
+    ch = channel(PathModel(), stations=("A", "B", "C"))
+    ch.tune("B", DISCOVERY_HZ, 0, 1_000)
+    (c,) = [d for d in ch.transmit("C", B, 800, 1_800) if d.dst == "B"]
+    (a,) = [d for d in ch.transmit("A", B, 1_200, 1_400) if d.dst == "B"]
+    assert ch.reception(c).fate is Fate.OFF_FREQUENCY
+    assert ch.reception(a) == Reception(Fate.COLLIDED, ("C",))
