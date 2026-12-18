@@ -178,6 +178,29 @@ def test_an_arrival_missed_while_transmitting_is_lost_not_delayed() -> None:
     assert rx(a.drain()) == [] and rx(b.drain()) == []
 
 
+def test_a_collision_is_sensed_recorded_and_not_decoded() -> None:
+    # A and C cannot hear each other and key at once; B hears both, equally
+    # strong, so neither survives (decision 0097).
+    sim = Simulation(1)
+    a, b, c = sim.add_station("A"), sim.add_station("B"), sim.add_station("C")
+    sim.channel.set_link("A", "C", PathModel(audible=False))
+    submit(a, job(FRAMES[0]))
+    submit(c, job(FRAMES[1]))
+    sim.run()
+    events = b.drain()
+    assert rx(events) == []
+    failures = [e for e in events if isinstance(e, RxFailure)]
+    assert len(failures) == 2 and all(f.mode is None for f in failures)  # one per burst
+    busy = [e.health for e in events if isinstance(e, HealthEvent)]
+    assert busy == [Health.BUSY, Health.READY]  # sensed while it arrived
+    collided = [r for r in sim.capture.records if r["dir"] == "collided"]
+    assert sorted((r["from"], r["with"], r["frame"]) for r in collided) == [
+        ("A", ["C"], FRAMES[0].hex().upper()),
+        ("C", ["A"], FRAMES[1].hex().upper()),
+    ]
+    assert received(sim.capture, "B") == []  # a replay gives B nothing
+
+
 def test_undecodable_and_rate_bursts() -> None:
     sim = Simulation(1)
     sim.add_station("A")
@@ -262,13 +285,23 @@ def test_capture_round_trips_through_a_file(tmp_path: Path) -> None:
     assert loaded.header == {"seed": 3, "profile": "8001/1"}
     assert loaded.dumps() == sim.capture.dumps()
     first = path.read_text(encoding="utf-8").splitlines()[0]
-    assert first == '{"profile":"8001/1","pyrcap":1,"seed":3}'
+    assert first == '{"profile":"8001/1","pyrcap":2,"seed":3}'
+
+
+def test_a_version_1_capture_still_reads_and_keeps_its_version() -> None:
+    text = '{"pyrcap":1,"seed":3}\n{"dir":"deaf","station":"B"}\n'
+    old = loads(text)
+    assert old.version == 1 and old.dumps() == text
+    with pytest.raises(ValueError):  # collided records came with version 2
+        loads('{"pyrcap":1}\n{"dir":"collided","station":"B"}\n')
+    new = loads('{"pyrcap":2}\n{"dir":"collided","station":"B","with":["C"]}\n')
+    assert new.version == 2 and new.records[0]["with"] == ["C"]
 
 
 def test_bad_captures_are_refused() -> None:
     for text in (
         "",
-        '{"pyrcap":2}\n',
+        '{"pyrcap":3}\n',
         '{"pyrcap":1}\n{"dir":"sideways","station":"A"}\n',
         '{"pyrcap":1}\n{"dir":"rx"}\n',
     ):

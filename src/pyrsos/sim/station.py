@@ -42,7 +42,7 @@ from pyrsos.link_api import (
     RxFrame,
     TxJob,
 )
-from pyrsos.sim.channel import Delivery
+from pyrsos.sim.channel import Delivery, Fate
 from pyrsos.sim.clock import StationClock
 
 if TYPE_CHECKING:
@@ -254,7 +254,15 @@ class SimAdapter:
         except BurstError:
             self._emit(RxFailure(None, self.clock.monotonic_ms()))
             return
-        heard = self.sim.channel.heard(delivery)
+        reception = self.sim.channel.reception(delivery)
+        heard = reception.fate is Fate.HEARD
+        if reception.fate is Fate.COLLIDED:
+            # Lost to overlapping arrivals: sensed, not decoded (decision 0097).
+            if isinstance(burst, DataBurst):
+                for frame in burst.frames:
+                    self._record("collided", frame, burst.mode, delivery.src, reception.overlapped)
+            self._emit(RxFailure(None, self.clock.monotonic_ms()))
+            return
         if isinstance(burst, RateBurst):
             if heard and self.rate_control:
                 self._rate_burst(burst)
@@ -284,8 +292,15 @@ class SimAdapter:
     ) -> None:
         self._emit(JobEvent(job_id, state, self.clock.monotonic_ms(), error, bytes_on_air))
 
-    def _record(self, direction: str, frame: bytes, mode: int, peer: str | None = None) -> None:
-        record = {
+    def _record(
+        self,
+        direction: str,
+        frame: bytes,
+        mode: int,
+        peer: str | None = None,
+        overlapped: tuple[str, ...] = (),
+    ) -> None:
+        record: dict[str, object] = {
             "t": self.sim.now_ms,
             "station": self.name,
             "clock": self.clock.monotonic_ms(),
@@ -295,6 +310,8 @@ class SimAdapter:
         }
         if peer is not None:
             record["from"] = peer
+        if overlapped:
+            record["with"] = list(overlapped)
         self.sim.capture.add(**record)
 
     def _emit(self, event: AdapterEvent) -> None:

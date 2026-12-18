@@ -1,23 +1,30 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Channel models for the simulator (spec 14.2, Guide 7.2; T2.4).
+"""Channel models for the simulator (spec 14.2, Guide 7.2; T2.4, T6.1).
 
 A ``Channel`` carries bursts between named stations. Each direction of each
-station pair is a path with its own ``PathModel``, so paths can be asymmetric.
-Per burst a path applies, in order: Gilbert-Elliott burst loss, independent
-loss, delay with jitter, reordering and duplication. Half-duplex deafness is
-checked when a burst arrives: a station that was transmitting at any time
-during the arrival hears nothing.
+station pair is a path with its own ``PathModel``, so paths can be asymmetric,
+and a path can be declared not audible, which makes hidden terminals. Per
+burst a path applies, in order: Gilbert-Elliott burst loss, independent loss,
+delay with jitter, reordering and duplication (decision 0020).
 
-Randomness comes only from the seed: every path draws from its own
-``random.Random`` derived from the channel seed and the path's endpoints, so
-adding a station or a path never changes what another path does, and the
-same seed always gives the same deliveries.
+What a receiver makes of an arrival is decided when it ends (decisions 0097,
+0098): a station that was transmitting during it hears nothing (half-duplex
+deafness); otherwise an arrival that overlaps arrivals from other
+transmissions survives only if its signal-to-noise ratio beats each of theirs
+by the capture margin.
+
+A path's conditions do not depend on the traffic sent through it: its fading
+timeline has its own random stream and depends only on time, and each burst's
+own effects are drawn from a generator keyed by the seed, the path and the
+burst's send time. The same seed always gives the same deliveries, and runs
+compared on one seed differ only in what the stations send.
 """
 
 from __future__ import annotations
 
 import random
 from dataclasses import dataclass, field, replace
+from enum import Enum
 
 
 def _probability(name: str, value: float) -> None:
@@ -71,6 +78,7 @@ class PathModel:
     duplicate_ms: int = 0  # extra delay of the copy, uniform 0 to duplicate_ms
     snr_db: float = 15.0  # signal-to-noise ratio of what arrives (decision 0045)
     snr_spread_db: float = 0.0  # per burst, uniform within +/- this
+    audible: bool = True  # False: nothing sent on this path arrives (decision 0097)
 
     def __post_init__(self) -> None:
         for name in ("loss", "reorder", "duplicate"):
@@ -99,55 +107,73 @@ class Delivery:
 
 @dataclass(slots=True)
 class _Fading:
-    bad: bool
-    until_ms: float
+    """One path's Gilbert-Elliott timeline from time 0, drawn from its own stream,
+    so the state at a given time does not depend on when it is asked."""
 
-
-@dataclass(slots=True)
-class _Path:
-    model: PathModel
+    model: GilbertElliott
     rng: random.Random
-    fading: _Fading | None = None
+    bad: bool = False
+    until_ms: float = 0.0
+    started: bool = False
 
     def bad_at(self, t_ms: int) -> bool:
-        ge = self.model.fading
-        assert ge is not None
-        if self.fading is None:  # start in the stationary distribution
-            bad = self.rng.random() < ge.fraction_bad
-            self.fading = _Fading(bad, t_ms + self._stay(bad))
-        while t_ms >= self.fading.until_ms:
-            self.fading.bad = not self.fading.bad
-            self.fading.until_ms += self._stay(self.fading.bad)
-        return self.fading.bad
+        if not self.started:  # starts at time 0 in the stationary distribution
+            self.started = True
+            self.bad = self.rng.random() < self.model.fraction_bad
+            self.until_ms = self._stay(self.bad)
+        while t_ms >= self.until_ms:
+            self.bad = not self.bad
+            self.until_ms += self._stay(self.bad)
+        return self.bad
 
     def _stay(self, bad: bool) -> float:
-        ge = self.model.fading
-        assert ge is not None
-        mean = ge.mean_bad_ms if bad else ge.mean_good_ms
+        mean = self.model.mean_bad_ms if bad else self.model.mean_good_ms
         return self.rng.expovariate(1.0 / mean)
+
+
+class Fate(Enum):
+    """What a receiver made of an arrival (decisions 0021, 0097)."""
+
+    HEARD = "rx"
+    DEAF = "deaf"  # the receiver transmitted during it
+    COLLIDED = "collided"  # lost to overlapping arrivals
+
+
+@dataclass(frozen=True, slots=True)
+class Reception:
+    fate: Fate
+    overlapped: tuple[str, ...] = ()  # senders of the arrivals it collided with
 
 
 @dataclass(slots=True)
 class Channel:
-    """Paths between stations, and every transmission for half-duplex checks."""
+    """Paths between stations, and every transmission and arrival, for deciding
+    what each receiver hears."""
 
     seed: int
     default: PathModel = PERFECT
+    capture_margin_db: float = 6.0  # a simulation choice, not a modem figure (decision 0097)
     _models: dict[tuple[str, str], PathModel] = field(default_factory=dict)
-    _paths: dict[tuple[str, str], _Path] = field(default_factory=dict)
+    _fading: dict[tuple[str, str], _Fading] = field(default_factory=dict)
     _stations: list[str] = field(default_factory=list)
     _tx: dict[str, list[tuple[int, int]]] = field(default_factory=dict)
+    _arrivals: dict[str, list[Delivery]] = field(default_factory=dict)
     _last_ms: dict[tuple[str, str], int] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.capture_margin_db < 0:
+            raise ValueError("the capture margin must not be negative")
 
     def attach(self, station: str) -> None:
         if station in self._stations:
             raise ValueError(f"station {station} already attached")
         self._stations.append(station)
         self._tx[station] = []
+        self._arrivals[station] = []
 
     def set_path(self, src: str, dst: str, model: PathModel) -> None:
         """The model for bursts from ``src`` to ``dst`` only."""
-        if (src, dst) in self._paths:
+        if (src, dst) in self._last_ms:
             raise ValueError(f"path {src}>{dst} already in use")
         self._models[(src, dst)] = model
 
@@ -158,7 +184,8 @@ class Channel:
 
     def transmit(self, src: str, burst: bytes, start_ms: int, end_ms: int) -> list[Delivery]:
         """Sends ``burst`` from ``src`` during [start_ms, end_ms]; returns what
-        arrives where, unordered. Each path's transmissions must not go back in time."""
+        arrives where, unordered. A path's bursts must be sent in time order, one
+        per send time (decision 0097)."""
         if src not in self._tx:
             raise ValueError(f"unknown station {src}")
         if end_ms < start_ms:
@@ -168,40 +195,60 @@ class Channel:
         for dst in self._stations:
             if dst != src:
                 out += self._through(src, dst, burst, start_ms, end_ms)
+        for delivery in out:
+            self._arrivals[delivery.dst].append(delivery)
         return out
 
-    def heard(self, delivery: Delivery) -> bool:
-        """False when the receiver transmitted at any time during the arrival
-        (half-duplex deafness). Call it once the arrival has ended."""
+    def reception(self, delivery: Delivery) -> Reception:
+        """What the receiver makes of ``delivery``; call it once the arrival has
+        ended. Deafness first: a receiver that transmitted at any time during the
+        arrival hears nothing. Otherwise the arrival survives the arrivals from
+        other transmissions that overlap it, interiors only, only if its
+        signal-to-noise ratio beats each of theirs by the capture margin
+        (decisions 0097, 0098)."""
         for start, end in self._tx[delivery.dst]:
             if start <= delivery.end_ms and end >= delivery.start_ms:
-                return False
-        return True
+                return Reception(Fate.DEAF)
+        beaten: list[str] = []
+        for other in self._arrivals[delivery.dst]:
+            if (other.src, other.sent_ms) == (delivery.src, delivery.sent_ms):
+                continue  # the same transmission: the burst itself, or its copy
+            overlaps = other.start_ms < delivery.end_ms and delivery.start_ms < other.end_ms
+            if overlaps and delivery.snr_db - other.snr_db < self.capture_margin_db:
+                beaten.append(other.src)
+        if beaten:
+            return Reception(Fate.COLLIDED, tuple(sorted(set(beaten))))
+        return Reception(Fate.HEARD)
 
     def forget_before(self, t_ms: int) -> None:
-        """Drops transmissions that ended before ``t_ms``; bounds memory in long runs."""
+        """Drops transmissions and arrivals that ended before ``t_ms``; bounds
+        memory in long runs."""
         for station, spans in self._tx.items():
             self._tx[station] = [(start, end) for start, end in spans if end >= t_ms]
+        for station, arrivals in self._arrivals.items():
+            self._arrivals[station] = [d for d in arrivals if d.end_ms >= t_ms]
 
     # ------------------------------------------------------------------ paths
 
-    def _path(self, src: str, dst: str) -> _Path:
-        path = self._paths.get((src, dst))
-        if path is None:
-            model = self._models.get((src, dst), self.default)
-            path = _Path(model, random.Random(f"{self.seed}:{src}>{dst}"))
-            self._paths[(src, dst)] = path
-        return path
-
     def _through(self, src: str, dst: str, burst: bytes, start: int, end: int) -> list[Delivery]:
         key = (src, dst)
-        if start < self._last_ms.get(key, start):
-            raise ValueError(f"path {src}>{dst} went back in time")
+        last = self._last_ms.get(key)
+        if last is not None and start <= last:
+            raise ValueError(
+                f"path {src}>{dst}: a burst at {start} ms, not after the last at {last} ms"
+                " (back in time, or the same send time)"
+            )
         self._last_ms[key] = start
-        path = self._path(src, dst)
-        m, rng = path.model, path.rng
+        m = self._models.get(key, self.default)
+        if not m.audible:
+            return []
+        rng = random.Random(f"{self.seed}:{src}>{dst}@{start}")  # this burst's own effects
         if m.fading is not None:
-            loss_now = m.fading.loss_bad if path.bad_at(start) else m.fading.loss_good
+            fading = self._fading.get(key)
+            if fading is None:
+                fading = _Fading(m.fading, random.Random(f"{self.seed}:{src}>{dst}:fading"))
+                self._fading[key] = fading
+            loss_now = m.fading.loss_bad if fading.bad_at(start) else m.fading.loss_good
             if rng.random() < loss_now:
                 return []
         if rng.random() < m.loss:
@@ -210,7 +257,7 @@ class Channel:
         if rng.random() < m.reorder:
             delay += m.reorder_ms
         snr = m.snr_db
-        if m.snr_spread_db:  # drawn only when spread, so other paths' streams stay as they were
+        if m.snr_spread_db:
             snr += rng.uniform(-m.snr_spread_db, m.snr_spread_db)
         first = Delivery(src, dst, burst, start + delay, end + delay, start, snr_db=snr)
         if rng.random() >= m.duplicate:
