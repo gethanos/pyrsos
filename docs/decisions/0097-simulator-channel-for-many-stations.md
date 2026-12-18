@@ -32,7 +32,9 @@ what it leaves out.
 4. **Collisions.** Two arrivals at the same receiver overlap when their intervals intersect,
    ends included, the rule deafness uses. Partial overlap counts the same as full overlap: the
    model has no error correction that could save part of a burst. Before T6.2 every station is
-   on one channel; from T6.2, only arrivals on the same frequency overlap.
+   on one channel; from T6.2, only arrivals on the same frequency overlap. *Corrected in 0098:
+   arrivals overlap only when their interiors do, so that arrivals that only touch do not
+   collide, and a burst never collides with its own duplicate copy.*
 5. **Capture.** An arrival that overlaps others survives only if its signal-to-noise ratio (the
    path's, decision 0045) exceeds that of every arrival it overlaps by at least the capture
    margin; otherwise it is lost. With equal ratios both are lost. The margin is a channel

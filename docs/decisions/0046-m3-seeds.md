@@ -39,7 +39,10 @@
    retry limit") should say so in rev 10. The backoff defaults stay as specified.
 6. **S09 checks what it means.** Each session open at the responder is one its
    initiator holds open, at most one per initiator; a setup still retrying is open
-   on neither side yet.
+   on neither side yet. *Corrected in 0098: with collisions in the
+   channel, a responder may hold a session whose DISCONNECT it missed until its
+   silence timeout; S09 checks one session per initiator in every round, and the
+   responder against its initiators once settled.*
 7. **Regression seeds.** S06 on 322, 8131 and 36170, S07 on 322, 2800, 6089, 24847
    and 36170, and S09 on 1338 stay as named tests.
 8. **Two gates, two nightly steps.** The session scenarios (M3) and the record

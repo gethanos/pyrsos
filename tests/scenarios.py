@@ -390,18 +390,13 @@ def s09(seed: int) -> list[str]:
         kc = w.stations[C].runtime.connect(B, (IM.app,))
         w.run(60_000)
         open_b = [s.session_id for s in w.connected(B)]
-        # Each session open at B is one its initiator holds open too, at most one
-        # per initiator; a setup still retrying after collisions is open on neither
-        # side yet (decision 0046).
-        initiators = {
-            s.session_id
-            for call in (A, C)
-            for s in w.stations[call].runtime.sessions.values()
-            if s.state.phase is Phase.CONNECTED
-        }
-        w.expect(len(open_b) <= 2, f"B has {len(open_b)} open sessions")
-        w.expect(set(open_b) <= initiators, "B holds a session its initiator does not")
-
+        # Each initiator holds at most one session with B (decision 0046). B may
+        # still hold one its initiator closed: a DISCONNECT lost in a collision
+        # leaves it to B's silence timeout (spec 8.2), checked once settled below
+        # (decision 0098).
+        for call in (A, C):
+            held = len(w.connected(call))
+            w.expect(held <= 1, f"{call} holds {held} sessions with B")
         w.expect(
             len({sid & 0xFFFF for sid in open_b if sid}) == len(open_b), "responder halves clash"
         )
@@ -417,6 +412,12 @@ def s09(seed: int) -> list[str]:
     w.expect(len(set(a_halves)) == len(a_halves), "A reused a half with B")
     w.expect(len(set(b_halves_for_a)) == len(b_halves_for_a), "B reused a half with A")
     check_invariants(w)
+    # Settled: every session open at B is one its initiator holds too.
+    initiators = {s.session_id for call in (A, C) for s in w.connected(call)}
+    w.expect(
+        {s.session_id for s in w.connected(B)} <= initiators,
+        "B still holds a session its initiator closed",
+    )
     return w.problems
 
 

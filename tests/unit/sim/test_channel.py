@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Channel models: statistics within tolerance, determinism, half-duplex (T2.4).
+"""Channel models: statistics within tolerance, determinism, half-duplex,
+collisions and capture (T2.4, T6.1).
 
 Every test uses a fixed seed, so results never change between runs; the
 tolerances say how far a correct model may stray from its expectation and
@@ -10,13 +11,18 @@ import math
 
 import pytest
 
-from pyrsos.sim.channel import Channel, Delivery, GilbertElliott, PathModel
+from pyrsos.sim.channel import Channel, Delivery, Fate, GilbertElliott, PathModel, Reception
 
 B = b"\x00\x00\x01\x00\x01x"
 
 
-def channel(model: PathModel, seed: int = 1, stations: tuple[str, ...] = ("A", "B")) -> Channel:
-    ch = Channel(seed, default=model)
+def channel(
+    model: PathModel,
+    seed: int = 1,
+    stations: tuple[str, ...] = ("A", "B"),
+    capture_margin_db: float = 6.0,
+) -> Channel:
+    ch = Channel(seed, default=model, capture_margin_db=capture_margin_db)
     for s in stations:
         ch.attach(s)
     return ch
@@ -25,6 +31,10 @@ def channel(model: PathModel, seed: int = 1, stations: tuple[str, ...] = ("A", "
 def send_many(ch: Channel, n: int, spacing_ms: int = 1000, src: str = "A") -> list[list[Delivery]]:
     """n bursts of 100 ms, one every spacing_ms; the deliveries of each."""
     return [ch.transmit(src, B, i * spacing_ms, i * spacing_ms + 100) for i in range(n)]
+
+
+def heard(ch: Channel, delivery: Delivery) -> bool:
+    return ch.reception(delivery).fate is Fate.HEARD
 
 
 def within_binomial(count: int, n: int, p: float, sigmas: float = 5.0) -> bool:
@@ -158,15 +168,15 @@ def test_same_seed_same_result_and_paths_do_not_disturb_each_other() -> None:
 def test_half_duplex_deafness() -> None:
     ch = channel(PathModel(delay_ms=200))
     (d,) = ch.transmit("A", B, 0, 1000)  # arrives at B during [200, 1200]
-    assert ch.heard(d)
+    assert heard(ch, d)
     ch.transmit("B", B, 1100, 1500)  # B keys up before the arrival ends
-    assert not ch.heard(d)
+    assert not heard(ch, d)
     (d2,) = ch.transmit("A", B, 2000, 2500)  # arrives [2200, 2700]
-    assert ch.heard(d2)
+    assert heard(ch, d2)
     ch.transmit("B", B, 2700, 2800)  # touching the end still overlaps
-    assert not ch.heard(d2)
+    assert not heard(ch, d2)
     (d3,) = ch.transmit("A", B, 4000, 4100)  # arrives [4200, 4300]
-    assert ch.heard(d3)
+    assert heard(ch, d3)
 
 
 def test_forget_before_keeps_recent_transmissions() -> None:
@@ -174,8 +184,8 @@ def test_forget_before_keeps_recent_transmissions() -> None:
     ch.transmit("B", B, 0, 100)
     ch.transmit("B", B, 500, 600)
     ch.forget_before(200)
-    assert not ch.heard(Delivery("A", "B", B, 550, 560, 550))
-    assert ch.heard(Delivery("A", "B", B, 50, 60, 50))  # forgotten
+    assert not heard(ch, Delivery("A", "B", B, 550, 560, 550))
+    assert heard(ch, Delivery("A", "B", B, 50, 60, 50))  # forgotten
 
 
 def test_validation() -> None:
@@ -201,6 +211,10 @@ def test_validation() -> None:
     ch.transmit("A", B, 100, 200)
     with pytest.raises(ValueError, match="back in time"):
         ch.transmit("A", B, 50, 60)
+    with pytest.raises(ValueError, match="the same send time"):
+        ch.transmit("A", B, 100, 150)  # the send time names a burst on its path
+    with pytest.raises(ValueError, match="capture margin"):
+        Channel(1, capture_margin_db=-1)
     with pytest.raises(ValueError, match="already in use"):
         ch.set_path("A", "B", PathModel(loss=0.1))
 
@@ -227,3 +241,151 @@ def test_traffic_on_other_paths_never_changes_a_path() -> None:
         a_out = busy.transmit("A", B, i * 1000, i * 1000 + 100)
         interleaved.append([d for d in a_out if d.dst == "B"])
     assert interleaved == alone
+
+
+# ------------------------------------------------- many stations (decision 0097)
+
+
+def overlap(ch: Channel, a_snr: float, c_snr: float) -> tuple[Delivery, Delivery]:
+    """A and C each send one burst that arrives at B overlapping the other."""
+    ch.set_path("A", "B", PathModel(snr_db=a_snr))
+    ch.set_path("C", "B", PathModel(snr_db=c_snr))
+    (a,) = [d for d in ch.transmit("A", B, 0, 1000) if d.dst == "B"]
+    (c,) = [d for d in ch.transmit("C", B, 500, 1500) if d.dst == "B"]
+    return a, c
+
+
+def test_overlapping_arrivals_of_equal_strength_are_both_lost() -> None:
+    ch = channel(PathModel(), stations=("A", "B", "C"))
+    a, c = overlap(ch, 10.0, 10.0)
+    assert ch.reception(a) == Reception(Fate.COLLIDED, ("C",))
+    assert ch.reception(c) == Reception(Fate.COLLIDED, ("A",))
+
+
+@pytest.mark.parametrize(
+    ("a_snr", "c_snr", "a_fate", "c_fate"),
+    [
+        (16.0, 10.0, Fate.HEARD, Fate.COLLIDED),  # exactly the margin: captured
+        (15.9, 10.0, Fate.COLLIDED, Fate.COLLIDED),  # just short of it
+        (3.0, 20.0, Fate.COLLIDED, Fate.HEARD),
+    ],
+)
+def test_capture_needs_the_whole_margin(
+    a_snr: float, c_snr: float, a_fate: Fate, c_fate: Fate
+) -> None:
+    ch = channel(PathModel(), stations=("A", "B", "C"))
+    a, c = overlap(ch, a_snr, c_snr)
+    assert (ch.reception(a).fate, ch.reception(c).fate) == (a_fate, c_fate)
+
+
+def test_the_capture_margin_is_a_channel_parameter() -> None:
+    ch = channel(PathModel(), stations=("A", "B", "C"), capture_margin_db=2.0)
+    a, c = overlap(ch, 12.0, 10.0)
+    assert ch.reception(a).fate is Fate.HEARD and ch.reception(c).fate is Fate.COLLIDED
+
+
+def test_a_burst_must_beat_every_arrival_it_overlaps() -> None:
+    ch = channel(PathModel(), stations=("A", "B", "C", "D"))
+    ch.set_path("D", "B", PathModel(snr_db=15.0))
+    a, c = overlap(ch, 20.0, 10.0)
+    (d,) = [x for x in ch.transmit("D", B, 900, 1100) if x.dst == "B"]
+    assert ch.reception(a) == Reception(Fate.COLLIDED, ("D",))  # beats C, not D
+    assert ch.reception(d) == Reception(Fate.COLLIDED, ("A", "C"))  # 5 dB over C is short
+    assert ch.reception(c) == Reception(Fate.COLLIDED, ("A", "D"))
+
+
+def test_arrivals_that_only_touch_do_not_collide() -> None:
+    # Interiors only (decision 0098): one arrival ending as the next starts.
+    ch = channel(PathModel(), stations=("A", "B", "C"))
+    (a,) = [d for d in ch.transmit("A", B, 0, 1000) if d.dst == "B"]
+    (c,) = [d for d in ch.transmit("C", B, 1000, 2000) if d.dst == "B"]
+    assert heard(ch, a) and heard(ch, c)
+
+
+def test_a_burst_never_collides_with_its_own_copy() -> None:
+    ch = channel(PathModel(duplicate=1.0, duplicate_ms=50))
+    first, copy = ch.transmit("A", B, 0, 1000)
+    assert copy.copy and copy.start_ms < first.end_ms
+    assert heard(ch, first) and heard(ch, copy)
+
+
+def test_deafness_comes_before_collisions() -> None:
+    ch = channel(PathModel(), stations=("A", "B", "C"))
+    a, _ = overlap(ch, 10.0, 10.0)
+    ch.transmit("B", B, 200, 300)
+    assert ch.reception(a) == Reception(Fate.DEAF)
+
+
+def test_a_hidden_terminal_neither_arrives_nor_interferes() -> None:
+    # A and C both hear B, but not each other (decision 0097 point 1).
+    ch = channel(PathModel(), stations=("A", "B", "C"))
+    ch.set_link("A", "C", PathModel(audible=False))
+    from_a = ch.transmit("A", B, 0, 1000)
+    from_c = ch.transmit("C", B, 500, 1500)
+    assert [d.dst for d in from_a] == ["B"] and [d.dst for d in from_c] == ["B"]
+    assert all(ch.reception(d).fate is Fate.COLLIDED for d in from_a + from_c)
+    # B answers A; C cannot hear it and A hears it whole.
+    (to_a,) = [d for d in ch.transmit("B", B, 3000, 3500) if d.dst == "A"]
+    assert heard(ch, to_a)
+
+
+def test_a_lost_burst_does_not_interfere() -> None:
+    ch = channel(PathModel(), stations=("A", "B", "C"))
+    ch.set_path("C", "B", PathModel(loss=1.0))
+    (a,) = [d for d in ch.transmit("A", B, 0, 1000) if d.dst == "B"]
+    assert [d.dst for d in ch.transmit("C", B, 500, 1500)] == ["A"]
+    assert heard(ch, a)
+
+
+def test_forget_before_also_drops_old_arrivals() -> None:
+    ch = channel(PathModel(), stations=("A", "B", "C"))
+    a, _ = overlap(ch, 10.0, 10.0)
+    ch.forget_before(2000)
+    assert heard(ch, a)  # nothing left to collide with
+
+
+MOVING = PathModel(
+    loss=0.2,
+    fading=GilbertElliott(mean_good_ms=3_000, mean_bad_ms=1_000, loss_good=0.05, loss_bad=0.5),
+    jitter_ms=80,
+    reorder=0.2,
+    reorder_ms=400,
+    duplicate=0.3,
+    duplicate_ms=60,
+    snr_spread_db=4.0,
+)
+
+
+def outcomes(ch: Channel, times: range, extra: bool) -> dict[int, list[Delivery]]:
+    """What A's burst at each time brings to B, with or without other traffic
+    before it on the same path and from C."""
+    out = {}
+    for t in times:
+        if extra:
+            if t:
+                ch.transmit("A", B, t - 1_500, t - 1_400)
+            ch.transmit("C", B, t + 7, t + 50)
+        out[t] = [d for d in ch.transmit("A", B, t, t + 100) if d.dst == "B"]
+    return out
+
+
+def test_a_bursts_fate_does_not_depend_on_other_traffic() -> None:
+    # Decision 0097 point 9: fading, loss, jitter, reordering, duplication and
+    # the signal-to-noise spread of a burst depend on the seed, the path and its
+    # send time only, not on what else was sent.
+    times = range(0, 600_000, 3_000)
+    alone = outcomes(channel(MOVING, seed=5), times, extra=False)
+    busy = outcomes(channel(MOVING, seed=5, stations=("A", "B", "C")), times, extra=True)
+    assert busy == alone
+    # The model did vary: some bursts were lost and some duplicated.
+    assert any(len(ds) == 2 for ds in alone.values()) and any(not ds for ds in alone.values())
+
+
+def test_fading_depends_on_time_only() -> None:
+    # Fades lose every burst and good periods none, so a delivery shows the state.
+    fading = PathModel(fading=GilbertElliott(mean_good_ms=2_000, mean_bad_ms=2_000))
+    times = range(0, 300_000, 5_000)
+    sparse = outcomes(channel(fading, seed=9), times, extra=False)
+    dense = outcomes(channel(fading, seed=9, stations=("A", "B", "C")), times, extra=True)
+    assert {t: bool(ds) for t, ds in dense.items()} == {t: bool(ds) for t, ds in sparse.items()}
+    assert any(sparse.values()) and not all(sparse.values())

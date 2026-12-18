@@ -7,8 +7,9 @@ and calls it, until the queue is empty or a time limit is reached. Actions
 due at the same time run in the order they were scheduled, so a run depends
 only on its inputs and its seed.
 
-Randomness comes from the seed only: the channel derives one stream per
-path, and ``rng(name)`` gives any other component its own named stream.
+Randomness comes from the seed only: the channel keys each path's fading and
+each burst's effects to the seed (decision 0097), and ``rng(name)`` gives any
+other component its own named stream.
 """
 
 from __future__ import annotations

@@ -2,7 +2,15 @@
 """Discrete-event simulator: channel models, scenarios, runner, capture replay (Guide 5)."""
 
 from pyrsos.sim.capture import Capture, load, loads
-from pyrsos.sim.channel import PERFECT, Channel, Delivery, GilbertElliott, PathModel
+from pyrsos.sim.channel import (
+    PERFECT,
+    Channel,
+    Delivery,
+    Fate,
+    GilbertElliott,
+    PathModel,
+    Reception,
+)
 from pyrsos.sim.clock import StationClock
 from pyrsos.sim.replay import ReplayAdapter, received
 from pyrsos.sim.runner import Simulation
@@ -13,8 +21,10 @@ __all__ = [
     "Capture",
     "Channel",
     "Delivery",
+    "Fate",
     "GilbertElliott",
     "PathModel",
+    "Reception",
     "ReplayAdapter",
     "SimAdapter",
     "Simulation",
