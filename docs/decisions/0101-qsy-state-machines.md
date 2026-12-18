@@ -175,7 +175,12 @@ runtime sends while a transaction runs. The lifecycle is repeated in the docstri
     DISCONNECT_ACK and ends the transaction at once, without a move: a station sends DISCONNECT
     only before it is committed, so the peer that sent it stays on the current frequency. This
     holds even for an initiator whose COMMIT is already on the air: the responder disconnected
-    before that COMMIT fixed anything, and a COMMIT for its closed session is ignored. Pending
+    before that COMMIT fixed anything, and a COMMIT for its closed session is ignored. The
+    initiator decides when the operator disconnects: if no COMMIT completion has reached it by
+    then, it cancels and sends DISCONNECT, and a completion reported later, for a COMMIT that was
+    already on the air, is stale (point 13) and moves nothing. A responder that fixed its instant
+    from that COMMIT then receives the DISCONNECT and stays too, so both remain on the current
+    frequency. Deferring a received DISCONNECT instead would move that responder alone. Pending
     timers and actions are cancelled, and frames of a closed session are dropped. A
     restarted station starts on the discovery frequency.
 19. **Back to the discovery frequency.** When the moved session closes, for any reason, including

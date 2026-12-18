@@ -128,7 +128,10 @@ frequency; after that the move is committed, and the disconnect waits for the
 transaction to end, then goes out on the working frequency or through recovery.
 A DISCONNECT received during ``Phase.QSY`` is answered with DISCONNECT_ACK and
 ends the transaction at once, without a move: a station sends one only before
-it is committed, so the peer stays on the current frequency. When the moved
-session closes, for any reason, the station retunes to the discovery frequency
-and is silent until settled; recovery itself stays on the working frequency.
-Off the discovery frequency the station sends no discovery frames."""
+it is committed, so the peer stays on the current frequency. The initiator
+decides when the operator disconnects: a COMMIT completion reported after that
+is stale and moves nothing, and a responder that fixed an instant from that
+COMMIT stays on receiving the DISCONNECT. When the moved session closes, for
+any reason, the station retunes to the discovery frequency and is silent until
+settled; recovery itself stays on the working frequency. Off the discovery
+frequency the station sends no discovery frames."""
