@@ -74,9 +74,11 @@ runtime sends while a transaction runs. The lifecycle is repeated in the docstri
 | RETURNING | `RetuneDone(failed)` | Inhibit all transmission (point 7); notify the operator; `QsyEnded(stranded)` | LINK_RECOVERY |
 | CONNECTED or LINK_RECOVERY | RESUME, cause 1, transition ID of the transaction it saw in QSY_PROPOSE | As spec 8.3, whether or not it received COMMIT (Q03) | CONNECTED |
 
-3. **QSY_PROPOSE retries.** The initiator repeats an unanswered PROPOSE after the response wait, at
-   most the proposal retries (simulation default 3), each a new frame with the same transition ID
-   and candidates. After the last wait it gives up (table above).
+3. **Retries.** A retry count is the number of attempts after the first, so a count of r means
+   r + 1 sends at most. The initiator repeats an unanswered PROPOSE after the response wait, up to
+   the proposal retries (simulation default 3), each a new frame with the same transition ID and
+   candidates, and gives up after the last wait (table above); COMMIT has its own retries
+   (simulation default 3) under the same rule.
 4. **Failed sends are not moves.** A COMMIT whose job fails or is cancelled before TX completion
    fixes nothing and counts as one try. Only the first COMMIT that reaches TX completion fixes the
    transition instant; later COMMITs carry the delay remaining to that instant. If no COMMIT reaches
@@ -85,9 +87,11 @@ runtime sends while a transaction runs. The lifecycle is repeated in the docstri
 5. **The responder's instant.** It is fixed by the first valid COMMIT the responder receives,
    anchored on that frame's RX completion on its own monotonic clock, and never moved after.
 6. **The accepted wait.** The responder waits for COMMIT from the TX completion of its first
-   ACCEPT, for (proposal retries + 1) x the response wait: long enough for an initiator that
-   receives the ACCEPT only after its last PROPOSE to still send COMMIT. A repeated PROPOSE does
-   not restart it.
+   ACCEPT, for (proposal retries + 1 + COMMIT retries + 1) x the response wait: long enough for an
+   initiator that receives the ACCEPT only after its last PROPOSE to still send every COMMIT. A
+   repeated PROPOSE does not restart it. A COMMIT arriving after the wait has ended is ignored; if
+   the initiator moves alone, the rendezvous fails and both meet again through RESUME cause 1
+   (spec 12.5).
 7. **Retuning reports its outcome.** `Retune(dial_hz)` is an action; the runtime answers it with
    `RetuneDone(ok)` once the radio is on the frequency and settled, or `RetuneDone(failed)`.
    Nothing is sent on the new frequency until `RetuneDone(ok)`: a requested retune is not a
@@ -131,3 +135,32 @@ runtime sends while a transaction runs. The lifecycle is repeated in the docstri
     confirmation window is four rendezvous intervals plus twice the relative timing bound (64 s).
     The quiesce limit is the response wait. These are simulation values, recalibrated after RF
     trials like the other timers (decision 0031). Q04 and Q05, the timing tests, are T6.5.
+13. **Stale events.** `Retune`, `RetuneDone`, the TX completions the machines wait for and their
+    timers carry the transition ID. An event for any other ID is ignored, so a late completion
+    never advances a newer transaction; a late ACCEPT, COMMIT_ACK or LINK_PROBE_REPLY for a
+    finished transaction is ignored too and reopens nothing.
+14. **Transition IDs.** 16-bit, compared with serial arithmetic. The initiator counts up per
+    session from 1, skipping 0. The responder keeps the last ID it saw and its cached answer for
+    the session's life, for duplicates (point 9) and for RESUME cause 1.
+15. **A frame and a timeout at the same instant.** The simulator runs same-time actions in a
+    fixed order (decision 0021), so a run reproduces. Either order is safe: a probe reply arriving
+    as the confirmation window ends either completes the rendezvous or sends both stations back
+    through RESUME cause 1. Tests cover both orders.
+16. **One radio, one moving session.** A QSY moves the station's radio. A station proposes QSY
+    only when the session is its only one, and as responder rejects with reason 3 when it has
+    another. While any session is in `Phase.QSY`, or the station is off the discovery frequency,
+    it opens and accepts no other session.
+17. **Silence while retuning.** While a retune is pending or settling, and once stranded
+    (point 7), the runtime sends nothing from the station, not only from the session. The
+    simulator refuses a transmission during settling (decision 0099), so a fault here fails a test.
+18. **Closing during QSY.** A local disconnect before the move ends the transaction and
+    disconnects on the current frequency; after the move it disconnects on the working frequency.
+    Pending timers and actions are cancelled, and frames of a closed session are dropped. A
+    restarted station starts on the discovery frequency.
+19. **Back to the discovery frequency.** When the moved session closes, for any reason, including
+    a recovery that ends without it, the station retunes to the discovery frequency and sends
+    nothing until it has settled there. Recovery itself stays on the working frequency (spec 8.3):
+    a station that retuned on its own while its peer still tried to recover there could strand
+    them both. While off the discovery frequency the station sends no beacons or other
+    discovery frames. Spec 12 does not say what a station does after a moved session ends;
+    points 16 and 19 go to the specification revision at the end of M6.

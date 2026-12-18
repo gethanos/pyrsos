@@ -19,7 +19,8 @@ QUIESCING, acknowledged or the limit reached: the session enters
 PROPOSED: QSY_ACCEPT with the same ID and the index of a proposed candidate
 sends QSY_COMMIT: COMMIT_SENT. QSY_REJECT with the same ID, or no answer after
 the proposal retries (one PROPOSE per response wait, each a new frame with the
-same ID and candidates), notifies and ends connected, with no move.
+same ID and candidates), notifies and ends connected, with no move. A retry
+count is the attempts after the first: r retries mean r + 1 sends at most.
 
 COMMIT_SENT: the first COMMIT that reaches TX completion fixes the transition
 instant, that completion plus the delay. A COMMIT that fails or is cancelled
@@ -49,10 +50,12 @@ a later RESUME. Reject: send and cache QSY_REJECT, stay. Accept: the session
 enters ``Phase.QSY``; send and cache QSY_ACCEPT: ACCEPTED.
 
 ACCEPTED: the accepted wait runs from the TX completion of the first ACCEPT,
-for (proposal retries + 1) x the response wait; a repeated PROPOSE does not
-restart it. QSY_COMMIT with the same ID and index fixes the instant, its RX
-completion plus its remaining delay, and sends QSY_COMMIT_ACK: WAIT. The wait
-ending ends connected, with no move; the ID is kept.
+for (proposal retries + 1 + COMMIT retries + 1) x the response wait; a repeated
+PROPOSE does not restart it, and a COMMIT after it has ended is ignored (a lone
+move by the initiator meets the responder again through RESUME cause 1).
+QSY_COMMIT with the same ID and index fixes the instant, its RX completion plus
+its remaining delay, and sends QSY_COMMIT_ACK: WAIT. The wait ending ends
+connected, with no move; the ID is kept.
 
 WAIT: a repeated COMMIT is answered with COMMIT_ACK; its implied instant is
 compared with the fixed one within the relative timing bound, a difference is
@@ -99,4 +102,24 @@ During ``Phase.QSY`` the runtime sends the QSY frames (0x40 to 0x44), and
 LINK_PROBE and LINK_PROBE_REPLY carrying the transition ID; every other frame
 of the session waits, kept. Both machines end with ``QsyEnded``: connected,
 recovery or stranded. After a failed QSY there is no automatic second attempt.
+
+Station rules (decision 0101 points 13 to 19)
+---------------------------------------------
+
+Events, timers and actions carry the transition ID; any other ID is ignored, so
+nothing late advances a newer transaction or reopens a finished one. IDs are
+16-bit, serial arithmetic, counted from 1 per session, skipping 0; the
+responder keeps the last ID and its cached answer for the session's life.
+
+A QSY moves the radio: only a station's single session moves; a responder
+with another session rejects with reason 3; while a session is in
+``Phase.QSY`` or the station is off the discovery frequency, no other session
+opens. Nothing at all is sent from the station while a retune is pending or
+settling, or once stranded.
+
+A local disconnect before the move ends the transaction and disconnects on the
+current frequency, after it on the working frequency. When the moved session
+closes, for any reason, the station retunes to the discovery frequency and is
+silent until settled; recovery itself stays on the working frequency. Off the
+discovery frequency the station sends no discovery frames.
 """
