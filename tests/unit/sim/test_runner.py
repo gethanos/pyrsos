@@ -201,6 +201,77 @@ def test_a_collision_is_sensed_recorded_and_not_decoded() -> None:
     assert received(sim.capture, "B") == []  # a replay gives B nothing
 
 
+F2 = 7_150_000
+
+
+def test_a_retuned_station_hears_only_its_new_frequency() -> None:
+    # Decision 0099: B moves to F2 and settles; A, still on the discovery
+    # frequency, no longer reaches it, and nothing at all is reported for that.
+    sim = Simulation(1)
+    a, b = sim.add_station("A"), sim.add_station("B", settle_ms=300)
+    sim.schedule(1_000, lambda: b.retune(F2))
+    sim.run(until_ms=1_000)
+    b.drain()
+    submit(a, job(FRAMES[0]))
+    sim.run(until_ms=60_000)
+    assert b.drain() == [HealthEvent(Health.READY, at_ms=1_300)]  # settled, then silence
+    assert not any(r["dir"] in ("deaf", "collided") for r in sim.capture.for_station("B"))
+    sim.schedule(sim.now_ms, lambda: a.retune(F2))
+    sim.run(until_ms=sim.now_ms + 500)
+    submit(a, job(FRAMES[1]))
+    sim.run()
+    assert [r.data for r in rx(b.drain())] == [FRAMES[1]]
+
+
+def test_retuning_is_recorded_and_settles_exactly_on_time() -> None:
+    sim = Simulation(1)
+    a = sim.add_station("A", drift_ppm=100, settle_ms=250)
+    sim.add_station("B")
+    sim.schedule(10_000, lambda: a.retune(F2))
+    sim.run(until_ms=10_000)
+    (tune,) = [r for r in sim.capture.records if r["dir"] == "tune"]
+    assert tune == {
+        "t": 10_000,
+        "station": "A",
+        "clock": 10_001,  # A's clock, 100 ppm fast
+        "dir": "tune",
+        "dial": F2,
+        "settle_ms": 250,
+    }
+    assert sim.channel.dial_at("A", 10_249) is None and sim.channel.dial_at("A", 10_250) == F2
+    assert loads(sim.capture.dumps()).records == sim.capture.records  # a valid version 2 capture
+    assert received(sim.capture, "A") == []
+
+
+def test_the_busy_detector_senses_only_its_own_frequency() -> None:
+    sim = Simulation(1)
+    a, b, c = sim.add_station("A"), sim.add_station("B"), sim.add_station("C")
+    sim.schedule(0, lambda: c.retune(F2))
+    sim.run(until_ms=1_000)
+    b.drain()
+    submit(c, job(FRAMES[0]))  # on F2: B, on the discovery frequency, senses nothing
+    sim.run(until_ms=30_000)
+    assert [e for e in b.drain() if isinstance(e, HealthEvent)] == []
+    submit(a, job(FRAMES[1]))
+    sim.run()
+    busy = [e.health for e in b.drain() if isinstance(e, HealthEvent)]
+    assert busy == [Health.BUSY, Health.READY]
+
+
+def test_a_retune_clears_what_the_busy_detector_counted() -> None:
+    sim = Simulation(1)
+    a, b = sim.add_station("A"), sim.add_station("B", settle_ms=100)
+    submit(a, job(bytes(200)))  # a long burst
+    sim.run(until_ms=60)  # A keys at 50 ms, so B senses it
+    assert b.assessment().health is Health.BUSY
+    b.retune(F2)
+    assert b.assessment().health is Health.READY
+    sim.run()
+    health = [e.health for e in b.drain() if isinstance(e, HealthEvent)]
+    assert health == [Health.BUSY, Health.READY]  # the second: settled on F2
+    assert rx(b.drain()) == []
+
+
 def test_undecodable_and_rate_bursts() -> None:
     sim = Simulation(1)
     sim.add_station("A")

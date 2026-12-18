@@ -64,12 +64,14 @@ class SimAdapter:
         clock: StationClock,
         capabilities: AdapterCapabilities,
         data_mode: int,
+        settle_ms: int = 500,
     ) -> None:
         self.sim = sim
         self.name = name
         self.clock = clock
         self.capabilities = capabilities
         self.data_mode = data_mode
+        self.settle_ms = settle_ms  # after a retune (decision 0099)
         self.closed = False
         self._next_id = 1
         self._queue: deque[tuple[int, TxJob]] = deque()
@@ -79,7 +81,7 @@ class SimAdapter:
         # Set by a synchronous consumer such as the station runtime in simulation:
         # every event goes to it at once instead of the queue.
         self.listener: Callable[[AdapterEvent], None] | None = None
-        self._arriving = 0  # bursts arriving now, for the busy detector
+        self._sensed: set[Delivery] = set()  # arriving now on this dial, for the busy detector
         self.rate = RateControl()  # Pyrsos-SIM receiver-driven rate control (A.5)
         # Off unless a run turns it on: rate bursts carry no addresses, so A.5
         # serves a two-station link; several links per station are M6's (0045).
@@ -171,8 +173,8 @@ class SimAdapter:
             self._record("tx", frame, mode)
         for delivery in self.sim.channel.transmit(self.name, burst, start, end):
             receiver = self.sim.stations[delivery.dst]
-            self.sim.schedule(delivery.start_ms, partial(receiver._carrier, True))
-            self.sim.schedule(delivery.end_ms, partial(receiver._carrier, False))
+            self.sim.schedule(delivery.start_ms, partial(receiver._carrier, delivery, True))
+            self.sim.schedule(delivery.end_ms, partial(receiver._carrier, delivery, False))
             self.sim.schedule(delivery.end_ms, partial(receiver._arrive, delivery))
         self.sim.schedule(end, partial(self._tx_done, job_id))
 
@@ -200,8 +202,8 @@ class SimAdapter:
         def on_air() -> None:
             for delivery in self.sim.channel.transmit(self.name, burst, start, end):
                 receiver = self.sim.stations[delivery.dst]
-                self.sim.schedule(delivery.start_ms, partial(receiver._carrier, True))
-                self.sim.schedule(delivery.end_ms, partial(receiver._carrier, False))
+                self.sim.schedule(delivery.start_ms, partial(receiver._carrier, delivery, True))
+                self.sim.schedule(delivery.end_ms, partial(receiver._carrier, delivery, False))
                 self.sim.schedule(delivery.end_ms, partial(receiver._arrive, delivery))
             self.sim.schedule(end + PTT_OFF_MS, self._unkeyed)
 
@@ -226,35 +228,62 @@ class SimAdapter:
         else:
             self.rate.on_confirm(burst)
 
+    # -------------------------------------------------------------- retuning
+
+    def retune(self, dial_hz: int) -> None:
+        """Moves the station to ``dial_hz`` now; it hears nothing and must not
+        transmit until it has settled ``settle_ms`` later (decision 0099)."""
+        self.sim.channel.tune(self.name, dial_hz, self.sim.now_ms, self.settle_ms)
+        self._sensed.clear()
+        self.sim.capture.add(
+            t=self.sim.now_ms,
+            station=self.name,
+            clock=self.clock.monotonic_ms(),
+            dir="tune",
+            dial=dial_hz,
+            settle_ms=self.settle_ms,
+        )
+        self.sim.schedule(self.sim.now_ms + self.settle_ms, self._settled)
+
+    def _settled(self) -> None:
+        if not self.closed:
+            self._emit(self.assessment())
+
     # --------------------------------------------------------------- receiving
 
-    def _carrier(self, starts: bool) -> None:
+    def _carrier(self, delivery: Delivery, starts: bool) -> None:
         """The busy detector (spec 3.5 item 6): ``busy`` while at least one burst
-        arrives, ``ready`` when the last one ends. A burst the channel lost, for
-        example on a path this station cannot hear, is never sensed (decision 0031)."""
+        arrives on this station's dial, ``ready`` when the last one ends. A burst
+        the channel lost, for example on a path this station cannot hear, is never
+        sensed (decision 0031); one on another frequency neither (decision 0099)."""
         if self.closed:
             return
-        before = self._arriving
-        self._arriving += 1 if starts else -1
-        if (before == 0) != (self._arriving == 0):  # the channel changed
+        before = bool(self._sensed)
+        if not starts:
+            self._sensed.discard(delivery)
+        elif self.sim.channel.dial_at(self.name, self.sim.now_ms) == delivery.dial_hz:
+            self._sensed.add(delivery)
+        if before != bool(self._sensed):  # the channel changed
             self._emit(self.assessment())
 
     def assessment(self) -> HealthEvent:
         """The busy detector's assessment now, stamped with its time (spec 3.5
         item 6): BUSY while a burst arrives, READY otherwise. It reports every
         change, so the latest one holds until the next (decision 0078)."""
-        health = Health.BUSY if self._arriving else Health.READY
+        health = Health.BUSY if self._sensed else Health.READY
         return HealthEvent(health, at_ms=self.clock.monotonic_ms())
 
     def _arrive(self, delivery: Delivery) -> None:
         if self.closed:
             return
+        reception = self.sim.channel.reception(delivery)
+        if reception.fate is Fate.OFF_FREQUENCY:
+            return  # never on this station's dial: it does not exist here (decision 0099)
         try:
             burst = decode_burst(delivery.burst)
         except BurstError:
             self._emit(RxFailure(None, self.clock.monotonic_ms()))
             return
-        reception = self.sim.channel.reception(delivery)
         heard = reception.fate is Fate.HEARD
         if reception.fate is Fate.COLLIDED:
             # Lost to overlapping arrivals: sensed, not decoded (decision 0097).

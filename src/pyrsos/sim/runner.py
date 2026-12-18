@@ -59,6 +59,7 @@ class Simulation:
         data_mode: int = sim_profile.ROBUST_MODE,
         max_queue: int = 8,
         rate_control: bool = False,
+        settle_ms: int = 500,
     ) -> SimAdapter:
         """A station with its own clock and a Pyrsos-SIM adapter on the channel."""
         if name in self.stations:
@@ -66,7 +67,7 @@ class Simulation:
         clock = StationClock(self, offset_ms, drift_ppm, utc_base_s)
         self.channel.attach(name)
         adapter = SimAdapter(
-            self, name, clock, sim_profile.capabilities(max_queue=max_queue), data_mode
+            self, name, clock, sim_profile.capabilities(max_queue=max_queue), data_mode, settle_ms
         )
         adapter.rate_control = rate_control
         self.stations[name] = adapter
