@@ -28,12 +28,14 @@ station's frequency; whatever composes a simulated station drives it.
    the code that drives the station, and the channel refuses it.
 4. **Hearing needs the same frequency throughout.** A receiver hears an arrival only if it was on
    the burst's frequency, settled, from the start of the arrival to its end; otherwise the
-   arrival does not exist for it: no record, no event, no busy indication. Deafness and
+   arrival does not exist for it: no record, no event, no busy indication. *Corrected in 0100:
+   no reception record or event; the busy detector follows point 5, so a station that was on
+   the frequency when the arrival began senses it until it retunes.* Deafness and
    collisions (decisions 0097, 0098) apply only to arrivals on the receiver's frequency, and
    only arrivals on the same frequency collide with each other, including one the receiver
    cannot hear itself because it began before the receiver settled: its signal is there all the
-   same. Retuning during an arrival loses it. Frequencies are equal or different; adjacent-channel effects are not modelled
-   (decision 0097).
+   same. Retuning during an arrival loses it. Frequencies are equal or different;
+   adjacent-channel effects are not modelled (decision 0097).
 5. **The busy detector follows the dial.** It counts an arrival only if its station was on the
    burst's frequency when the arrival began. A retune clears what it counted, and it reports its
    assessment when the station has settled; an arrival already under way on the new frequency
