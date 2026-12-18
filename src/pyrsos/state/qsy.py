@@ -126,7 +126,9 @@ A station never sends DISCONNECT in ``Phase.QSY``: a local disconnect waits
 until the transaction ends (during quiescing, before PROPOSE, it ends the
 transaction and disconnects as usual). A received DISCONNECT closes the session
 at once, with DISCONNECT_ACK and no move: its sender was not in ``Phase.QSY``,
-so it had not accepted or proposed, and no COMMIT exists. When the moved
-session closes, for any reason, the station retunes to the discovery frequency
-and is silent until settled; recovery itself stays on the working frequency.
-Off the discovery frequency the station sends no discovery frames."""
+so it had not accepted or proposed, and no COMMIT exists. A station that has
+sent DISCONNECT is DISCONNECTING and never evaluates a PROPOSE, so it cannot
+accept one. When the moved session closes, for any reason, the station retunes
+to the discovery frequency and is silent until settled; recovery itself stays
+on the working frequency. Off the discovery frequency the station sends no
+discovery frames."""

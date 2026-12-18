@@ -171,18 +171,23 @@ runtime sends while a transaction runs. The lifecycle is repeated in the docstri
 18. **Closing during QSY.** A station never sends DISCONNECT while in `Phase.QSY`: a local
     disconnect there waits until the transaction ends, then goes out on whichever frequency the
     session is on, or through recovery. A local disconnect while the initiator quiesces, before
-    PROPOSE is sent, ends the transaction, which has sent nothing yet, and disconnects as usual.
-    A received DISCONNECT closes the session at once, with DISCONNECT_ACK and no move, in any
-    phase. That is safe in every order of frames: whoever sent it was not in `Phase.QSY` when it
-    did, so a responder that sent it had not accepted and an initiator that sent it had not
-    proposed, and no COMMIT exists that anyone could act on. This covers a DISCONNECT that crosses
-    a PROPOSE, and one that arrives after a PROPOSE sent later. Pending timers and actions are
+    PROPOSE is sent, ends the transaction, which has sent nothing yet, and disconnects as usual. A
+    received DISCONNECT closes the session at once, with DISCONNECT_ACK and no move, in any phase.
+    That is safe in every order of frames: whoever sent it was not in `Phase.QSY` when it did, so a
+    responder that sent it had not accepted and an initiator that sent it had not proposed, and no
+    COMMIT exists that anyone could act on. This covers a DISCONNECT that crosses a PROPOSE, and one
+    that arrives after a PROPOSE sent later. It rests on the session lifecycle: a station that has
+    sent DISCONNECT is DISCONNECTING, where it acts only on DISCONNECT and DISCONNECT_ACK (the
+    session tables of spec 9.1 and 9.2), so a PROPOSE it receives then is never evaluated and it
+    cannot accept; the QSY code keeps that, and a test holds it. Pending timers and actions are
     cancelled, and frames of a closed session are dropped. A restarted station starts on the
     discovery frequency.
-19. **Back to the discovery frequency.** When the moved session closes, for any reason, including
-    a recovery that ends without it, the station retunes to the discovery frequency and sends
-    nothing until it has settled there. Recovery itself stays on the working frequency (spec 8.3):
-    a station that retuned on its own while its peer still tried to recover there could strand
-    them both. While off the discovery frequency the station sends no beacons or other
-    discovery frames. Spec 12 does not say what a station does after a moved session ends;
-    points 16 and 19 go to the specification revision at the end of M6.
+19. **Back to the discovery frequency.** After CLOSED a station returns to its configured
+    discovery channel (spec 8.5). For a moved session that means: when it closes, for any reason,
+    including a recovery that ends without it, the station retunes to the discovery frequency and
+    sends nothing until it has settled there. Recovery itself stays on the working frequency
+    (spec 8.3): a station that retuned on its own while its peer still tried to recover there could
+    strand them both. While off the discovery frequency the station sends no beacons or other
+    discovery frames. Spec 12 does not repeat spec 8.5 for a moved session or say how the radio is
+    shared; point 16 and these details of point 19 go to the specification revision at the end
+    of M6.
