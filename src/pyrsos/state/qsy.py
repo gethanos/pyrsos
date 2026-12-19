@@ -175,6 +175,7 @@ from pyrsos.state.session import (
     FrameNotSent,
     FrameReceived,
     FrameSent,
+    QsyOutcome,
 )
 
 Range = tuple[int, int]  # Hz, both ends included
@@ -317,14 +318,6 @@ class Abandon(Event):
 
 
 # ------------------------------------------------------------------ actions
-
-
-class QsyOutcome(enum.Enum):
-    """How a transaction hands the session back (decision 0101 point 11)."""
-
-    CONNECTED = "connected"
-    RECOVERY = "recovery"
-    STRANDED = "stranded"
 
 
 @dataclass(frozen=True, slots=True)
