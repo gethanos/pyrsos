@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""QSY initiator and responder machines (spec 12; T6.4; decision 0101).
+"""QSY initiator and responder machines (spec 12; T6.4; decisions 0101, 0102).
 
 Both are pure (Guide 6.3): ``step(state, event, now_ms)`` returns the next
 state and the actions. One runs per session and transaction while the session
@@ -21,6 +21,8 @@ sends QSY_COMMIT: COMMIT_SENT. QSY_REJECT with the same ID, or no answer after
 the proposal retries (one PROPOSE per response wait, each a new frame with the
 same ID and candidates), notifies and ends connected, with no move. A retry
 count is the attempts after the first: r retries mean r + 1 sends at most.
+Every response wait starts when the frame's job ends, on the air or not, so
+no frame of the transaction is in flight when a wait ends (decision 0102).
 
 COMMIT_SENT: the first COMMIT that reaches TX completion fixes the transition
 instant, that completion plus the delay. A COMMIT that fails or is cancelled
@@ -28,7 +30,9 @@ before TX completion fixes nothing and counts as a try. Each response wait
 without COMMIT_ACK repeats COMMIT, carrying the delay remaining to the fixed
 instant. COMMIT_ACK, or the tries exhausted, with the instant fixed: WAIT.
 Tries exhausted and no COMMIT ever reached TX completion: no move; notify and
-end connected.
+end connected. The instant reached while still repeating: stop repeating and
+``Retune(candidate)``: RETUNING. The delay covers the repeats: COMMIT retries
+times the response wait, plus one COMMIT airtime and the retune margin.
 
 WAIT, the instant: ``Retune(candidate)``: RETUNING. ``RetuneDone(ok)``: send
 LINK_PROBE carrying the transition ID, again at each rendezvous interval:
@@ -50,9 +54,9 @@ CONNECTED, QSY_PROPOSE with a new ID: evaluate (below) and remember the ID for
 a later RESUME. Reject: send and cache QSY_REJECT, stay. Accept: the session
 enters ``Phase.QSY``; send and cache QSY_ACCEPT: ACCEPTED.
 
-ACCEPTED: the accepted wait runs from the TX completion of the first ACCEPT,
-for (proposal retries + 1 + COMMIT retries + 1) x the response wait; a repeated
-PROPOSE does not restart it, and a COMMIT after it has ended is ignored (a lone
+ACCEPTED: the accepted wait runs from the end of the first ACCEPT's job, sent
+or not, for (proposal retries + 1 + COMMIT retries + 1) x the response wait; a
+repeated PROPOSE does not restart it, and a COMMIT after it has ended is ignored (a lone
 move by the initiator meets the responder again through RESUME cause 1).
 QSY_COMMIT with the same ID and index fixes the instant, its RX completion plus
 its remaining delay, and sends QSY_COMMIT_ACK: WAIT. The wait ending ends
