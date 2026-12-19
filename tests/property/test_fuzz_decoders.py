@@ -246,6 +246,9 @@ def tlv_lists(draw: st.DrawFn) -> bytes:
 
 @fuzz
 @given(st.one_of(st.binary(max_size=2048), tlv_lists()))
+# A beacon's link profile list naming profile 0x0000: it decodes but never encodes
+# (decision 0081), and the TLV round trip once failed on it.
+@example(b"\x02\x03\x00\x00\x00")
 def test_fuzz_tlv_decoders(data: bytes) -> None:
     parts = bounded(lambda d: split_tlvs(memoryview(d)), data)
     beacon = bounded(lambda d: decode_beacon_tlvs(memoryview(d)), data)
@@ -253,7 +256,10 @@ def test_fuzz_tlv_decoders(data: bytes) -> None:
     session = bounded(lambda d: decode_plain_tlvs(memoryview(d)), data)
     if parts is not None:
         assert b"".join(bytes([t, len(v)]) + bytes(v) for t, v in parts) == data
-    if beacon is not None:
+    if beacon is not None and carries_profile_0(beacon):
+        with pytest.raises(ValueError, match="0x0000"):
+            encode_beacon_tlvs(beacon)
+    elif beacon is not None:
         assert encode_beacon_tlvs(beacon) == data
     if params is not None:
         assert encode_plain_tlvs(params, is_app_parameter) == data
