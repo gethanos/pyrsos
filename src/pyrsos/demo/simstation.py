@@ -18,6 +18,7 @@ import dataclasses
 import random
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 
 from pyrsos.adapters.sim import profile as sim_profile
 from pyrsos.gateway.txcontrol import (
@@ -41,16 +42,19 @@ from pyrsos.link_api import (
     RxFrame,
     TxJob,
 )
+from pyrsos.sim.channel import DISCOVERY_HZ
 from pyrsos.sim.runner import Simulation
-from pyrsos.sim.station import PTT_ON_MS, SimAdapter
+from pyrsos.sim.station import PTT_OFF_MS, PTT_ON_MS, SimAdapter
 from pyrsos.transport.halves import HalfHistory, HalfStore
 from pyrsos.transport.runtime import RuntimeConfig, StationRuntime
 from pyrsos.transport.scheduler import Quality
 
 CHANNEL_PROFILE = 1
-DIAL_HZ = 14_100_000
+# Where the simulated stations start, and the band their transmit controller
+# permits: simulation values (decision 0099).
+DIAL_HZ = DISCOVERY_HZ
 PASSBAND_HZ = (300, 2_800)
-BAND_HZ = (14_000_000, 14_350_000)
+BAND_HZ = (7_000_000, 7_200_000)
 _TERMINAL = (JobState.COMPLETED, JobState.FAILED, JobState.CANCELLED)
 
 
@@ -69,6 +73,8 @@ class SimPort:
     # hears what the modem reports with each received frame: (SNR in dB, mode)
     on_link: Callable[[float | None, int], None] | None = None
     degraded: tuple[str, ...] = ()  # what the adapter last said is reduced (DEGRADED)
+    dial_hz: int = DIAL_HZ  # where the radio is: the controller checks each burst there
+    fail_retune: Callable[[int], bool] | None = None  # a test fails chosen retunes
     # The adapter's Metrics reports, with their age in milliseconds.
     on_metrics: Callable[[Metrics, int], None] | None = None
     _left: bool = False  # the current job's burst completed on the air
@@ -88,13 +94,36 @@ class SimPort:
     def channel_sensing(self) -> bool:
         return self.adapter.capabilities.channel_sensing
 
+    def on_air_ms(self, frame: bytes, robust: bool) -> int:
+        """PTT on, then the burst (A.2, A.4); in the data mode unless robust."""
+        mode = sim_profile.ROBUST_MODE if robust else self.adapter.data_mode
+        return PTT_ON_MS + sim_profile.airtime_ms(3 + 2 + len(frame), mode)
+
+    def retune(self, dial_hz: int) -> None:
+        """The adapter moves at once and settles (decision 0099); the runtime
+        hears of it when settled. A test can fail a retune: the radio stays."""
+        sim = self.adapter.sim
+        if self.adapter.keyed:  # a burst's PTT-off latency (A.4): retune once unkeyed
+            sim.schedule(sim.now_ms + PTT_OFF_MS, partial(self.retune, dial_hz))
+            return
+        if self.fail_retune is not None and self.fail_retune(dial_hz):
+            sim.schedule(sim.now_ms, partial(self._retuned, False))
+            return
+        self.adapter.retune(dial_hz)
+        self.dial_hz = dial_hz
+        sim.schedule(sim.now_ms + self.adapter.settle_ms, partial(self._retuned, True))
+
+    def _retuned(self, ok: bool) -> None:
+        assert self.runtime is not None
+        self.runtime.retuned(ok)
+
     def transmit(self, frame: bytes, robust: bool) -> tuple[str, int | None] | None:
         burst = 3 + 2 + len(frame)  # A.3: header, length, frame
         airtime = PTT_ON_MS + sim_profile.airtime_ms(burst, sim_profile.ROBUST_MODE)
         # A rate burst of the simulated modem may still be on the air ahead of the
         # job (decision 0045): the grant covers it too.
         rate_burst = PTT_ON_MS + sim_profile.airtime_ms(4, sim_profile.ROBUST_MODE) + 20
-        request = TxRequest(CHANNEL_PROFILE, DIAL_HZ, PASSBAND_HZ, airtime + rate_burst + 100)
+        request = TxRequest(CHANNEL_PROFILE, self.dial_hz, PASSBAND_HZ, airtime + rate_burst + 100)
         try:
             grant = run_now(self.controller.request(request))
             run_now(grant.__aenter__())

@@ -32,7 +32,8 @@ instant. COMMIT_ACK, or the tries exhausted, with the instant fixed: WAIT.
 Tries exhausted and no COMMIT ever reached TX completion: no move; notify and
 end connected. The instant reached while still repeating: stop repeating and
 ``Retune(candidate)``: RETUNING. The delay covers the repeats: COMMIT retries
-times the response wait, plus one COMMIT airtime and the retune margin.
+times a response wait and a COMMIT airtime, plus one COMMIT airtime and the
+retune margin (decision 0103).
 
 WAIT, the instant: ``Retune(candidate)``: RETUNING. ``RetuneDone(ok)``: send
 LINK_PROBE carrying the transition ID, again at each rendezvous interval:
@@ -207,9 +208,11 @@ class QsyConfig:
 
     @property
     def delay_ms(self) -> int:
-        """Decision 0102 point 3: the repeats, one COMMIT and the margin, to 100 ms."""
-        raw = self.commit_retries * self.response_wait_ms
-        raw += self.commit_airtime_ms + self.retune_margin_ms
+        """Decision 0102 point 3 with 0103: each repeat follows the previous one's
+        job end by a response wait, so the repeats take a response wait and a COMMIT
+        airtime each; then the last COMMIT and the margin; to 100 ms."""
+        each = self.response_wait_ms + self.commit_airtime_ms
+        raw = self.commit_retries * each + self.commit_airtime_ms + self.retune_margin_ms
         return -(-raw // 100) * 100
 
     @property
@@ -442,14 +445,17 @@ def _body[B](event: Event, kind: type[B], state: QsyState, from_responder: bool)
 
 def _job(event: Event, kind: type, state: QsyState) -> bool | None:
     """Whether a frame's job ended on the air (True) or not (False), for this
-    transaction's frame of the given type; None for any other event."""
+    session's frame of the given type in this transaction; None for any other
+    event, as for a received frame (``_body``)."""
     if isinstance(event, FrameSent) and event.frame is not None:
         frame, sent = event.frame, True
     elif isinstance(event, FrameNotSent):
         frame, sent = event.frame, False
     else:
         return None
-    body = frame.body
+    h, body = frame.header, frame.body
+    if not isinstance(h, SessionHeader) or h.session_id != state.session_id:
+        return None
     if not isinstance(body, kind) or getattr(body, "transition_id", None) != state.transition_id:
         return None
     return sent
