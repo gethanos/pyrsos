@@ -136,9 +136,11 @@ def finished(step: Step[QsyState]) -> QsyFinished:
 
 
 def test_timing_defaults_decisions_0101_and_0102() -> None:
-    # 3 x 15 s of repeats, one 2.5 s COMMIT and the 2 s margin, to 100 ms
-    assert CFG.delay_ms == 49_500
-    assert replace(CFG, commit_airtime_ms=2_550).delay_ms == 49_600
+    # 3 repeats, each a 15 s wait after a 2.5 s COMMIT, the last COMMIT and the 2 s
+    # margin, to 100 ms (decision 0103)
+    assert CFG.delay_ms == 57_000
+    assert replace(CFG, commit_airtime_ms=2_550).delay_ms == 57_200
+    assert replace(CFG, commit_airtime_ms=2_530).delay_ms == 57_200  # rounded up
     assert CFG.confirmation_window_ms == 64_000
     assert CFG.accepted_wait_ms == 8 * 15_000
 
@@ -274,7 +276,7 @@ def test_initiator_proposed_accept_sends_commit() -> None:
     assert step.state.phase is QsyPhase.COMMIT_SENT and step.state.index == 1
     commit = one(step, SendCommit)
     assert isinstance(commit, SendCommit) and commit.instant_ms is None
-    assert commit.frame.body == QsyCommit(1, 1, 495, 640, 3)
+    assert commit.frame.body == QsyCommit(1, 1, 570, 640, 3)
     assert CancelTimer("qsy-wait-1") in step.actions
 
 
@@ -346,12 +348,12 @@ def test_initiator_commit_sent_ack_before_tx_completion_is_ignored() -> None:
 
 
 def test_initiator_commit_sent_repeat_carries_the_remaining_delay() -> None:
-    state = committed()  # instant 6_000 + 49_500 = 55_500
+    state = committed()  # instant 6_000 + 57_000 = 63_000
     step = INIT.step(state, fired("wait", 1, 21_000), 21_050)
     commit = one(step, SendCommit)
     assert isinstance(commit, SendCommit)
-    assert commit.instant_ms == 55_500  # the runtime restamps it at TX time
-    assert commit.frame.body == QsyCommit(1, 1, 344, 640, 2)
+    assert commit.instant_ms == 63_000  # the runtime restamps it at TX time
+    assert commit.frame.body == QsyCommit(1, 1, 419, 640, 2)
     assert step.state.tries == 2
 
 

@@ -32,7 +32,9 @@ stopped after the initiator has given up.
 3. **The delay covers the repeats.** The COMMIT delay is the COMMIT retries times the response
    wait, plus one COMMIT airtime and the retune and settle margin of 0101 point 12, rounded up
    to 100 ms: about 50 s in simulation. It meets spec 12.3, which sets a minimum. T6.5 tunes
-   the timing values.
+   the timing values. *Corrected in 0103: each repeat follows the previous COMMIT's job end by a
+   response wait, so each takes a response wait and a COMMIT airtime; the delay is the COMMIT
+   retries times both, plus one COMMIT airtime and the margin: 57 s in simulation.*
 4. **The instant ends the repeats.** A new initiator row: COMMIT_SENT, the transition instant:
    stop repeating COMMIT, `Retune(candidate)`, RETUNING. Slow channel access can still delay
    the repeats past the instant, and the transition policy of spec 12.3 moves on schedule.
