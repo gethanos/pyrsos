@@ -230,6 +230,11 @@ class SimAdapter:
 
     # -------------------------------------------------------------- retuning
 
+    @property
+    def keyed(self) -> bool:
+        """PTT is on: from a burst's PTT-on to its PTT-off latency's end (A.4)."""
+        return self._busy
+
     def retune(self, dial_hz: int) -> None:
         """Moves the station to ``dial_hz`` now; it hears nothing and must not
         transmit until it has settled ``settle_ms`` later (decision 0099)."""

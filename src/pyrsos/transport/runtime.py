@@ -15,7 +15,11 @@ everything the machines leave to the runtime:
   touches another machine's; backoff jitter comes from the seeded random;
 - session lifecycles: channels, ERROR and identification machines follow a
   session from CONNECTED to CLOSED, and a closing session's last frames, the
-  final CALLSIGN_ID included, are queued before its state is dropped.
+  final CALLSIGN_ID included, are queued before its state is dropped;
+- the station's frequency (decisions 0101, 0103): a QSY machine per session
+  where QSY was negotiated and the station has QSY settings, one retune at a
+  time through the port, silence while it settles, and the return to the
+  discovery frequency once no session is left on a working frequency.
 
 It is synchronous. Events are queued and handled one at a time in arrival
 order, so no machine is ever re-entered. Time comes from the station's clock
@@ -53,7 +57,11 @@ from pyrsos.codec.frames import (
     ChannelRequest,
     ChannelResult,
     Datagram,
+    LinkProbe,
     LinkProbeReply,
+    QsyCandidate,
+    QsyCommit,
+    QsyPropose,
     RecordAck,
     RecordCancel,
     RecordFragment,
@@ -67,6 +75,7 @@ from pyrsos.codec.frames import (
 from pyrsos.codec.registry import Capability, ChannelStatus, FrameType
 from pyrsos.codec.tlv import Tlv
 from pyrsos.state import (
+    Abandon,
     AcceptRequest,
     Access,
     AccessState,
@@ -113,12 +122,26 @@ from pyrsos.state import (
     LinkPaused,
     LinkResumed,
     LocalDisconnect,
+    MoveRequested,
     Notify,
     Offence,
     Phase,
     PollPeer,
     PresenceTable,
     ProbeNow,
+    Proposed,
+    QsyBegins,
+    QsyConfig,
+    QsyEnded,
+    QsyFinished,
+    QsyInitiator,
+    QsyOutcome,
+    QsyResponder,
+    QsyStarted,
+    QsyState,
+    QsyWanted,
+    Quiesce,
+    Quiesced,
     RaiseError,
     ReceiverConfig,
     ReceiverState,
@@ -131,6 +154,8 @@ from pyrsos.state import (
     RequestRobustMode,
     Resend,
     Responder,
+    Retune,
+    RetuneDone,
     SendDatagram,
     SenderConfig,
     SenderState,
@@ -143,12 +168,14 @@ from pyrsos.state import (
     SessionUp,
     SetupChannels,
     StartBackoff,
+    StartQsy,
     StartTimer,
     StartupSilence,
     StationConfig,
     StationsHeard,
     StationStarted,
     TimerFired,
+    ToQsy,
     UnknownResume,
     UnknownResumeState,
     WantToSend,
@@ -173,9 +200,18 @@ TURNAROUND_GUARD_MS = 300
 # contact (decision 0069).
 ANSWERS = frozenset({FrameType.RECORD_ACK, FrameType.LINK_PROBE_REPLY})
 
-# Phases in which a session's own frames wait (spec 8.3; decision 0071). QSY will
-# use the same rule when it is built (M6).
-HELD_PHASES = frozenset({Phase.LINK_RECOVERY})
+# Phases in which a session's own frames wait (spec 8.3; decision 0071). In
+# Phase.QSY only the QSY transaction's frames go out (decision 0101 point 10).
+HELD_PHASES = frozenset({Phase.LINK_RECOVERY, Phase.QSY})
+QSY_FRAMES = frozenset(
+    {
+        FrameType.QSY_PROPOSE,
+        FrameType.QSY_ACCEPT,
+        FrameType.QSY_REJECT,
+        FrameType.QSY_COMMIT,
+        FrameType.QSY_COMMIT_ACK,
+    }
+)
 
 # A Request ID stays reserved toward its peer while its session lives and this long
 # after it closes: twice the time a responder keeps a closed transaction to answer
@@ -278,6 +314,17 @@ class RadioPort(Protocol):
         """Whether the adapter declares a busy detector (spec 3.5 item 6)."""
         ...
 
+    def on_air_ms(self, frame: bytes, robust: bool) -> int:
+        """From handing ``frame`` to the radio to its TX completion, as the link
+        profile times it: a COMMIT names its instant from there (spec 12.3)."""
+        ...
+
+    def retune(self, dial_hz: int) -> None:
+        """Moves the radio to ``dial_hz``; the port calls ``StationRuntime.retuned``
+        once it has settled there, or failed (decision 0101 point 7). Only a
+        station with QSY settings asks (decision 0103)."""
+        ...
+
 
 class Priority(enum.IntEnum):
     """Spec 7.9 priority classes for application channels."""
@@ -302,10 +349,15 @@ class RuntimeConfig:
     # Spec 7.9: each channel's class comes from its application profile; normal if unset.
     priorities: Mapping[ProfileRef, Priority] = field(default_factory=dict)
     frames_per_burst: int = 8  # the link profile's, as the adapter declares it
+    # QSY settings (decisions 0100 to 0103); None: the station never offers QSY. The
+    # gateway sets none until RF trials (decision 0101 point 2).
+    qsy: QsyConfig | None = None
 
     def __post_init__(self) -> None:
         if not 1 <= self.frames_per_burst <= 255:
             raise ValueError(f"frames per burst {self.frames_per_burst} is not 1 to 255")
+        if self.station.capabilities & Capability.QSY and self.qsy is None:
+            raise ValueError("the QSY capability is offered without QSY settings")
 
 
 @dataclass
@@ -331,6 +383,10 @@ class Session:
     identity: IdentificationState = field(default_factory=IdentificationState)
     up: bool = False
     auto_accept: bool = False  # a responder: accept without asking the operator
+    qsy: QsyState | None = None
+    qsy_machine: QsyInitiator | QsyResponder | None = None
+    move_to: tuple[QsyCandidate, ...] = ()  # the operator's candidates for a move
+    quiescing: int | None = None  # the transaction quiescing: no new records start
 
     @property
     def peer(self) -> str:
@@ -396,6 +452,13 @@ class StationRuntime:
         self._access = ChannelAccess(sensing=port.channel_sensing)
         self._access_state = AccessState()
         self._next_key = 1
+        # The station's frequency (decision 0103): where the radio is, the retune
+        # under way (its owner, transition ID and dial), one waiting for a burst to
+        # end, and whether a failed return left the station silent (0101 point 7).
+        self.dial_hz: int | None = None if config.qsy is None else config.qsy.discovery_hz
+        self._tuning: tuple[Any, int, int] | None = None
+        self._tune_waiting: tuple[Any, int, int] | None = None
+        self.stranded = False
         # spec 4.2: halves used within the horizon, kept across restarts when a
         # store is given (decision 0050)
         # Spec 4.2: a runtime always says where its Session ID halves are kept. With
@@ -441,6 +504,33 @@ class StationRuntime:
     def disconnect(self, key: int, reason: int = 1) -> None:
         self._post(("session", key), LocalDisconnect(reason))
         self._drain()
+
+    def move(self, key: int, candidates: tuple[QsyCandidate, ...]) -> None:
+        """The operator asks to move session ``key`` to one of ``candidates`` (spec
+        12; decision 0101). The outcome follows in the session's notes."""
+        session = self.sessions.get(key)
+        if session is None or session.qsy_machine is None:
+            self.log.append((self.now(), "move refused: no QSY for this session"))
+            return
+        session.move_to = candidates
+        self._post(("session", key), QsyWanted())
+        self._drain()
+
+    def retuned(self, ok: bool) -> None:
+        """The port: the retune it was asked for has settled, or failed."""
+        tuning, self._tuning = self._tuning, None
+        if tuning is None:
+            return
+        owner, transition_id, dial_hz = tuning
+        if ok:
+            self.dial_hz = dial_hz
+        self.log.append((self.now(), f"retuned to {dial_hz}" if ok else "retune failed"))
+        if owner is not None:
+            self._post(owner, RetuneDone(transition_id, ok))
+        elif not ok:  # the return after a session closed (decision 0101 point 19)
+            self._strand()
+        self._drain()
+        self._frequency_check()
 
     def decide(self, key: int, accept: bool, reason: int = 4) -> None:
         """The operator's answer to a pending request (Guide 4: no auto-accept)."""
@@ -530,6 +620,9 @@ class StationRuntime:
 
     def _route_request(self, frame: Frame, body: SessionRequest) -> None:
         source = frame.header.source  # type: ignore[union-attr]
+        if not self._on_discovery():  # decision 0101 point 16: heard off discovery
+            self.log.append((self.now(), f"request from {source} off the discovery frequency"))
+            return
         existing = next(
             (
                 s
@@ -611,6 +704,10 @@ class StationRuntime:
             # Answered in the robust mode after a recovery: the link is back, and
             # data returns to the link's own mode (decision 0071).
             self._robust_sessions.discard(session.key)
+        self._route_frame(session, frame)
+
+    def _route_frame(self, session: Session, frame: Frame) -> None:
+        """A session frame, accepted, to every machine of the session."""
         # The record receiver goes first: spec 5.3 asks an answer to a POLL to
         # start with any due RECORD_ACK, so its ACK is queued before the session
         # machine's LINK_PROBE_REPLY (decision 0044).
@@ -726,6 +823,13 @@ class StationRuntime:
             ident_step = self._ident.step(session.identity, event, now)
             session.identity = ident_step.state
             self._execute(target, ident_step.actions)
+        elif kind == "qsy" and session.qsy_machine is not None:
+            assert session.qsy is not None
+            qsy_step = session.qsy_machine.step(session.qsy, event, now)
+            session.qsy = qsy_step.state
+            self._execute(target, qsy_step.actions)
+        if kind == "records" and session.quiescing is not None:
+            self._quiesce_check(session)
 
     # ==================================================== action executor
 
@@ -797,6 +901,8 @@ class StationRuntime:
                         listener(result)
             elif isinstance(action, BecomeResponder):
                 self._new_responder(action.request, auto_accept=True)  # spec 6.7
+            elif isinstance(action, StartQsy | ToQsy | Quiesce | QsyBegins | Retune | QsyFinished):
+                self._qsy_action(owner[1], action)
             else:
                 self.log.append((self.now(), f"{type(action).__name__}"))
 
@@ -909,6 +1015,103 @@ class StationRuntime:
             self._post(("receiver", session.key), ChannelUp(note.reason))
             self._post(("datagrams", session.key), ChannelUp(note.reason))
 
+    # ================================================================ QSY
+
+    def _qsy_action(self, key: int, action: Any) -> None:
+        """The hand-offs between a session, its QSY machine, the transport and the
+        station's frequency (decisions 0101, 0103)."""
+        session = self.sessions.get(key)
+        if session is None:
+            return
+        if isinstance(action, StartQsy):
+            event: Event = MoveRequested(session.move_to, self._dial(), self._sole(session))
+            self._post(("qsy", key), event)
+        elif isinstance(action, ToQsy):
+            if action.duplicate:
+                self._post(("qsy", key), DuplicateReceived(action.frame))
+            elif session.responder and isinstance(action.frame.body, QsyPropose):
+                proposal = Proposed(action.frame, self._dial(), self._sole(session))
+                self._post(("qsy", key), proposal)
+            else:
+                self._post(("qsy", key), FrameReceived(action.frame))
+        elif isinstance(action, Quiesce):
+            session.quiescing = action.transition_id
+            self._quiesce_check(session)
+        elif isinstance(action, QsyBegins):
+            session.quiescing = None
+            self._post(("session", key), QsyStarted(action.transition_id))
+        elif isinstance(action, Retune):
+            self._retune(("qsy", key), action.transition_id, action.dial_hz)
+        elif isinstance(action, QsyFinished):
+            ended = QsyEnded(action.transition_id, action.outcome, action.moved)
+            self._post(("session", key), ended)
+            if action.frame is not None:  # the responder's first frame after its reply
+                self._route_frame(session, action.frame)
+            if action.outcome is QsyOutcome.STRANDED:
+                self._strand()
+
+    def _quiesce_check(self, session: Session) -> None:
+        """Quiesced once no record of the session awaits an acknowledgement."""
+        if session.quiescing is not None and (
+            session.records is None or not session.records.records
+        ):
+            self._post(("qsy", session.key), Quiesced(session.quiescing))
+
+    def _dial(self) -> int:
+        assert self.dial_hz is not None  # a QSY machine exists only with QSY settings
+        return self.dial_hz
+
+    def _sole(self, session: Session) -> bool:
+        """Whether ``session`` is the station's only one (decision 0101 point 16)."""
+        return not any(
+            s is not session and s.state.phase not in (Phase.CLOSED, Phase.IDLE)
+            for s in self.sessions.values()
+        )
+
+    def _on_discovery(self) -> bool:
+        return self.cfg.qsy is None or self.dial_hz == self.cfg.qsy.discovery_hz
+
+    def _moving(self) -> bool:
+        return any(s.state.phase is Phase.QSY for s in self.sessions.values())
+
+    def _silent(self) -> bool:
+        """Station-wide silence (decision 0101 point 17): a retune pending or
+        settling, or a failed return to the discovery frequency."""
+        return self.stranded or self._tuning is not None or self._tune_waiting is not None
+
+    def _retune(self, owner: Any, transition_id: int, dial_hz: int) -> None:
+        """One retune at a time, never during a burst: one asked for while a frame
+        is on the air starts when the burst ends (decision 0103)."""
+        if self._transmitting:
+            self._tune_waiting = (owner, transition_id, dial_hz)
+            return
+        if owner is not None:
+            # Copies of the transaction's frames still queued belong to the old
+            # frequency: the machine has moved past them (decision 0103).
+            key = owner[1]
+            self._tx.remove_where(lambda e: e.key == key and _transaction_frame(e.frame))
+        self._tuning = (owner, transition_id, dial_hz)
+        self.log.append((self.now(), f"retuning to {dial_hz}"))
+        self.port.retune(dial_hz)
+
+    def _frequency_check(self) -> None:
+        """Back to the discovery frequency once no session is left on a working one
+        (decision 0101 point 19), after the closed session's last frames, its
+        DISCONNECT_ACK and final CALLSIGN_ID, went out there (decision 0103)."""
+        qsy = self.cfg.qsy
+        if qsy is None or self.stranded or self._silent() or self._on_discovery():
+            return
+        if any(s.state.phase not in (Phase.CLOSED, Phase.IDLE) for s in self.sessions.values()):
+            return
+        if self._transmitting or any(entry.key is not None for entry in self._tx):
+            return  # checked again when the burst ends
+        self._retune(None, 0, qsy.discovery_hz)
+
+    def _strand(self) -> None:
+        self.stranded = True
+        self.log.append((self.now(), "stranded: transmission stops until the operator retunes"))
+        self.notes.append((self.now(), None, Notify("qsy_stranded")))
+
     # ========================================================= lifecycles
 
     def _new_session(self, machine: Initiator | Responder, responder: bool) -> Session:
@@ -994,6 +1197,10 @@ class StationRuntime:
             DatagramConfig(state.session_id, session.responder, negotiated, self.cfg.context.mtu)
         )
         session.datagrams = DatagramState()
+        if self.cfg.qsy is not None and state.accept.capabilities & Capability.QSY:
+            machine = QsyResponder if session.responder else QsyInitiator
+            session.qsy_machine = machine(self.cfg.qsy)
+            session.qsy = QsyState(state.session_id)
         self._two_way(state.peer, self.now())  # the setup exchange completed
         setup = SetupChannels(state.request.channels, state.accept.channels)
         self._post(("channels", session.key), setup)
@@ -1002,14 +1209,22 @@ class StationRuntime:
 
     def _phase_changed(self, session: Session, before: Phase) -> None:
         phase = session.state.phase
+        paused = (Phase.LINK_RECOVERY, Phase.QSY)
         if session.records is not None and phase is not before:
-            # Spec 8.3: an outage spends no record retries (decision 0072).
-            if phase is Phase.LINK_RECOVERY:
+            # Spec 8.3: an outage spends no record retries (decision 0072); nor does
+            # a move, whose frames wait the same way (decision 0103).
+            if phase in paused and before not in paused:
                 self._post(("records", session.key), LinkPaused())
-            elif before is Phase.LINK_RECOVERY and phase is Phase.CONNECTED:
+            elif before in paused and phase is Phase.CONNECTED:
                 self._post(("records", session.key), LinkResumed())
+        if session.quiescing is not None and phase is not Phase.CONNECTED:
+            # A local disconnect while quiescing ends the transaction (0101 point 18).
+            session.quiescing = None
+            self._post(("qsy", session.key), Abandon())
         if phase is not Phase.CLOSED or before is Phase.CLOSED:
             return
+        if session.qsy_machine is not None:
+            self._post(("qsy", session.key), Abandon())
         request = session.state.request
         if not session.responder and request is not None:
             # The peer may hold this transaction a while after the close: the ID stays
@@ -1037,6 +1252,7 @@ class StationRuntime:
         self.scheduler.schedule(
             self.scheduler.now_ms + CLOSED_LINGER_MS, lambda: self._drop(session.key)
         )
+        self.scheduler.schedule(self.scheduler.now_ms, self._frequency_check)
 
     def _drop(self, key: int) -> None:
         session = self.sessions.pop(key, None)
@@ -1152,10 +1368,18 @@ class StationRuntime:
             return False
         if entry.not_after_ms is not None and now >= entry.not_after_ms:
             return False
+        if self._silent():
+            return False
         if isinstance(frame.header, DiscoveryHeader):
-            return True
+            # Discovery frames only on the discovery frequency, and none while a
+            # session moves: no other session opens meanwhile (0101 point 16).
+            return self._on_discovery() and not self._moving()
         session = self._session_by_id(frame.header.session_id)
-        return session is None or session.state.phase not in HELD_PHASES
+        if session is None:
+            return True
+        if session.state.phase is Phase.QSY:
+            return _transaction_frame(frame) or frame.header.type == FrameType.DISCONNECT_ACK
+        return session.state.phase not in HELD_PHASES
 
     def _floor_held(self) -> bool:
         """True while the peer has the floor; a retry is scheduled for its end."""
@@ -1195,6 +1419,7 @@ class StationRuntime:
         # A session told to fall back to the robust mode (spec 8.3 step 2) sends
         # everything robust until the peer answers it again (decision 0071).
         robust = entry.robust or entry.key in self._robust_sessions
+        frame, data = self._commit_stamped(frame, data, entry.key, robust)
         refused = self.port.transmit(data, robust=robust)
         if refused is not None:
             reason, at = refused
@@ -1206,6 +1431,23 @@ class StationRuntime:
         self._transmitting = True
         self._in_flight = frame
         self._drain()
+
+    def _commit_stamped(
+        self, frame: Frame, data: bytes, key: int | None, robust: bool
+    ) -> tuple[Frame, bytes]:
+        """A repeated COMMIT names the instant fixed by the first one on the air,
+        counted from its own TX completion (spec 12.3; decision 0103)."""
+        body = frame.body
+        session = self.sessions.get(key) if key is not None else None
+        if not isinstance(body, QsyCommit) or session is None or session.qsy is None:
+            return frame, data
+        instant = session.qsy.instant_ms
+        if instant is None or session.qsy.transition_id != body.transition_id:
+            return frame, data
+        completion = self.now() + self.port.on_air_ms(data, robust)
+        remaining = max(0, instant - completion) // 100
+        stamped = Frame(frame.header, replace(body, remaining_delay_100ms=remaining))
+        return stamped, encode_frame(stamped)
 
     def _channel_busy_failed(self) -> None:
         """Spec 6.2: the channel stayed busy for the maximum deferral. The try
@@ -1251,6 +1493,8 @@ class StationRuntime:
         for session in list(self.sessions.values()):
             if isinstance(header, SessionHeader) and header.session_id == session.session_id:
                 self._post(("session", session.key), FrameSent(frame))
+                if session.qsy_machine is not None:
+                    self._post(("qsy", session.key), FrameSent(frame))
                 if session.records is not None:
                     self._post(("records", session.key), FrameSent(frame))
                 if session.receiver is not None:
@@ -1275,13 +1519,19 @@ class StationRuntime:
                 session = self._session_by_id(frame.header.session_id)
                 self._not_sent(frame, None if session is None else session.key)
                 self._drain()
+        waiting, self._tune_waiting = self._tune_waiting, None
+        if waiting is not None:
+            self._retune(*waiting)
         self._pump()
+        self._frequency_check()
 
     def _not_sent(self, frame: Frame, key: int | None) -> None:
         """A frame did not go on the air: its record machine queues it again (K02)."""
         session = self.sessions.get(key) if key is not None else None
         if session is not None and session.records is not None:
             self._post(("records", session.key), FrameNotSent(frame))
+        if session is not None and session.qsy_machine is not None:
+            self._post(("qsy", session.key), FrameNotSent(frame))
 
     def register_application(self, app: ProfileRef, handler: RecordHandler) -> None:
         """Every complete record on a channel of ``app`` goes to ``handler`` (spec 7.5)."""
@@ -1357,6 +1607,8 @@ class StationRuntime:
         for session in self.sessions.values():
             if session.peer != peer or session.state.phase is not Phase.CONNECTED:
                 continue
+            if session.quiescing is not None:  # moving soon: no new records (0101 point 1)
+                continue
             if session.channels is None:
                 continue
             for number in session.channels.open_numbers():
@@ -1424,6 +1676,8 @@ class StationRuntime:
             return None
         if channel not in session.channels.open_numbers():
             return None
+        if session.quiescing is not None or session.state.phase is Phase.QSY:
+            return None  # moving: no new records start (decision 0101 point 1)
         record_id = session.records.next_id.get(channel, 0)
         before = len(self.record_results)
         expiry = None if expires_in_ms is None else self.now() + expires_in_ms
@@ -1431,3 +1685,12 @@ class StationRuntime:
         self._drain()
         refused = any(isinstance(r[2], RecordRefused) for r in self.record_results[before:])
         return None if refused else record_id
+
+
+def _transaction_frame(frame: Frame) -> bool:
+    """A frame of a QSY transaction: a QSY frame, or a LINK_PROBE or reply that
+    carries a transition ID (decision 0101 point 10)."""
+    if frame.header.type in QSY_FRAMES:
+        return True
+    body = frame.body
+    return isinstance(body, LinkProbe | LinkProbeReply) and body.transition_id != 0
