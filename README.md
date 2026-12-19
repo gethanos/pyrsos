@@ -143,8 +143,10 @@ on Linux. There is no modem yet, so nothing is sent over the air.
   - Verified on hardware so far: the Xiegu G90, which was also set up in the browser. Verified
     radios are in [docs/radios](docs/radios/README.md); before connecting yours, read
     [TESTING.md](TESTING.md).
-- **Not yet:** messages over a real radio, real modems, crowded bands with many stations, and
-  moving off the calling frequency. Those are the next milestones, in the
+- **In progress, in simulation:** many stations on one channel, each on its own frequency, and
+  moving a session off the calling frequency: designed, and the state machines are built.
+- **Not yet:** messages over a real radio, real modems, and moving off the calling frequency on
+  the air. Those are the next milestones, in the
   [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).
 
 > ⚠️ **Not on the air yet.** Do not transmit with Pyrsos software until field testing and the

@@ -17,6 +17,10 @@ from pyrsos.codec import (
     LinkProbe,
     LinkProbeReply,
     ProfileRef,
+    QsyAccept,
+    QsyCandidate,
+    QsyCommitAck,
+    QsyPropose,
     Resume,
     ResumeAck,
     SessionAccept,
@@ -43,6 +47,8 @@ from pyrsos.state import (
     Notify,
     Phase,
     QsyEnded,
+    QsyOutcome,
+    QsyStarted,
     QsyWanted,
     RecordsOutstanding,
     RequestRobustMode,
@@ -55,6 +61,7 @@ from pyrsos.state import (
     StationConfig,
     Step,
     TimerFired,
+    ToQsy,
     UnknownResume,
     UnknownResumeState,
 )
@@ -259,12 +266,15 @@ def qsy_negotiated() -> SessionState:
 
 def test_9_1_row11_qsy_wanted_with_capability_hands_over_to_section_12() -> None:
     step = INIT.step(qsy_negotiated(), QsyWanted(), 5_000)
-    assert step.state.phase is Phase.QSY and has(step, StartQsy)
-    back = INIT.step(step.state, QsyEnded(connected=True), 9_000)
+    assert step.state == qsy_negotiated() and has(step, StartQsy)  # the QSY machine quiesces
+    started = INIT.step(step.state, QsyStarted(1), 6_000)  # it has proposed (decision 0101)
+    assert started.state.phase is Phase.QSY and started.state.qsy_id == 1
+    assert CancelTimer("keepalive") in started.actions and CancelTimer("silence") in started.actions
+    back = INIT.step(started.state, QsyEnded(1, QsyOutcome.CONNECTED), 9_000)
     assert back.state.phase is Phase.CONNECTED
-    failed = INIT.step(step.state, QsyEnded(connected=False), 9_000)
+    failed = INIT.step(started.state, QsyEnded(1, QsyOutcome.RECOVERY), 9_000)
     assert failed.state.phase is Phase.LINK_RECOVERY  # spec 12.5
-    assert INIT.step(step.state, LinkLost(), 9_000).state.phase is Phase.QSY  # QSY machine owns it
+    assert INIT.step(started.state, LinkLost(), 9_000).state.phase is Phase.QSY  # QSY machine's
     no_qsy = replace(init_connected(), accept=accept_body(capabilities=Capability.DATAGRAM))
     refused = INIT.step(no_qsy, QsyWanted(), 5_000)
     assert refused.state.phase is Phase.CONNECTED and notes(refused) == [
@@ -554,9 +564,9 @@ def test_frames_from_other_stations_sessions_or_requests_are_ignored() -> None:
     assert RESP.step(request_received(), LinkLost(), 1) == Step(request_received())
     rej_closed = RESP.step(request_received(), DeclineRequest(4), 10).state
     assert RESP.step(rej_closed, LinkLost(), 20) == Step(rej_closed)
-    qsy = INIT.step(qsy_negotiated(), QsyWanted(), 5_000).state
+    qsy = INIT.step(qsy_negotiated(), QsyStarted(1), 5_000).state
     assert qsy.phase is Phase.QSY
-    assert INIT.step(qsy, sess(FrameType.LINK_PROBE, LinkProbe(1, 0, 0), True), 10) == Step(qsy)
+    assert INIT.step(qsy, sess(FrameType.LINK_PROBE, LinkProbe(1, 0, 0), False), 10) == Step(qsy)
 
 
 def test_remaining_frames_that_change_nothing() -> None:
@@ -723,3 +733,159 @@ def test_a_disconnect_repeat_after_the_close_is_answered_again() -> None:
     assert closed.state.phase is Phase.CLOSED
     again = RESP.step(closed.state, DuplicateReceived(bye.frame), 60)
     assert [f.body for f in sent(again)] == [DisconnectAck(1)]
+
+
+# ---------------------------------------------- QSY hand-off (decision 0101)
+
+
+def init_qsy(tid: int = 1) -> SessionState:
+    return INIT.step(qsy_negotiated(), QsyStarted(tid), 5_000).state
+
+
+def resp_qsy(tid: int = 1) -> SessionState:
+    return RESP.step(resp_connected(), QsyStarted(tid), 5_000).state
+
+
+def test_qsy_initiator_ends_connected_without_a_move_restarts_keepalive() -> None:
+    step = INIT.step(init_qsy(), QsyEnded(1, QsyOutcome.CONNECTED), 9_000)
+    assert step.state.phase is Phase.CONNECTED and sent(step) == []
+    assert StartTimer("keepalive", 9_000 + 300_000) in step.actions
+
+
+def test_qsy_initiator_ends_connected_moved_polls_at_once() -> None:
+    """Decision 0101 point 15: the first frame after the rendezvous."""
+    state = init_qsy()
+    step = INIT.step(state, QsyEnded(1, QsyOutcome.CONNECTED, moved=True), 70_000)
+    assert step.state.phase is Phase.CONNECTED
+    (probe,) = sent(step)
+    assert probe.body == LinkProbe(state.probe_id + 1, 0, 0)
+    assert isinstance(probe.header, SessionHeader) and probe.header.poll
+
+
+@pytest.mark.parametrize("outcome", [QsyOutcome.RECOVERY, QsyOutcome.STRANDED])
+def test_qsy_initiator_failed_rendezvous_resumes_with_cause_1(outcome: QsyOutcome) -> None:
+    """Spec 12.5, decision 0102 point 5: every RESUME carries cause 1 and the ID."""
+    step = INIT.step(init_qsy(3), QsyEnded(3, outcome), 130_000)
+    assert step.state.phase is Phase.LINK_RECOVERY
+    (resume,) = sent(step)
+    assert resume.body == Resume(SID, ResumeCause.QSY_FAILURE, 3)
+    again = INIT.step(step.state, TimerFired("recovery", 140_000), 140_000)
+    assert sent(again)[0].body == Resume(SID, ResumeCause.QSY_FAILURE, 3)
+    ack = disc(PEER, ME, FrameType.RESUME_ACK, ResumeAck(SID, ResumeStatus.RESUMED, 64))
+    resumed = INIT.step(again.state, ack, 141_000).state
+    later = INIT.step(resumed, LinkLost(), 200_000)  # a later loss is an ordinary one
+    assert sent(later)[0].body == Resume(SID, ResumeCause.LINK_LOSS, 0)
+
+
+def test_qsy_end_of_another_transaction_is_ignored() -> None:
+    state = init_qsy(2)
+    assert INIT.step(state, QsyEnded(1, QsyOutcome.CONNECTED), 9_000) == Step(state)
+    resp = resp_qsy(2)
+    assert RESP.step(resp, QsyEnded(1, QsyOutcome.RECOVERY), 9_000) == Step(resp)
+
+
+def test_qsy_phase_hands_frames_and_duplicates_to_the_qsy_machine() -> None:
+    accept = sess(FrameType.QSY_ACCEPT, QsyAccept(1, 0), True)
+    step = INIT.step(init_qsy(), accept, 6_000)
+    assert step.state == init_qsy() and step.actions == (ToQsy(accept.frame),)
+    dup = DuplicateReceived(accept.frame)
+    assert INIT.step(init_qsy(), dup, 6_000).actions == (ToQsy(accept.frame, duplicate=True),)
+    probe = sess(FrameType.LINK_PROBE, LinkProbe(4, 1, 0), False)
+    step = RESP.step(resp_qsy(), probe, 60_000)
+    assert step.actions == (ToQsy(probe.frame),)  # the QSY machine answers it
+    assert not has(step, Delivered)
+
+
+def test_qsy_frames_while_connected_go_to_the_qsy_machine() -> None:
+    propose = sess(FrameType.QSY_PROPOSE, QsyPropose(1, 150, (QsyCandidate(7_150_000, 1),)), False)
+    step = RESP.step(resp_connected(), propose, 3_000)
+    assert ToQsy(propose.frame) in step.actions and not has(step, Delivered)
+    assert StartTimer("silence", 3_000 + 900_000) in step.actions  # a frame heard
+    dup = RESP.step(resp_connected(), DuplicateReceived(propose.frame), 3_000)
+    assert dup.actions == (ToQsy(propose.frame, duplicate=True),)
+    ack = sess(FrameType.QSY_COMMIT_ACK, QsyCommitAck(1, 0), True)
+    late = INIT.step(init_connected(), ack, 3_000)
+    assert ToQsy(ack.frame) in late.actions and not has(late, Delivered)
+    late_dup = INIT.step(init_connected(), DuplicateReceived(ack.frame), 3_000)
+    assert late_dup.actions == (ToQsy(ack.frame, duplicate=True),)
+
+
+def test_qsy_received_disconnect_closes_at_once_with_ack() -> None:
+    """Decision 0101 point 18: no move; the QSY machine is abandoned by the runtime."""
+    for machine, state, from_resp in ((INIT, init_qsy(), True), (RESP, resp_qsy(), False)):
+        bye = sess(FrameType.DISCONNECT, Disconnect(1, PEER if from_resp else ME), from_resp)
+        step = machine.step(state, bye, 7_000)
+        assert step.state.phase is Phase.CLOSED
+        assert [f.body for f in sent(step)] == [DisconnectAck(1)]
+        assert not has(step, ToQsy)
+
+
+def test_qsy_local_disconnect_waits_for_the_end_of_the_transaction() -> None:
+    held = INIT.step(init_qsy(), LocalDisconnect(), 7_000)
+    assert held.state.phase is Phase.QSY and held.actions == ()  # never sent in Phase.QSY
+    step = INIT.step(held.state, QsyEnded(1, QsyOutcome.CONNECTED, moved=True), 70_000)
+    assert step.state.phase is Phase.DISCONNECTING
+    assert [f.body for f in sent(step)] == [Disconnect(1, ME)]
+    resp = RESP.step(resp_qsy(), LocalDisconnect(), 7_000).state
+    step = RESP.step(resp, QsyEnded(1, QsyOutcome.CONNECTED), 70_000)
+    assert step.state.phase is Phase.DISCONNECTING
+    assert [f.body for f in sent(step)] == [Disconnect(1, PEER)]
+
+
+def test_qsy_local_disconnect_goes_out_through_recovery() -> None:
+    held = INIT.step(init_qsy(), LocalDisconnect(), 7_000).state
+    recovering = INIT.step(held, QsyEnded(1, QsyOutcome.RECOVERY), 130_000)
+    assert [f.body for f in sent(recovering)] == [Resume(SID, ResumeCause.QSY_FAILURE, 1)]
+    ack = disc(PEER, ME, FrameType.RESUME_ACK, ResumeAck(SID, ResumeStatus.RESUMED, 64))
+    step = INIT.step(recovering.state, ack, 131_000)
+    assert step.state.phase is Phase.DISCONNECTING
+    assert [f.body for f in sent(step)] == [Disconnect(1, ME)]
+    resp = RESP.step(resp_qsy(), LocalDisconnect(), 7_000).state
+    resp = RESP.step(resp, QsyEnded(1, QsyOutcome.RECOVERY), 130_000).state
+    resume = disc(ME, PEER, FrameType.RESUME, Resume(SID, ResumeCause.QSY_FAILURE, 1))
+    step = RESP.step(resp, resume, 131_000)
+    assert step.state.phase is Phase.DISCONNECTING
+    assert [f.body for f in sent(step)] == [
+        ResumeAck(SID, ResumeStatus.RESUMED, 64),
+        Disconnect(1, PEER),
+    ]
+
+
+def test_qsy_responder_ends_connected_or_waits_passively() -> None:
+    back = RESP.step(resp_qsy(), QsyEnded(1, QsyOutcome.CONNECTED, moved=True), 70_000)
+    assert back.state.phase is Phase.CONNECTED
+    assert StartTimer("silence", 70_000 + 900_000) in back.actions and sent(back) == []
+    for outcome in (QsyOutcome.RECOVERY, QsyOutcome.STRANDED):
+        step = RESP.step(resp_qsy(), QsyEnded(1, outcome), 130_000)
+        assert step.state.phase is Phase.LINK_RECOVERY and sent(step) == []
+        assert StartTimer("passive", 130_000 + 184_000) in step.actions
+
+
+def test_qsy_responder_accepts_resume_cause_1_only_for_its_transaction() -> None:
+    """Spec 12.5, Q03: whether or not it moved."""
+    connected_after = RESP.step(resp_qsy(4), QsyEnded(4, QsyOutcome.CONNECTED), 130_000).state
+    recovering = RESP.step(resp_qsy(4), QsyEnded(4, QsyOutcome.RECOVERY), 130_000).state
+    for state in (connected_after, recovering):
+        ours = RESP.step(
+            state,
+            disc(ME, PEER, FrameType.RESUME, Resume(SID, ResumeCause.QSY_FAILURE, 4)),
+            131_000,
+        )
+        assert [f.body for f in sent(ours)] == [ResumeAck(SID, ResumeStatus.RESUMED, 64)]
+        other = disc(ME, PEER, FrameType.RESUME, Resume(SID, ResumeCause.QSY_FAILURE, 5))
+        assert RESP.step(state, other, 131_000) == Step(state)
+    never = disc(ME, PEER, FrameType.RESUME, Resume(SID, ResumeCause.QSY_FAILURE, 1))
+    assert RESP.step(resp_connected(), never, 131_000) == Step(resp_connected())
+
+
+def test_qsy_propose_received_while_disconnecting_is_ignored() -> None:
+    """Decision 0101 point 18: a station that sent DISCONNECT never evaluates a PROPOSE
+    that crosses it, so it cannot accept one."""
+    propose = sess(FrameType.QSY_PROPOSE, QsyPropose(1, 150, (QsyCandidate(7_150_000, 1),)), False)
+    disconnecting = RESP.step(resp_connected(), LocalDisconnect(), 3_000).state
+    assert disconnecting.phase is Phase.DISCONNECTING
+    assert RESP.step(disconnecting, propose, 3_500) == Step(disconnecting)
+    assert RESP.step(disconnecting, DuplicateReceived(propose.frame), 3_500) == Step(disconnecting)
+    accept = sess(FrameType.QSY_ACCEPT, QsyAccept(1, 0), True)
+    init_disc = INIT.step(init_connected(), LocalDisconnect(), 3_000).state
+    assert INIT.step(init_disc, accept, 3_500) == Step(init_disc)

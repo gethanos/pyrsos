@@ -10,8 +10,10 @@ frame belongs to their peer, request or session before acting on it.
 
 Liveness detection, data and channels are other machines. This one reacts
 to their conclusions through events: ``LinkLost`` from silence detection
-(T3.4), ``QsyEnded`` from the QSY machine (M6). ``Delivered`` hands a session
-frame that also carries data on to the rest of the transport.
+(T3.4), ``QsyStarted`` and ``QsyEnded`` from the QSY machine (M6, decisions
+0101, 0102). ``Delivered`` hands a session frame that also carries data on to
+the rest of the transport; ``ToQsy`` hands the QSY machine its frames, so a
+QSY frame reaches it only through this machine: never while DISCONNECTING.
 """
 
 from __future__ import annotations
@@ -204,14 +206,33 @@ class LocalDisconnect(Event):
 
 @dataclass(frozen=True, slots=True)
 class QsyWanted(Event):
-    """The initiator wants to move the session (spec 12)."""
+    """The initiator wants to move the session (spec 12): answered with ``StartQsy``
+    when QSY was negotiated."""
+
+
+@dataclass(frozen=True, slots=True)
+class QsyStarted(Event):
+    """The QSY machine has proposed (initiator) or accepted (responder): the session
+    enters ``Phase.QSY`` (decision 0101 points 1 and 10)."""
+
+    transition_id: int
+
+
+class QsyOutcome(enum.Enum):
+    """How a QSY transaction hands the session back (decision 0101 point 11)."""
+
+    CONNECTED = "connected"  # on the new frequency, or on the old one with no move
+    RECOVERY = "recovery"  # back on the discovery frequency after a failed rendezvous
+    STRANDED = "stranded"  # the return failed; the station sends nothing (point 7)
 
 
 @dataclass(frozen=True, slots=True)
 class QsyEnded(Event):
-    """The QSY machine is done: connected on the new channel, or not (spec 12.5)."""
+    """The QSY machine is done (spec 12.5). ``moved``: connected on the new frequency."""
 
-    connected: bool
+    transition_id: int
+    outcome: QsyOutcome
+    moved: bool = False
 
 
 # ------------------------------------------------------------------ actions
@@ -239,7 +260,16 @@ class RequestRobustMode(Action):
 
 @dataclass(frozen=True, slots=True)
 class StartQsy(Action):
-    """Hand the session to the QSY machine (spec 12)."""
+    """QSY was negotiated: the QSY machine may start a transaction (spec 12)."""
+
+
+@dataclass(frozen=True, slots=True)
+class ToQsy(Action):
+    """A frame of the session for the QSY machine: a QSY frame, or in ``Phase.QSY``
+    any frame but DISCONNECT. ``duplicate``: a link-level repeat (decision 0076)."""
+
+    frame: Frame
+    duplicate: bool = False
 
 
 # ------------------------------------------------------------------- states
@@ -251,7 +281,7 @@ class Phase(enum.Enum):
     REQUEST_RECEIVED = "request_received"  # responder
     ACCEPTED = "accepted"  # responder
     CONNECTED = "connected"
-    QSY = "qsy"  # initiator, while the QSY machine runs
+    QSY = "qsy"  # while the QSY machine runs a transaction (decision 0101)
     LINK_RECOVERY = "link_recovery"
     DISCONNECTING = "disconnecting"
     CLOSED = "closed"
@@ -273,6 +303,9 @@ class SessionState:
     # Replies to the peer's recent probes, newest last, for their duplicates (spec
     # 8.1, 9.3): a duplicate of an older probe still gets its own reply (0076).
     probe_replies: tuple[LinkProbeReply, ...] = ()
+    qsy_id: int = 0  # the last QSY transaction this session entered
+    resume_qsy: bool = False  # recovering after a failed QSY: RESUME cause 1 (spec 12.5)
+    held_disconnect: int | None = None  # a local disconnect waiting out Phase.QSY (point 18)
 
     @property
     def session_id(self) -> int | None:
@@ -331,6 +364,21 @@ def _shows_live_session(frame: Frame) -> bool:
     not: it identifies a station, and a closing station sends a final one after its
     session has ended (8.4). DISCONNECT is handled before this, as 8.5 says."""
     return frame.header.type != FrameType.CALLSIGN_ID
+
+
+_QSY_FRAMES = frozenset(
+    {
+        FrameType.QSY_PROPOSE,
+        FrameType.QSY_ACCEPT,
+        FrameType.QSY_REJECT,
+        FrameType.QSY_COMMIT,
+        FrameType.QSY_COMMIT_ACK,
+    }
+)
+
+
+def _is_qsy(frame: Frame) -> bool:
+    return frame.header.type in _QSY_FRAMES
 
 
 def _disconnect_received(state: SessionState, frame: Frame) -> bool:
@@ -500,11 +548,15 @@ class Initiator:
             assert state.accept is not None
             if not state.accept.capabilities & Capability.QSY:
                 return Step(state, (Notify("qsy_not_negotiated"),))
+            return Step(state, (StartQsy(),))
+        if isinstance(event, QsyStarted):
             stop = (CancelTimer("keepalive"), CancelTimer("silence"))
-            return Step(replace(state, phase=Phase.QSY), (*stop, StartQsy()))
+            return Step(replace(state, phase=Phase.QSY, qsy_id=event.transition_id), stop)
         if isinstance(event, LocalDisconnect):
             return self._disconnect(state, event.reason, responder=False)
         if isinstance(event, DuplicateReceived):
+            if _in_session(state, event.frame, True) and _is_qsy(event.frame):
+                return Step(state, (ToQsy(event.frame, duplicate=True),))
             return _duplicate_probe(state, event.frame, responder=False)
         if isinstance(event, FrameReceived) and _in_session(state, event.frame, True):
             frame = event.frame
@@ -520,7 +572,8 @@ class Initiator:
                 state, reply = _answer_probe(alive.state, received, self.cfg.credit)
                 answer = _session(state, False, FrameType.LINK_PROBE_REPLY, reply)
                 return Step(state, (*alive.actions, answer, Delivered(frame)))
-            return Step(alive.state, (*alive.actions, Delivered(frame)))
+            onward = ToQsy(frame) if _is_qsy(frame) else Delivered(frame)
+            return Step(alive.state, (*alive.actions, onward))
         return Step(state)
 
     def _alive(
@@ -543,11 +596,27 @@ class Initiator:
         return Step(state, tuple(actions))
 
     def _qsy(self, state: SessionState, event: Event, now_ms: int) -> Step[SessionState]:
-        if not isinstance(event, QsyEnded):
-            return Step(state)
-        if event.connected:
-            return self._alive(replace(state, phase=Phase.CONNECTED), now_ms)
-        return self._start_recovery(state, now_ms)
+        if isinstance(event, QsyEnded) and event.transition_id == state.qsy_id:
+            return self._qsy_ended(state, event, now_ms)
+        return _in_qsy(state, event, responder=False)
+
+    def _qsy_ended(self, state: SessionState, event: QsyEnded, now_ms: int) -> Step[SessionState]:
+        if event.outcome is not QsyOutcome.CONNECTED:  # spec 12.5: RESUME cause 1
+            return self._start_recovery(replace(state, resume_qsy=True), now_ms)
+        if state.held_disconnect is not None:  # point 18: it goes out now
+            return self._disconnect(
+                replace(state, held_disconnect=None), state.held_disconnect, False
+            )
+        new = replace(state, phase=Phase.CONNECTED, probes_unanswered=0)
+        if not event.moved:
+            return self._alive(new, now_ms)
+        # Decision 0101 point 15: after the rendezvous, a polled probe at once, which
+        # completes the responder's rendezvous and polls record status (spec 8.1).
+        new = replace(new, probe_id=(new.probe_id + 1) & 0xFFFF)
+        alive = self._alive(new, now_ms)
+        probe = LinkProbe(new.probe_id, 0, 0)
+        poll = _session(alive.state, False, FrameType.LINK_PROBE, probe, poll=True)
+        return Step(alive.state, (poll, *alive.actions))
 
     def _start_recovery(self, state: SessionState, now_ms: int) -> Step[SessionState]:
         # Spec 8.3 steps 1-3: stop new data (the transport sees LINK_RECOVERY),
@@ -568,6 +637,8 @@ class Initiator:
     def _resume(self, state: SessionState) -> SendFrame:
         assert state.session_id is not None
         body = Resume(state.session_id, ResumeCause.LINK_LOSS, 0)
+        if state.resume_qsy:  # spec 12.5, decision 0102 point 5
+            body = Resume(state.session_id, ResumeCause.QSY_FAILURE, state.qsy_id)
         return _discovery(self.cfg, state.peer, FrameType.RESUME, body)
 
     # LINK_RECOVERY -----------------------------------------------------
@@ -604,6 +675,12 @@ class Initiator:
 
     def _resumed(self, state: SessionState, now_ms: int) -> Step[SessionState]:
         # Spec 8.3 step 4: back to CONNECTED, poll for RECORD_ACK state.
+        state = replace(state, resume_qsy=False)
+        if state.held_disconnect is not None:  # decision 0101 point 18: through recovery
+            step = self._disconnect(
+                replace(state, held_disconnect=None), state.held_disconnect, False
+            )
+            return Step(step.state, (CancelTimer("recovery"), *step.actions, Notify("resumed")))
         alive = self._alive(
             replace(
                 state, phase=Phase.CONNECTED, attempts=0, probe_id=(state.probe_id + 1) & 0xFFFF
@@ -643,6 +720,7 @@ class Responder:
             Phase.REQUEST_RECEIVED: self._request_received,
             Phase.ACCEPTED: self._accepted,
             Phase.CONNECTED: self._connected,
+            Phase.QSY: self._qsy,
             Phase.LINK_RECOVERY: self._recovery,
             Phase.DISCONNECTING: self._disconnecting,
             Phase.CLOSED: self._closed,
@@ -773,7 +851,7 @@ class Responder:
         if isinstance(body, LinkProbe):
             state, reply = _answer_probe(state, body, self.cfg.credit)
             actions.append(_session(state, True, FrameType.LINK_PROBE_REPLY, reply))
-        actions.append(Delivered(frame))
+        actions.append(ToQsy(frame) if _is_qsy(frame) else Delivered(frame))
         return Step(state, tuple(actions))
 
     def _outstanding(
@@ -799,6 +877,9 @@ class Responder:
             )
         if isinstance(event, LocalDisconnect):
             return _start_disconnect(self.cfg, state, event.reason, responder=True)
+        if isinstance(event, QsyStarted):
+            new = replace(state, phase=Phase.QSY, qsy_id=event.transition_id)
+            return Step(new, (CancelTimer("silence"),))
         if isinstance(event, ProbeNow):
             new = replace(state, probe_id=(state.probe_id + 1) & 0xFFFF)
             poll = LinkProbe(new.probe_id, 0, 0)
@@ -816,15 +897,37 @@ class Responder:
         return Step(state)
 
     def _duplicate(self, state: SessionState, frame: Frame) -> Step[SessionState]:
+        if _in_session(state, frame, False) and _is_qsy(frame):
+            return Step(state, (ToQsy(frame, duplicate=True),))
         return _duplicate_probe(state, frame, responder=True)
 
     def _resume_for_us(self, state: SessionState, frame: Frame) -> bool:
+        """Spec 8.3; spec 12.5: cause 1 only with the transaction this session entered."""
         body = frame.body
-        return (
+        if not (
             _from_peer(state, frame)
             and isinstance(body, Resume)
             and body.session_id == state.session_id
-        )
+        ):
+            return False
+        if body.cause is ResumeCause.QSY_FAILURE:
+            return state.qsy_id != 0 and body.transition_id == state.qsy_id
+        return True
+
+    # QSY ---------------------------------------------------------------
+
+    def _qsy(self, state: SessionState, event: Event, now_ms: int) -> Step[SessionState]:
+        if not (isinstance(event, QsyEnded) and event.transition_id == state.qsy_id):
+            return _in_qsy(state, event, responder=True)
+        if event.outcome is not QsyOutcome.CONNECTED:  # spec 12.5: wait passively
+            new = replace(state, phase=Phase.LINK_RECOVERY, since_ms=now_ms)
+            deadline = now_ms + self.cfg.timers.passive_deadline_ms
+            return Step(new, (StartTimer("passive", deadline), Notify("link_lost")))
+        if state.held_disconnect is not None:  # point 18: it goes out now
+            reason = state.held_disconnect
+            return _start_disconnect(self.cfg, replace(state, held_disconnect=None), reason, True)
+        new = replace(state, phase=Phase.CONNECTED)
+        return Step(new, (StartTimer("silence", now_ms + self._silence_ms(new)),))
 
     def _resume_ack(self, state: SessionState) -> SendFrame:
         assert state.session_id is not None
@@ -842,6 +945,11 @@ class Responder:
             return Step(state)
         if self._resume_for_us(state, event.frame):
             new = replace(state, phase=Phase.CONNECTED)
+            if state.held_disconnect is not None:  # decision 0101 point 18: through recovery
+                reason, new = state.held_disconnect, replace(new, held_disconnect=None)
+                step = _start_disconnect(self.cfg, new, reason, responder=True)
+                ack = (CancelTimer("passive"), self._resume_ack(state), Notify("resumed"))
+                return Step(step.state, (*ack, *step.actions))
             silence = StartTimer("silence", now_ms + self._silence_ms(new))
             actions = (CancelTimer("passive"), self._resume_ack(state), silence, Notify("resumed"))
             return Step(new, actions)
@@ -871,6 +979,28 @@ class Responder:
                 state, (_discovery(self.cfg, state.peer, FrameType.SESSION_REJECT, state.reject),)
             )
         return Step(state)
+
+
+# --------------------------------------------------------- shared Phase.QSY
+
+
+def _in_qsy(state: SessionState, event: Event, responder: bool) -> Step[SessionState]:
+    """Phase.QSY (decision 0101 points 10 and 18): the peer's frames and duplicates go
+    to the QSY machine, except DISCONNECT, which closes at once with DISCONNECT_ACK;
+    a local disconnect waits until the transaction ends. Liveness is the QSY
+    machine's meanwhile."""
+    if isinstance(event, LocalDisconnect):
+        return Step(replace(state, held_disconnect=event.reason))
+    if not isinstance(event, FrameReceived | DuplicateReceived):
+        return Step(state)
+    frame = event.frame
+    if not _in_session(state, frame, not responder):
+        return Step(state)
+    if isinstance(event, DuplicateReceived):
+        return Step(state, (ToQsy(frame, duplicate=True),))
+    if _disconnect_received(state, frame):
+        return _ack_disconnect(state, frame, responder)
+    return Step(state, (ToQsy(frame),))
 
 
 # ------------------------------------------------- shared disconnect logic

@@ -54,6 +54,9 @@ runtime sends while a transaction runs. The lifecycle is repeated in the docstri
 | RETURNING | `RetuneDone(ok)` | Send RESUME, cause 1, with the transition ID; `QsyEnded(recovery)` | LINK_RECOVERY |
 | RETURNING | `RetuneDone(failed)` | Inhibit all transmission (point 7); notify the operator; `QsyEnded(stranded)` | LINK_RECOVERY |
 
+*Corrected in 0102: a row is added, COMMIT_SENT, the transition instant: stop repeating COMMIT,
+`Retune(candidate)`, RETUNING. Each response wait starts when the frame's job ends, sent or not.*
+
 ### Responder
 
 | State | Event | Action | Next |
@@ -78,7 +81,9 @@ runtime sends while a transaction runs. The lifecycle is repeated in the docstri
    r + 1 sends at most. The initiator repeats an unanswered PROPOSE after the response wait, up to
    the proposal retries (simulation default 3), each a new frame with the same transition ID and
    candidates, and gives up after the last wait (table above); COMMIT has its own retries
-   (simulation default 3) under the same rule.
+   (simulation default 3) under the same rule. *Corrected in 0102: each wait starts when the
+   frame's job ends, on the air or not, so no frame of the transaction is in flight when it
+   ends.*
 4. **Failed sends are not moves.** A COMMIT whose job fails or is cancelled before TX completion
    fixes nothing and counts as one try. Only the first COMMIT that reaches TX completion fixes the
    transition instant; later COMMITs carry the delay remaining to that instant. If no COMMIT reaches
@@ -91,7 +96,8 @@ runtime sends while a transaction runs. The lifecycle is repeated in the docstri
    initiator that receives the ACCEPT only after its last PROPOSE to still send every COMMIT. A
    repeated PROPOSE does not restart it. A COMMIT arriving after the wait has ended is ignored; if
    the initiator moves alone, the rendezvous fails and both meet again through RESUME cause 1
-   (spec 12.5).
+   (spec 12.5). *Corrected in 0102: the wait starts when the job of the first ACCEPT ends, sent
+   or not; a responder whose ACCEPT never went out would otherwise wait without end.*
 7. **Retuning reports its outcome.** `Retune(dial_hz)` is an action; the runtime answers it with
    `RetuneDone(ok)` once the radio is on the frequency and settled, or `RetuneDone(failed)`.
    Nothing is sent on the new frequency until `RetuneDone(ok)`: a requested retune is not a
@@ -138,6 +144,9 @@ runtime sends while a transaction runs. The lifecycle is repeated in the docstri
     confirmation window is four rendezvous intervals plus twice the relative timing bound (64 s).
     The quiesce limit is the response wait. These are simulation values, recalibrated after RF
     trials like the other timers (decision 0031). Q04 and Q05, the timing tests, are T6.5.
+    *Corrected in 0102: the smallest delay spec 12.3 allows ends before the COMMIT repeats of
+    point 3; the delay is the COMMIT retries times the response wait, plus one COMMIT airtime and
+    the margin, rounded up to 100 ms.*
 13. **Stale events.** `Retune`, `RetuneDone`, the TX completions the machines wait for and their
     timers carry the transition ID. An event for any other ID is ignored, so a late completion
     never advances a newer transaction; a late ACCEPT, COMMIT_ACK or LINK_PROBE_REPLY for a
