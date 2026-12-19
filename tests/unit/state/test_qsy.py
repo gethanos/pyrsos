@@ -327,6 +327,13 @@ def test_initiator_commit_sent_job_not_sent_fixes_nothing() -> None:
     assert started(step) == {"qsy-wait-1": 6_000 + CFG.response_wait_ms}
 
 
+def test_initiator_commit_job_of_another_session_is_ignored() -> None:
+    state = commit_sent()
+    other = frame(commit_body(state), False, sid=SID + 1)
+    assert INIT.step(state, FrameSent(other), 6_000) == Step(state)
+    assert INIT.step(state, FrameNotSent(other), 6_000) == Step(state)
+
+
 def test_initiator_commit_sent_ack_with_instant_fixed_waits() -> None:
     step = INIT.step(committed(), from_resp(QsyCommitAck(1, 1)), 7_000)
     assert step.state.phase is QsyPhase.WAIT

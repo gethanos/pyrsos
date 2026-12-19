@@ -442,14 +442,17 @@ def _body[B](event: Event, kind: type[B], state: QsyState, from_responder: bool)
 
 def _job(event: Event, kind: type, state: QsyState) -> bool | None:
     """Whether a frame's job ended on the air (True) or not (False), for this
-    transaction's frame of the given type; None for any other event."""
+    session's frame of the given type in this transaction; None for any other
+    event, as for a received frame (``_body``)."""
     if isinstance(event, FrameSent) and event.frame is not None:
         frame, sent = event.frame, True
     elif isinstance(event, FrameNotSent):
         frame, sent = event.frame, False
     else:
         return None
-    body = frame.body
+    h, body = frame.header, frame.body
+    if not isinstance(h, SessionHeader) or h.session_id != state.session_id:
+        return None
     if not isinstance(body, kind) or getattr(body, "transition_id", None) != state.transition_id:
         return None
     return sent
