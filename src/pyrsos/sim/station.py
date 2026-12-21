@@ -72,6 +72,7 @@ class SimAdapter:
         self.capabilities = capabilities
         self.data_mode = data_mode
         self.settle_ms = settle_ms  # after a retune (decision 0099)
+        self.rx_late_ms = 0  # an undeclared timing error on received frames (Q04)
         self.closed = False
         self._next_id = 1
         self._queue: deque[tuple[int, TxJob]] = deque()
@@ -312,7 +313,19 @@ class SimAdapter:
         for frame in burst.frames:
             self._record("rx" if heard else "deaf", frame, burst.mode, delivery.src)
             if heard:
-                self._emit(RxFrame(frame, burst.mode, self.clock.monotonic_ms(), delivery.snr_db))
+                self._report(frame, burst.mode, delivery.snr_db)
+
+    def _report(self, frame: bytes, mode: int, snr_db: float) -> None:
+        """A decoded frame, reported at RX completion, or ``rx_late_ms`` later."""
+        if not self.rx_late_ms:
+            self._emit(RxFrame(frame, mode, self.clock.monotonic_ms(), snr_db))
+            return
+
+        def late() -> None:
+            if not self.closed:
+                self._emit(RxFrame(frame, mode, self.clock.monotonic_ms(), snr_db))
+
+        self.sim.schedule(self.sim.now_ms + self.rx_late_ms, late)
 
     # ----------------------------------------------------------------- helpers
 

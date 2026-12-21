@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from functools import partial
 
 from pyrsos.adapters.sim import profile as sim_profile
+from pyrsos.codec.registry import Capability
 from pyrsos.gateway.txcontrol import (
     DutyCycle,
     Grant,
@@ -40,6 +41,7 @@ from pyrsos.link_api import (
     JobTracker,
     Metrics,
     RxFrame,
+    TimingDecl,
     TxJob,
 )
 from pyrsos.sim.channel import DISCOVERY_HZ
@@ -235,8 +237,12 @@ def runtime_station(
     half_store: HalfStore | None = None,
     utc_base_s: int | None = None,
     radio: SimRadio | None = None,
+    timing_uncertainty_ms: int = sim_profile.TIMING_UNCERTAINTY_MS,
+    rx_late_ms: int = 0,
 ) -> RuntimeStation:
-    """A simulated station running ``StationRuntime``; call ``runtime.start()``."""
+    """A simulated station running ``StationRuntime``; call ``runtime.start()``.
+    The last two set what the adapter declares about its timing and a timing
+    error it does not declare (``Simulation.add_station``)."""
     name = config.station.callsign
     adapter = sim.add_station(
         name,
@@ -244,9 +250,12 @@ def runtime_station(
         drift_ppm=drift_ppm,
         rate_control=rate_control,
         utc_base_s=utc_base_s,
+        timing_uncertainty_ms=timing_uncertainty_ms,
+        rx_late_ms=rx_late_ms,
     )
     # The burst size is the link profile's, as the adapter declares it (0044).
     config = dataclasses.replace(config, frames_per_burst=adapter.capabilities.frames_per_burst)
+    config, qsy_off = _qsy_within_timing(config, adapter.capabilities.timing)
     policy = TxPolicy(
         frozenset({CHANNEL_PROFILE}),
         {CHANNEL_PROFILE: (BAND_HZ,)},
@@ -269,5 +278,27 @@ def runtime_station(
     rng = random.Random(f"{sim.seed}:{name}")
     runtime = StationRuntime(config, adapter.clock, sim, port, rng, halves)
     port.runtime = runtime
+    if qsy_off is not None:
+        runtime.log.append((runtime.now(), qsy_off))
     port.on_event(adapter.assessment())  # the detector's first word (decision 0078)
     return RuntimeStation(runtime, adapter, controller, port)
+
+
+def _qsy_within_timing(
+    config: RuntimeConfig, timing: TimingDecl
+) -> tuple[RuntimeConfig, str | None]:
+    """QSY only on an adapter whose declared timing fits half the relative bound
+    each way (decision 0101 point 2): otherwise the station neither offers nor
+    accepts it, and says why (Q05, decision 0104)."""
+    qsy = config.qsy
+    if qsy is None or timing.meets(qsy.relative_timing_bound_ms):
+        return config, None
+    station = dataclasses.replace(
+        config.station, capabilities=config.station.capabilities & ~Capability.QSY
+    )
+    why = (
+        f"QSY off: the adapter declares {timing.tx_uncertainty_ms} ms TX and "
+        f"{timing.rx_uncertainty_ms} ms RX uncertainty, over half the "
+        f"{qsy.relative_timing_bound_ms} ms bound"
+    )
+    return dataclasses.replace(config, station=station, qsy=None), why

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""QSY scenarios Q01 to Q03 over PYRSOS_SCENARIO_SEEDS seeds (T6.4): 20 in CI.
+"""QSY scenarios Q01 to Q05 over PYRSOS_SCENARIO_SEEDS seeds (T6.4, T6.5): 20 in CI.
 Each run checks the scenario's outcome and the invariants listed in
 tests/scenarios_qsy.py."""
 

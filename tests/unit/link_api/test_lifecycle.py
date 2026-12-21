@@ -337,3 +337,12 @@ def test_the_contract_and_the_scheduler_know_the_same_quality_classes() -> None:
     from pyrsos.transport.scheduler import Quality
 
     assert {q.value for q in Quality} == QUALITIES
+
+
+def test_timing_meets_half_the_relative_bound_each_way() -> None:
+    """Spec 3.6, decision 0101 point 2: TX and RX each at most half the bound, so
+    two adapters that both meet it stay within the bound together."""
+    assert TimingDecl("burst_end", "burst_decoded", 1_000, 1_000, True).meets(2_000)
+    assert not TimingDecl("burst_end", "burst_decoded", 1_001, 10, True).meets(2_000)
+    assert not TimingDecl("burst_end", "burst_decoded", 10, 1_001, True).meets(2_000)
+    assert TimingDecl("burst_end", "burst_decoded", 10, 10, False).meets(2_000)

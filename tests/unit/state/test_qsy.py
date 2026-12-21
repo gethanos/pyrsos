@@ -10,6 +10,7 @@ from types import MappingProxyType
 
 import pytest
 
+from pyrsos.adapters.sim import profile as sim_profile
 from pyrsos.codec import (
     Frame,
     LinkProbe,
@@ -21,9 +22,11 @@ from pyrsos.codec import (
     QsyPropose,
     QsyReject,
     SessionHeader,
+    encode_frame,
 )
 from pyrsos.codec.frames import Body
 from pyrsos.codec.registry import FrameType, QsyRejectReason
+from pyrsos.sim.station import PTT_ON_MS
 from pyrsos.state import (
     Abandon,
     Action,
@@ -143,6 +146,25 @@ def test_timing_defaults_decisions_0101_and_0102() -> None:
     assert replace(CFG, commit_airtime_ms=2_530).delay_ms == 57_200  # rounded up
     assert CFG.confirmation_window_ms == 64_000
     assert CFG.accepted_wait_ms == 8 * 15_000
+
+
+def test_delay_meets_spec_12_3_with_the_simulated_airtimes() -> None:
+    """T6.5: delay >= retries x (COMMIT + ACK airtime + 2 x turnaround) + margin,
+    with this link profile's real airtimes (A.2, A.4); and the COMMIT airtime the
+    delay assumes covers a real COMMIT."""
+
+    def on_air(body: QsyCommit | QsyCommitAck) -> int:
+        size = len(encode_frame(frame(body, isinstance(body, QsyCommitAck))))
+        return PTT_ON_MS + sim_profile.airtime_ms(3 + 2 + size, sim_profile.ROBUST_MODE)
+
+    commit = on_air(QsyCommit(0xFFFF, 2, 0xFFFF, 0xFFFF, 255))
+    ack = on_air(QsyCommitAck(0xFFFF, 2))
+    turnaround = 300  # A.4: the turnaround guard
+    minimum = CFG.commit_retries * (commit + ack + 2 * turnaround) + CFG.retune_margin_ms
+    assert CFG.commit_airtime_ms >= commit
+    assert CFG.delay_ms >= minimum
+    assert CFG.delay_ms // 100 <= 0xFFFF  # it fits the COMMIT's field (spec 12.2)
+    assert CFG.confirmation_window_ms // 100 <= 0xFFFF
 
 
 def test_candidate_checks_reachable_then_permitted() -> None:
