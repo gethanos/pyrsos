@@ -9,7 +9,8 @@ exercised. Each run checks the scenario's own
 outcome, invariants 1, 2 and 5 to 7 of spec 14.3, and these, on every run:
 
 - nothing is sent while a station's radio settles after a retune;
-- no discovery frame goes out off the discovery frequency;
+- no discovery frame that announces a station or opens a session goes out off
+  the discovery frequency; RESUME and RESUME_ACK go where their session is;
 - the radio refuses no burst: every one is inside the permitted band;
 - once settled, both stations are on the same frequency, connected, and a record
   still goes through;
@@ -43,7 +44,7 @@ from pyrsos.sim import PathModel, Simulation
 from pyrsos.state import BeaconConfig, Phase, QsyConfig, StationConfig
 from pyrsos.state.interface import Event, Step
 from pyrsos.state.qsy import QsyInitiator, QsyResponder, QsyState
-from pyrsos.transport.runtime import RuntimeConfig
+from pyrsos.transport.runtime import RECOVERY_FRAMES, RuntimeConfig
 from tests.scenarios import CTX, IM, SIM, START, World, channel, check_invariants
 from tests.sim_runtime import BAND_HZ, CHANNEL_PROFILE, DIAL_HZ, PASSBAND_HZ
 
@@ -161,8 +162,9 @@ def on_the_air(w: World) -> None:
                 )
             dial = next((d for t, d in reversed(changes) if t <= r["t"]), DIAL_HZ)
             header = decode_envelope(bytes.fromhex(r["frame"]), CTX).header
+            opening = isinstance(header, DiscoveryHeader) and header.type not in RECOVERY_FRAMES
             w.expect(
-                not isinstance(header, DiscoveryHeader) or dial == DIAL_HZ,
+                not opening or dial == DIAL_HZ,
                 f"{call} sent {header.type.name} at {r['t']} off the discovery frequency",
             )
         refused = [note for _, note in st.runtime.log if note.startswith("radio refused")]

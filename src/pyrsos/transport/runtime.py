@@ -203,6 +203,7 @@ ANSWERS = frozenset({FrameType.RECORD_ACK, FrameType.LINK_PROBE_REPLY})
 # Phases in which a session's own frames wait (spec 8.3; decision 0071). In
 # Phase.QSY only the QSY transaction's frames go out (decision 0101 point 10).
 HELD_PHASES = frozenset({Phase.LINK_RECOVERY, Phase.QSY})
+RECOVERY_FRAMES = frozenset({FrameType.RESUME, FrameType.RESUME_ACK})
 QSY_FRAMES = frozenset(
     {
         FrameType.QSY_PROPOSE,
@@ -1371,8 +1372,13 @@ class StationRuntime:
         if self._silent():
             return False
         if isinstance(frame.header, DiscoveryHeader):
-            # Discovery frames only on the discovery frequency, and none while a
-            # session moves: no other session opens meanwhile (0101 point 16).
+            if frame.header.type in RECOVERY_FRAMES:
+                # RESUME and RESUME_ACK belong to a session and go where it is: a
+                # moved session recovers on its working frequency (0101 point 19;
+                # decision 0104 corrects 0103 point 4).
+                return True
+            # The rest announce a station or open a session: only on the discovery
+            # frequency, and none while a session moves (0101 point 16).
             return self._on_discovery() and not self._moving()
         session = self._session_by_id(frame.header.session_id)
         if session is None:

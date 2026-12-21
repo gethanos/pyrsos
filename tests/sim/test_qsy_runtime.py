@@ -181,3 +181,27 @@ def test_a_request_heard_off_discovery_is_ignored() -> None:
     sim.run(until_ms=sim.now_ms + 60_000)
     assert any("off the discovery frequency" in note for _, note in a.runtime.log)
     assert len(a.runtime.sessions) == 1  # the moved session only
+
+
+def test_a_moved_session_recovers_on_its_working_frequency() -> None:
+    """Regression: RESUME uses the discovery envelope but belongs to its session, so
+    it goes out on the working frequency, where a moved session recovers (decision
+    0101 point 19); it was held there as a discovery frame (decision 0104)."""
+    sim, a, b, key = pair()
+    a.runtime.move(key, TO_WORKING)
+    sim.run(until_ms=sim.now_ms + MOVE_MS)
+    assert a.runtime.dial_hz == WORKING == b.runtime.dial_hz
+    b.port.drop_rx = lambda data: True  # B hears nothing: A loses the link
+    lost_at = sim.now_ms
+    for _ in range(120):
+        lost_at = sim.now_ms
+        sim.run(until_ms=sim.now_ms + 10_000)
+        if a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY:
+            break
+    assert a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY
+    b.port.drop_rx = None
+    sim.run(until_ms=sim.now_ms + 120_000)
+    resumes = [body for _, body in sent(sim, A, lost_at) if isinstance(body, Resume)]
+    assert resumes and all(r.cause is ResumeCause.LINK_LOSS for r in resumes)
+    assert a.runtime.sessions[key].state.phase is Phase.CONNECTED
+    assert a.runtime.dial_hz == WORKING == b.runtime.dial_hz  # recovered where it was
