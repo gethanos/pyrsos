@@ -9,9 +9,9 @@ exercised. Each run checks the scenario's own
 outcome, invariants 1, 2 and 5 to 7 of spec 14.3, and these, on every run:
 
 - nothing is sent while a station's radio settles after a retune;
+- no burst the transmit controller refuses as not permitted (profile or band);
 - no discovery frame that announces a station or opens a session goes out off
   the discovery frequency; RESUME and RESUME_ACK go where their session is;
-- the radio refuses no burst: every one is inside the permitted band;
 - once settled, both stations are on the same frequency, connected, and a record
   still goes through;
 - once the session closes, both stations are back on the discovery frequency
@@ -70,6 +70,7 @@ QSY = QsyConfig(
     authorized=frozenset({CHANNEL_PROFILE}),
     bands_hz=MappingProxyType({CHANNEL_PROFILE: (BAND_HZ,)}),
 )
+NOT_PERMITTED = {"radio refused: not_authorized", "radio refused: band"}
 MOVE_MS = 420_000  # a move, or a failed one with its recovery, with room
 
 
@@ -183,7 +184,7 @@ class Move:
 
 def on_the_air(w: World) -> None:
     """Over the whole capture: no burst while settling, no discovery frame off the
-    discovery frequency, no burst the radio refused, no station stranded."""
+    discovery frequency, no burst refused as not permitted, no station stranded."""
     for call, st in w.stations.items():
         tunes = [r for r in w.sim.capture.records if r["station"] == call and r["dir"] == "tune"]
         dial, changes = DIAL_HZ, [(r["t"], r["dial"]) for r in tunes]
@@ -202,7 +203,10 @@ def on_the_air(w: World) -> None:
                 not opening or dial == DIAL_HZ,
                 f"{call} sent {header.type.name} at {r['t']} off the discovery frequency",
             )
-        refused = [note for _, note in st.runtime.log if note.startswith("radio refused")]
+        # A burst outside what the station may use: the transmit controller's
+        # permission refusals. Busy channels, listening and the duty cycle only
+        # delay a burst, and the runtime handles them.
+        refused = [note for _, note in st.runtime.log if note in NOT_PERMITTED]
         w.expect(refused == [], f"{call} radio refused {refused[:3]}")
         w.expect(not st.runtime.stranded, f"{call} stranded")
 
