@@ -17,8 +17,13 @@ what the protocol does.
 
 Each run checks invariants 1, 2 and 5 to 7 of spec 14.3, and over the whole
 capture no burst while a radio settles, no discovery frame that opens a session
-off the discovery frequency, no burst the radio refused and no station stranded.
-A run keeps what the T6.7 report needs: every record submitted and when.
+off the discovery frequency, no burst refused as not permitted and no station
+stranded. It also accounts for every record (decision 0106), on every run: each
+record its station started has exactly one outcome for its sender; one reported
+ACCEPTED reached the receiving application, exactly once (invariant 3); none is
+delivered twice, and none is delivered that no station started. A run keeps
+what the T6.7 report needs: every record submitted, started and delivered, and
+when each pair first connected.
 
 The number of seeds is PYRSOS_SCENARIO_SEEDS: 20 in CI.
 """
@@ -27,6 +32,7 @@ from __future__ import annotations
 
 import os
 import random
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -35,7 +41,8 @@ from pyrsos.codec.registry import Capability
 from pyrsos.codec.tlv import LinkProfiles
 from pyrsos.sim import PathModel, Simulation
 from pyrsos.state import BeaconConfig, Phase, StationConfig
-from pyrsos.transport.runtime import RuntimeConfig
+from pyrsos.state.records import Outcome, RecordDone
+from pyrsos.transport.runtime import Answer, RuntimeConfig
 from tests.scenarios import IM, SIM, START, World, channel, check_invariants
 from tests.scenarios_qsy import QSY, on_the_air
 from tests.sim_runtime import CHANNEL_PROFILE, runtime_station
@@ -132,9 +139,10 @@ class Run:
     plan: Plan = field(init=False)
     w: World = field(init=False)
     outbox: list[Submission] = field(default_factory=list)
-    # What the stations accepted from the outboxes: submission, the time the
-    # runtime took it, the sending runtime and the record ID it gave.
-    started: list[tuple[Submission, int, Any, int]] = field(default_factory=list)
+    # What the stations took from the outboxes: submission, when, and the
+    # session key, channel and record ID they gave it.
+    started: list[tuple[Submission, int, int, int, int]] = field(default_factory=list)
+    connected_at: list[int | None] = field(default_factory=lambda: [None] * PAIRS)
     attempts: list[int] = field(default_factory=lambda: [0] * PAIRS)  # calls per pair
     redial_at: list[int | None] = field(default_factory=lambda: [None] * PAIRS)
 
@@ -147,6 +155,8 @@ class Run:
         for (x, y), model in self.plan.paths.items():
             self.w.sim.channel.set_link(x, y, model)
         for st in self.w.stations.values():
+            # The receiving application accepts every whole record (spec 7.5).
+            st.runtime.register_application(IM.app, lambda record: Answer(True))
             st.runtime.start()
         sim = self.w.sim
         for pair, at in enumerate(self.plan.calls):
@@ -162,7 +172,39 @@ class Run:
         self.w.run(END_MS + 60_000 - self.w.sim.now_ms)
         check_invariants(self.w)  # 30 more minutes, then spec 14.3
         on_the_air(self.w)
+        self._account()
         return self.w.problems
+
+    def outcomes(self) -> dict[tuple[str, int, int, int], list[Any]]:
+        """Each record's outcomes for its sender, by (station, key, channel, ID)."""
+        found: dict[tuple[str, int, int, int], list[Any]] = {}
+        for call, st in self.w.stations.items():
+            for _, key, result in st.runtime.record_results:
+                if isinstance(result, RecordDone):
+                    found.setdefault((call, key, result.channel, result.record_id), []).append(
+                        result.outcome
+                    )
+        return found
+
+    def delivered(self) -> Counter[bytes]:
+        """How often each record's data reached a receiving application."""
+        return Counter(
+            rec.data for st in self.w.stations.values() for _, _, rec in st.runtime.received_records
+        )
+
+    def _account(self) -> None:
+        """The hard checks of decision 0106, on every run."""
+        w, outcomes, delivered = self.w, self.outcomes(), self.delivered()
+        for sub, _, key, number, record_id in self.started:
+            ends = outcomes.get((sub.src, key, number, record_id), [])
+            w.expect(len(ends) == 1, f"{sub.data[:16]!r} has {len(ends)} outcomes")
+            if ends == [Outcome.ACCEPTED]:
+                w.expect(delivered[sub.data] == 1, f"{sub.data[:16]!r} ACCEPTED, not delivered")
+        twice = [data[:16] for data, n in delivered.items() if n > 1]
+        w.expect(twice == [], f"delivered more than once: {twice[:3]}")
+        started = {sub.data for sub, *_ in self.started}
+        phantom = [data[:16] for data in delivered if data not in started]
+        w.expect(phantom == [], f"delivered but never started: {phantom[:3]}")
 
     # ------------------------------------------------------------ traffic
 
@@ -219,12 +261,18 @@ class Run:
                 rt = self.w.stations[sub.src].runtime
                 if numbers:
                     started = rt.send_record(session.key, numbers[0], sub.data)
-            if started is None:
+            if started is None or session is None:
                 waiting.append(sub)
             else:
-                rt = self.w.stations[sub.src].runtime
-                self.started.append((sub, self.w.sim.now_ms, rt, started))
+                channel = session.channels.open_numbers()[0]
+                self.started.append((sub, self.w.sim.now_ms, session.key, channel, started))
         self.outbox = waiting
+        for pair in range(PAIRS):
+            init, resp = INITIATORS[pair], RESPONDERS[pair]
+            if self.connected_at[pair] is None and (
+                self._session(init, resp) or self._session(resp, init)
+            ):
+                self.connected_at[pair] = self.w.sim.now_ms
         if self.w.sim.now_ms < END_MS:
             self._redial()
             self.w.sim.schedule(self.w.sim.now_ms + PUMP_MS, self._pump)
