@@ -781,7 +781,8 @@ class StationRuntime:
 
     def _channel_shared(self) -> bool:
         """Whether other stations' decoded frames took at least SHARED_FRACTION of
-        the last SHARED_WINDOW_MS (decision 0107)."""
+        the last SHARED_WINDOW_MS on the station's current frequency: a retune
+        clears what was heard before it (decision 0107)."""
         start = self.now() - SHARED_WINDOW_MS
         while self._external and self._external[0][0] < start:
             self._external.popleft()
@@ -1136,6 +1137,8 @@ class StationRuntime:
             # frequency: the machine has moved past them (decision 0103).
             key = owner[1]
             self._tx.remove_where(lambda e: e.key == key and _transaction_frame(e.frame))
+        # What was heard belongs to the frequency the station leaves (decision 0107 point 2).
+        self._external.clear()
         self._tuning = (owner, transition_id, dial_hz)
         self.log.append((self.now(), f"retuning to {dial_hz}"))
         self.port.retune(dial_hz)

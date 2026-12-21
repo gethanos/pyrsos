@@ -52,3 +52,23 @@ def test_bytes_that_do_not_decode_are_never_counted() -> None:
     rt = runtimes["SV1TEU"]
     rt.receive(b"\x00\x01noise")  # type: ignore[attr-defined]
     assert not rt._external  # type: ignore[attr-defined]
+
+
+def test_what_was_heard_on_the_old_frequency_does_not_count_after_a_retune() -> None:
+    from tests.sim.test_qsy_runtime import TO_WORKING, WORKING, cfg, pair
+
+    sim, a, _, key = pair()
+    c, d = runtime_station(sim, cfg("QK1A")), runtime_station(sim, cfg("QK2B"))
+    c.runtime.start()
+    d.runtime.start()
+    sim.run(until_ms=sim.now_ms + 130_000)
+    busy = c.runtime.connect("QK2B", (IM.app,))  # another pair, staying on the calling frequency
+    sim.run(until_ms=sim.now_ms + 60_000)
+    for n in range(20):
+        c.runtime.send_record(busy, 1, bytes([n]) * 200)
+    sim.run(until_ms=sim.now_ms + 120_000)
+    assert a.runtime._channel_shared()  # type: ignore[attr-defined]
+    a.runtime.move(key, TO_WORKING)
+    sim.run(until_ms=sim.now_ms + 180_000)
+    assert a.runtime.dial_hz == WORKING
+    assert not a.runtime._channel_shared()  # type: ignore[attr-defined]

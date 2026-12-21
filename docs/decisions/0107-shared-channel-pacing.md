@@ -48,8 +48,11 @@ contention. Reliability, channel access and QSY are unchanged.
    when it belongs to none of the station's sessions: a session frame by its Session ID (open
    or closed sessions), a discovery frame by its source callsign (any open session's peer).
    Frames the station could not decode are never counted, since they may be its own peer's.
-   The channel is shared while such frames took at least 1% of the last 300 s, each counted
-   at its airtime in the robust mode, which bounds it from above. The runtime tells each
+   The channel is shared while such frames took at least 1% of the last 300 s on the
+   station's current frequency, each counted at its airtime in the robust mode, which bounds
+   it from above. A retune clears what was heard, since it belongs to the frequency the
+   station leaves: a pair that moves to a quiet working frequency is not paced for traffic it
+   heard on the calling frequency. The runtime tells each
    record sender whether the channel is shared before every delivery ACK timeout and every
    report of a frame on the air, so the sender decides on current information. A station
    that hears no other station never counts as shared, so a lone pair behaves exactly as
