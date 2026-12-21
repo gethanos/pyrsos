@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""QSY scenarios Q01 to Q03 of spec 14 (T6.4; decisions 0101 to 0103).
+"""QSY scenarios Q01 to Q05 of spec 14 (T6.4, T6.5; decisions 0101 to 0104).
 
 Two stations with QSY and beacons on connect on the discovery frequency and the
 initiator moves the session to a working frequency, while the seed chooses the
@@ -9,7 +9,8 @@ exercised. Each run checks the scenario's own
 outcome, invariants 1, 2 and 5 to 7 of spec 14.3, and these, on every run:
 
 - nothing is sent while a station's radio settles after a retune;
-- no discovery frame goes out off the discovery frequency;
+- no discovery frame that announces a station or opens a session goes out off
+  the discovery frequency; RESUME and RESUME_ACK go where their session is;
 - the radio refuses no burst: every one is inside the permitted band;
 - once settled, both stations are on the same frequency, connected, and a record
   still goes through;
@@ -21,6 +22,10 @@ time the stations spend on the working frequency is covered. With this traffic
 nothing is ever due while a radio settles, even without the silence rule: the
 runtime's dial changes only once settled, and the transaction's queued frames are
 withdrawn at the retune (decision 0103). The check stays, behind those two.
+
+Q04 and Q05 are T6.5's, about timing: Q04 makes the responder report every
+received frame late, a timing error its adapter does not declare, and Q05 gives
+one station an adapter that declares more uncertainty than QSY allows.
 
 The number of seeds per scenario is PYRSOS_SCENARIO_SEEDS: 20 in CI.
 """
@@ -43,9 +48,16 @@ from pyrsos.sim import PathModel, Simulation
 from pyrsos.state import BeaconConfig, Phase, QsyConfig, StationConfig
 from pyrsos.state.interface import Event, Step
 from pyrsos.state.qsy import QsyInitiator, QsyResponder, QsyState
-from pyrsos.transport.runtime import RuntimeConfig
+from pyrsos.transport.runtime import RECOVERY_FRAMES, RuntimeConfig
 from tests.scenarios import CTX, IM, SIM, START, World, channel, check_invariants
-from tests.sim_runtime import BAND_HZ, CHANNEL_PROFILE, DIAL_HZ, PASSBAND_HZ
+from tests.sim_runtime import (
+    BAND_HZ,
+    CHANNEL_PROFILE,
+    DIAL_HZ,
+    PASSBAND_HZ,
+    RuntimeStation,
+    runtime_station,
+)
 
 SEEDS = int(os.environ.get("PYRSOS_SCENARIO_SEEDS", "20"))
 A, B = "SV1TEU", "QD1ABC"
@@ -109,22 +121,44 @@ def instants() -> Iterator[dict[int, list[int]]]:
 class Move:
     """Two QSY stations, connected, the initiator asking to move."""
 
-    def __init__(self, seed: int, path: PathModel | None = None) -> None:
+    def __init__(
+        self,
+        seed: int,
+        path: PathModel | None = None,
+        a: dict[str, int] | None = None,
+        b: dict[str, int] | None = None,
+    ) -> None:
+        """``a`` and ``b``: each station's adapter timing (``runtime_station``)."""
         self.w = World(seed, Simulation(seed, path or channel(seed)))
-        self.a, self.b = self.w.add(config(A)), self.w.add(config(B))
+        self.a, self.b = self._add(config(A), a or {}), self._add(config(B), b or {})
         self.w.run(START)
         self.key = self.a.runtime.connect(B, (IM.app,))
-        self.w.run(60_000)
-        self.w.expect(self.session(A).state.phase is Phase.CONNECTED, "A not connected")
+        for _ in range(18):  # up to 3 minutes: a late receiver slows the setup too
+            self.w.run(10_000)
+            if self.connected(A):
+                break
+        self.w.expect(self.connected(A), "A not connected")
+
+    def _add(self, cfg: RuntimeConfig, timing: dict[str, int]) -> RuntimeStation:
+        station = runtime_station(self.w.sim, cfg, **timing)
+        self.w.stations[cfg.station.callsign] = station
+        station.runtime.start()
+        return station
 
     def session(self, call: str) -> Any:
-        if call == A:
-            return self.a.runtime.sessions[self.key]
-        sid = self.a.runtime.sessions[self.key].session_id or 0
-        return self.b.runtime.session_for(sid)
+        """The session at ``call``; None once it is closed and dropped."""
+        mine = self.a.runtime.sessions.get(self.key)
+        if call == A or mine is None:
+            return mine
+        return self.b.runtime.session_for(mine.session_id or 0)
+
+    def connected(self, call: str) -> bool:
+        session = self.session(call)
+        return session is not None and session.state.phase is Phase.CONNECTED
 
     def machine(self, call: str) -> object:
-        return self.session(call).qsy_machine
+        session = self.session(call)
+        return None if session is None else session.qsy_machine
 
     def move(self) -> int:
         at = self.w.sim.now_ms
@@ -132,8 +166,10 @@ class Move:
         self.w.run(MOVE_MS)
         return at
 
-    def where(self) -> tuple[int | None, int | None]:
-        return self.a.runtime.dial_hz, self.b.runtime.dial_hz
+    def where(self) -> tuple[int, int]:
+        """Where the two radios are, as the channel has them."""
+        now = self.w.sim.now_ms
+        return self.w.sim.channel.dial_at(A, now), self.w.sim.channel.dial_at(B, now)
 
     def check(self) -> list[str]:
         settled(self)
@@ -161,8 +197,9 @@ def on_the_air(w: World) -> None:
                 )
             dial = next((d for t, d in reversed(changes) if t <= r["t"]), DIAL_HZ)
             header = decode_envelope(bytes.fromhex(r["frame"]), CTX).header
+            opening = isinstance(header, DiscoveryHeader) and header.type not in RECOVERY_FRAMES
             w.expect(
-                not isinstance(header, DiscoveryHeader) or dial == DIAL_HZ,
+                not opening or dial == DIAL_HZ,
                 f"{call} sent {header.type.name} at {r['t']} off the discovery frequency",
             )
         refused = [note for _, note in st.runtime.log if note.startswith("radio refused")]
@@ -175,13 +212,13 @@ def settled(m: Move) -> None:
     w = m.w
     a_dial, b_dial = m.where()
     w.expect(a_dial == b_dial, f"A on {a_dial}, B on {b_dial}")
-    w.expect(
-        w.sim.channel.dial_at(A, w.sim.now_ms) == w.sim.channel.dial_at(B, w.sim.now_ms),
-        "the radios are on different frequencies",
-    )
+    for station in (m.a, m.b):
+        known = station.runtime.dial_hz
+        w.expect(known in (None, a_dial), f"a runtime has the radio on {known}, not {a_dial}")
     for call in (A, B):
-        w.expect(m.session(call).state.phase is Phase.CONNECTED, f"{call} not connected")
-    channels = m.session(A).channels
+        w.expect(m.connected(call), f"{call} not connected")
+    session = m.session(A)
+    channels = None if session is None else session.channels
     if channels is None or not channels.open_numbers():
         w.expect(False, "no channel open")
         return
@@ -267,7 +304,97 @@ def q03(seed: int) -> list[str]:
     return m.check()
 
 
-SCENARIOS: dict[str, Callable[[int], list[str]]] = {"Q01": q01, "Q02": q02, "Q03": q03}
+def q04(seed: int, late_ms: int) -> tuple[str, int | None, int | None, list[str]]:
+    """The responder reports every received frame ``late_ms`` after its RX
+    completion, which its adapter does not declare. Returned: how the move went,
+    how far apart the two instants were, how long the initiator took from its
+    retune to the rendezvous (None where there was none), and the problems.
+
+    ``no session``: the error is so large that the session never formed.
+    ``moved`` or ``recovered``: the stations end on one frequency, connected,
+    with every invariant kept. ``lost``: they ended the move on different
+    frequencies, the initiator connected on the working one after the responder's
+    window had closed. Decision 0101 point 15 bounds that: the session must close
+    on both sides, both radios back on the discovery frequency, none stranded."""
+    m = Move(seed, b={"rx_late_ms": late_ms})
+    if not m.connected(A):  # so late that no session forms: nothing to move
+        return "no session", None, None, []
+    with instants() as fixed:
+        m.move()
+    a_at, b_at = fixed.get(id(m.machine(A)), []), fixed.get(id(m.machine(B)), [])
+    gap = abs(a_at[0] - b_at[0]) if a_at and b_at else None
+    tuned = [t for t, note in m.a.runtime.log if note == f"retuning to {WORKING}"]
+    met = [t for t, _, n in m.a.runtime.notes if n.kind == "qsy_moved"]
+    rendezvous = met[0] - tuned[0] if tuned and met else None
+    outcome = {(WORKING, WORKING): "moved", (DIAL_HZ, DIAL_HZ): "recovered"}.get(m.where(), "lost")
+    if outcome != "lost":
+        return outcome, gap, rendezvous, m.check()
+    check_invariants(m.w)  # 30 minutes: every session ends CONNECTED or CLOSED
+    for call, st in m.w.stations.items():
+        still = [s for s in st.runtime.sessions.values() if s.state.phase is not Phase.CLOSED]
+        m.w.expect(still == [], f"{call} still has {len(still)} session open")
+    m.w.expect(m.where() == (DIAL_HZ, DIAL_HZ), f"not back on discovery: {m.where()}")
+    on_the_air(m.w)
+    return outcome, gap, rendezvous, m.w.problems
+
+
+def q04_within(seed: int) -> list[str]:
+    """Q04 inside the bound: a 500 ms error, with path delay and jitter up to
+    1.1 s, keeps the instants within 2 s, and every move succeeds."""
+    outcome, gap, _, problems = q04(seed, 500)
+    if outcome != "moved" or gap is None or gap > QSY.relative_timing_bound_ms:
+        problems = [*problems, f"seed {seed}: {outcome}, instants {gap} ms apart"]
+    return problems
+
+
+def q04_beyond(seed: int) -> list[str]:
+    """Q04 beyond the bound, over spec 14's range: an error the seed picks from 0
+    to 5 s. The move succeeds or both stations recover; none is lost there, and
+    every invariant holds. Where moves start to be lost is the sweep's to report
+    (decision 0104)."""
+    late = random.Random(f"q04:{seed}").randrange(0, 5_001, 250)
+    outcome, _, _, problems = q04(seed, late)
+    if outcome == "lost":
+        problems = [*problems, f"seed {seed}: the move was lost {late} ms late"]
+    return problems
+
+
+def q05(seed: int) -> list[str]:
+    """One station's adapter declares 1.5 s of timing uncertainty, more than half
+    the 2 s bound: that station offers no QSY, a move is refused, and the
+    session carries records as before (decision 0101 point 2)."""
+    slow = B if seed % 2 else A
+    timing = {"timing_uncertainty_ms": 1_500}
+    m = Move(seed, a=timing if slow == A else None, b=timing if slow == B else None)
+    w = m.w
+    w.expect(
+        any(note.startswith("QSY off") for _, note in w.stations[slow].runtime.log),
+        f"{slow} did not switch QSY off",
+    )
+    w.expect(m.machine(A) is None and m.machine(B) is None, "a QSY machine exists")
+    m.move()
+    w.expect(
+        any(note.startswith("move refused") for _, note in m.a.runtime.log), "move not refused"
+    )
+    qsy_frames = [
+        r
+        for r in w.sim.capture.records
+        if r["dir"] == "tx"
+        and decode_envelope(bytes.fromhex(r["frame"]), CTX).header.type.name.startswith("QSY")
+    ]
+    w.expect(qsy_frames == [], f"{len(qsy_frames)} QSY frames sent")
+    w.expect(m.where() == (DIAL_HZ, DIAL_HZ), f"moved: {m.where()}")
+    return m.check()
+
+
+SCENARIOS: dict[str, Callable[[int], list[str]]] = {
+    "Q01": q01,
+    "Q02": q02,
+    "Q03": q03,
+    "Q04 within the bound": q04_within,
+    "Q04 beyond the bound": q04_beyond,
+    "Q05": q05,
+}
 
 
 def run(scenario: str, seeds: range | list[int] | None = None) -> list[str]:
@@ -276,3 +403,38 @@ def run(scenario: str, seeds: range | list[int] | None = None) -> list[str]:
     for seed in seeds:
         problems += SCENARIOS[scenario](seed)
     return problems
+
+
+def sweep(errors: list[int], seeds: range) -> list[str]:
+    """Q04's report: per timing error, how the moves went, the largest gap between
+    the instants and the median time from the initiator's retune to the
+    rendezvous. ``python -m tests.scenarios_qsy`` prints it as a table."""
+    rows = [
+        "| Timing error | No session | Moved | Recovered | Lost | Problems | Largest gap "
+        "| Median rendezvous |",
+        "| --: | --: | --: | --: | --: | --: | --: | --: |",
+    ]
+    for late in errors:
+        runs = [q04(seed, late) for seed in seeds]
+        moved = sum(r[0] == "moved" for r in runs)
+        recovered = sum(r[0] == "recovered" for r in runs)
+        lost = sum(r[0] == "lost" for r in runs)
+        none = sum(r[0] == "no session" for r in runs)
+        problems = sum(bool(r[3]) for r in runs)
+        gaps = [r[1] for r in runs if r[1] is not None]
+        times = sorted(r[2] for r in runs if r[2] is not None)
+        median = f"{times[len(times) // 2] / 1000:.1f} s" if times else "-"
+        largest = f"{max(gaps) / 1000:.1f} s" if gaps else "-"
+        rows.append(
+            f"| {late / 1000:.1f} s | {none} | {moved} | {recovered} | {lost} | {problems} "
+            f"| {largest} "
+            f"| {median} |"
+        )
+    return rows
+
+
+if __name__ == "__main__":
+    # From 10 s ordinary sessions start losing the link whether or not they move:
+    # the lateness nears the 15 s response wait (decision 0104).
+    errors = list(range(0, 10_001, 1_000))
+    print("\n".join(sweep(errors, range(1, SEEDS + 1))))

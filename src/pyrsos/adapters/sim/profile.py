@@ -27,8 +27,11 @@ def airtime_ms(burst_bytes: int, mode: int) -> int:
     return PREAMBLE_MS + -(-8 * burst_bytes * 1000 // RATE_BPS[mode])
 
 
-def capabilities(link_arq: str = "none", max_queue: int = 8) -> AdapterCapabilities:
-    """Adapter capabilities for Pyrsos-SIM."""
+def capabilities(
+    link_arq: str = "none", max_queue: int = 8, timing_uncertainty_ms: int = TIMING_UNCERTAINTY_MS
+) -> AdapterCapabilities:
+    """Adapter capabilities for Pyrsos-SIM. A test may declare another timing
+    uncertainty for both events (Q05)."""
     return AdapterCapabilities(
         api_version=1,
         profiles=(PROFILE,),
@@ -41,6 +44,6 @@ def capabilities(link_arq: str = "none", max_queue: int = 8) -> AdapterCapabilit
         max_queue=max_queue,
         frames_per_burst=FRAMES_PER_BURST_MAX,
         timing=TimingDecl(
-            "burst_end", "burst_decoded", TIMING_UNCERTAINTY_MS, TIMING_UNCERTAINTY_MS, False
+            "burst_end", "burst_decoded", timing_uncertainty_ms, timing_uncertainty_ms, False
         ),
     )

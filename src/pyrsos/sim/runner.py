@@ -60,16 +60,23 @@ class Simulation:
         max_queue: int = 8,
         rate_control: bool = False,
         settle_ms: int = 500,
+        timing_uncertainty_ms: int = sim_profile.TIMING_UNCERTAINTY_MS,
+        rx_late_ms: int = 0,
     ) -> SimAdapter:
-        """A station with its own clock and a Pyrsos-SIM adapter on the channel."""
+        """A station with its own clock and a Pyrsos-SIM adapter on the channel.
+        ``timing_uncertainty_ms`` is what the adapter declares (spec 3.6);
+        ``rx_late_ms`` a timing error it does not declare: every decoded frame is
+        reported that much after its RX completion (Q04)."""
         if name in self.stations:
             raise ValueError(f"station {name} already exists")
         clock = StationClock(self, offset_ms, drift_ppm, utc_base_s)
         self.channel.attach(name)
-        adapter = SimAdapter(
-            self, name, clock, sim_profile.capabilities(max_queue=max_queue), data_mode, settle_ms
+        caps = sim_profile.capabilities(
+            max_queue=max_queue, timing_uncertainty_ms=timing_uncertainty_ms
         )
+        adapter = SimAdapter(self, name, clock, caps, data_mode, settle_ms)
         adapter.rate_control = rate_control
+        adapter.rx_late_ms = rx_late_ms
         self.stations[name] = adapter
         return adapter
 

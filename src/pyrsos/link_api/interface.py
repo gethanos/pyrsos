@@ -51,6 +51,13 @@ class TimingDecl:
     rx_uncertainty_ms: int
     measured: bool
 
+    def meets(self, relative_bound_ms: int) -> bool:
+        """Whether this adapter's side of the relative uncertainty fits: TX and RX
+        each at most half the bound, so two adapters that both fit stay within it
+        together (spec 3.6; decision 0101 point 2)."""
+        half = relative_bound_ms / 2
+        return self.tx_uncertainty_ms <= half and self.rx_uncertainty_ms <= half
+
 
 MIN_MTU = 64  # spec 11: the smallest session MTU a link profile may declare
 LINK_ARQ = frozenset({"native", "profile", "none"})

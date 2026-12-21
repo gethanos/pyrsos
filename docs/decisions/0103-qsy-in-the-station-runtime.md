@@ -31,7 +31,9 @@ discovery frequency. Running two stations in simulation also showed that the COM
 4. **The send rule.** In `Phase.QSY` only the transaction's frames go out: QSY frames,
    LINK_PROBE and LINK_PROBE_REPLY with a transition ID, and DISCONNECT_ACK. Discovery frames go
    out only on the discovery frequency and while no session is in `Phase.QSY`. A request heard
-   off the discovery frequency is ignored.
+   off the discovery frequency is ignored. *Corrected in 0104: RESUME and RESUME_ACK, though
+   discovery frames, belong to a session and go out wherever it is, so a moved session can
+   recover on its working frequency; the rule holds for the other discovery frames.*
 5. **One retune at a time, never keyed.** A retune asked for while a burst is on the air starts
    when the burst ends, and the port starts it once PTT is off. From the request until the
    radio has settled, nothing is sent from the station. Copies of the transaction's frames still
