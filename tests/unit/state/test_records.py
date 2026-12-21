@@ -644,3 +644,13 @@ def test_parts_the_runtime_took_back_never_left() -> None:
     assert done(some_left) == [RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN)]
     with_modem = TX.step(send(b"hi").state, ChannelGone(1, frozenset()), 5)
     assert done(with_modem) == [RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN)]
+
+
+def test_the_answer_to_a_cancel_is_no_round_trip_sample() -> None:
+    from pyrsos.state import CancelRecord
+
+    step = send(b"hi")
+    state = on_air(step.state, frames(step), 1_000).state  # polled at 1 s
+    cancelled = TX.step(state, CancelRecord(1, 0), 50_000).state  # no ACK yet
+    answered = TX.step(cancelled, ack(AckAccepted(1, 0)), 52_000).state
+    assert answered.rtt.srtt is None  # 51 s from the data to the cancel's answer is not an RTT

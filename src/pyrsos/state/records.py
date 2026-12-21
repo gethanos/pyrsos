@@ -728,6 +728,7 @@ class RecordSender:
             started=frozenset(range(len(record.parts))),
             queued=frozenset(),
             awaiting=False,  # its delivery wait ends here: no entry answers it (0107)
+            polled_ms=None,  # and the answer to the cancel is no round trip of the data
         )
         state = self._with(state, record)
         timers = (CancelTimer(_named("ack", record)), CancelTimer(_named("final", record)))
