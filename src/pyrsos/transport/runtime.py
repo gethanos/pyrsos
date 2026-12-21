@@ -690,11 +690,19 @@ class StationRuntime:
                 self._post(("errors", session.key), Offence(h, error.error_code))
             return
         frame = Frame(h, body)
+        closed = session.state.phase is Phase.CLOSED
         if verdict is Verdict.DUPLICATE:  # step 4: only the duplicate response (9.3)
             self._post(("session", session.key), DuplicateReceived(frame))
-            if isinstance(body, RecordSingle | RecordFragment | RecordCancel):
+            data = isinstance(body, RecordSingle | RecordFragment | RecordCancel)
+            if data and not closed:
                 # Record data and cancels have their own answers (9.3; decision 0076).
                 self._post(("receiver", session.key), DuplicateReceived(frame))
+            return
+        if closed:
+            # A closed session lingers only to answer its DISCONNECT (spec 9.3):
+            # nothing reaches its data machines, so it sends no data (invariant 7;
+            # decision 0105).
+            self._post(("session", session.key), FrameReceived(frame))
             return
         self._heard(session.peer, now)
         if h.type in ANSWERS and session.state.phase is Phase.CONNECTED:
