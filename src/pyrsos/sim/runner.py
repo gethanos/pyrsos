@@ -24,6 +24,13 @@ from pyrsos.sim.channel import PERFECT, Channel, PathModel
 from pyrsos.sim.clock import StationClock
 from pyrsos.sim.station import SimAdapter
 
+# A reception is judged when the arrival ends, against what overlapped it, so
+# nothing that ended longer ago than the longest burst can matter again. The
+# longest Pyrsos-SIM burst, eight 256-byte frames in the robust mode, takes
+# about 56 s; the channel forgets what ended over twice that ago (decision 0105).
+FORGET_AFTER_MS = 120_000
+FORGET_EVERY_MS = 60_000
+
 
 class Simulation:
     def __init__(self, seed: int, default_path: PathModel = PERFECT) -> None:
@@ -34,6 +41,8 @@ class Simulation:
         self._now = 0
         self._queue: list[tuple[int, int, Callable[[], None]]] = []
         self._seq = 0
+        self.forgetting = True  # a test may turn it off to compare
+        self._forgot_at = 0
 
     @property
     def now_ms(self) -> int:
@@ -82,13 +91,18 @@ class Simulation:
 
     def run(self, until_ms: int | None = None) -> int:
         """Runs due actions in order; returns how many ran. With ``until_ms``,
-        stops before later actions and leaves true time at ``until_ms``."""
+        stops before later actions and leaves true time at ``until_ms``. Once a
+        minute of true time it lets the channel forget what can no longer matter
+        (``FORGET_AFTER_MS``), so a long run's memory stays bounded."""
         count = 0
         while self._queue and (until_ms is None or self._queue[0][0] <= until_ms):
             at, _, action = heapq.heappop(self._queue)
             self._now = at
             action()
             count += 1
+            if self.forgetting and at - self._forgot_at >= FORGET_EVERY_MS:
+                self.channel.forget_before(at - FORGET_AFTER_MS)
+                self._forgot_at = at
         if until_ms is not None and until_ms > self._now:
             self._now = until_ms
         return count

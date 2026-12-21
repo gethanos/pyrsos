@@ -1123,3 +1123,35 @@ def test_without_a_lasting_history_no_session_is_opened_or_accepted() -> None:
     first = HalfHistory(clock.monotonic_ms, clock.utc_s, first_run=True)
     assert not first.blocked()  # only a station with no earlier life may skip it
     assert b.runtime.halves.blocked_for_s() <= HALF_REUSE_HORIZON_MS // 1000
+
+
+def test_a_closed_session_acknowledges_no_record_while_it_lingers() -> None:
+    """Regression (decision 0105): A's link fails and its recovery budget closes
+    the session while B still sends. Records B sends into A's 120 s of linger
+    reach A, which answers only a DISCONNECT then: no RECORD_ACK, since no data
+    goes out after CLOSED (spec 14.3 invariant 7)."""
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    sid = a.runtime.sessions[key].session_id
+    a.port.drop_rx = lambda data: True  # A hears nothing: its link is lost
+    while "unconfirmed_records" not in kinds(a):
+        assert sim.now_ms < 1_200_000
+        sim.run(until_ms=sim.now_ms + 5_000)
+    closed_at = next(t for t, _, n in a.runtime.notes if n.kind == "unconfirmed_records")
+    assert sim.now_ms - closed_at < CLOSED_LINGER_MS  # A still lingers
+    a.port.drop_rx = None
+    b_session = b.runtime.session_for(sid or 0)
+    assert b_session is not None and b_session.state.phase is Phase.CONNECTED
+    channel = b_session.channels.open_numbers()[0]  # type: ignore[union-attr]
+    assert b.runtime.send_record(b_session.key, channel, b"into the linger") is not None
+    sim.run(until_ms=sim.now_ms + 30_000)
+    heard = [r for r in sim.capture.records if r["station"] == A and r["dir"] == "rx"]
+    assert any(r["t"] > closed_at for r in heard)  # B's record reached A
+    late = [
+        decode_envelope(bytes.fromhex(r["frame"]), CTX).header
+        for r in sim.capture.records
+        if r["station"] == A and r["dir"] == "tx" and r["t"] > closed_at
+    ]
+    ours = [h.type for h in late if isinstance(h, SessionHeader) and h.session_id == sid]
+    assert FrameType.RECORD_ACK not in ours

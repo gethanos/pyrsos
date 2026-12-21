@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Nightly runs of Implementation Guide 7.3: every decoder fuzzed with 100,000
 # cases (the M1 gate budget), the other property tests with 10,000, and the
-# session, record and QSY scenarios with 2,000 seeds each (the M3 and M4 gates, and Q01 to Q05
-# of M6). A failure becomes a regression test with its minimal input or seed (decisions 0014,
+# session, record, QSY and many-station scenarios with 2,000 seeds each (the M3 and M4 gates, and
+# Q01 to Q05 and the twelve stations of M6). A failure becomes a regression test with its minimal input or seed (decisions 0014,
 # 0031).
 name: Nightly
 
@@ -76,6 +76,14 @@ jobs:
         run: >-
           uv run pytest tests/sim/test_qsy_scenarios.py -p no:cacheprovider
           --timeout=7200
+
+      - name: "M6: twelve stations with and without QSY, 2,000 seeds each"
+        if: always()
+        env:
+          PYRSOS_SCENARIO_SEEDS: "2000"
+        run: >-
+          uv run pytest tests/sim/test_many_stations.py -p no:cacheprovider
+          --timeout=10800
 
       - name: "M4: record scenario, 2,000 seeds"
         if: always()

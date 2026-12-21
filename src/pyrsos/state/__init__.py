@@ -105,6 +105,7 @@ from pyrsos.state.receiver import (
 from pyrsos.state.records import (
     CancelRecord,
     ChannelGone,
+    ChannelShared,
     LinkPaused,
     LinkResumed,
     Outcome,
@@ -194,6 +195,7 @@ __all__ = [
     "Final",
     "ChannelUp",
     "FrameNotSent",
+    "ChannelShared",
     "SendRecord",
     "SenderState",
     "SenderConfig",

@@ -97,6 +97,7 @@ from pyrsos.state import (
     ChannelGone,
     ChannelQuiet,
     Channels,
+    ChannelShared,
     ChannelsState,
     ChannelUnknown,
     ChannelUp,
@@ -194,6 +195,11 @@ RETRY_BUSY_MS = 1_000  # wait before trying the radio again after a refusal
 # transmit over the answer it asked for (decision 0038).
 POLL_FLOOR_MS = 4_000
 TURNAROUND_GUARD_MS = 300
+# Decision 0107: the channel counts as shared while other stations' decoded frames
+# took at least SHARED_FRACTION of the last SHARED_WINDOW_MS (airtime at the robust
+# mode, an upper bound).
+SHARED_WINDOW_MS = 300_000
+SHARED_FRACTION = 0.01
 
 # Frames that only answer something the other station received from us: a
 # RECORD_ACK and a LINK_PROBE_REPLY (spec 7.4, 8.1). Receiving one is two-way
@@ -452,6 +458,7 @@ class StationRuntime:
         self._floor_until = 0  # station clock: the peer has the floor until then
         self._access = ChannelAccess(sensing=port.channel_sensing)
         self._access_state = AccessState()
+        self._external: deque[tuple[int, int]] = deque()  # (heard at, airtime) of others' frames
         self._next_key = 1
         # The station's frequency (decision 0103): where the radio is, the retune
         # under way (its owner, transition ID and dial), one waiting for a burst to
@@ -585,6 +592,7 @@ class StationRuntime:
         except DecodeError:
             return
         header = raw.header
+        self._note_external(header, data, now)
         if isinstance(header, DiscoveryHeader):
             self._receive_discovery(header, raw.payload, now)
         else:
@@ -690,11 +698,19 @@ class StationRuntime:
                 self._post(("errors", session.key), Offence(h, error.error_code))
             return
         frame = Frame(h, body)
+        closed = session.state.phase is Phase.CLOSED
         if verdict is Verdict.DUPLICATE:  # step 4: only the duplicate response (9.3)
             self._post(("session", session.key), DuplicateReceived(frame))
-            if isinstance(body, RecordSingle | RecordFragment | RecordCancel):
+            data = isinstance(body, RecordSingle | RecordFragment | RecordCancel)
+            if data and not closed:
                 # Record data and cancels have their own answers (9.3; decision 0076).
                 self._post(("receiver", session.key), DuplicateReceived(frame))
+            return
+        if closed:
+            # A closed session lingers only to answer its DISCONNECT (spec 9.3):
+            # nothing reaches its data machines, so it sends no data (invariant 7;
+            # decision 0105).
+            self._post(("session", session.key), FrameReceived(frame))
             return
         self._heard(session.peer, now)
         if h.type in ANSWERS and session.state.phase is Phase.CONNECTED:
@@ -757,7 +773,39 @@ class StationRuntime:
     # ========================================================= the queue
 
     def _post(self, target: Any, event: Event) -> None:
+        if target[0] == "records" and isinstance(
+            event, TimerFired | FrameSent | FrameNotSent | LinkResumed
+        ):
+            # Every event on which the sender acts on a timeout or starts a delivery
+            # wait: it learns first whether the channel is shared now (decision 0107).
+            self._events.append((target, ChannelShared(self._channel_shared())))
         self._events.append((target, event))
+
+    def _channel_shared(self) -> bool:
+        """Whether other stations' decoded frames took at least SHARED_FRACTION of
+        the last SHARED_WINDOW_MS on the station's current frequency: a retune
+        clears what was heard before it (decision 0107)."""
+        start = self.now() - SHARED_WINDOW_MS
+        while self._external and self._external[0][0] < start:
+            self._external.popleft()
+        busy = sum(airtime for _, airtime in self._external)
+        return busy >= SHARED_FRACTION * SHARED_WINDOW_MS
+
+    def _note_external(self, header: Any, data: bytes, now: int) -> None:
+        """A decoded frame from a station this one has no session with counts
+        towards the channel being shared (decision 0107). Its own peers' frames
+        do not: they are told apart by session ID, or by callsign for discovery
+        frames."""
+        if isinstance(header, DiscoveryHeader):
+            ours = header.source == self.callsign or any(
+                s.peer == header.source for s in self.sessions.values()
+            )
+        else:
+            ours = self.session_for(header.session_id) is not None or any(
+                sid == header.session_id for _, _, sid in self.closed
+            )
+        if not ours:
+            self._external.append((now, self.port.on_air_ms(data, True)))
 
     def _drain(self) -> None:
         """Handles queued events one at a time, in arrival order."""
@@ -1091,6 +1139,8 @@ class StationRuntime:
             # frequency: the machine has moved past them (decision 0103).
             key = owner[1]
             self._tx.remove_where(lambda e: e.key == key and _transaction_frame(e.frame))
+        # What was heard belongs to the frequency the station leaves (decision 0107 point 2).
+        self._external.clear()
         self._tuning = (owner, transition_id, dial_hz)
         self.log.append((self.now(), f"retuning to {dial_hz}"))
         self.port.retune(dial_hz)

@@ -33,7 +33,9 @@ from pyrsos.sim import (
     loads,
     received,
 )
+from pyrsos.sim.runner import FORGET_AFTER_MS
 from tests.golden import frame, vectors
+from tests.scenarios_many import Run
 
 S = JobState
 FRAMES = [frame(v) for v in vectors()["frames_valid"]]
@@ -413,3 +415,24 @@ def test_replay_reports_submitted_jobs_when_told() -> None:
     asyncio.run(replay.cancel(job_id))
     asyncio.run(replay.close())
     assert replay.step() is None
+
+
+def test_forgetting_bounds_the_channel_and_changes_no_reception() -> None:
+    """Decision 0105: the runner lets the channel forget what ended over
+    FORGET_AFTER_MS ago. That horizon is longer than the longest burst, and two
+    hours of a busy channel come out the same with forgetting on and off, while
+    the channel keeps only the last minutes."""
+    longest = sim_profile.airtime_ms(8 * (3 + 2 + sim_profile.MTU), sim_profile.ROBUST_MODE)
+    assert longest < FORGET_AFTER_MS
+
+    def capture(forgetting: bool) -> tuple[list[dict[str, object]], int]:
+        run = Run(3, qsy=True)
+        run.w.sim.forgetting = forgetting
+        run.w.run(2 * 60 * 60_000)
+        kept = sum(len(spans) for spans in run.w.sim.channel._tx.values())
+        return run.w.sim.capture.records, kept
+
+    with_forgetting, kept = capture(True)
+    without, kept_all = capture(False)
+    assert with_forgetting == without
+    assert kept < kept_all and kept <= 12 * 200  # about two minutes of bursts at most
