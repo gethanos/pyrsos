@@ -145,7 +145,9 @@ on Linux. There is no modem yet, so nothing is sent over the air.
     [TESTING.md](TESTING.md).
 - **In progress, in simulation:** many stations on one channel, each on its own frequency, and
   moving a session off the calling frequency: built, and tested against lost, repeated and late
-  frames and against timing errors.
+  frames and against timing errors. Several busy sessions on one channel: senders pace
+  themselves when they hear other stations, so heavy contention slows delivery instead of
+  flooding the channel; delivery under heavy contention is still below target.
 - **Not yet:** messages over a real radio, real modems, and moving off the calling frequency on
   the air. Those are the next milestones, in the
   [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).

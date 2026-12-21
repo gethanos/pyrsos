@@ -10,6 +10,17 @@ the fragments not yet held, each as a new frame, with POLL on the last one.
 Held indexes accumulate and never clear; RECEIVED stops retransmission;
 ACCEPTED and REJECTED end the record. Retries are bounded per fragment.
 
+The sender paces new data when its own feedback and the station's view of the
+channel both point to contention (decision 0107). Its loss estimate rises when
+a delivery ACK timer it acts on expires and falls on the first ACK entry that
+answers a record's round. With sustained loss while the channel is shared
+(other stations' decoded traffic, as the runtime reports it), a timeout opens
+or halves a congestion window on new parts, once per episode; answered rounds
+grow it by about one part per window, and it is lifted at the peer's initial
+credit. On a shared channel each new delivery ACK wait is also stretched at
+random by up to STRETCH x L of itself. Retransmissions are never held back by
+the window; off a shared channel nothing changes.
+
 A frame whose burst did not go on the air (``FrameNotSent``) is queued again
 as a new attempt. A closed channel ends its records REJECTED 0x03, and the
 session ending ends the rest as "delivery unknown" or "not sent".
@@ -18,6 +29,7 @@ session ending ends the rest as "delivery unknown" or "not sent".
 from __future__ import annotations
 
 import enum
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
@@ -44,6 +56,7 @@ from pyrsos.state.interface import (
     Event,
     Resend,
     SendFrame,
+    StartBackoff,
     StartTimer,
     Step,
     TimerFired,
@@ -56,6 +69,9 @@ MAX_OUTSTANDING = 256  # per channel (spec 7.2)
 FRAGMENT_RETRIES = 6  # spec 7.6 simulation default: sends on the air without an ACK
 LOCAL_FAILURES = 6  # bursts that never went on the air, counted apart (decision 0035)
 ACK_INITIAL_MS, ACK_MIN_MS, ACK_MAX_MS, ACK_MAX_BACKOFF = 6_000, 3_000, 60_000, 6  # A.4
+LOSS_STEP = 0.25  # decision 0107: each observation moves the loss estimate this far
+SUSTAINED = 0.4  # decision 0107: loss this high (two timeouts in a row from none) is sustained
+STRETCH = 3  # decision 0107: on a shared channel an ACK wait grows by up to STRETCH x L of itself
 FRAMES_PER_POLL = 8  # POLL at least every 8 frames: the most a Pyrsos-SIM burst carries (A.1)
 
 
@@ -124,6 +140,8 @@ class OutRecord:
     cancelling: bool = False  # RECORD_CANCEL sent; waiting for the final answer
     cancels: int = 0  # RECORD_CANCEL frames sent
     expires_at_ms: int | None = None  # the application's deadline, if any
+    awaiting: bool = False  # its delivery ACK timer runs and no entry has answered the round
+    round_ms: int | None = None  # when its current delivery ACK wait started
 
     @property
     def single(self) -> bool:
@@ -151,12 +169,36 @@ class SenderState:
     credit_polls: int = 0  # LINK_PROBE polls while the credit is 0 (spec 7.7)
     since_poll: int = 0  # new parts handed out since the last polled one
     paused: bool = False  # the session is recovering: delivery timers wait (spec 8.3)
+    loss: float = 0.0  # decision 0107: the session's own loss estimate, 0 to 1
+    window: float | None = None  # decision 0107: congestion window on new parts; None: none
+    shared: bool = False  # the runtime reports other stations' traffic on the channel
+    decreased_ms: int | None = None  # when the window was last halved
 
     def outstanding(self, channel: int) -> int:
         return sum(1 for (ch, _) in self.records if ch == channel)
 
+    def in_flight(self) -> int:
+        """Parts handed out and not yet held, of records not yet RECEIVED; derived
+        from the records each time, so nothing counts twice (decision 0107)."""
+        return sum(len(r.started - r.held) for r in self.records.values() if not r.received)
+
+    def room(self) -> int | None:
+        """New parts the congestion window lets start now; None: no window
+        (decision 0107 point 3)."""
+        if self.window is None:
+            return None
+        return max(0, math.floor(self.window) - self.in_flight())
+
 
 # ------------------------------------------------------------------- events
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelShared(Event):
+    """The station hears other stations' traffic on its channel, or no longer
+    does (decision 0107); sent by the runtime before timeouts and send reports."""
+
+    active: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,6 +304,9 @@ class RecordSender:
         return SenderState(credit=self.config.initial_credit)
 
     def step(self, state: SenderState, event: Event, now_ms: int) -> Step[SenderState]:
+        if isinstance(event, ChannelShared):
+            shared = event.active
+            return Step(state if state.shared is shared else replace(state, shared=shared))
         if isinstance(event, LinkPaused):
             return self._pause(state)
         if isinstance(event, LinkResumed):
@@ -281,7 +326,7 @@ class RecordSender:
         if isinstance(event, TimerFired) and event.name == "credit":
             return self._credit_due(state, now_ms)
         if isinstance(event, TimerFired) and event.name.startswith("ack:"):
-            return self._timeout(state, event.name)
+            return self._timeout(state, event.name, now_ms)
         if isinstance(event, TimerFired) and event.name.startswith("final:"):
             return self._final_due(state, event.name, now_ms)
         if isinstance(event, CancelRecord):
@@ -322,6 +367,26 @@ class RecordSender:
         header = SessionHeader(ftype, cfg.session_id, 0, cfg.responder, poll)
         # Data goes in the link's data mode, and never after the record's expiry.
         return SendFrame(Frame(header, body), robust=False, not_after_ms=record.expires_at_ms)
+
+    def _answered(self, state: SenderState) -> SenderState:
+        """A record's round was answered: the loss estimate falls, and an open
+        window grows by 1/W, lifted at the peer's initial credit (decision 0107)."""
+        state = replace(state, loss=state.loss * (1 - LOSS_STEP))
+        if state.window is None:
+            return state
+        grown = state.window + 1 / state.window
+        return replace(state, window=None if grown >= self.config.initial_credit else grown)
+
+    @staticmethod
+    def _ack_wait(state: SenderState, record: OutRecord, now_ms: int) -> Action:
+        """The delivery ACK timer of a round: the A.4 wait, on a shared channel
+        stretched at random by up to STRETCH x L of itself, L read now (decision 0107)."""
+        name = _timer(record.channel, record.record_id)
+        base = state.rtt.timeout_ms()
+        jitter = int(STRETCH * state.loss * base) if state.shared else 0
+        if jitter <= 0:
+            return StartTimer(name, now_ms + base)
+        return StartBackoff(name, base, jitter)
 
     @staticmethod
     def _with(state: SenderState, record: OutRecord) -> SenderState:
@@ -383,12 +448,15 @@ class RecordSender:
         # data (decision 0040). More follow as these go on the air.
         burst = self.config.frames_per_burst
         room = burst - sum(len(r.queued) for r in state.records.values())
+        window_room = state.room()  # decision 0107 point 3
+        allowed = room if window_room is None else window_room
         for key in sorted(state.records, key=lambda k: (k[0], k[1])):
             record = state.records[key]
             fresh = [i for i in range(len(record.parts)) if i not in record.started]
-            take = fresh[: max(0, min(credit, room))]
+            take = fresh[: max(0, min(credit, room, allowed))]
             credit -= len(take)
             room -= len(take)
+            allowed -= len(take)
             frames += [(record, i) for i in take]
         if not frames:
             if self._waiting_for_credit(state) and state.credit_polls == 0:
@@ -446,8 +514,8 @@ class RecordSender:
         # Nothing of the record waits in the queue any more: its round is on the
         # air and the ACK wait begins, in whatever order its parts went out
         # (decisions 0039, 0045). One ACK answers every record of a round.
-        record = replace(record, polled_ms=now_ms)
-        timer = StartTimer(_timer(channel, record_id), now_ms + state.rtt.timeout_ms())
+        record = replace(record, polled_ms=now_ms, awaiting=True, round_ms=now_ms)
+        timer = self._ack_wait(state, record, now_ms)
         more = self._send_new(self._with(state, record), now_ms)
         return Step(more.state, (timer, *more.actions))
 
@@ -467,11 +535,10 @@ class RecordSender:
             # Nothing to send again, but it no longer waits in the queue: if it was
             # the last one there, the record's round is complete (decision 0045).
             record = replace(record, queued=record.queued - {index})
-            state = self._with(state, record)
             if record.queued or record.received:
-                return Step(state)
-            timer = StartTimer(_timer(channel, record_id), now_ms + state.rtt.timeout_ms())
-            return Step(state, (timer,))
+                return Step(self._with(state, record))
+            record = replace(record, awaiting=True, round_ms=now_ms)
+            return Step(self._with(state, record), (self._ack_wait(state, record, now_ms),))
         failures = tuple(f + 1 if i == index else f for i, f in enumerate(record.failures))
         record = replace(record, queued=record.queued - {index}, failures=failures)
         if failures[index] > self.config.local_failures:
@@ -532,6 +599,9 @@ class RecordSender:
                 state = replace(state, rtt=state.rtt.sample(now_ms - record.polled_ms))
                 record = replace(record, polled_ms=None)
                 state = self._with(state, record)
+            if record.awaiting:  # the first entry answering this round (decision 0107)
+                record = replace(record, awaiting=False)
+                state = self._with(self._answered(state), record)
             step = self._entry(state, record, entry, now_ms)
             state, actions = step.state, [*actions, *step.actions]
         more = self._send_new(state, now_ms)  # credit may have opened
@@ -603,7 +673,7 @@ class RecordSender:
             return Step(self._with(state, record))
         return Step(state)  # pragma: no cover - the four entry types are exhaustive
 
-    def _timeout(self, state: SenderState, name: str) -> Step[SenderState]:
+    def _timeout(self, state: SenderState, name: str, now_ms: int) -> Step[SenderState]:
         _, channel_text, record_text = name.split(":")
         record = state.records.get((int(channel_text), int(record_text)))
         if record is None or record.received or record.cancelling:
@@ -614,7 +684,18 @@ class RecordSender:
         ]
         if not missing:
             return Step(state)
-        return self._resend(state, record, missing)
+        # The sender acts on this timeout: its feedback is missing (decision 0107 points 1, 3).
+        state = replace(state, loss=state.loss + (1 - state.loss) * LOSS_STEP)
+        new_episode = state.decreased_ms is None or (
+            record.round_ms is not None and record.round_ms > state.decreased_ms
+        )
+        congested = state.shared and state.loss >= SUSTAINED
+        if new_episode and congested:
+            flight = state.in_flight()
+            current = flight if state.window is None else min(math.floor(state.window), flight)
+            state = replace(state, window=float(max(1, current // 2)), decreased_ms=now_ms)
+        record = replace(record, awaiting=False)
+        return self._resend(self._with(state, record), record, missing)
 
     # ------------------------------------------------- cancel and expiry
 

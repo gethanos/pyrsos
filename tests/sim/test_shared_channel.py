@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The runtime's shared-channel measure: decision 0107 point 2."""
+
+from pyrsos.codec import ProfileRef
+from pyrsos.codec.registry import Capability
+from pyrsos.sim import PathModel, Simulation
+from pyrsos.state import AppSupport, Phase, StationConfig
+from pyrsos.transport.runtime import RuntimeConfig
+from tests.sim_runtime import runtime_station
+
+SIM = ProfileRef(0x8001, 1)
+IM = AppSupport(ProfileRef(0x0001, 1))
+
+
+def busy_pairs(pairs: list[tuple[str, str]], seed: int = 3) -> dict[str, object]:
+    """Pairs on one clean channel, every station hearing every other, each
+    initiator sending records for five minutes."""
+    sim = Simulation(seed, PathModel(snr_db=20.0))
+    stations = {}
+    for call in [c for pair in pairs for c in pair]:
+        cfg = RuntimeConfig(
+            StationConfig(call, (SIM,), Capability.DATAGRAM, 20_000, 64), (IM,), auto_accept=True
+        )
+        stations[call] = runtime_station(sim, cfg)
+        stations[call].runtime.start()
+    sim.run(until_ms=130_000)
+    keys = {}
+    for init, resp in pairs:
+        keys[init] = stations[init].runtime.connect(resp, (IM.app,))
+        sim.run(until_ms=sim.now_ms + 60_000)
+    for init, _ in pairs:
+        rt = stations[init].runtime
+        assert rt.sessions[keys[init]].state.phase is Phase.CONNECTED
+        for n in range(20):
+            rt.send_record(keys[init], 1, bytes([n]) * 200)
+    sim.run(until_ms=sim.now_ms + 300_000)
+    return {call: st.runtime for call, st in stations.items()}
+
+
+def test_a_lone_pair_never_counts_its_own_traffic_as_a_shared_channel() -> None:
+    runtimes = busy_pairs([("SV1TEU", "QD1ABC")])
+    assert not any(rt._channel_shared() for rt in runtimes.values())  # type: ignore[attr-defined]
+
+
+def test_another_pairs_decoded_traffic_makes_the_channel_shared() -> None:
+    runtimes = busy_pairs([("SV1TEU", "QD1ABC"), ("QE1XYZ", "QF1XYZ")])
+    assert all(rt._channel_shared() for rt in runtimes.values())  # type: ignore[attr-defined]
+
+
+def test_bytes_that_do_not_decode_are_never_counted() -> None:
+    runtimes = busy_pairs([("SV1TEU", "QD1ABC")])
+    rt = runtimes["SV1TEU"]
+    rt.receive(b"\x00\x01noise")  # type: ignore[attr-defined]
+    assert not rt._external  # type: ignore[attr-defined]
