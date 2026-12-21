@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The runtime's shared-channel measure: decision 0107 point 2."""
 
+from dataclasses import replace
+
 from pyrsos.codec import ProfileRef
 from pyrsos.codec.registry import Capability
 from pyrsos.sim import PathModel, Simulation
@@ -68,10 +70,14 @@ def test_what_was_heard_on_the_old_frequency_does_not_count_after_a_retune() -> 
         c.runtime.send_record(busy, 1, bytes([n]) * 200)
     sim.run(until_ms=sim.now_ms + 120_000)
     assert a.runtime._channel_shared()  # type: ignore[attr-defined]
+    session = a.runtime.sessions[key]
+    session.records = replace(session.records, loss=0.5)  # this session had seen losses
     a.runtime.move(key, TO_WORKING)
     sim.run(until_ms=sim.now_ms + 180_000)
     assert a.runtime.dial_hz == WORKING
     assert not a.runtime._channel_shared()  # type: ignore[attr-defined]
+    # The session's own loss estimate is not the station's history: it moves with it.
+    assert a.runtime.sessions[key].records.loss == 0.5
 
 
 def test_the_sender_learns_the_channel_state_before_every_pacing_decision() -> None:

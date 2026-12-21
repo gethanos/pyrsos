@@ -179,8 +179,14 @@ class SenderState:
 
     def in_flight(self) -> int:
         """Parts handed out and not yet held, of records not yet RECEIVED; derived
-        from the records each time, so nothing counts twice (decision 0107)."""
-        return sum(len(r.started - r.held) for r in self.records.values() if not r.received)
+        from the records each time, so nothing counts twice (decision 0107). A
+        record being cancelled counts only the parts that went on the air: the rest
+        are marked started only so that they never go out."""
+        return sum(
+            len((r.on_air if r.cancelling else r.started) - r.held)
+            for r in self.records.values()
+            if not r.received
+        )
 
     def room(self) -> int | None:
         """New parts the congestion window lets start now; None: no window
@@ -721,6 +727,7 @@ class RecordSender:
             cancelling=True,
             started=frozenset(range(len(record.parts))),
             queued=frozenset(),
+            awaiting=False,  # its delivery wait ends here: no entry answers it (0107)
         )
         state = self._with(state, record)
         timers = (CancelTimer(_named("ack", record)), CancelTimer(_named("final", record)))

@@ -35,7 +35,8 @@ contention. Reliability, channel access and QSY are unchanged.
      cancelled or is stale, one that fires while the session recovers (spec 8.3), or one for
      a record that is already RECEIVED, being cancelled or no longer outstanding.
    - **Feedback lowers it.** The first RECORD_ACK entry that answers a record's current
-     round, while that record's delivery ACK timer runs, makes L become 3L / 4. A record's
+     round, while that record's delivery ACK timer runs, makes L become 3L / 4. Cancelling a
+     record ends its delivery wait, so the answer to a cancel lowers nothing. A record's
      round is the parts of that one record sent since its previous ACK wait, so one ACK frame
      that answers three records answers three rounds. Further entries for the same record
      before it is sent again, duplicate ACKs and entries for records that are no longer
@@ -66,8 +67,9 @@ contention. Reliability, channel access and QSY are unchanged.
    advertised in session setup, the window is removed. With a window, a new part starts only
    while fewer than floor(W) parts are in flight. A part is in flight from when it is first
    handed to the runtime until the receiver reports it held, or its record is RECEIVED or
-   ends; the count is derived from the records each time, so no event adds or removes a part
-   twice, and sending a part again does not add to it. Whenever a part leaves the count,
+   ends; of a record being cancelled, only the parts that went on the air count. The count
+   is derived from the records each time, so no event adds or removes a part twice, and
+   sending a part again does not add to it. Whenever a part leaves the count,
    including when a record ends without an ACK, new parts that now fit start at once, so a
    waiting record is never left behind. When W falls below the count, nothing in flight is
    cancelled, withdrawn or delayed. Retransmissions are never held back by W and

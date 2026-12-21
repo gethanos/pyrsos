@@ -269,3 +269,41 @@ def test_a_record_that_ends_without_an_ack_lets_the_waiting_one_start() -> None:
         step = timeout(state, 0, now)
         state = on_air(TX, step.state, frames(step), now + 100).state
     assert state.records[(1, 1)].started  # the waiting record went out
+
+
+# ------------------------------------------------------------ cancel, channel, credit
+
+
+def test_a_cancelled_record_answers_no_round_and_counts_only_what_went_out() -> None:
+    from pyrsos.state import CancelRecord
+
+    step = TX.step(sent([], shared=True).state, SendRecord(1, b"z" * (4 * PART)), 0)
+    first, *rest = frames(step)
+    state = TX.step(step.state, FrameSent(first), 0).state  # one part on the air, three queued
+    state = replace(state, loss=0.5)
+    cancelled = TX.step(state, CancelRecord(1, 0), 1_000).state
+    assert cancelled.in_flight() == 1  # the parts that never went out are not in flight
+    answered = TX.step(cancelled, ack(AckAccepted(1, 0)), 2_000).state
+    assert answered.loss == 0.5  # the delivery wait had ended: no round was answered
+
+
+def test_a_closed_channel_frees_the_window_for_the_next_record() -> None:
+    from pyrsos.state import ChannelGone
+
+    state = sent([b"z" * (4 * PART)], shared=True).state
+    state = replace(state, window=1.0, decreased_ms=0, loss=0.5)
+    state = TX.step(state, SendRecord(2, b"other channel"), 0).state
+    assert not state.records[(2, 0)].started
+    after = TX.step(state, ChannelGone(1, frozenset()), 1_000)
+    assert after.state.records[(2, 0)].started  # channel 1's record ended, room opened
+
+
+def test_credit_still_limits_new_parts_when_the_window_allows_them() -> None:
+    from pyrsos.state import FrameReceived as Received
+
+    state = sent([b"a"], shared=True).state
+    state = replace(state, window=8.0, decreased_ms=0)
+    header = SessionHeader(FrameType.RECORD_ACK, SID, 9, True, False)
+    no_credit = TX.step(state, Received(Frame(header, RecordAck(0, ()))), 1_000).state
+    blocked = TX.step(no_credit, SendRecord(1, b"b"), 1_100)
+    assert frames(blocked) == []  # room in the window, but no credit
