@@ -144,7 +144,8 @@ on Linux. There is no modem yet, so nothing is sent over the air.
     radios are in [docs/radios](docs/radios/README.md); before connecting yours, read
     [TESTING.md](TESTING.md).
 - **In progress, in simulation:** many stations on one channel, each on its own frequency, and
-  moving a session off the calling frequency: designed, and the state machines are built.
+  moving a session off the calling frequency: built, and tested against lost, repeated and late
+  frames; its timing tests are next.
 - **Not yet:** messages over a real radio, real modems, and moving off the calling frequency on
   the air. Those are the next milestones, in the
   [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).
