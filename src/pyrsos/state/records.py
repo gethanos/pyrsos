@@ -304,6 +304,16 @@ class RecordSender:
         return SenderState(credit=self.config.initial_credit)
 
     def step(self, state: SenderState, event: Event, now_ms: int) -> Step[SenderState]:
+        out = self._dispatch(state, event, now_ms)
+        if out.state.window is None or out.state.paused:
+            return out
+        # With a window, room for new parts opens whenever a part leaves the count,
+        # including when a record ends without an ACK: start what now fits, so a
+        # waiting record is never left behind (decision 0107 point 3).
+        more = self._send_new(out.state, now_ms)
+        return Step(more.state, (*out.actions, *more.actions))
+
+    def _dispatch(self, state: SenderState, event: Event, now_ms: int) -> Step[SenderState]:
         if isinstance(event, ChannelShared):
             shared = event.active
             return Step(state if state.shared is shared else replace(state, shared=shared))
@@ -803,13 +813,16 @@ class RecordSender:
         state = replace(state, paused=False)
         wait = state.rtt.timeout_ms()
         timers: list[Action] = []
-        for record in state.records.values():
+        for record in list(state.records.values()):
             if record.cancelling:
                 timers.append(StartTimer(_named("cancel", record), now_ms + wait))
             elif record.received:
                 timers.append(StartTimer(_named("final", record), now_ms + wait))
             elif record.on_air - record.held:
-                timers.append(StartTimer(_named("ack", record), now_ms + wait))
+                # A delivery wait starting afresh, paced like any other (decision 0107).
+                record = replace(record, awaiting=True, round_ms=now_ms)
+                state = self._with(state, record)
+                timers.append(self._ack_wait(state, record, now_ms))
         if self._waiting_for_credit(state):
             timers.append(StartTimer("credit", now_ms + wait))
         return Step(state, tuple(timers))

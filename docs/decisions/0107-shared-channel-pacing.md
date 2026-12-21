@@ -52,11 +52,11 @@ contention. Reliability, channel access and QSY are unchanged.
    station's current frequency, each counted at its airtime in the robust mode, which bounds
    it from above. A retune clears what was heard, since it belongs to the frequency the
    station leaves: a pair that moves to a quiet working frequency is not paced for traffic it
-   heard on the calling frequency. The runtime tells each
-   record sender whether the channel is shared before every delivery ACK timeout and every
-   report of a frame on the air, so the sender decides on current information. A station
-   that hears no other station never counts as shared, so a lone pair behaves exactly as
-   before this decision.
+   heard on the calling frequency. The runtime tells each record sender whether the channel
+   is shared before every timer that fires, every report of a frame on the air or not sent,
+   and every end of a link pause, so every pacing decision uses current information. A
+   station that hears no other station never counts as shared, so a lone pair behaves
+   exactly as before this decision.
 3. **Congestion window on new parts.** A session has no window until its sender acts on an
    ACK timeout while the channel is shared and loss is sustained. Then W becomes
    max(1, floor(min(W, F) / 2)), where F is the number of its parts in flight (no window
@@ -67,13 +67,16 @@ contention. Reliability, channel access and QSY are unchanged.
    while fewer than floor(W) parts are in flight. A part is in flight from when it is first
    handed to the runtime until the receiver reports it held, or its record is RECEIVED or
    ends; the count is derived from the records each time, so no event adds or removes a part
-   twice, and sending a part again does not add to it. When W falls below the count, nothing
-   in flight is cancelled, withdrawn or delayed. Retransmissions are never held back by W and
+   twice, and sending a part again does not add to it. Whenever a part leaves the count,
+   including when a record ends without an ACK, new parts that now fit start at once, so a
+   waiting record is never left behind. When W falls below the count, nothing in flight is
+   cancelled, withdrawn or delayed. Retransmissions are never held back by W and
    keep their place ahead of new data (spec 7.9). Credit (spec 7.7) still applies.
 4. **Resend wait on a shared channel.** While the channel is shared, a round's delivery ACK
    timer runs for T = B x (1 + 3 x L x U), where B is the wait of spec A.4, L is read when
    the timer starts and U is uniform from 0 to 1, drawn from the run's seeded randomness
-   (decision 0023). Otherwise T = B, as before. A running timer is not changed later. B keeps
+   (decision 0023). Otherwise T = B, as before. A delivery wait that starts afresh when a
+   link pause ends (spec 8.3) is paced the same way. A running timer is not changed later. B keeps
    its bounds of 3 to 60 s, so a round waits at most 240 s; the retry limit of spec 7.6 is
    unchanged, so every part keeps all its tries and a record still ends after a bounded
    time. Only the delivery ACK wait changes; the wait for a final status after RECEIVED, the
@@ -86,22 +89,23 @@ contention. Reliability, channel access and QSY are unchanged.
    | One channel, seeds 1 to 10 | Current sender | This decision |
    | --- | --- | --- |
    | 2 pairs, records accepted | 200 of 200 | 200 of 200 |
-   | 3 pairs | 294 of 300 | 293 of 300 |
-   | 4 pairs | 363 of 400 | 385 of 400 |
+   | 3 pairs | 294 of 300 | 295 of 300 |
+   | 4 pairs | 363 of 400 | 383 of 400 |
    | 5 pairs | 356 of 500 | 407 of 500 |
-   | 6 pairs | 291 of 600 | 409 of 600 |
-   | 6 pairs, highest channel occupancy | 1.33 | 0.90 |
+   | 6 pairs | 291 of 600 | 415 of 600 |
+   | 5 and 6 pairs, smallest share of one pair's records accepted | 0% | 20% |
+   | 6 pairs, highest channel occupancy | 1.33 | 0.96 |
    | 6 pairs, airtime against first sends | 4.0 | 3.0 |
    | 6 pairs, records never started | 38 | 0 |
-   | 6 pairs, 90th percentile delivery time | 5.2 min | 8.8 min |
+   | 6 pairs, 90th percentile delivery time | 5.2 min | 9.6 min |
 
    The M4 records scenario (two stations, 40 seeds) and both constructed topologies with
    one-way hidden paths (a chain of six pairs and a star at one receiver) give the same or
    nearly the same results as the current sender. No run broke an invariant of spec 14.3.
 7. **What it does not do.** It prevents no collision, including those between stations that
    cannot hear each other, and it does not reach the 0106 reliability targets beyond three
-   pairs on one channel. It gives no pair an equal share: at six pairs some pair still had
-   none of its records accepted. Records arrive later under contention. Each session paces
+   pairs on one channel. It gives no pair an equal share: at five and six pairs some pair
+   still had only a fifth of its records accepted. Records arrive later under contention. Each session paces
    only itself, from its own observations and its station's, and nothing new goes on the
    air.
 8. **Specification.** A.4 gains the stretch of point 4. Spec 7.6 states that resend waits on

@@ -72,3 +72,19 @@ def test_what_was_heard_on_the_old_frequency_does_not_count_after_a_retune() -> 
     sim.run(until_ms=sim.now_ms + 180_000)
     assert a.runtime.dial_hz == WORKING
     assert not a.runtime._channel_shared()  # type: ignore[attr-defined]
+
+
+def test_the_sender_learns_the_channel_state_before_every_pacing_decision() -> None:
+    from pyrsos.codec import Frame, SessionHeader
+    from pyrsos.codec.frames import RecordSingle
+    from pyrsos.codec.registry import FrameType
+    from pyrsos.state import ChannelShared, FrameNotSent, FrameSent, LinkResumed, TimerFired
+
+    rt = busy_pairs([("SV1TEU", "QD1ABC")])["SV1TEU"]
+    frame = Frame(
+        SessionHeader(FrameType.RECORD_SINGLE, 1, 1, False, True), RecordSingle(1, 0, b"x")
+    )
+    for event in (TimerFired("ack:1:0", 0), FrameSent(frame), FrameNotSent(frame), LinkResumed()):
+        rt._events.clear()  # type: ignore[attr-defined]
+        rt._post(("records", 1), event)  # type: ignore[attr-defined]
+        assert [type(e) for _, e in rt._events] == [ChannelShared, type(event)]  # type: ignore[attr-defined]

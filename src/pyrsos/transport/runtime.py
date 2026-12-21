@@ -773,9 +773,11 @@ class StationRuntime:
     # ========================================================= the queue
 
     def _post(self, target: Any, event: Event) -> None:
-        if target[0] == "records" and isinstance(event, TimerFired | FrameSent):
-            # The sender decides on timeouts and timers it starts: it learns first
-            # whether the channel is shared now (decision 0107).
+        if target[0] == "records" and isinstance(
+            event, TimerFired | FrameSent | FrameNotSent | LinkResumed
+        ):
+            # Every event on which the sender acts on a timeout or starts a delivery
+            # wait: it learns first whether the channel is shared now (decision 0107).
             self._events.append((target, ChannelShared(self._channel_shared())))
         self._events.append((target, event))
 

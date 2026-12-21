@@ -236,3 +236,36 @@ def test_off_a_shared_channel_the_ack_wait_is_the_a4_wait() -> None:
     resend = timeout(state, 0, 7_000)
     air = on_air(TX, resend.state, frames(resend), 7_100)
     assert StartTimer("ack:1:0", 7_100 + resend.state.rtt.timeout_ms()) in air.actions
+
+
+# ------------------------------------------------------------ pause and resume
+
+
+def test_a_delivery_wait_restarted_after_a_pause_is_paced_like_any_other() -> None:
+    from pyrsos.state import LinkResumed
+
+    state = replace(sent([b"a"], shared=True).state, loss=0.5)
+    paused = TX.step(state, LinkPaused(), 1_000).state
+    resumed = TX.step(paused, LinkResumed(), 50_000)
+    base = resumed.state.rtt.timeout_ms()
+    assert StartBackoff("ack:1:0", base, int(3 * 0.5 * base)) in resumed.actions
+    assert resumed.state.records[(1, 0)].round_ms == 50_000  # its wait starts now
+    lone = TX.step(
+        TX.step(replace(sent([b"a"]).state, loss=0.5), LinkPaused(), 1_000).state,
+        LinkResumed(),
+        50_000,
+    )
+    assert StartTimer("ack:1:0", 50_000 + base) in lone.actions  # off a shared channel: as before
+
+
+def test_a_record_that_ends_without_an_ack_lets_the_waiting_one_start() -> None:
+    state = sent([b"z" * (4 * PART)], shared=True).state
+    state = replace(state, window=1.0, decreased_ms=0, loss=0.5)
+    state = TX.step(state, SendRecord(1, b"next"), 0).state  # waits behind the window
+    assert [r.record_id for r in state.records.values() if r.started] == [0]
+    now = 0
+    while (1, 0) in state.records:  # record 0 times out until its tries are spent
+        now += 300_000
+        step = timeout(state, 0, now)
+        state = on_air(TX, step.state, frames(step), now + 100).state
+    assert state.records[(1, 1)].started  # the waiting record went out
