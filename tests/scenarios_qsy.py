@@ -214,9 +214,14 @@ def q02(seed: int) -> list[str]:
     """Duplicate or delayed COMMIT: the responder's instant never changes, and it
     stays within the relative timing bound of the initiator's.
 
-    Every COMMIT, a copy included, arrives within the bound: delay up to 800 ms,
-    jitter up to 300 ms and a copy up to 800 ms later. A COMMIT that arrives later
-    than the bound allows is a timing error, which Q04 sweeps (T6.5)."""
+    The two instants differ by how late the responder learns of a COMMIT after the
+    initiator's TX completion, plus the rounding of a repeat's remaining delay. In
+    Pyrsos-SIM that lateness is the path delay (up to 800 ms), its jitter (up to
+    300 ms) and, for a copy, its extra delay (up to 800 ms): 1.9 s at most, and the
+    rounding takes under 100 ms more, always earlier. So the worst-case relative
+    uncertainty of spec 3.6 stays within the 2 s bound, which is what QSY requires.
+    The simulated adapters declare no timestamp bounds yet: T6.5 does, with Q04
+    sweeping a timing error beyond the bound and Q05 an adapter that fails it."""
     rng = random.Random(f"q02:{seed}")
     path = replace(channel(seed), duplicate=0.5, duplicate_ms=rng.randint(0, 800))
     m = Move(seed, path)
