@@ -14,8 +14,12 @@ discovery frequency. The reliability targets of decision 0106 point 2 are not me
 configuration. The closest is QSY with sessions asked to move after they connect: 98.3% of
 records accepted (target 99%), 84.7% of runs with at least 99% of their records accepted
 (target 99%), and 96.2% of runs with every pair connected within 10 minutes (target 99%).
-The targets stay as decided. The remaining shortfall and its causes are listed under Open
-issues and carried into M7.
+The targets stay as decided. With QSY, almost every lost record belongs to a pair that never
+moved off the discovery frequency (see Where the shortfall comes from).
+
+The M6 gate of spec 15.2 also asks for beacon occupancy within its target and for glare to be
+resolved. Glare is resolved. Beacons stay within 5% on average, but not at every station, so
+that part of the gate is not met either.
 
 ## Scenario and method
 
@@ -36,7 +40,7 @@ Three configurations were run on the same 2,000 seeds (1 to 2,000):
 | With QSY, scenario of decision 0108 | each session is asked to move 90 s after its pair connects |
 
 The two QSY configurations answer different questions. The first measures QSY when the move
-is requested at a fixed time after calling; most pairs connect later than that and are never
+is requested at a fixed time after calling; a pair that connects later than that is never
 asked. The second measures QSY when every connected session has the chance to move.
 
 ## Metrics
@@ -81,7 +85,7 @@ QSY transactions:
 | Transactions per run | 3.07 | 5.35 |
 | Moved | 5,618 (91.6%) | 9,697 (90.6%) |
 | No answer to the proposal, session stayed | 432 | 852 |
-| Rendezvous failed, session recovered | 81 | 151 |
+| Rendezvous failed, session went into recovery | 81 | 151 |
 | Interruption of a successful move, 50th / 90th percentile | 85 / 111 s | 72 / 106 s |
 | Interruption of a failed transaction, 50th / 90th percentile | 71 / 151 s | 76 / 160 s |
 | Control airtime per transaction, moved / failed | 9.3 / 8.0 s | 8.5 / 7.9 s |
@@ -108,7 +112,8 @@ UID. Applications without such a check must provide their own.
 1. **Correctness:** met in all three configurations.
 2. **Reliability:** not met. The measured values are in the first table; the closest
    configuration, QSY (0108), is 0.7 points below the overall delivery target, 14.3 points
-   below the per-run target and 2.8 points below the connection target.
+   below the per-run target and 2.8 points below the connection target. A run has 60 records,
+   and one lost record leaves 98.3%, so a run reaches 99% only when every record is accepted.
 3. **QSY effectiveness:** met in both QSY configurations. Over all seeds, QSY (0105) accepts
    112,812 records against 90,025 and QSY (0108) 117,982. Pairs connected within 10 minutes
    number 11,896 and 11,920 against 11,704, and bursts on the discovery frequency fall from
@@ -116,10 +121,74 @@ UID. Applications without such a check must provide their own.
    118 and worse on 46 (at worst 12 records fewer); QSY (0108) is better on 1,912, equal on
    76 and worse on 12 (at worst 6 fewer).
 
+## Beacons and glare
+
+Beacon occupancy as each station hears it: its own beacons and those of every station whose
+path to it is audible, collided ones included, over the traffic window (seeds 1 to 300, the
+QSY runs as in decision 0108). The target of spec 6.2 is 5%.
+
+| | Without QSY | QSY (0108) |
+| --- | --: | --: |
+| Mean over stations | 4.7% | 2.4% |
+| Highest at one station | 7.5% | 7.4% |
+| Stations above 5% | 34% | 2% |
+
+About 41% of beacon arrivals are lost to collisions or to a station's own transmission.
+Stations then count fewer others than they could hear, 7.9 of 9.0 on average without QSY, both
+counting the station itself, and a lower count shortens the interval of spec 6.2.
+
+Glare is resolved: every pair whose stations call each other at the same time connected, 4,000
+of 4,000 over the 2,000 seeds with QSY (0108), 3,971 of them within 10 minutes.
+
 ## Where the shortfall comes from
 
-Measured on seeds 1 to 10 at six pairs without QSY, following every record that was not
-accepted (decision 0106 point 4):
+### With QSY
+
+Following every pair over the 2,000 seeds of QSY (0108) (decision 0106 point 4):
+
+| Pairs | Number | Records not accepted |
+| --- | --: | --: |
+| Moved to their working frequency | 9,697 | 1 |
+| Stayed on the discovery frequency | 2,303 | 2,017 |
+
+The losses gather in few runs: 1,694 runs lost nothing, and 70 runs lost ten records or more,
+1,285 together. Each of those 70 had at least three pairs that did not move, and 68 had at
+least four. The pairs that stay share one frequency and collide with each other; one pair
+failing alone is not the pattern, and only 14 pairs lost all ten of their records.
+
+Why pairs did not move:
+
+| Reason | Pairs | Records not accepted |
+| --- | --: | --: |
+| The session was not connected when the one request to move came | 1,300 | 1,078 |
+| No answer to the proposal | 852 | 786 |
+| Rendezvous failed | 151 | 153 |
+
+In 1,240 of the 1,300 the session was in link recovery. The scenario asks each pair to move once,
+and spec 12.5 leaves another attempt to the operator.
+
+The records of the 70 runs that were not accepted: 382 never sent, 375 delivered but not
+acknowledged, 329 received in part, 161 not received at all, 31 never started, 7 accepted after
+the close.
+
+To test this explanation, the same seeds were run with one change to the scenario: a pair that
+has not moved is asked again every 2 minutes. The protocol is the same.
+
+| | Asked once (0108) | Asked again |
+| --- | --: | --: |
+| Runs with a correctness violation | 0 | 0 |
+| Delivery ratio | 98.3% | 99.6% |
+| Runs with at least 99% of their records accepted | 84.7% | 90.5% |
+| Runs with every pair connected within 10 min | 96.2% | 96.9% |
+| Runs that lost ten records or more | 70 | 6 |
+| Pairs that moved, of 12,000 | 9,697 | 11,987 |
+
+This variant was chosen after the results were known, so it explains the shortfall and is not
+judged against decision 0106. Its per-run and connection figures are below the targets too.
+
+### Without QSY
+
+Measured on seeds 1 to 10 at six pairs, following every record that was not accepted:
 
 - **Records delivered but never acknowledged** were 28% of the failures: the record reached
   the receiving application, and the answer was lost on the way back.
@@ -146,6 +215,25 @@ Without QSY, pairs sharing one frequency, the same scenario at fewer pairs (seed
 
 Ten seeds show the trend; they do not support a reliability figure.
 
+## Pairs sharing working frequencies
+
+In the runs above each pair moves to a working frequency of its own. Here the six pairs move to
+fewer, asked again every 2 minutes as in the variant above (seeds 1 to 200, no correctness
+violation):
+
+| Working frequencies | 6 | 3 | 2 | 1 |
+| --- | --: | --: | --: | --: |
+| Pairs on each | 1 | 2 | 3 | 6 |
+| Records accepted | 99.8% | 99.3% | 98.2% | 83.9% |
+| Runs with every record accepted | 92.0% | 88.5% | 73.0% | 8.0% |
+| Pairs with all ten records accepted | 98.5% | 97.8% | 94.1% | 53.1% |
+| Pairs with five or fewer accepted, of 1,200 | 1 | 7 | 16 | 150 |
+| Fewest accepted by one pair, of 10 | 4 | 0 | 0 | 0 |
+
+The totals hide single pairs: with two pairs on a frequency 99.3% of records are accepted, and
+still one pair or more had none accepted. The figures describe this traffic, ten records a pair
+over 25 minutes; they are not a limit on how many stations a frequency can carry.
+
 ## COMMIT timing
 
 A successful move interrupts a session's data for a median of 72 s in QSY (0108). Most of this
@@ -157,24 +245,36 @@ timing of the first real link profile in M7.
 
 ## Open issues carried into M7
 
-1. **Answers under contention.** In the ten-seed study, 28% of the failures are records that
-   arrived but whose acknowledgement never reached the sender.
+1. **Answers under contention.** Records that arrived but whose acknowledgement never reached
+   the sender are 28% of the failures in the ten-seed study without QSY, and 29% in the 70 worst
+   runs with QSY.
 2. **Connecting under contention.** Pairs that connect late lose much of their time;
    3.8% of runs with QSY (0108) leave a pair unconnected after 10 minutes.
 3. **Records still queued at the close.** Part of this is the scenario's own deadline, with
    records submitted up to minute 27; the transport sets how long records wait, so delivery
    time is reported as a transport measure.
 4. **COMMIT timing,** as above.
+5. **Leaving a busy discovery frequency.** A pair whose move fails or cannot start stays where
+   the contention is. Whether an application asks again by itself is not decided.
+6. **Sessions one side has closed.** A responder keeps a session for up to about 18 minutes after
+   its peer closed it unheard (spec 8.2, 8.3). If the peer calls again meanwhile, the old session
+   counts as another one and the new session cannot move (decision 0101 point 16). In a variant
+   where initiators call again at once, not counting it changed delivery by less than 0.1 point.
+7. **Beacon occupancy.** Lost beacons lower the station count, which shortens the interval.
 
-Each is to be measured again with the first real modem before any protocol change is
-decided; the collision and busy-detection behaviour they depend on is the part of the
-simulator least likely to match a real modem.
+Issues 1 to 4 and 7 are measured again with the first real modem before any protocol change is
+decided, since they depend on collisions and busy detection. Issues 5 and 6 do not depend on the
+modem.
 
 ## Limits
 
-- Everything here runs on the simulated link profile. A simulated station senses a burst as
-  soon as it arrives; a real modem's busy detection and its latency are not yet measured.
+- Everything here runs on the simulated link profile. A simulated station senses a burst when it
+  arrives, after the path's delay, up to 1.1 s with its jitter. That delay is longer than a radio
+  path's and stands in for a modem's detection latency, which is not yet measured. The results
+  depend on it, and a real modem may do better or worse.
 - Path loss in the simulator is a fade below detection: a lost burst does not interfere, while
   a burst that arrives but cannot be decoded does. The twelve-station runs use no random loss.
 - One scenario family: one topology model, one traffic mix, one noise model.
 - The constants of decision 0107 are first values, not tuned.
+- The studies of beacons, of where records are lost, of moves asked again and of shared
+  frequencies used diagnostic scripts that are not in the repository.

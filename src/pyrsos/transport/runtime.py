@@ -629,8 +629,9 @@ class StationRuntime:
 
     def _route_request(self, frame: Frame, body: SessionRequest) -> None:
         source = frame.header.source  # type: ignore[union-attr]
-        if not self._on_discovery():  # decision 0101 point 16: heard off discovery
-            self.log.append((self.now(), f"request from {source} off the discovery frequency"))
+        if not self._on_discovery() or self._moving():  # decision 0101 point 16
+            where = "while a session moves" if self._moving() else "off the discovery frequency"
+            self.log.append((self.now(), f"request from {source} {where}: ignored"))
             return
         existing = next(
             (

@@ -11,7 +11,8 @@ pair's session moves to a working frequency of its own 90 s after the pair
 connects (decision 0108), whenever that is.
 
 Everything else is drawn from the scenario's own stream before the run: the
-paths, the connection times, the waits before calling again and the records.
+paths, the calls, the waits before calling again and the records. When a pair
+connects comes out of the run, and its move follows the first connection seen.
 The channel's draws are keyed by path and send time and do not depend on
 traffic (decision 0097). So the run with QSY and the run without differ only in
 what the protocol does.

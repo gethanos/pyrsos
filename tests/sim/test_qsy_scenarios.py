@@ -9,9 +9,18 @@ from pyrsos.codec.registry import FrameType
 from tests.scenarios_qsy import DIAL_HZ, SCENARIOS, WORKING, A, B, Move, instants, losing, run
 
 
-@pytest.mark.parametrize("scenario", sorted(SCENARIOS))
-def test_qsy_scenario(scenario: str) -> None:
-    problems = run(scenario)
+@pytest.mark.parametrize(
+    "cid",
+    [
+        pytest.param(c, marks=pytest.mark.conformance(c))
+        for c in ("Q01", "Q02", "Q03", "Q04", "Q05")
+    ],
+)
+def test_qsy_scenario(cid: str) -> None:
+    """Every scenario of one conformance ID: Q04 runs within and beyond the bound."""
+    names = [name for name in sorted(SCENARIOS) if name.split()[0] == cid]
+    assert names
+    problems = [p for name in names for p in run(name)]
     assert problems == [], "\n".join(problems[:20])
 
 
