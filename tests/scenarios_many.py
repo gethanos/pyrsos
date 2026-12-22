@@ -7,11 +7,12 @@ Every path between two stations of different pairs is audible or not, and each
 has its own signal-to-noise ratio, so hidden terminals and capture happen.
 Records go both ways in every pair at fixed times. A pair whose setup failed
 calls again after a wait, as an operator or application would. With QSY, each
-initiator moves its session to a working frequency of its own.
+pair's session moves to a working frequency of its own 90 s after the pair
+connects (decision 0108), whenever that is.
 
-Everything is drawn from the scenario's own stream before the run: the paths,
-the connection times, the waits before calling again, the records and the
-moves. The channel's draws are keyed by path and send time and do not depend on
+Everything else is drawn from the scenario's own stream before the run: the
+paths, the connection times, the waits before calling again and the records.
+The channel's draws are keyed by path and send time and do not depend on
 traffic (decision 0097). So the run with QSY and the run without differ only in
 what the protocol does.
 
@@ -57,7 +58,7 @@ SNR_DB = (5.0, 25.0)
 CALLS_WITHIN_MS = 30_000  # every initiator calls within this, so requests collide
 TRAFFIC_MS = 25 * 60_000  # records are submitted over this, after the calls
 RECORDS = 5  # per direction and pair
-MOVE_AFTER_MS = 90_000  # an initiator moves this long after its call
+MOVE_AFTER_MS = 90_000  # a session moves this long after its pair connected (0108)
 END_MS = START + 30 * 60_000  # every session is closed then
 PUMP_MS = 5_000  # how often the stations' outboxes try again
 REDIAL_MS = (30_000, 120_000)  # the wait before calling again after a failed setup
@@ -145,6 +146,7 @@ class Run:
     connected_at: list[int | None] = field(default_factory=lambda: [None] * PAIRS)
     attempts: list[int] = field(default_factory=lambda: [0] * PAIRS)  # calls per pair
     redial_at: list[int | None] = field(default_factory=lambda: [None] * PAIRS)
+    move_at: list[int | None] = field(default_factory=lambda: [None] * PAIRS)  # move due
 
     def __post_init__(self) -> None:
         self.plan = plan(self.seed)
@@ -161,8 +163,6 @@ class Run:
         sim = self.w.sim
         for pair, at in enumerate(self.plan.calls):
             sim.schedule(at, lambda pair=pair: self._call(pair))
-            if self.qsy:
-                sim.schedule(at + MOVE_AFTER_MS, lambda pair=pair: self._move(pair))
         for sub in self.plan.submissions:
             sim.schedule(sub.at_ms, lambda sub=sub: self.outbox.append(sub))
         sim.schedule(START, self._pump)
@@ -173,6 +173,13 @@ class Run:
         check_invariants(self.w)  # 30 more minutes, then spec 14.3
         on_the_air(self.w)
         self._account()
+        if self.qsy:  # each move falls due 90 s after its pair connected (decision 0108)
+            for pair, at in enumerate(self.connected_at):
+                due = None if at is None or at + MOVE_AFTER_MS >= END_MS else at + MOVE_AFTER_MS
+                self.w.expect(
+                    self.move_at[pair] == due,
+                    f"pair {pair}: move due at {self.move_at[pair]}, expected {due}",
+                )
         return self.w.problems
 
     def outcomes(self) -> dict[tuple[str, int, int, int], list[Any]]:
@@ -241,6 +248,7 @@ class Run:
         return next((s for s in self.w.connected(call) if s.peer == peer), None)
 
     def _move(self, pair: int) -> None:
+        self.move_at[pair] = self.w.sim.now_ms
         init, resp = INITIATORS[pair], RESPONDERS[pair]
         session = self._session(init, resp) or self._session(resp, init)
         if session is None:
@@ -273,6 +281,10 @@ class Run:
                 self._session(init, resp) or self._session(resp, init)
             ):
                 self.connected_at[pair] = self.w.sim.now_ms
+                if self.qsy:  # the session moves once it has settled (decision 0108)
+                    at = self.w.sim.now_ms + MOVE_AFTER_MS
+                    if at < END_MS:  # no move once the sessions are closed
+                        self.w.sim.schedule(at, lambda pair=pair: self._move(pair))
         if self.w.sim.now_ms < END_MS:
             self._redial()
             self.w.sim.schedule(self.w.sim.now_ms + PUMP_MS, self._pump)
