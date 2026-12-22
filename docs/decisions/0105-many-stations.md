@@ -28,12 +28,14 @@ found a defect that two stations never reach, and two checks that measured the w
    capture occurs. Each pair sends five records each way over 25 minutes. With QSY, each
    initiator moves its session 90 s after its call to a working frequency of its own, 5 kHz
    apart. At 30 minutes every session is closed, and the stations run 30 minutes more.
+   *Corrected in 0108: the move comes 90 s after the pair connects, not after its call.*
 3. **One plan, two runs.** Everything is drawn from the scenario's own stream before the run:
    the paths, the calls, the records and the moves, and the waits before calling again. A pair
    whose setup failed calls again after its next drawn wait, as an operator or application
    would, and a record waits in its station's outbox until its session is connected with a
    channel open. Those two follow what the protocol did; nothing else does. The channel's draws
    are keyed by path and send time (decision 0097), so the runs with and without QSY share them.
+   *Corrected in 0108: the move follows what the protocol did too, 90 s after the pair connects.*
 4. **What each run checks.** Invariants 1, 2 and 5 to 7 of spec 14.3, and over the whole capture
    the checks of the QSY scenarios: no burst while a radio settles, no discovery frame that
    announces a station or opens a session off the discovery frequency, no burst refused as not
