@@ -7,6 +7,8 @@ next step."""
 from dataclasses import replace
 from types import MappingProxyType
 
+import pytest
+
 from pyrsos.codec import DecodeContext, ProfileRef, decode_body, decode_envelope
 from pyrsos.codec.frames import QsyCandidate, QsyCommit, Resume
 from pyrsos.codec.registry import Capability, FrameType, ResumeCause
@@ -181,6 +183,28 @@ def test_a_request_heard_off_discovery_is_ignored() -> None:
     sim.run(until_ms=sim.now_ms + 60_000)
     assert any("off the discovery frequency" in note for _, note in a.runtime.log)
     assert len(a.runtime.sessions) == 1  # the moved session only
+
+
+@pytest.mark.parametrize("called", [A, B])
+def test_a_request_heard_while_a_session_moves_is_ignored(called: str) -> None:
+    """Regression: both stations are still on the discovery frequency while the QSY
+    frames are exchanged; a request heard then opened a second session there
+    (decision 0101 point 16)."""
+    sim, a, b, key = pair()
+    c = runtime_station(sim, cfg(C))
+    c.runtime.start()
+    sim.run(until_ms=sim.now_ms + 130_000)
+    a.runtime.move(key, TO_WORKING)
+    sim.run(until_ms=sim.now_ms + 12_000)
+    station = {A: a, B: b}[called]
+    assert [s.state.phase for s in station.runtime.sessions.values()] == [Phase.QSY]
+    assert station.runtime.dial_hz == DIAL_HZ
+    c.runtime.connect(called, (IM.app,))
+    sim.run(until_ms=sim.now_ms + 20_000)
+    assert any(f"request from {C}" in note for _, note in station.runtime.log)
+    assert len(station.runtime.sessions) == 1  # the moving session only
+    sim.run(until_ms=sim.now_ms + MOVE_MS)
+    assert a.runtime.dial_hz == WORKING == b.runtime.dial_hz  # the move went on
 
 
 def test_a_moved_session_recovers_on_its_working_frequency() -> None:
