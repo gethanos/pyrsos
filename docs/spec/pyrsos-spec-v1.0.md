@@ -902,6 +902,8 @@ QSY moves an established session from the discovery channel to a working channel
 
 Frequencies are the transceiver's USB dial frequency in Hz. The link profile defines the occupied passband relative to the dial; validation checks both edges of that passband against the channel profile and band plan. A QSY keeps the session's link profile; changing profile requires a new session. Cross-band QSY is rejected unless both stations are explicitly configured to allow it.
 
+**Reachable candidates.** A station uses a candidate only where its operator has declared that it transmits without first keying a tuning carrier, since none may be keyed during a rendezvous (12.3). The station's configuration lists frequency ranges in Hz; a candidate is reachable when the occupied passband of the link profile's widest mode, at that dial, lies inside one range, both ends included. The declaration is the operator's assertion; a radio's frequency coverage is not evidence of it. A station that declares no range proposes no QSY and rejects every proposal with reason 3. Each station checks candidates against its own declaration only: the initiator proposes only candidates reachable for itself, and a proposal is no evidence that the responder can reach them. The responder selects the first candidate, in the initiator's order, that passes all its checks; when none is reachable, it rejects with reason 3.
+
 ### 12.2 Frames (session envelope)
 
 | Frame | Fields |
@@ -957,6 +959,16 @@ If the confirmation window ends without CONNECTED, both stations stop data, retu
 | Responder | QSY\_RENDEZVOUS | Confirmation window ends | Return; listen | LINK\_RECOVERY |
 
 A QSY proposal reserves nothing and authorizes nothing. Operator authorization and channel assessment still apply on the new frequency.
+
+### 12.7 The station's radio
+
+A QSY retunes the station's radio, which its discovery and all its sessions share. A station with one radio:
+
+- proposes QSY only for its only session, and as responder rejects with reason 3 while it has another session;
+- opens and accepts no other session while one of its sessions is in a QSY transaction or the radio is off the discovery frequency, and ignores a session request heard then;
+- sends no discovery-envelope frame off the discovery frequency except RESUME and RESUME\_ACK, which belong to a session and go out on the frequency it is on;
+- sends nothing while a retune is pending or settling, and nothing at all if it cannot return to the discovery frequency, until the operator retunes the radio;
+- returns to its discovery channel when a moved session closes (8.5), for any reason, including a recovery that ends without the session, and sends nothing until it has settled there. A moved session that loses its link recovers on the working frequency (8.3), so the station stays there until that recovery ends.
 
 ## 13. Security, gateway and regulation
 
@@ -1221,7 +1233,7 @@ Nothing is open for development: every item below is a decided default that meas
 | Authentication | None in v1, not planned | Only via an enhancement proposal after a regulatory check |
 | Licensing and governance | Section 15.3 | Fixed |
 | Regulatory review | A task before RF trials (M8); every RF behaviour is configurable, so code structure does not depend on its outcome | Before M8 |
-| Antenna tuning during QSY | A tuning carrier is never keyed in a rendezvous (12.3); how a station treats a candidate it cannot reach without one is open | When QSY is built (M6) |
+| Antenna tuning during QSY | A tuning carrier is never keyed in a rendezvous (12.3); a station uses only candidates its operator has declared reachable without one (12.1). A tuner that restores a remembered setting without a carrier is not counted | After measuring tuner memory on hardware |
 | Hardware beyond radio and tuner (external tuners, rotators, antenna switches) | Gateway hardware adapters, separate from modem adapters; outside this specification | When a station needs them |
 | Reliable streams, ordered delivery, read receipts, file transfer, store-and-forward | Deferred; records, channels and TLVs already leave room | When an application needs them |
 
@@ -1275,7 +1287,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Revision | Date | Changes |
 | --- | --- | --- |
-| 1.0 rev 13 | draft | 7.6, 7.7 and A.4: on a shared channel the record sender stretches its delivery ACK waits and limits new parts in flight by a congestion window, from its own loss estimate; nothing changes on a channel the station shares with no one (decision 0107). No byte on the air changed |
+| 1.0 rev 13 | draft | 7.6, 7.7 and A.4: on a shared channel the record sender stretches its delivery ACK waits and limits new parts in flight by a congestion window, from its own loss estimate; nothing changes on a channel the station shares with no one (decision 0107). 12.1: which candidates a station can reach without a tuning carrier (decision 0100); 12.7: how sessions share the station's radio during and after a QSY (decision 0101); 16.1 row on antenna tuning during QSY. No byte on the air changed |
 | 1.0 rev 12 | 2026-12-05 | 3.5 defines `degraded`: valid bursts still, named reduced capabilities, `failed` otherwise; 13.3 says what each adapter health state does to transmission and keeps adapter and radio recovery apart (decision 0071). 13.2 states what is normative: the safety and security rules for a gateway that offers an API; the reference implementation's resource and event names are informative, and an implementation need not offer this API. 6.3: a Request ID stays reserved toward its peer while its session lives and 240 s after it closes (decision 0075). 7.1 says what a channel close does to undecided and accepted records at each end, and 7.3 why an expired incomplete record is 0x84; 8.3 stops the record delivery timers during recovery (decision 0072). 8.3: CALLSIGN_ID never ends recovery, and DISCONNECT during recovery closes (decision 0073). 7.1: a closed channel sends nothing more and its number starts afresh; refusals are cached for duplicates; an OPEN in the quarantine is refused (decision 0074). 7.9: a retransmission stays in its channel's class, ahead of new data there (decision 0077). 11.6: what very poor lets through, and lost starting recovery (decision 0077). 3.5: how long a channel assessment holds; 13.3: the energy threshold is the busy detector's, and the controller keys only on a quiet assessment (decision 0078). No byte on the air changed |
 | 1.0 rev 11 | 2026-11-28 | Pyrsos-IM: a message whose record ended REJECTED 0x03 (channel closed) is Pending retry, not Failed (10.4, decision 0064). 13.2 lists the gateway event `message.received` with its payload (decision 0056). Editorial: enhancement proposals named in full (15.3, 16); the AGPL row states the source obligation exactly (15.3); M7 candidates (15.2); non-goals (1). No byte on the air changed |
 | 1.0 rev 10 | 2026-11-27 | Public interoperability freeze (decision 0047, section 1); clarifications from building and testing the reference implementation, no byte on the air changed (decision 0048): adapter channel assessment (3.5); Session ID halves kept across restarts (4.2); channel access cannot prevent collisions (6.2); refused channels carry no parameters (6.4, 7.1); ERROR 0x0003 only for otherwise valid record frames, datagrams on channel 0 or 255 discarded, channel numbers quarantined (7.1); record-ID window for records arriving out of order (7.2); incomplete-record slots and admission (7.3); when a change counts as reported, and what a LINK\_PROBE is answered with (7.4); retry limits per fragment, local failures counted apart, the ACK wait, cancel (7.6); credit as a snapshot, its computation and its scope (7.7); datagram loss (7.8); local cancel of an unanswered request (9.1); the delay assumption of invariant 1 (14.3); S07 outcome (14.4); a lost RATE\_CONFIRM (A.5) |
