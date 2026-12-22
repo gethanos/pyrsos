@@ -143,11 +143,13 @@ on Linux. There is no modem yet, so nothing is sent over the air.
   - Verified on hardware so far: the Xiegu G90, which was also set up in the browser. Verified
     radios are in [docs/radios](docs/radios/README.md); before connecting yours, read
     [TESTING.md](TESTING.md).
-- **In progress, in simulation:** many stations on one channel, each on its own frequency, and
-  moving a session off the calling frequency: built, and tested against lost, repeated and late
-  frames and against timing errors. Several busy sessions on one channel: senders pace
-  themselves when they hear other stations, so heavy contention slows delivery instead of
-  flooding the channel; delivery under heavy contention is still below target.
+- **Works, in simulation, with many stations:** twelve stations calling on one frequency,
+  and sessions moving off the calling frequency to frequencies of their own, tested against
+  lost, repeated and late frames and against timing errors. With the moves, 98.3% of the
+  records submitted are accepted, below the target of 99%; the
+  [performance report](docs/reports/m6-performance.md) says where the rest are lost and what
+  is still open. Senders pace themselves when they hear other stations, so heavy contention
+  slows delivery instead of flooding the channel.
 - **Not yet:** messages over a real radio, real modems, and moving off the calling frequency on
   the air. Those are the next milestones, in the
   [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).

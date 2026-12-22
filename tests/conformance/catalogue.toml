@@ -12,8 +12,8 @@
 # (T1.8 sets "M1", T2.6 "M2", ...). CI gate 7 (Guide 7.4) then requires exactly
 # one passing test per ID whose milestone is at or below it.
 
-enforced_milestone = "M5"
-claimed_extensions = []
+enforced_milestone = "M6"
+claimed_extensions = ["qsy"]
 
 [ids]
 C01 = { milestone = "M1", area = "Codec", test = "CRC-32C of 123456789 is 0xE3069283" }
