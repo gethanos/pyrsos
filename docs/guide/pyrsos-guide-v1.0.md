@@ -832,6 +832,8 @@ radio, in this order, before M6:
   radio events, and the gateway process for a real station (decision 0089), and the built-in
   tuner started on the operator's request (decision 0090); level calibration
   comes with the first modem (M7), because it needs transmit audio (decision 0088).
+  Its goal: on a clean Linux machine, a radio with built-in USB is set up in under five minutes
+  by choosing only its model and USB port.
 - **Station setup in the browser** (decision 0094), in three pull requests: setup mode
   with its loopback checks, the one-time code and the claim (done); the setup endpoints on the
   setup module shared with the terminal wizard, which gains the built-in tuner step for both,
@@ -863,6 +865,33 @@ M6 is closed with two parts of its gate not met, by decision 0109: the reliabili
 | T6.6 | Multi-station scenarios: 10 or more stations, simultaneous beacons and requests, hidden terminals, capture, each run with and without QSY on the same seeds and configuration; all traffic is scheduled from the scenario's own stream before the run, and channel conditions do not depend on traffic (decision 0097), so the two runs differ only in what the protocol does | Invariants of spec 14.3 hold over the nightly seed count |
 | T6.7 | Performance report from T6.6. Metrics defined before measuring: delivery ratio (records accepted over records submitted), latency (submission to ACCEPTED, with undelivered records counted separately, never as a latency), airtime per accepted record (collided transmissions included), collision rate (collided arrivals over arrivals heard, after deafness), QSY control airtime (QSY frames, LINK_PROBE and LINK_PROBE_REPLY carrying a transition ID, and RESUME with cause 1), and QSY interruption time (each session's time without data from QSY_PROPOSE to CONNECTED); for both QSY measures, failed transactions are included and also reported separately | Gate M6: report published, Q01 to Q05 pass, catalogue claims `qsy` |
 
-### M7 onward
+### M7 First real link profile
 
-M7 evaluates real modems and registers the first interoperable link profile, and brings the guided ALC and level calibration of station setup, which needs the modem's transmit audio (decision 0088); between M7 and M8 the station parts come to Windows, measured on the maintainer's station during M7's hardware tests and verified on Linux and Windows in one session before the field tests (decision 0095); M8 is RF trials after the regulatory review; M9 to M11 follow spec 15.2. Tasks for those milestones are written when M6 closes, using measurements from the simulator. Measurement rules for M7 onward: a channel simulator or bench is trusted only after it reproduces published figures for a known modem; adapters for modems with a deterministic test backend (for example a virtual-clock audio socket) run in CI on it; and results that did not work out are kept in decision notes with the ones that did. Station setup (section 4.1) comes first after the first public release, with T5.8 (see above). It is done when, on a clean Linux machine with real hardware, a radio with built-in USB is set up in under five minutes by choosing only its model and USB port. It must be finished before M7, whose modem setup reuses its discovery.
+M7 evaluates open modems, writes the first link profile meant for the air and runs Pyrsos-IM over it: first through a simulated radio channel, then through sound cards and a radio into a dummy load. Its gate is that of spec 15.2: one registered profile passes K04 and K05 in a Watterson simulation. Nothing is sent on the air in M7; that waits for the review of M8.
+
+Rules for every task:
+
+- A channel simulator or bench is trusted only after it reproduces published figures for a known modem.
+- The adapter of a modem that can run without a sound card and faster than real time runs in CI that way.
+- Results that did not work out are kept in decision notes with the ones that did.
+- Timers, pacing (decision 0107) and the spacing of COMMIT change only from measurements of the profile. The targets of decision 0106 stay.
+
+| ID | Task | Done when |
+| --- | --- | --- |
+| T7.1 | Modem evaluation at the desk. Candidates: the raw data modes of the codec2 library, Mercury, ARDOP and FreeDATA. Criteria: those of spec 15.2, 3.5 and 11, and four questions: can a caller send and receive single frames without the modem's own connection; how soon and how reliably a busy channel is sensed; does the receiver follow a mode with another bandwidth; can the audio offset be set for each transmission. It includes a trial of the leading candidate between two programs on one computer through virtual sound devices | A decision note answers every question for each candidate, says which answers were measured and which were read, and chooses the first waveform and the software that produces it |
+| T7.2 | Audio channel bench: a Watterson channel between modems, with noise, fading, frequency offset and overlapping signals, without real time | It reproduces the published packet results of the chosen waveform at their signal-to-noise ratios, or the difference is explained; a short form runs in CI |
+| T7.3 | The link profile, under an experimental ID: length and padding, MTU and segmentation, robust mode, mode ladder with the occupied bandwidth of each mode, burst limits, half-duplex timing, link ARQ or none (spec 11) | Every item of spec 11.8 is written, with golden vectors for its framing |
+| T7.4 | The modem adapter: exact frames, job events, cancellation, backpressure, health, busy detection, SNR and the timing declaration (spec 3.5, 3.6). The modem never keys the radio; PTT stays with the transmit controller | K01 to K03 pass on it in the bench; its detection delay and timing bounds are measured and declared |
+| T7.5 | Rate control over the profile's ladder, the mode limited by what the channel profile allows as well as by link quality | K04 in the bench, including a change of occupied bandwidth and its rollback |
+| T7.6 | Pyrsos-IM between two gateways over the profile in the bench; the transport and Pyrsos-IM tests on two adapters | K05; each message delivered once over fading channels, across lost links and restarts |
+| T7.7 | The simulator recalibrated with the profile's airtimes, bandwidths, detection delay and interference, and the twelve-station runs of M6 repeated | A report against decision 0106 and the beacon target; each open issue of the M6 report is decided, or carried on with its reason |
+| T7.8 | The modem on sound cards in the gateway: the devices station setup found, playback and capture, and the order of PTT, audio and release under the transmit controller | Two gateways on one computer exchange messages through sound devices; losing the sound device during a transmission releases PTT |
+| T7.9 | Station setup for the modem: the radio's data mode set and read back, guided level and ALC calibration (decision 0088) | It works in the browser and in the terminal, and the levels are stored with the station |
+| T7.10 | Hardware session on the maintainer's station, into a dummy load: levels, spectrum, PTT timing, and faults during a transmission; in the same sitting, the Windows measurements of decision 0095 point 3. A test between two radios through attenuators is made when a second radio is available; it is not part of the gate | The results are in decision notes, and what was not tested is said to be unverified |
+| T7.11 | Registration: the profile's definition, golden vectors and failure tests published, with an ID in the interoperable range | Gate M7: the registered profile passes K04 and K05 in the Watterson bench |
+
+T7.1 and T7.2 can change the tasks that follow; the change is made here, with its reason. T7.7 can run beside T7.8 to T7.10.
+
+### M8 onward
+
+Between M7 and M8 the station parts come to Windows, measured on the maintainer's station during M7's hardware session and verified on Linux and Windows in one session before the field tests (decision 0095). M8 is RF trials after the regulatory review; M9 to M11 follow spec 15.2. Tasks for those milestones are written when the milestone before them closes.
