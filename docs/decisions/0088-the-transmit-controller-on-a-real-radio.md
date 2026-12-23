@@ -104,3 +104,5 @@ after it has released.
    transmission at its airtime and inhibiting a radio that stays keyed until it reads back
    released; a keyed read anywhere in the confirmation window. With no settling period and no
    window the tests of a stuck radio, a stuck line and the controller's stuck case fail.
+
+*Changed in 0119: every early end of a transmission releases PTT by the direct path at once, stops the modem, and reads PTT back.*

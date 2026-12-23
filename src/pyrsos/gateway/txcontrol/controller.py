@@ -11,11 +11,32 @@ any failure raises ``TxDenied`` and keys nothing.
 **A grant's life** (``Phase``): ``READY`` when given; ``KEYING`` while its key
 command is out, with the watchdog already armed for the planned airtime or the
 key-down limit, whichever is shorter; ``KEYED``; ``UNKEYING`` while its unkey
-command is out, at its end or when the watchdog or an adapter fault cuts it;
-``VERIFYING`` while PTT is read back from the radio; ``ENDED`` once PTT reads
-back released, or when a fault drops it. Its key-down time counts for the duty
-cycle from keying to unkeying. The grant holds the radio from ``KEYING`` until
-it ends, so nothing else keys meanwhile.
+command is out, at its own end; ``VERIFYING`` while PTT is read back from the
+radio, after its own end or an early one; ``ENDED`` once that is over. Its
+key-down time counts for the duty cycle from keying to unkeying. The grant holds
+the radio from ``KEYING`` until it ends, so nothing else keys meanwhile.
+
+**An early end** (decision 0119) is any end of a transmission but its own: the
+watchdog, an adapter fault, a radio fault, an emergency stop, a key command
+that fails or returns too late, or any other fault while the grant is
+``KEYING`` or ``KEYED``. There is one rule for all of them. In one step PTT is
+released by the most direct path the radio offers and the modem is told to stop
+(``on_cut``): sound left playing could key a radio on VOX, or go out under the
+next grant. The grant is marked ``cut``, and its burst counts as not sent,
+whatever the modem says afterwards. Then, in ``VERIFYING``, the radio is unkeyed
+once more by the normal command and PTT is read back; the grant holds the radio
+until that is over. A PTT that reads keyed is ``ptt_stuck``; one that cannot be
+read inhibits as ``ptt_unverified``, or keeps the reason of the fault that ended
+the transmission. Whatever ends the grant again meanwhile releases PTT again and
+has it read back once more, so that no readback begun before a release decides.
+What inhibits transmission is up to the cause: the watchdog and an adapter fault
+do not by themselves, the faults below do.
+
+**A late key.** A key command that returns after its grant was cut may have keyed
+the radio after the release. It is an early end once more, from ``ENDED`` too:
+PTT is released and read back again, transmission is inhibited as
+``ptt_unverified``, and the grant is refused to whoever was entering it, so no
+sound is ever played under it.
 
 **A tune** (spec 13.2, 13.3; decision 0090) is a grant too, checked like any
 other, with the key-down limit as its planned airtime, reserved in the duty
@@ -45,7 +66,8 @@ returns after its grant ended, a readback that finds PTT still keyed, a radio
 fault, an emergency stop, a tune past the key-down limit and a fault found
 outside the controller (``inhibit``, such as start-up's PTT check) all take one
 path: transmission inhibited first,
-the grant ended with its key-down time counted, and PTT released by the most
+then a transmission under way ended early, as above, or any other grant ended
+with its key-down time counted, and PTT released by the most
 direct path the radio offers (Guide 4, PTT release paths). The inhibit holds
 until ``recovered()``, with nothing in flight, finds the radio healthy and PTT
 read back released, and no fault has taken the fault path while that readback
