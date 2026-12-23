@@ -25,7 +25,7 @@ SAMPLE_BYTES = 2
 # and found the same (decision 0111).
 MIN_INTERFACE = 15
 _CRC_BYTES = 2
-_RX_BIT_ERRORS = 0x8  # freedv_api.h: FREEDV_RX_BIT_ERRORS
+_RX_SYNC, _RX_BIT_ERRORS = 0x2, 0x8  # freedv_api.h: FREEDV_RX_SYNC, FREEDV_RX_BIT_ERRORS
 
 
 class Codec2Error(Exception):
@@ -47,9 +47,9 @@ class DatacMode(Enum):
 
 @dataclass(frozen=True, slots=True)
 class Received:
-    """A payload whose checksum passed."""
+    """The end of a burst. ``payload`` is None when its checksum failed."""
 
-    payload: bytes
+    payload: bytes | None
     end_sample: int  # samples taken from the audio when it was complete
     snr_db: float  # the modem's own estimate, in 3 kHz
 
@@ -158,7 +158,7 @@ class DatacModem:
         return (ctypes.c_short * count)()
 
     def receive(self, audio: bytes) -> list[Received]:
-        """Takes the next piece of audio, of any length; returns what it completed."""
+        """Takes the next piece of audio, of any length; returns the bursts that ended."""
         lib, modem, found = self._lib, self._modem, []
         self._pending += audio
         at = 0
@@ -170,11 +170,18 @@ class DatacModem:
             at += len(piece)
             self._taken += count
             size = lib.freedv_rawdatarx(modem, self._frame, piece)
-            if size > 0 and not lib.freedv_get_rx_status(modem) & _RX_BIT_ERRORS:
+            if lib.freedv_get_rx_status(modem) & _RX_BIT_ERRORS:
+                found.append(Received(None, self._taken, self._snr_db()))
+            elif size > 0:
                 payload = self._frame.raw[: self.mode.payload_bytes]
                 found.append(Received(payload, self._taken, self._snr_db()))
         self._pending = self._pending[at:]
         return found
+
+    @property
+    def in_burst(self) -> bool:
+        """The receiver has found the start of a burst and not yet its end."""
+        return bool(self._lib.freedv_get_rx_status(self._modem) & _RX_SYNC)
 
     def _snr_db(self) -> float:
         sync, snr = ctypes.c_int(), ctypes.c_float()

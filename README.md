@@ -153,7 +153,7 @@ on Linux. Messages do not pass through a modem yet, so nothing is sent over the 
 - **In progress, the first modem:** two open waveforms are chosen and measured on a simulated radio
   channel ([decision 0111](docs/decisions/0111-the-audio-channel-bench.md)), and the
   [link profile](docs/profiles/pyrsos-datac.md) that carries Pyrsos over them is written, as an
-  experimental one.
+  experimental one, and its modem adapter carries frames across that channel.
 - **Not yet:** messages through a modem or over a real radio, and moving off the calling frequency on
   the air. Those are the next milestones, in the
   [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).

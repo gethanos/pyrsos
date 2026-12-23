@@ -66,7 +66,8 @@ for DATAC1.
 - A receiver accepts a frequency offset of 50 Hz, and none of 60 Hz, in every mode.
 - When two DATAC3 bursts overlap, the stronger one arrived 10 times of 10 from 6 dB above the
   other, 8 times at 3 dB, and the first of two equal ones 3 times. The weaker one never did. The
-  simulator's capture margin is 6 dB (decision 0097).
+  simulator's capture margin is 6 dB (decision 0097). *Corrected in 0113: this holds when the
+  stronger burst starts first; one that starts after the receiver has found the weaker is lost.*
 
 ## Limits
 

@@ -43,7 +43,8 @@ every path had 5 dB or more, so DATAC4's reach counted for nothing.
    where DATAC4 works about 4 dB lower.
 3. **DATAC1 is the faster mode,** for record and datagram frames, on channels that permit its
    bandwidth. Sessions start in DATAC3 and move up when the receiver asks. On the same bench 38%
-   of its bursts arrive at 3 dB, 82% at 5 dB and 99% at 8 dB, which gives the first rate criteria.
+   of its bursts arrive at 3 dB, 82% at 5 dB and 99% at 8 dB, which gives the first rate criteria. *Corrected in 0113: these are true
+   ratios, and the modem's estimate reads lower, so the profile states the criteria in its terms.*
 4. **DATAC4 is left out of this profile, not out of Pyrsos.** A profile's robust mode has to be its
    most robust one (spec 11.2), so with DATAC4 in the ladder every control frame would use it. It
    can carry a weak-signal profile of its own.
