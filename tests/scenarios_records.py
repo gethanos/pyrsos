@@ -28,7 +28,7 @@ from pyrsos.state.interface import Step
 from pyrsos.state.records import RecordSender, SenderState
 from pyrsos.transport.runtime import Answer, ReceivedRecord, RuntimeConfig
 from tests.scenarios import World, check_invariants
-from tests.sim_runtime import runtime_station
+from tests.sim_runtime import on_the_modem, runtime_station
 
 SEEDS = int(os.environ.get("PYRSOS_SCENARIO_SEEDS", "20"))
 SIM = ProfileRef(0x8001, 1)
@@ -162,7 +162,8 @@ def _run(w: World, rng: random.Random) -> None:
     # Invariant 10: a sender ends in a mode its receiver confirmed (or mode 0),
     # data went out in an unconfirmed mode at most twice per change (checked as
     # it happened), and mode 0 worked throughout: every record above ended.
-    for sender, receiver in ((A, B), (B, A)):
+    # The modem's own rate control has its own tests (decision 0116).
+    for sender, receiver in () if on_the_modem() else ((A, B), (B, A)):
         confirmed = {0} | {
             int(line.split()[3].rstrip(","))
             for line in w.stations[receiver].adapter.rate.log

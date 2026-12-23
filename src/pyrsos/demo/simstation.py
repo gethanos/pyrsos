@@ -86,6 +86,10 @@ class SimPort:
         self.adapter.listener = self.on_event
         self.controller.on_cut = self._cut
 
+    def attached(self) -> None:
+        """The runtime is in place: the detector's first word (decision 0078)."""
+        self.on_event(self.adapter.assessment())
+
     def _cut(self) -> None:
         """The watchdog cut PTT: ask the adapter to stop the job as well. Its end
         is then reported as not sent, whatever it says (decision 0079)."""
@@ -95,6 +99,10 @@ class SimPort:
     @property
     def channel_sensing(self) -> bool:
         return self.adapter.capabilities.channel_sensing
+
+    def passband_hz(self, job: TxJob) -> tuple[int, int]:
+        """What the job occupies above the dial, for the controller's check."""
+        return PASSBAND_HZ
 
     def on_air_ms(self, frame: bytes, robust: bool) -> int:
         """PTT on, then the burst (A.2, A.4); in the data mode unless robust."""
@@ -128,7 +136,9 @@ class SimPort:
         # A rate burst of the simulated modem may still be on the air ahead of the
         # job (decision 0045): the grant covers it too.
         rate_burst = PTT_ON_MS + sim_profile.airtime_ms(4, sim_profile.ROBUST_MODE) + 20
-        request = TxRequest(CHANNEL_PROFILE, self.dial_hz, PASSBAND_HZ, airtime + rate_burst + 100)
+        request = TxRequest(
+            CHANNEL_PROFILE, self.dial_hz, self.passband_hz(job), airtime + rate_burst + 100
+        )
         try:
             grant = run_now(self.controller.request(request))
             run_now(grant.__aenter__())
@@ -255,6 +265,29 @@ def runtime_station(
         timing_uncertainty_ms=timing_uncertainty_ms,
         rx_late_ms=rx_late_ms,
     )
+    return assemble(
+        sim,
+        config,
+        adapter,
+        SimPort,
+        duty_fraction=duty_fraction,
+        half_store=half_store,
+        radio=radio,
+    )
+
+
+def assemble(
+    sim: Simulation,
+    config: RuntimeConfig,
+    adapter: SimAdapter,
+    port_type: type[SimPort],
+    *,
+    duty_fraction: float = 0.5,
+    half_store: HalfStore | None = None,
+    radio: SimRadio | None = None,
+) -> RuntimeStation:
+    """The station around ``adapter``: its transmit controller, port and runtime."""
+    name = config.station.callsign
     # The frame and burst sizes are the link profile's, as the adapter declares them
     # (spec 11.1, decision 0044).
     config = config.for_adapter(adapter.capabilities)
@@ -271,7 +304,7 @@ def runtime_station(
         policy,
         channel_sensing=adapter.capabilities.channel_sensing,
     )
-    port = SimPort(adapter, controller)
+    port = port_type(adapter, controller)
     # A simulated station without a store has no earlier life: its history in
     # memory covers all of it. With a store it is a gateway that may have run
     # before, and the store decides (decision 0080).
@@ -283,7 +316,7 @@ def runtime_station(
     port.runtime = runtime
     if qsy_off is not None:
         runtime.log.append((runtime.now(), qsy_off))
-    port.on_event(adapter.assessment())  # the detector's first word (decision 0078)
+    port.attached()
     return RuntimeStation(runtime, adapter, controller, port)
 
 

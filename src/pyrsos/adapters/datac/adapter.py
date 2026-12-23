@@ -153,6 +153,8 @@ class DatacAdapter:
                 measured=device.measured,
             ),
             frames_per_burst=FRAMES_PER_BURST,
+            ack_initial_ms=profile.ACK_INITIAL_MS,
+            robust_burst_ms=profile.PTT_ON_MS + profile.MODES[profile.ROBUST_MODE].burst_ms,
         )
         self._library = library
         self._is_open = False
@@ -243,6 +245,11 @@ class DatacAdapter:
             await self._wakeup.wait()
 
     # ------------------------------------------------------------ transmitting
+
+    @property
+    def playing_mode(self) -> int:
+        """The mode of the burst on the device, or of the last one."""
+        return self._playing_data[0]
 
     def permit(self, modes: frozenset[int]) -> None:
         """The modes the channel profile in use permits, by their occupied bandwidth.
@@ -450,6 +457,21 @@ class DatacAdapter:
         if busy != self._busy:
             self._busy = busy
             self._emit(HealthEvent(Health.BUSY if busy else Health.READY, at_ms=at_ms))
+
+    def retuned(self) -> None:
+        """The radio is on another frequency: nothing heard before says anything about
+        this one, so the receivers, the noise floor and the assessment start afresh.
+        READY or BUSY follows once there is one."""
+        if not self._is_open:
+            return
+        for receiver in self._receivers.values():
+            receiver.close()
+        library = self._library()
+        self._receivers = {
+            mode: ModeReceiver(library, m.waveform) for mode, m in profile.MODES.items()
+        }
+        self._detector, self._busy, self._heard = BusyDetector(), None, 0
+        self._overlap = False
 
     # ---------------------------------------------------------------- failures
 

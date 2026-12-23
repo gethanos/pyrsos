@@ -98,6 +98,7 @@ class SenderConfig:
     retries: int = FRAGMENT_RETRIES
     frames_per_burst: int = FRAMES_PER_POLL  # the link profile's, as the adapter declares it
     local_failures: int = LOCAL_FAILURES
+    ack_initial_ms: int = ACK_INITIAL_MS  # before a round trip was measured: the link profile's
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,16 +108,18 @@ class Rtt:
     srtt: float | None = None
     rttvar: float = 0.0
     backoff: int = 0
+    initial_ms: int = ACK_INITIAL_MS  # until the first sample
 
     def timeout_ms(self) -> int:
-        base = ACK_INITIAL_MS if self.srtt is None else self.srtt + 4 * self.rttvar
+        base = self.initial_ms if self.srtt is None else self.srtt + 4 * self.rttvar
         return int(min(ACK_MAX_MS, max(ACK_MIN_MS, base) * 2**self.backoff))
 
     def sample(self, rtt_ms: int) -> Rtt:
         if self.srtt is None:
-            return Rtt(float(rtt_ms), rtt_ms / 2, 0)
+            return replace(self, srtt=float(rtt_ms), rttvar=rtt_ms / 2, backoff=0)
         rttvar = 0.75 * self.rttvar + 0.25 * abs(self.srtt - rtt_ms)
-        return Rtt(0.875 * self.srtt + 0.125 * rtt_ms, rttvar, 0)
+        srtt = 0.875 * self.srtt + 0.125 * rtt_ms
+        return replace(self, srtt=srtt, rttvar=rttvar, backoff=0)
 
     def timed_out(self) -> Rtt:
         return replace(self, backoff=min(self.backoff + 1, ACK_MAX_BACKOFF))
@@ -307,7 +310,8 @@ class RecordSender:
     config: SenderConfig
 
     def initial(self) -> SenderState:
-        return SenderState(credit=self.config.initial_credit)
+        rtt = Rtt(initial_ms=self.config.ack_initial_ms)
+        return SenderState(credit=self.config.initial_credit, rtt=rtt)
 
     def step(self, state: SenderState, event: Event, now_ms: int) -> Step[SenderState]:
         out = self._dispatch(state, event, now_ms)

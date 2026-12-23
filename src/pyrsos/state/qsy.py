@@ -200,7 +200,7 @@ class QsyConfig:
     response_wait_ms: int = RESPONSE_WAIT_MS
     proposal_retries: int = 3
     commit_retries: int = 3
-    commit_airtime_ms: int = 2_500  # a robust burst on Pyrsos-SIM
+    commit_airtime_ms: int = 2_500  # a robust burst, as the adapter declares it
     retune_margin_ms: int = 2_000
     rendezvous_interval_ms: int = RESPONSE_WAIT_MS
     relative_timing_bound_ms: int = 2_000

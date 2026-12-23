@@ -72,6 +72,15 @@ class _Arrival:
     path: AudioPath
 
 
+def _unit_power(audio: bytes) -> Samples:
+    burst = np.frombuffer(audio, np.int16).astype(np.float64)
+    power = float(np.mean(burst**2)) if len(burst) else 0.0
+    if power == 0.0:
+        raise ValueError("a burst has to have a sound")
+    normal: Samples = burst / math.sqrt(power)
+    return normal
+
+
 def _white(seed: int, name: str, start: int, count: int) -> Samples:
     """``count`` standard normal values of the stream ``name`` from ``start`` on."""
     key = zlib.crc32(name.encode())
@@ -135,17 +144,29 @@ class AudioChannel:
 
     def send(self, source: str, start: int, audio: bytes) -> None:
         """``source`` sends a burst whose first sample leaves at ``start``."""
-        burst = np.frombuffer(audio, np.int16).astype(np.float64)
-        power = float(np.mean(burst**2)) if len(burst) else 0.0
-        if power == 0.0:
-            raise ValueError("a burst has to have a sound")
+        burst = _unit_power(audio)
         for (sender, receiver), path in self._paths.items():
             if sender == source:
-                delay = _delay(path)
-                padded = np.concatenate([burst / math.sqrt(power), np.zeros(delay)])
-                begins = start + path.latency_ms * SAMPLE_RATE // 1_000
-                arrival = _Arrival(source, begins, _analytic(padded), path)
-                self._arrivals.setdefault(receiver, []).append(arrival)
+                self._arrive(source, receiver, start, burst, path)
+
+    def send_to(
+        self, source: str, receiver: str, start: int, audio: bytes, path: AudioPath
+    ) -> None:
+        """The same to one receiver, over ``path``."""
+        self._arrive(source, receiver, start, _unit_power(audio), path)
+
+    def _arrive(
+        self, source: str, receiver: str, start: int, burst: Samples, path: AudioPath
+    ) -> None:
+        padded = np.concatenate([burst, np.zeros(_delay(path))])
+        begins = start + path.latency_ms * SAMPLE_RATE // 1_000
+        arrival = _Arrival(source, begins, _analytic(padded), path)
+        self._arrivals.setdefault(receiver, []).append(arrival)
+
+    def deafen(self, receiver: str) -> None:
+        """``receiver`` hears nothing more of the bursts under way: it is on another
+        frequency."""
+        self._arrivals.pop(receiver, None)
 
     def stop(self, source: str, sample: int) -> None:
         """``source`` falls silent at ``sample``, in the middle of a burst."""

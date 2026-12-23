@@ -313,7 +313,7 @@ def s04(seed: int) -> list[str]:
 def s05(seed: int) -> list[str]:
     """ACCEPT selecting an unoffered profile: the initiator fails locally, sends nothing."""
     w = world(seed, config(A), config(B))
-    w.stations[B].adapter.closed = True  # only the forged answer reaches A
+    w.stations[B].port.drop_rx = lambda frame: True  # only the forged answer reaches A
     rt = w.stations[A].runtime
     key = rt.connect(B, (IM.app,))
     while not w.sent(A, FrameType.SESSION_REQUEST):
@@ -332,7 +332,7 @@ def s05(seed: int) -> list[str]:
     w.expect(rt.sessions[key].state.phase is Phase.CLOSED, "A did not fail")
     w.expect(any(n.kind == "unsupported_feature" for _, _, n in rt.notes), "no local report")
     w.expect(w.sent(A, after=at + 1) == [], "A sent something after the bad ACCEPT")
-    w.stations[B].adapter.closed = False
+    w.stations[B].port.drop_rx = None
     check_invariants(w)
     return w.problems
 

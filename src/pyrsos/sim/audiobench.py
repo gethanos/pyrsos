@@ -13,7 +13,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol
 
 from pyrsos.codec.clock import Clock
-from pyrsos.sim.audio import SAMPLE_RATE, AudioChannel
+from pyrsos.sim.audio import SAMPLE_RATE, AudioChannel, AudioPath, Multipath
 from pyrsos.sim.runner import Simulation
 
 PIECE_MS = 50
@@ -51,7 +51,7 @@ class BenchDevice:
         sim, samples, mark = self.bench.sim, len(audio) // 2, object()
         start = sim.now_ms + OUTPUT_LATENCY_MS + lead_samples // _PER_MS
         self._burst = (mark, start, samples)
-        self.bench.channel.send(self.name, start * _PER_MS, audio)
+        self.bench.carry(self.name, start, audio)
 
         def report(call: Callable[[int], None], over: bool) -> None:
             if self._burst is not None and self._burst[0] is mark:
@@ -79,20 +79,76 @@ class AudioBench:
         self.devices: dict[str, BenchDevice] = {}
         sim.schedule(sim.now_ms + PIECE_MS, self._tick)
 
+    def carry(self, name: str, start_ms: int, audio: bytes) -> None:
+        """Puts a station's burst on the air from ``start_ms`` on."""
+        self.channel.send(name, start_ms * _PER_MS, audio)
+
     def device(self, name: str, clock: Clock) -> BenchDevice:
         self.devices[name] = BenchDevice(self, name, clock)
         return self.devices[name]
 
+    def worth_hearing(self, device: BenchDevice, now_ms: int) -> bool:
+        return True
+
     def _tick(self) -> None:
         now = self.sim.now_ms
         for device in self.devices.values():
-            if device.listener is not None:
+            if device.listener is not None and self.worth_hearing(device, now):
                 audio = self.channel.listen(
                     device.name, (now - PIECE_MS) * _PER_MS, PIECE_MS * _PER_MS
                 )
                 device.listener.heard(audio, device.clock.monotonic_ms())
         self.channel.forget_before((now - FORGET_AFTER_MS) * _PER_MS)
         self.sim.schedule(now + PIECE_MS, self._tick)
+
+
+class ScenarioBench(AudioBench):
+    """The sound of the simulator's own channel (decision 0117): ``sim.channel``
+    decides for each burst where it arrives, when, how strong and whether at all,
+    and on which dial; this makes it audible. What only a simulated burst can do,
+    arrive twice, is left out.
+
+    A modem does nothing in noise, so an empty channel is not played: devices hear
+    from the start of a burst to ``TAIL_MS`` after the last one. That makes long
+    scenarios possible."""
+
+    TAIL_MS = 2_500  # the receivers and the busy detector have settled by then
+
+    def __init__(self, sim: Simulation, multipath: Multipath | None = None) -> None:
+        super().__init__(sim, AudioChannel(sim.seed))
+        self.multipath = multipath
+        self.sent_until: dict[str, int] = {}  # when each station's last burst ends
+        self._hear_until: dict[str, int] = {}
+
+    def device(self, name: str, clock: Clock) -> BenchDevice:
+        self.listen_for(name, self.TAIL_MS)  # a first assessment of the channel
+        return super().device(name, clock)
+
+    def listen_for(self, name: str, ms: int) -> None:
+        self._hear_until[name] = max(self._hear_until.get(name, 0), self.sim.now_ms + ms)
+
+    def carry(self, name: str, start_ms: int, audio: bytes) -> None:
+        end_ms = start_ms + len(audio) // 2 // _PER_MS
+        self.sent_until[name] = last = end_ms
+        for delivery in self.sim.channel.transmit(name, b"", start_ms, end_ms):
+            here = self.sim.channel.dial_at(delivery.dst, delivery.start_ms) == delivery.dial_hz
+            if delivery.copy or not here:
+                continue
+            path = AudioPath(
+                delivery.snr_db, self.multipath, latency_ms=delivery.start_ms - start_ms
+            )
+            self.channel.send_to(name, delivery.dst, start_ms * _PER_MS, audio, path)
+            last = max(last, delivery.end_ms)
+        for station in self.devices:
+            self.listen_for(station, last + self.TAIL_MS - self.sim.now_ms)
+
+    def retuned(self, name: str) -> None:
+        """The station is on another dial: it hears nothing of what is under way."""
+        self.channel.deafen(name)
+        self.listen_for(name, self.TAIL_MS)
+
+    def worth_hearing(self, device: BenchDevice, now_ms: int) -> bool:
+        return now_ms <= self._hear_until[device.name]
 
 
 if TYPE_CHECKING:

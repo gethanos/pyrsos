@@ -145,6 +145,12 @@ class TxPolicy:
     duty: DutyCycle = field(compare=False)
     listen_ms: int = 0  # minimum quiet time before keying
 
+    def in_band(self, channel_profile: int, dial_hz: int, occupied_hz: tuple[int, int]) -> bool:
+        """Whether a signal ``occupied_hz`` above the dial falls inside one range."""
+        low, high = dial_hz + occupied_hz[0], dial_hz + occupied_hz[1]
+        ranges = self.bands_hz.get(channel_profile, ())
+        return any(edge_low <= low and high <= edge_high for edge_low, edge_high in ranges)
+
 
 class Phase(Enum):
     """A grant's life; see the module's description."""
@@ -297,9 +303,7 @@ class TxController:
             return "busy"  # a command still in flight may yet act on the radio
         if req.channel_profile not in self.policy.authorized:
             return "not_authorized"
-        low, high = req.dial_hz + req.occupied_hz[0], req.dial_hz + req.occupied_hz[1]
-        ranges = self.policy.bands_hz.get(req.channel_profile, ())
-        if not any(edge_low <= low and high <= edge_high for edge_low, edge_high in ranges):
+        if not self.policy.in_band(req.channel_profile, req.dial_hz, req.occupied_hz):
             return "band"
         if self.channel_sensing:
             busy, since = self.channel
