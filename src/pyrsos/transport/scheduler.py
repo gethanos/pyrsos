@@ -72,7 +72,11 @@ class Queued(NamedTuple):
 
 
 class TxQueue:
-    """Frames waiting for the channel, and the choice of the next one."""
+    """Frames waiting for the channel, and the choice of the next one.
+
+    It also remembers the frames of the burst handed to the radio until its end: a
+    burst that was not keyed after all comes back (``put_back``), without what was
+    withdrawn meanwhile (decision 0122)."""
 
     def __init__(self, quantum: int = 256, very_poor_limit: int = VERY_POOR_RECORD_LIMIT) -> None:
         if quantum <= 0:
@@ -81,6 +85,7 @@ class TxQueue:
         self.very_poor_limit = very_poor_limit
         self.quality = Quality.GOOD
         self._entries: list[Queued] = []
+        self._handed: list[Queued] = []  # with the radio, in the order they were taken
         self._deficit: dict[Flow, int] = {}
         self._rotation: dict[Lane, list[Flow]] = {}  # active flows in visiting order
 
@@ -97,6 +102,7 @@ class TxQueue:
 
     def clear(self) -> None:
         self._entries.clear()
+        self._handed.clear()
         self._deficit.clear()
         self._rotation.clear()
 
@@ -106,14 +112,29 @@ class TxQueue:
         if entry.flow not in rotation:
             rotation.append(entry.flow)
 
-    def replace_all(self, entries: list[Queued]) -> None:
-        """The queue becomes ``entries``, in their order (they come from it)."""
-        self._entries = list(entries)
+    def edit(self, change: Callable[[Queued], Queued | None]) -> None:
+        """Every entry becomes what ``change`` makes of it; None takes it out. So do
+        those with the radio, for the case that they come back."""
+        self._entries = [new for e in self._entries if (new := change(e)) is not None]
+        self._handed = [new for e in self._handed if (new := change(e)) is not None]
         self._forget_idle()
 
     def remove_where(self, drop: Callable[[Queued], bool]) -> None:
-        self._entries = [e for e in self._entries if not drop(e)]
-        self._forget_idle()
+        self.edit(lambda e: None if drop(e) else e)
+
+    def hand_over(self, entries: list[Queued]) -> None:
+        """``entries``, already taken, are with the radio."""
+        self._handed = list(entries)
+
+    def put_back(self) -> None:
+        """The burst with the radio was not keyed: its frames come first again, and
+        their flows get back what they were charged."""
+        back, self._handed = self._handed, []
+        waiting, self._entries = self._entries, []
+        for entry in (*back, *waiting):
+            self.push(entry)
+        for entry in back:
+            self._deficit[entry.flow] = self._deficit.get(entry.flow, 0) + len(entry.data)
 
     def saved(self) -> Callable[[], None]:
         """Remembers the queue as it is; the returned call puts it back, for a burst
@@ -123,6 +144,7 @@ class TxQueue:
 
         def restore() -> None:
             self._entries, self._deficit, self._rotation = entries, deficit, rotation
+            self._handed = []
 
         return restore
 
