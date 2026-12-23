@@ -39,6 +39,7 @@ from pyrsos.state import (
     DeclineRequest,
     Delivered,
     DuplicateReceived,
+    FrameNotSent,
     FrameReceived,
     FrameSent,
     Initiator,
@@ -160,10 +161,12 @@ def test_9_1_row02_valid_accept_connects_and_sends_first_session_frame() -> None
     assert probe.header == SessionHeader(
         FrameType.LINK_PROBE, SID, 0, False, True
     )  # spec 6.6, POLL
-    assert (
-        CancelTimer("request") in step.actions and StartTimer("keepalive", 15_100) in step.actions
-    )
+    assert CancelTimer("request") in step.actions
     assert notes(step) == [Notify("connected")]
+    # It is a probe like any other: the wait starts when it is on the air (decision 0120).
+    assert step.state.probes_unanswered == 1
+    after = INIT.step(step.state, FrameSent(probe), 9_000)
+    assert after.actions == (StartTimer("keepalive", 24_000),)
 
 
 @pytest.mark.parametrize(
@@ -247,8 +250,9 @@ def test_9_1_row09_keepalive_sends_link_probe_with_poll() -> None:
     (probe,) = sent(step)
     assert probe.header.poll and probe.body == LinkProbe(2, 0, 0)  # type: ignore[union-attr]
     # The reply is awaited for the probe wait (spec 8.2: unanswered probes count).
-    assert step.state.phase is Phase.CONNECTED and StartTimer("keepalive", 315_100) in step.actions
-    assert step.state.probes_unanswered == 1
+    assert step.state.phase is Phase.CONNECTED and step.state.probes_unanswered == 1
+    after = INIT.step(step.state, FrameSent(probe), 300_200)
+    assert after.actions == (StartTimer("keepalive", 315_200),)
 
 
 def test_9_1_row10_link_lost_suspends_requests_robust_and_sends_resume() -> None:
@@ -600,12 +604,40 @@ def test_initiator_declares_loss_after_three_unanswered_probes() -> None:
     for n in range(1, 4):
         step = INIT.step(state, TimerFired("keepalive", now), now)
         assert step.state.probes_unanswered == n and len(sent(step)) == 1
-        state, now = step.state, now + 6_000
+        now += 40_000  # in the queue all this time
+        state = INIT.step(step.state, FrameSent(*sent(step)), now).state
+        assert state.probe_queued is None
+        now += 15_000
     step = INIT.step(state, TimerFired("keepalive", now), now)
     assert step.state.phase is Phase.LINK_RECOVERY and notes(step)[-1] == Notify("link_lost")
     reply = LinkProbeReply(state.probe_id, 0, 0, None, 64)
     answered = INIT.step(state, sess(FrameType.LINK_PROBE_REPLY, reply, True), now)
     assert answered.state.probes_unanswered == 0
+
+
+def test_the_wait_for_a_probes_reply_starts_when_its_job_ends() -> None:
+    # Decision 0120: a probe that waits for the channel is not an unanswered one yet.
+    step = INIT.step(init_connected(), TimerFired("keepalive", 300_100), 300_100)
+    (probe,) = sent(step)
+    assert StartTimer("keepalive", 1_200_100) in step.actions  # no wait for a reply yet
+    other = sess(FrameType.LINK_PROBE, LinkProbe(1, 0, 0), False).frame
+    for event in (FrameSent(), FrameSent(other), FrameNotSent(other)):
+        assert INIT.step(step.state, event, 320_000) == Step(step.state)
+    for ended in (FrameSent(probe), FrameNotSent(probe)):  # sent, or dropped: a try
+        after = INIT.step(step.state, ended, 340_000)
+        assert after.actions == (StartTimer("keepalive", 355_000),)
+        again = INIT.step(after.state, TimerFired("keepalive", 355_000), 355_000)
+        assert again.state.probes_unanswered == 2 and len(sent(again)) == 1
+    # A job that never ends must not keep the session for ever (spec 14.3 invariant 1).
+    stuck = INIT.step(step.state, TimerFired("keepalive", 1_200_100), 1_200_100)
+    assert stuck.state.phase is Phase.LINK_RECOVERY
+    # A reply to an earlier probe while this one still waits: the link is alive.
+    reply = LinkProbeReply(2, 0, 0, None, 64)
+    alive = INIT.step(step.state, sess(FrameType.LINK_PROBE_REPLY, reply, True), 330_000).state
+    assert (alive.probes_unanswered, alive.probe_queued) == (0, None)
+    assert INIT.step(alive, FrameSent(probe), 340_000).actions == (
+        StartTimer("keepalive", 640_000),
+    )
 
 
 def test_sending_restarts_the_idle_keepalive_unless_a_reply_is_awaited() -> None:
