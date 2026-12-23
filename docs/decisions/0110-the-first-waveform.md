@@ -113,6 +113,8 @@ A Raspberry Pi was not measured.
 4. **The waveform is pinned.** The profile names the exact version of the codec2 library its
    waveforms are taken from, so that a later change there cannot change what is sent unnoticed.
    The library builds its data modes only when asked to, so the gateway checks for them at start.
+   *Corrected in 0111: the waveform itself is pinned, by a test; it is the same from codec2 1.2.0
+   on, whose usual packages include the data modes.*
 5. **Audio offsets are left out of the first profile.** The result above shows that they can work
    in software. Whether they do through a radio is measured first (T7.10).
 

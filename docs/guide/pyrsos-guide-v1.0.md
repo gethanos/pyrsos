@@ -47,6 +47,7 @@ The reference implementation is Python 3.12+ on asyncio with almost no runtime d
 | Configuration | TOML (`tomllib`), one file per station, validated at start | Human-editable, stdlib |
 | Logging and capture | stdlib `logging` with JSON output; frame capture as JSON Lines (`.pyrcap`) with timestamps, direction and hex | Captures replay into the simulator to reproduce field bugs |
 | Simulator | Pure-Python discrete-event, seeded `random.Random` per run | Deterministic, no NumPy in the core |
+| Modem audio | The codec2 library, 1.2.0 or later, through `ctypes`; NumPy (extra `modem`) for the audio channel bench | An open modem as distributions package it (decisions 0110, 0111); the protocol core needs neither |
 | Web UI (M5) | Static HTML/JS served by the gateway, no build step | Low maintenance; third parties can build better clients on the API |
 | CI | GitHub Actions: lint, types, tests on Python 3.12 and 3.13, vectors, coverage gate | Public, free for open source |
 | Platforms | The gateway on a real radio: Linux x86\_64 and arm64 (Raspberry Pi 4/5) first, then Windows, before the M8 field tests (decision 0095); macOS for development. The simulation demo: checked in CI on Linux and Windows (gate 11), expected to run on macOS | Where shacks and gateways actually run; testers use what they have |
@@ -161,10 +162,10 @@ pyrsos/
     state/                 pure machines: session, channel, records, qsy, timers
     transport/             runtime wiring: anti-replay, scheduler, flow control
     link_api/              adapter protocol, job lifecycle, metrics, profiles
-    adapters/              fake/, loopback/, sim/ (Pyrsos-SIM), later real modems
+    adapters/              fake/, loopback/, sim/ (Pyrsos-SIM), datac/ (codec2 modems)
     apps/im/               Pyrsos-IM codec, inbox, duplicate store
     gateway/               config, api/, auth, store/, ui/ (web interface), radio/, txcontrol/
-    sim/                   channel models, scenarios, runner, pyrcap replay
+    sim/                   channel models, audio channel bench, scenarios, runner, pyrcap replay
     demo/                  simulated stations joining sim and gateway; the two-station demo
   tests/
     conformance/           one test per catalogue ID (C01, R04, ...)

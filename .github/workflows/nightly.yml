@@ -32,6 +32,8 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: "3.12"
+      - name: The codec2 library, for the modem bench (decision 0111)
+        run: sudo apt-get update && sudo apt-get install -y libcodec2-1.2
       - run: uv sync
       # The nightly tests run for many minutes each by design; CI's 120 s limit per
       # test (decision 0058) is lifted to 2 hours here, which still names a test
@@ -60,6 +62,15 @@ jobs:
         run: |
           cargo build --locked --release --example decode_lines --manifest-path rust/pyrsos-codec/Cargo.toml
           uv run python tools/codec_diff.py --cases 500000 --seed "$GITHUB_RUN_NUMBER"
+
+      - name: "M7: the DATAC modes on the audio channel, 1,000 bursts each"
+        if: always()
+        env:
+          PYRSOS_REQUIRE_CODEC2: "1"
+          PYRSOS_BENCH_BURSTS: "1000"
+        run: >-
+          uv run pytest tests/sim/test_datac_bench.py -p no:cacheprovider
+          --timeout=7200
 
       - name: "M5: two whole gateways end to end, 200 seeds"
         if: always()
