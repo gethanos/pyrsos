@@ -17,6 +17,7 @@ MTU: Final = 124
 DISCOVERY_MAX: Final = 124
 BLOCKS_PER_BURST: Final = 1
 ANTI_REPLAY_WINDOW: Final = 64
+ACK_INITIAL_MS: Final = 10_000  # until a round trip was measured
 ROBUST_MODE: Final = 0
 PTT_ON_MS: Final = 50  # silence before the burst, while the radio starts to transmit
 

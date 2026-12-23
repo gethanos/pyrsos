@@ -98,6 +98,7 @@ RECORD\_ACK and a LINK\_PROBE travel together in one DATAC3 burst.
 | Turnaround guard | 300 ms (*provisional*, T7.10) |
 | Decoding | A block is delivered within 200 ms after its burst ends; mostly 50 to 70 ms, at most 101 ms, measured without a sound device |
 | Response after POLL | Within 1 s of reception, after the guard |
+| Airtime in the QSY transition delay (12.3) | A robust burst with PTT on, 3.5 s |
 | Initial record ACK timeout | 10 s, then adapted from measured round trips as in A.4 (*provisional*, T7.7) |
 
 Timing events are the end of the burst's audio for transmission and the delivery of its block for

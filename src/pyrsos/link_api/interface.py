@@ -80,6 +80,10 @@ class AdapterCapabilities:
     # the transport treats the channel as unknown and relies on listening and
     # backoff alone (spec 6.2; decision 0078).
     channel_sensing: bool = True
+    ack_initial_ms: int = 6_000  # initial record ACK timeout of the link profile (spec A.4)
+    # The longest a burst in the robust mode keeps the radio transmitting: the QSY
+    # transition delay has to cover its repeats (spec 12.3).
+    robust_burst_ms: int = 2_500
 
     def __post_init__(self) -> None:
         """A declaration that cannot be true is refused before anything relies on
@@ -103,6 +107,10 @@ class AdapterCapabilities:
             problems.append(f"queue of {self.max_queue}")
         if self.timing.tx_uncertainty_ms < 0 or self.timing.rx_uncertainty_ms < 0:
             problems.append("negative timing uncertainty")
+        if not 3_000 <= self.ack_initial_ms <= 60_000:  # the bounds of spec A.4
+            problems.append(f"initial ACK timeout {self.ack_initial_ms} ms not 3 to 60 s")
+        if self.robust_burst_ms < 1:
+            problems.append(f"robust burst of {self.robust_burst_ms} ms")
         if not 1 <= self.frames_per_burst <= 255:
             problems.append(f"frames per burst {self.frames_per_burst} not 1 to 255")
         if problems:

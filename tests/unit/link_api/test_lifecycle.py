@@ -292,6 +292,8 @@ def test_impossible_capabilities_are_refused() -> None:
         {"profiles": ()},
         {"api_version": 0},
         {"frames_per_burst": 0},
+        {"ack_initial_ms": 2_999},
+        {"robust_burst_ms": 0},
         {"timing": dataclasses.replace(good.timing, rx_uncertainty_ms=-1)},
     ):
         with pytest.raises(ValueError, match="adapter capabilities"):

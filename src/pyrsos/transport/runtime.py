@@ -184,6 +184,7 @@ from pyrsos.state import (
     WithdrawControl,
     WithdrawQueued,
 )
+from pyrsos.state.records import ACK_INITIAL_MS
 from pyrsos.transport.antireplay import DiscoveryReplay, ReplayWindow, Verdict
 from pyrsos.transport.halves import HalfHistory, StoreUnavailable
 from pyrsos.transport.scheduler import Flow, Lane, Quality, Queued, TxQueue
@@ -378,6 +379,7 @@ class RuntimeConfig:
     # Spec 7.9: each channel's class comes from its application profile; normal if unset.
     priorities: Mapping[ProfileRef, Priority] = field(default_factory=dict)
     frames_per_burst: int = 8  # the link profile's, as the adapter declares it
+    ack_initial_ms: int = ACK_INITIAL_MS  # the same: before a round trip was measured
     # QSY settings (decisions 0100 to 0103); None: the station never offers QSY. The
     # gateway sets none until RF trials (decision 0101 point 2).
     qsy: QsyConfig | None = None
@@ -390,11 +392,18 @@ class RuntimeConfig:
 
     def for_adapter(self, capabilities: AdapterCapabilities) -> RuntimeConfig:
         """This configuration with the link profile's sizes, as the adapter declares
-        them: the session MTU, the discovery maximum and the frames of a burst."""
+        them: the session MTU, the discovery maximum, the frames of a burst, the
+        initial record ACK timeout, and the airtime the QSY transition delay is
+        reckoned with."""
+        qsy = self.qsy
+        if qsy is not None:
+            qsy = replace(qsy, commit_airtime_ms=capabilities.robust_burst_ms)
         return replace(
             self,
             context=DecodeContext(capabilities.mtu, capabilities.discovery_max),
             frames_per_burst=capabilities.frames_per_burst,
+            ack_initial_ms=capabilities.ack_initial_ms,
+            qsy=qsy,
         )
 
 
@@ -1292,6 +1301,7 @@ class StationRuntime:
                 peer_cfg.max_record,
                 peer_cfg.credit,
                 frames_per_burst=self.cfg.frames_per_burst,
+                ack_initial_ms=self.cfg.ack_initial_ms,
             )
         )
         session.records_machine, session.records = sender, sender.initial()

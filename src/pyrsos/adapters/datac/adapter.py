@@ -153,6 +153,8 @@ class DatacAdapter:
                 measured=device.measured,
             ),
             frames_per_burst=FRAMES_PER_BURST,
+            ack_initial_ms=profile.ACK_INITIAL_MS,
+            robust_burst_ms=profile.PTT_ON_MS + profile.MODES[profile.ROBUST_MODE].burst_ms,
         )
         self._library = library
         self._is_open = False
