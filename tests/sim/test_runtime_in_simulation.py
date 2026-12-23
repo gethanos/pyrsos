@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The station runtime driven by the simulator in virtual time (T3.6)."""
 
+import pytest
+
+from pyrsos.adapters.sim import profile as sim_profile
 from pyrsos.codec import DecodeContext, DiscoveryHeader, ProfileRef, SessionHeader, decode_envelope
 from pyrsos.codec.registry import Capability, FrameType
 from pyrsos.codec.tlv import LinkProfiles
@@ -1155,3 +1158,25 @@ def test_a_closed_session_acknowledges_no_record_while_it_lingers() -> None:
     ]
     ours = [h.type for h in late if isinstance(h, SessionHeader) and h.session_id == sid]
     assert FrameType.RECORD_ACK not in ours
+
+
+def test_the_stations_keep_to_the_frame_sizes_of_their_adapter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Spec 11.1: the profile declares the session MTU and the discovery maximum.
+    # With an adapter below the simulator's 256 bytes, a long record has to be cut
+    # into smaller frames; the station must not go by limits of its own.
+    monkeypatch.setattr(sim_profile, "MTU", 124)
+    monkeypatch.setattr(sim_profile, "DISCOVERY_MAX", 124)
+    monkeypatch.setattr("pyrsos.adapters.sim.burst.MTU", 124)
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    context = a.runtime.cfg.context
+    assert (context.mtu, context.discovery_max) == (124, 124)
+    record = bytes(range(256)) * 2
+    assert a.runtime.send_record(key, 1, record) is not None
+    sim.run(until_ms=sim.now_ms + 300_000)
+    assert [r.data for _, _, r in b.runtime.received_records] == [record]
+    longest = max(len(r["frame"]) // 2 for r in sim.capture.records if r["dir"] == "tx")
+    assert longest == 124

@@ -32,7 +32,8 @@ The waveform is defined by the library's published source. The stored waveform o
 
 - The net rate counts the block's payload over the whole burst.
 - The audio is sent on upper sideband, so occupied audio is also the occupied bandwidth above the
-  dial frequency. It holds 99% of the power, measured on the waveform before a radio. The modes'
+  dial frequency. It is the band to plan with: it holds 99% of the power, measured on the waveform
+  before a radio as 1140 to 1860 Hz and 660 to 2340 Hz and rounded outward to 50 Hz. The modes'
   nominal bandwidths are 500 and 1700 Hz.
 - A channel profile that permits less than 1700 Hz permits mode 0 only.
 - A receiver accepts a frequency difference of up to 50 Hz between the two stations.
@@ -95,7 +96,7 @@ RECORD\_ACK and a LINK\_PROBE travel together in one DATAC3 burst.
 | PTT on latency allowance | 50 ms (*provisional*, T7.8) |
 | PTT off latency allowance | 20 ms (*provisional*, T7.8) |
 | Turnaround guard | 300 ms (*provisional*, T7.10) |
-| Decoding | A block is delivered 50 to 70 ms after its burst ends, measured without a sound device |
+| Decoding | A block is delivered within 200 ms after its burst ends; mostly 50 to 70 ms, at most 101 ms, measured without a sound device |
 | Response after POLL | Within 1 s of reception, after the guard |
 | Initial record ACK timeout | 10 s, then adapted from measured round trips as in A.4 (*provisional*, T7.7) |
 
@@ -110,9 +111,9 @@ The receiver of a direction decides its mode, as in A.5, with these differences:
 - Rate items name the session, so several links on one channel do not disturb each other. A
   station ignores a rate item whose Session ID is not one of its open sessions.
 - **Upshift** to mode 1 after 4 consecutive blocks with record or datagram frames, received in mode 0
-  with a signal-to-noise ratio of at least 8 dB, and at least 3 blocks since the last change
+  with a signal-to-noise ratio of at least 5 dB, and at least 3 blocks since the last change
   (*provisional*, T7.5).
-- **Downshift** to mode 0 after 2 consecutive mode 1 blocks that did not decode, or a ratio below 3 dB
+- **Downshift** to mode 0 after 2 consecutive mode 1 blocks that did not decode, or a ratio below 2.5 dB
   (*provisional*, T7.5); at once after link loss or recovery.
 - The sender's first mode 1 block after RATE\_ACCEPT activates the change. The receiver confirms once it
   decoded that block, and repeats the confirmation with each of the next 2. Without a
@@ -122,7 +123,9 @@ The receiver of a direction decides its mode, as in A.5, with these differences:
   nothing. Until RATE\_CONFIRM the previous mode stays the fallback.
 - Frames not yet sent when the mode changes are packed into blocks again. Their bytes never change.
 
-The ratios are the modem's estimate in 3 kHz, the bandwidth the waveform's project uses.
+The ratios here and in section 7 are the modem's own estimate in 3 kHz. It reads low, the more so the
+stronger the signal: on the bench without fading, a true 3, 8 and 15 dB reads as about 1, 5 and 8 dB
+in mode 0, and a true 3 dB as 2.5 dB in mode 1 (decision 0113).
 
 ## 7. Metrics
 
@@ -131,8 +134,8 @@ asks (0.8 dB above the figure in 3 kHz), decode successes, the mode and its band
 goodput. A burst that was sensed and not decoded counts as a failure when the adapter can tell
 that it was one of this profile's.
 
-Quality classes (*provisional*, T7.5), by the ratio in 3 kHz: Good at or above 8 dB, Fair 3 to 8 dB,
-Poor 0 to 3 dB, Very poor below 0 dB, Lost after link loss.
+Quality classes (*provisional*, T7.5), by the ratio in 3 kHz: Good at or above 5 dB, Fair 1 to 5 dB,
+Poor -1 to 1 dB, Very poor below -1 dB, Lost after link loss.
 
 ## 8. Test data
 

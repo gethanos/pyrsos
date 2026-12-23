@@ -36,7 +36,8 @@ def received(mode: DatacMode, path: AudioPath, bursts: int, first_seed: int = 1)
             channel.send("SV1TEU", at, audio)
             at += len(audio) // SAMPLE_BYTES + GAP + sent.randrange(SAMPLE_RATE)
         for start in range(0, at, PIECE):
-            found += [r.payload for r in receiver.receive(channel.listen("QD1ABC", start, PIECE))]
+            heard = receiver.receive(channel.listen("QD1ABC", start, PIECE))
+            found += [r.payload for r in heard if r.payload is not None]
         assert all(p in payloads for p in found), "a payload that was not sent"
         count += len(set(found))
         sender.close()

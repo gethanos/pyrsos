@@ -253,8 +253,9 @@ def runtime_station(
         timing_uncertainty_ms=timing_uncertainty_ms,
         rx_late_ms=rx_late_ms,
     )
-    # The burst size is the link profile's, as the adapter declares it (0044).
-    config = dataclasses.replace(config, frames_per_burst=adapter.capabilities.frames_per_burst)
+    # The frame and burst sizes are the link profile's, as the adapter declares them
+    # (spec 11.1, decision 0044).
+    config = config.for_adapter(adapter.capabilities)
     config, qsy_off = _qsy_within_timing(config, adapter.capabilities.timing)
     policy = TxPolicy(
         frozenset({CHANNEL_PROFILE}),

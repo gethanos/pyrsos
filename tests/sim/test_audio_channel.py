@@ -135,3 +135,22 @@ def test_what_makes_no_sense_is_refused() -> None:
         channel.send(A, 0, bytes(200))
     with pytest.raises(ValueError, match="spread"):
         Multipath(1.0, 0.0)
+
+
+def test_a_stopped_burst_is_silent_from_there_and_others_are_not() -> None:
+    def heard(stop: bool) -> bytes:
+        channel = AudioChannel(1)
+        channel.set_path("A", "B", AudioPath(20.0, latency_ms=10))
+        channel.set_path("C", "B", AudioPath(20.0))
+        tone = np.rint(8_000 * np.sin(np.arange(8_000) / 2)).astype(np.int16).tobytes()
+        channel.send("A", 0, tone)
+        channel.send("C", 12_000, tone)
+        if stop:
+            channel.stop("A", 4_000)
+        return channel.listen("B", 0, 24_000)
+
+    whole = np.frombuffer(heard(False), np.int16).astype(float)
+    cut = np.frombuffer(heard(True), np.int16).astype(float)
+    assert (whole[:4_080] == cut[:4_080]).all()  # as far as it had got, 10 ms later
+    assert np.std(cut[4_080:8_000]) < 1.1 * NOISE_RMS < np.std(whole[4_080:8_000])
+    assert (whole[12_000:] == cut[12_000:]).all()

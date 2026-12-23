@@ -18,6 +18,7 @@ DISCOVERY_MAX: Final = 124
 BLOCKS_PER_BURST: Final = 1
 ANTI_REPLAY_WINDOW: Final = 64
 ROBUST_MODE: Final = 0
+PTT_ON_MS: Final = 50  # silence before the burst, while the radio starts to transmit
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +28,11 @@ class Mode:
     waveform: DatacMode
     burst_ms: int
     audio_hz: tuple[int, int]  # holds 99% of the power; above the dial on upper sideband
+
+    @property
+    def bandwidth_hz(self) -> int:
+        low, high = self.audio_hz
+        return high - low
 
 
 MODES: Final = {

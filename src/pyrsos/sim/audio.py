@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import math
 import zlib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -146,6 +146,18 @@ class AudioChannel:
                 begins = start + path.latency_ms * SAMPLE_RATE // 1_000
                 arrival = _Arrival(source, begins, _analytic(padded), path)
                 self._arrivals.setdefault(receiver, []).append(arrival)
+
+    def stop(self, source: str, sample: int) -> None:
+        """``source`` falls silent at ``sample``, in the middle of a burst."""
+        for receiver, arrivals in self._arrivals.items():
+            self._arrivals[receiver] = [
+                self._cut(a, sample) if a.source == source else a for a in arrivals
+            ]
+
+    @staticmethod
+    def _cut(arrival: _Arrival, sample: int) -> _Arrival:
+        end = sample + arrival.path.latency_ms * SAMPLE_RATE // 1_000
+        return replace(arrival, signal=arrival.signal[: max(0, end - arrival.start)])
 
     def listen(self, receiver: str, start: int, count: int) -> bytes:
         """What ``receiver`` hears in ``count`` samples from ``start``."""
