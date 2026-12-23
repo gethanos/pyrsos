@@ -22,6 +22,7 @@ from tests.sim_runtime import (
     PASSBAND_HZ,
     RuntimeStation,
     runtime_station,
+    waits,
 )
 
 SIM = ProfileRef(0x8001, 1)
@@ -38,7 +39,8 @@ QSY = QsyConfig(
     authorized=frozenset({CHANNEL_PROFILE}),
     bands_hz=MappingProxyType({CHANNEL_PROFILE: (BAND_HZ,)}),
 )
-MOVE_MS = 180_000  # quiesce, PROPOSE, the 49.5 s delay, retune and rendezvous, with room
+# Quiesce, PROPOSE, the delay, retune and rendezvous, with room: 49.5 s of delay on Pyrsos-SIM.
+MOVE_MS = waits(180_000)
 
 
 def cfg(call: str, qsy: QsyConfig = QSY) -> RuntimeConfig:
@@ -55,7 +57,7 @@ def pair(
     b.runtime.start()
     sim.run(until_ms=130_000)
     key = a.runtime.connect(B, (IM.app,))
-    sim.run(until_ms=sim.now_ms + 60_000)
+    sim.run(until_ms=sim.now_ms + waits(60_000))
     assert a.runtime.sessions[key].state.phase is Phase.CONNECTED
     return sim, a, b, key
 
@@ -89,7 +91,7 @@ def test_a_session_moves_and_returns_to_discovery_when_it_closes() -> None:
     assert "qsy_moved" in kinds(a.runtime) and "qsy_moved" in kinds(b.runtime)
     assert sim.channel.dial_at(A, sim.now_ms) == WORKING == sim.channel.dial_at(B, sim.now_ms)
     a.runtime.disconnect(key)
-    sim.run(until_ms=sim.now_ms + 60_000)
+    sim.run(until_ms=sim.now_ms + waits(60_000))
     assert a.runtime.dial_hz == DIAL_HZ and b.runtime.dial_hz == DIAL_HZ  # 0101 point 19
     assert a.port.violations == [] and b.port.violations == []
 
@@ -99,7 +101,7 @@ def test_held_session_frames_wait_without_blocking_the_transaction() -> None:
     which are session-envelope too, go out (decision 0101 point 10)."""
     sim, a, b, key = pair()
     channel = a.runtime.sessions[key].channels.open_numbers()[0]  # type: ignore[union-attr]
-    lost_until = sim.now_ms + 20_000
+    lost_until = sim.now_ms + waits(20_000)
     b.port.drop_rx = lambda data: sim.now_ms < lost_until  # the record goes unanswered
     record = a.runtime.send_record(key, channel, b"held over the move")
     assert record is not None
@@ -115,7 +117,7 @@ def test_held_session_frames_wait_without_blocking_the_transaction() -> None:
 def test_a_responder_that_cannot_reach_rejects_and_nothing_moves() -> None:
     sim, a, b, key = pair(b_qsy=replace(QSY, reachable_hz=()))
     a.runtime.move(key, TO_WORKING)
-    sim.run(until_ms=sim.now_ms + 60_000)
+    sim.run(until_ms=sim.now_ms + waits(60_000))
     assert ("qsy_rejected", 3) in [(n.kind, n.reason) for _, _, n in a.runtime.notes]
     assert a.runtime.dial_hz == DIAL_HZ == b.runtime.dial_hz
     assert a.runtime.sessions[key].state.phase is Phase.CONNECTED
@@ -127,7 +129,7 @@ def test_a_failed_rendezvous_recovers_on_discovery_with_resume_cause_1() -> None
     b.port.fail_retune = lambda dial: dial == WORKING  # B never gets there
     moved_at = sim.now_ms
     a.runtime.move(key, TO_WORKING)
-    sim.run(until_ms=sim.now_ms + MOVE_MS + 60_000)
+    sim.run(until_ms=sim.now_ms + MOVE_MS + waits(60_000))
     resumes = [body for _, body in sent(sim, A, moved_at) if isinstance(body, Resume)]
     assert resumes and all(r.cause is ResumeCause.QSY_FAILURE for r in resumes)
     assert a.runtime.dial_hz == DIAL_HZ == b.runtime.dial_hz
@@ -180,7 +182,7 @@ def test_a_request_heard_off_discovery_is_ignored() -> None:
     c.port.retune(WORKING)  # C sits on the working frequency
     sim.run(until_ms=sim.now_ms + 130_000)
     c.runtime.connect(A, (IM.app,))
-    sim.run(until_ms=sim.now_ms + 60_000)
+    sim.run(until_ms=sim.now_ms + waits(60_000))
     assert any("off the discovery frequency" in note for _, note in a.runtime.log)
     assert len(a.runtime.sessions) == 1  # the moved session only
 
@@ -195,13 +197,15 @@ def test_a_request_heard_while_a_session_moves_is_ignored(called: str) -> None:
     c.runtime.start()
     sim.run(until_ms=sim.now_ms + 130_000)
     a.runtime.move(key, TO_WORKING)
-    sim.run(until_ms=sim.now_ms + 12_000)
+    sim.run(until_ms=sim.now_ms + waits(12_000))
     station = {A: a, B: b}[called]
     assert [s.state.phase for s in station.runtime.sessions.values()] == [Phase.QSY]
     assert station.runtime.dial_hz == DIAL_HZ
     c.runtime.connect(called, (IM.app,))
-    sim.run(until_ms=sim.now_ms + 20_000)
-    assert any(f"request from {C}" in note for _, note in station.runtime.log)
+    # Its first request may meet another burst, so it can take a repeat to be heard.
+    while not any(f"request from {C}" in note for _, note in station.runtime.log):
+        assert station.runtime.dial_hz == DIAL_HZ, "not heard before the move"
+        sim.run(until_ms=sim.now_ms + 500)
     assert len(station.runtime.sessions) == 1  # the moving session only
     sim.run(until_ms=sim.now_ms + MOVE_MS)
     assert a.runtime.dial_hz == WORKING == b.runtime.dial_hz  # the move went on
@@ -224,7 +228,7 @@ def test_a_moved_session_recovers_on_its_working_frequency() -> None:
             break
     assert a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY
     b.port.drop_rx = None
-    sim.run(until_ms=sim.now_ms + 120_000)
+    sim.run(until_ms=sim.now_ms + waits(120_000))
     resumes = [body for _, body in sent(sim, A, lost_at) if isinstance(body, Resume)]
     assert resumes and all(r.cause is ResumeCause.LINK_LOSS for r in resumes)
     assert a.runtime.sessions[key].state.phase is Phase.CONNECTED

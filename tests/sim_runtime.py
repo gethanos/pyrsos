@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from pyrsos.adapters.sim.profile import capabilities as sim_capabilities
 from pyrsos.codec import ProfileRef
 from pyrsos.codec.tlv import LinkProfiles
 from pyrsos.demo.simstation import (
@@ -55,6 +56,18 @@ def the_modem(**options: Any) -> Iterator[None]:
 
 SIM = ProfileRef(0x8001, 1)
 DATAC = ProfileRef(0x8002, 1)
+SIM_BURST_MS = sim_capabilities().robust_burst_ms
+
+
+def waits(ms: int) -> int:
+    """How long to wait for bursts to cross that take ``ms`` on the simulated modem: as
+    much longer on another one as its robust burst is."""
+    if _modem is None:
+        return ms
+    from pyrsos.demo.modemstation import DATAC as FIRST
+
+    burst_ms = _modem.get("modem", FIRST).robust_burst_ms
+    return ms * max(burst_ms, SIM_BURST_MS) // SIM_BURST_MS
 
 
 def for_the_modem(config: RuntimeConfig, profile: ProfileRef = DATAC) -> RuntimeConfig:
@@ -102,4 +115,5 @@ __all__ = [
     "run_now",
     "runtime_station",
     "the_modem",
+    "waits",
 ]

@@ -7,6 +7,7 @@ runtime, so the sender's reaction to an exact acknowledgement can be checked.
 """
 
 import random
+from collections.abc import Callable
 
 import pytest
 
@@ -21,6 +22,7 @@ from pyrsos.codec import (
 )
 from pyrsos.codec.frames import AckAccepted, AckPartial, RecordAck, RecordFragment, RecordSingle
 from pyrsos.codec.registry import FrameType
+from pyrsos.sim import Simulation
 from pyrsos.state import (
     ChannelUp,
     Final,
@@ -41,7 +43,7 @@ from pyrsos.state import (
 from pyrsos.state.records import FRAGMENT_OVERHEAD
 from pyrsos.transport.runtime import Answer, ReceivedRecord
 from tests.sim.test_runtime_in_simulation import A, connected, pair
-from tests.sim_runtime import RuntimeStation
+from tests.sim_runtime import RuntimeStation, waits
 
 CTX = DecodeContext(256, 128)
 IM_APP = ProfileRef(0x0001, 1)
@@ -68,10 +70,18 @@ def record_frames(sim: object, station: str) -> list[tuple[int, int, object]]:
     return out
 
 
-def run_until(sim: object, done: object, limit_ms: int = 60_000) -> None:
-    end = sim.now_ms + limit_ms  # type: ignore[attr-defined]
-    while not done() and sim.now_ms < end:  # type: ignore[attr-defined,operator]
-        sim.run(until_ms=sim.now_ms + 100)  # type: ignore[attr-defined]
+def run_until(sim: Simulation, done: Callable[[], object], limit_ms: int = 60_000) -> None:
+    """Runs until ``done()``. Not to get there in the time that the modem's bursts allow is
+    a failure."""
+    end = sim.now_ms + waits(limit_ms)
+    while not done():
+        assert sim.now_ms < end, f"not done after {waits(limit_ms) // 1_000} s"
+        sim.run(until_ms=sim.now_ms + 100)
+
+
+def three_fragments(a: RuntimeStation) -> bytes:
+    """A record of two full fragments and a short one, whatever the adapter's MTU."""
+    return bytes(2 * (a.adapter.capabilities.mtu - FRAGMENT_OVERHEAD) + 40)
 
 
 def results(a: RuntimeStation) -> list[RecordDone]:
@@ -319,9 +329,9 @@ def test_R07_received_then_a_slow_application() -> None:
     key = connected(sim, a, b)
     waiting: list[ReceivedRecord] = []
     b.runtime.register_application(IM_APP, lambda record: waiting.append(record))  # answers later
-    a.runtime.send_record(key, 1, bytes(600))  # three fragments
+    a.runtime.send_record(key, 1, three_fragments(a))
     run_until(sim, lambda: bool(waiting))
-    run_for(sim, 5_000)
+    run_for(sim, waits(5_000))
     sender = a.runtime.sessions[key].records
     assert sender is not None and sender.records[(1, 0)].received  # RECEIVED reached A
     sent_before = len(record_frames(sim, A))
@@ -358,7 +368,7 @@ def test_R10_cancel_before_and_after_acceptance() -> None:
     key = connected(sim, a, b)
     held: list[ReceivedRecord] = []
     b.runtime.register_application(IM_APP, lambda record: held.append(record))
-    a.runtime.send_record(key, 1, bytes(600))
+    a.runtime.send_record(key, 1, three_fragments(a))
     run_until(sim, lambda: bool(held))
     a.runtime.cancel_record(key, 1, 0)
     run_until(sim, lambda: bool(results(a)))
@@ -376,7 +386,7 @@ def test_R10_cancel_before_and_after_acceptance() -> None:
     )
     a.runtime.send_record(key, 1, b"already taken")
     run_until(sim, lambda: bool(b.runtime.received_records))
-    run_for(sim, 5_000)
+    run_for(sim, waits(5_000))
     a.runtime.cancel_record(key, 1, 0)
     deaf["on"] = False
     run_until(sim, lambda: bool(results(a)))

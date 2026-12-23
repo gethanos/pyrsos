@@ -24,5 +24,6 @@ ARDOP = Modem(
     profile.PROFILE,
     ArdopAdapter,
     {profile.MODE: profile.AUDIO_HZ},
+    profile.PTT_ON_MS + profile.BURST_MS,
     tail_ms=profile.BURST_MS + 1_000,
 )

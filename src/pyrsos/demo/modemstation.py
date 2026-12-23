@@ -67,11 +67,15 @@ class Modem:
     profile: ProfileRef
     adapter: Callable[..., SoundModem]  # of a clock, a device and a way to defer a call
     bands_hz: Mapping[int, tuple[int, int]]  # what each mode occupies above the dial
+    robust_burst_ms: int  # as its adapter declares it
     tail_ms: int = ScenarioBench.TAIL_MS  # how long it must hear the channel after a burst
 
 
 DATAC = Modem(
-    profile.PROFILE, DatacAdapter, {mode: m.audio_hz for mode, m in profile.MODES.items()}
+    profile.PROFILE,
+    DatacAdapter,
+    {mode: m.audio_hz for mode, m in profile.MODES.items()},
+    profile.PTT_ON_MS + profile.MODES[profile.ROBUST_MODE].burst_ms,
 )
 
 
