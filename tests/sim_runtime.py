@@ -19,9 +19,9 @@ from pyrsos.demo.simstation import (
     PASSBAND_HZ,
     RuntimeStation,
     SimPort,
-    run_now,
 )
 from pyrsos.demo.simstation import runtime_station as simulated_station
+from pyrsos.gateway.txcontrol import run_now
 from pyrsos.sim import Simulation
 from pyrsos.transport.runtime import RuntimeConfig
 
