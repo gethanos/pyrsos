@@ -476,7 +476,12 @@ class RecordReceiver:
         return state.used >= advertised
 
     def entry(self, state: ReceiverState, channel: int, record_id: int) -> RecordAckEntry | None:
-        """The record's current RECORD_ACK entry (spec 7.4), or None if unknown."""
+        """The record's current RECORD_ACK entry (spec 7.4), or None if unknown.
+
+        A PARTIAL entry reports every fragment held, as far as 256 reach. It ends at the
+        last one held and starts at 0, or later when that is more than 256 before the
+        end, but never after the first gap: what lies before its base is not reported,
+        and the sender sends it again if an earlier RECORD_ACK was lost (decision 0118)."""
         records = state.records(channel)
         final = records.finished.get(record_id)
         if final is not None:
@@ -489,11 +494,11 @@ class RecordReceiver:
         if partial is None:
             return None
         missing = next(i for i in range(partial.count) if i not in partial.parts)
-        base = missing - missing % 8
-        span = min(partial.count - base, 8 * BITMAP_BYTES)
-        bitmap = bytearray((span + 7) // 8)
+        end = max(partial.parts, default=0) // 8 + 1  # in bytes of the whole bitmap
+        base = 8 * min(missing // 8, max(0, end - BITMAP_BYTES))
+        bitmap = bytearray(min(end - base // 8, BITMAP_BYTES))
         for index in partial.parts:
-            if base <= index < base + span:
+            if base <= index < base + 8 * len(bitmap):
                 bitmap[(index - base) // 8] |= 1 << ((index - base) % 8)
         return AckPartial(channel, record_id, base, bytes(bitmap))
 

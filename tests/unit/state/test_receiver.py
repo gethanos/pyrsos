@@ -304,7 +304,22 @@ def test_a_polled_record_frame_is_answered() -> None:
     assert acks(feed(opened(), single(0, b"quiet"))) == []  # no POLL: no ACK yet
 
 
-def test_partial_entries_start_at_the_first_missing_fragment() -> None:
+def test_a_partial_entry_reports_every_fragment_held() -> None:
+    # Decision 0118: those before the first gap too, or a sender that lost an earlier
+    # RECORD_ACK sends them again.
+    held = (*range(12), 13, 40)
+    entry = RX.entry(feed(opened(), *(frag(0, i, 60, b"x") for i in held)).state, 1, 0)
+    assert isinstance(entry, AckPartial) and entry.held() == held
+    assert entry.base == 0 and len(entry.bitmap) == 6  # no further than the last one held
+    late = (*range(100), 101, 299)  # 256 from the last one held, not from the gap
+    entry = RX.entry(feed(opened(), *(frag(0, i, 300, b"x") for i in late)).state, 1, 0)
+    assert isinstance(entry, AckPartial) and (entry.base, len(entry.bitmap)) == (48, 32)
+    assert entry.held() == late[48:]
+    first = RX.entry(feed(opened(), frag(0, 0, 60, b"x")).state, 1, 0)
+    assert isinstance(first, AckPartial) and first.bitmap == b"\x01"
+
+
+def test_a_partial_entry_starts_no_later_than_the_first_gap() -> None:
     state = feed(opened(), *(frag(0, i, 300, b"x") for i in (*range(10), 20, 299))).state
     entry = RX.entry(state, 1, 0)
     assert isinstance(entry, AckPartial) and entry.base == 8 and len(entry.bitmap) == 32
@@ -317,7 +332,7 @@ def test_partial_entries_start_at_the_first_missing_fragment() -> None:
 def test_acks_split_at_16_entries_and_at_the_mtu() -> None:
     many = feed(opened(), *(single(rid, b"r") for rid in range(19)), polled(19, b"r"))
     assert [len(a.entries) for a in acks(many)] == [16, 4]
-    partials = feed(opened(), *(frag(rid, 0, 300, b"p") for rid in range(7)))
+    partials = feed(opened(), *(frag(rid, i, 300, b"p") for rid in range(7) for i in (0, 255)))
     big = RX.step(partials.state, probe(), 0)
     assert [len(a.entries) for a in acks(big)] == [6, 1]  # 39-byte entries, 256-byte MTU
 
