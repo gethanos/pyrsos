@@ -74,6 +74,7 @@ from pyrsos.codec.frames import (
 )
 from pyrsos.codec.registry import Capability, ChannelStatus, FrameType
 from pyrsos.codec.tlv import Tlv
+from pyrsos.link_api import AdapterCapabilities
 from pyrsos.state import (
     Abandon,
     AcceptRequest,
@@ -365,6 +366,15 @@ class RuntimeConfig:
             raise ValueError(f"frames per burst {self.frames_per_burst} is not 1 to 255")
         if self.station.capabilities & Capability.QSY and self.qsy is None:
             raise ValueError("the QSY capability is offered without QSY settings")
+
+    def for_adapter(self, capabilities: AdapterCapabilities) -> RuntimeConfig:
+        """This configuration with the link profile's sizes, as the adapter declares
+        them: the session MTU, the discovery maximum and the frames of a burst."""
+        return replace(
+            self,
+            context=DecodeContext(capabilities.mtu, capabilities.discovery_max),
+            frames_per_burst=capabilities.frames_per_burst,
+        )
 
 
 @dataclass
