@@ -93,8 +93,9 @@ class SimPort:
         self.on_event(self.adapter.assessment())
 
     def _cut(self) -> None:
-        """The watchdog cut PTT: ask the adapter to stop the job as well. Its end
-        is then reported as not sent, whatever it says (decision 0079)."""
+        """The controller ended the transmission early: the modem stops as well. The
+        job's end is then reported as not sent, whatever the modem says (decisions
+        0079, 0119)."""
         if self._job is not None:
             run_now(self.adapter.cancel(self._job))
 
@@ -212,7 +213,7 @@ class SimPort:
                 self.violations.append(violation)
             grant = self._grant
             assert grant is not None
-            if event.state is JobState.TX_COMPLETED and not grant.cut_by_watchdog:
+            if event.state is JobState.TX_COMPLETED and not grant.cut:
                 self._left = True  # the whole burst went on the air under the grant
             if event.state in _TERMINAL:
                 self._grant, self._job = None, None
@@ -223,13 +224,13 @@ class SimPort:
         """Whether a finished job's frame counts as sent (decision 0079). A burst
         that completed on the air before PTT dropped was sent, even if the job
         failed after it (a link-ARQ step, say): the peer may have it, and the
-        protocol's own acknowledgements settle the rest. A burst the watchdog cut
+        protocol's own acknowledgements settle the rest. A burst the controller cut
         was not, whatever the adapter reports afterwards: the controller could no
         longer vouch for it, so it goes again and the peer's duplicate handling
         covers a copy that did arrive."""
         if self._left:
             return True
-        return state is JobState.COMPLETED and not grant.cut_by_watchdog
+        return state is JobState.COMPLETED and not grant.cut
 
 
 @dataclass
