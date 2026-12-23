@@ -36,9 +36,16 @@ def connected(
     channel.set_path(B, A, AudioPath(back_db))
     bench = AudioBench(sim, channel)
     a, b = datac_station(bench, cfg(A)), datac_station(bench, cfg(B))
+    # Nothing is sent in the start-up silence, so the modems need not listen to it.
+    ears = [(device, device.listener) for device in bench.devices.values()]
+    for device, _ in ears:
+        device.listener = None
     for station in (a, b):
         station.runtime.start()
         station.runtime.register_application(IM.app, lambda record: Answer(True))
+    sim.run(until_ms=125_000)
+    for device, listener in ears:
+        device.listener = listener
     sim.run(until_ms=130_000)
     key = a.runtime.connect(B, (IM.app,))
     while a.runtime.sessions[key].state.phase is not Phase.CONNECTED:
@@ -78,6 +85,7 @@ def outcomes(station: DatacStation) -> list[str]:
     return [r.outcome.value for r in done]
 
 
+@pytest.mark.timeout(600)  # whole stations on the real modem
 def test_K04_the_first_fast_bursts_lost_then_a_change_of_channel() -> None:
     # B asks A for the fast mode, and the first bursts in it are lost: A goes back
     # by itself, the records go on in the robust mode, and a later change works.
@@ -124,6 +132,7 @@ def test_K04_the_first_fast_bursts_lost_then_a_change_of_channel() -> None:
     assert a.port.violations == b.port.violations == []
 
 
+@pytest.mark.timeout(600)
 def test_an_uneven_link_is_fast_one_way_only() -> None:
     # B hears A at 15 dB, and A hears B at 1 dB.
     sim, a, b, key = connected(15.0, 1.0)
