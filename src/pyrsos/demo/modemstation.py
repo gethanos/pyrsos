@@ -1,25 +1,38 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The simulated station of ``simstation`` with the real modem in it (T7.6).
+"""The simulated station of ``simstation`` with a real modem in it (T7.6).
 
 The station, its transmit controller and its radio are the same. The modem is the
-Pyrsos-DATAC adapter, and its sound travels over the simulator's own channel
-(``ScenarioBench``), in virtual time. So whatever runs on simulated stations runs
-on this one too, and nothing above the adapter knows the difference (K05).
+Pyrsos-DATAC adapter unless a test brings another (``Modem``), and its sound travels
+over the simulator's own channel (``ScenarioBench``), in virtual time. So whatever
+runs on simulated stations runs on this one too, and nothing above the adapter knows
+the difference (K05).
 
-It needs the codec2 library and NumPy (the ``modem`` extra).
+It needs the modem's library, codec2, and NumPy (the ``modem`` extra).
 """
 
 from __future__ import annotations
 
-from dataclasses import replace
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
 from functools import partial
-from typing import cast
+from typing import Protocol, cast
 
 from pyrsos.adapters.datac import profile
 from pyrsos.adapters.datac.adapter import DatacAdapter
 from pyrsos.demo.simstation import CHANNEL_PROFILE, RuntimeStation, SimPort, assemble
 from pyrsos.gateway.txcontrol import SimRadio, run_now
-from pyrsos.link_api import AdapterEvent, JobEvent, JobState, ProfileRef, RxFrame, TxJob
+from pyrsos.link_api import (
+    AdapterCapabilities,
+    AdapterEvent,
+    Clock,
+    JobEvent,
+    JobState,
+    LinkFrame,
+    ModemAdapter,
+    ProfileRef,
+    RxFrame,
+    TxJob,
+)
 from pyrsos.sim.audio import Multipath
 from pyrsos.sim.audiobench import ScenarioBench
 from pyrsos.sim.clock import StationClock
@@ -31,16 +44,48 @@ from pyrsos.transport.runtime import RuntimeConfig
 SETTLE_MS = 500  # after a retune (decision 0099)
 
 
+class SoundModem(ModemAdapter, Protocol):
+    """What the station needs of an adapter that works on sound."""
+
+    clock: Clock
+    capabilities: AdapterCapabilities
+    link_of: Callable[[bytes], LinkFrame | None] | None
+
+    @property
+    def playing_mode(self) -> int: ...
+    def permit(self, modes: frozenset[int]) -> None: ...
+    def audio_hz(self, job: TxJob) -> tuple[int, int]: ...
+    def airtime_ms(self, job: TxJob) -> int: ...
+    def heard(self, audio: bytes, at_ms: int) -> None: ...
+    def retuned(self) -> None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Modem:
+    """A modem that a station can have."""
+
+    profile: ProfileRef
+    adapter: Callable[..., SoundModem]  # of a clock, a device and a way to defer a call
+    bands_hz: Mapping[int, tuple[int, int]]  # what each mode occupies above the dial
+    tail_ms: int = ScenarioBench.TAIL_MS  # how long it must hear the channel after a burst
+
+
+DATAC = Modem(
+    profile.PROFILE, DatacAdapter, {mode: m.audio_hz for mode, m in profile.MODES.items()}
+)
+
+
 class ModemPort(SimPort):
     """The port of the simulated station, for the modem's modes and dial."""
 
     bench: ScenarioBench
+    bands_hz: Mapping[int, tuple[int, int]]
     rx_late_ms: int = 0  # an undeclared timing error on received frames (Q04)
     frames: tuple[bytes, ...] = ()  # of the job under way, for the capture
 
     @property
-    def modem(self) -> DatacAdapter:
-        return cast(DatacAdapter, self.adapter)
+    def modem(self) -> SoundModem:
+        return cast(SoundModem, self.adapter)
 
     def attached(self) -> None:
         """The modem says for itself whether the channel is busy, once it has listened."""
@@ -56,8 +101,8 @@ class ModemPort(SimPort):
         self.modem.permit(
             frozenset(
                 mode
-                for mode, m in profile.MODES.items()
-                if policy.in_band(CHANNEL_PROFILE, self.dial_hz, m.audio_hz)
+                for mode, band_hz in self.bands_hz.items()
+                if policy.in_band(CHANNEL_PROFILE, self.dial_hz, band_hz)
             )
         )
 
@@ -121,11 +166,13 @@ class ModemPort(SimPort):
         )
 
 
-def bench_of(sim: Simulation, multipath: Multipath | None = None) -> ScenarioBench:
+def bench_of(
+    sim: Simulation, multipath: Multipath | None = None, tail_ms: int = ScenarioBench.TAIL_MS
+) -> ScenarioBench:
     """The one bench of a simulation, made with its first station."""
     bench = getattr(sim, "modem_bench", None)
     if bench is None:
-        bench = ScenarioBench(sim, multipath)
+        bench = ScenarioBench(sim, multipath, tail_ms)
         sim.modem_bench = bench  # type: ignore[attr-defined]
     return cast(ScenarioBench, bench)
 
@@ -144,15 +191,16 @@ def modem_station(
     rx_late_ms: int = 0,
     multipath: Multipath | None = None,
     link_profiles: tuple[ProfileRef, ...] | None = None,
+    modem: Modem = DATAC,
 ) -> RuntimeStation:
-    """As ``simstation.runtime_station``, with the real modem. ``multipath``: how every
+    """As ``simstation.runtime_station``, with a real modem. ``multipath``: how every
     path of the simulation fades, as its first station has it."""
     name = config.station.callsign
-    bench = bench_of(sim, multipath)
+    bench = bench_of(sim, multipath, modem.tail_ms)
     clock = StationClock(sim, offset_ms, drift_ppm, utc_base_s)
     sim.channel.attach(name)
     device = bench.device(name, clock)
-    adapter = DatacAdapter(clock, device, lambda call: sim.schedule(sim.now_ms, call))
+    adapter = modem.adapter(clock, device, lambda call: sim.schedule(sim.now_ms, call))
     device.listener = adapter
     adapter.sim = sim  # type: ignore[attr-defined]  # where the port reads the time
     if timing_uncertainty_ms is not None:  # a device that knows its times less well
@@ -163,7 +211,9 @@ def modem_station(
         adapter.capabilities = replace(adapter.capabilities, timing=timing)
     if link_profiles is not None:
         adapter.capabilities = replace(adapter.capabilities, profiles=link_profiles)
-    port = type("Port", (ModemPort,), {"bench": bench, "rx_late_ms": rx_late_ms})
+    port = type(
+        "Port", (ModemPort,), {"bench": bench, "bands_hz": modem.bands_hz, "rx_late_ms": rx_late_ms}
+    )
     return assemble(
         sim,
         config,

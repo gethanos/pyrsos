@@ -109,19 +109,22 @@ class ScenarioBench(AudioBench):
     arrive twice, is left out.
 
     A modem does nothing in noise, so an empty channel is not played: devices hear
-    from the start of a burst to ``TAIL_MS`` after the last one. That makes long
+    from the start of a burst to ``tail_ms`` after the last one. That makes long
     scenarios possible."""
 
     TAIL_MS = 2_500  # the receivers and the busy detector have settled by then
 
-    def __init__(self, sim: Simulation, multipath: Multipath | None = None) -> None:
+    def __init__(
+        self, sim: Simulation, multipath: Multipath | None = None, tail_ms: int = TAIL_MS
+    ) -> None:
         super().__init__(sim, AudioChannel(sim.seed))
+        self.tail_ms = tail_ms
         self.multipath = multipath
         self.sent_until: dict[str, int] = {}  # when each station's last burst ends
         self._hear_until: dict[str, int] = {}
 
     def device(self, name: str, clock: Clock) -> BenchDevice:
-        self.listen_for(name, self.TAIL_MS)  # a first assessment of the channel
+        self.listen_for(name, self.tail_ms)  # a first assessment of the channel
         return super().device(name, clock)
 
     def listen_for(self, name: str, ms: int) -> None:
@@ -140,12 +143,12 @@ class ScenarioBench(AudioBench):
             self.channel.send_to(name, delivery.dst, start_ms * _PER_MS, audio, path)
             last = max(last, delivery.end_ms)
         for station in self.devices:
-            self.listen_for(station, last + self.TAIL_MS - self.sim.now_ms)
+            self.listen_for(station, last + self.tail_ms - self.sim.now_ms)
 
     def retuned(self, name: str) -> None:
         """The station is on another dial: it hears nothing of what is under way."""
         self.channel.deafen(name)
-        self.listen_for(name, self.TAIL_MS)
+        self.listen_for(name, self.tail_ms)
 
     def worth_hearing(self, device: BenchDevice, now_ms: int) -> bool:
         return now_ms <= self._hear_until[device.name]

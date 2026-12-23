@@ -138,3 +138,59 @@ jobs:
           tests/sim/test_records_scenario.py tests/sim/test_qsy_scenarios.py
           tests/sim/test_m5_scenario.py tests/sim/test_shared_channel.py
           -p no:cacheprovider --timeout=10800
+
+  second-modem:
+    name: "Stations on a second modem, ARDOP (K05)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      PYRSOS_REQUIRE_ARDOP: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+      # From its pinned source, and here alone: no pull request waits for it (decision 0121).
+      - name: The ARDOP library
+        run: |
+          sh tools/ardop/build.sh "$RUNNER_TEMP/libpyrsos-ardop.so"
+          echo "PYRSOS_ARDOP=$RUNNER_TEMP/libpyrsos-ardop.so" >> "$GITHUB_ENV"
+      - run: uv sync
+      - name: "The modem and its adapter"
+        run: >-
+          uv run pytest tests/unit/adapters/test_ardop_modem.py
+          tests/sim/test_ardop_adapter.py tests/sim/test_ardop_stations.py -p no:cacheprovider
+      - name: "Messages between two gateways over fading channels, 8 seeds"
+        if: always()
+        env:
+          PYRSOS_STATIONS: ardop
+          PYRSOS_SCENARIO_SEEDS: "8"
+        run: >-
+          uv run pytest tests/conformance/test_conformance_adapter_swap.py
+          -p no:cacheprovider --timeout=7200
+      # The test left out, and why: decision 0121.
+      - name: "Station tests of the catalogue, sessions, records, QSY and whole gateways, 4 seeds each"
+        if: always()
+        env:
+          PYRSOS_STATIONS: ardop
+          PYRSOS_SCENARIO_SEEDS: "4"
+        run: >-
+          uv run pytest tests/conformance/test_conformance_sessions.py
+          tests/conformance/test_conformance_channels.py
+          tests/conformance/test_conformance_datagrams.py
+          tests/conformance/test_conformance_disconnect_errors.py
+          tests/conformance/test_conformance_flow.py
+          tests/conformance/test_conformance_gateway.py
+          tests/conformance/test_conformance_im.py
+          tests/conformance/test_conformance_liveness.py
+          tests/conformance/test_conformance_presence.py
+          tests/conformance/test_conformance_records.py
+          tests/conformance/test_conformance_runtime.py
+          tests/sim/test_qsy_runtime.py tests/sim/test_shared_channel.py
+          tests/sim/test_records_scenario.py tests/sim/test_qsy_scenarios.py
+          tests/sim/test_m5_scenario.py
+          --deselect tests/sim/test_shared_channel.py::test_what_was_heard_on_the_old_frequency_does_not_count_after_a_retune
+          -p no:cacheprovider --timeout=10800

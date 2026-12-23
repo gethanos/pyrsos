@@ -120,6 +120,12 @@ source_modules = ["pyrsos.apps"]
 forbidden_modules = ["pyrsos.codec", "pyrsos.state", "pyrsos.link_api", "pyrsos.adapters"]
 allow_indirect_imports = true
 
+[[tool.importlinter.contracts]]
+name = "ARDOP is a modem of the tests alone (decision 0121)"
+type = "forbidden"
+source_modules = ["pyrsos.demo", "pyrsos.gateway", "pyrsos.sim", "pyrsos.apps", "pyrsos.transport"]
+forbidden_modules = ["pyrsos.adapters.ardop"]
+
 [tool.ruff.lint.per-file-ignores]
 "src/pyrsos/gateway/clock.py" = ["TID251"]  # the real clocks live here (Guide 6.1)
 "vectors/generate_vectors.py" = ["E501", "E702", "E741"]
