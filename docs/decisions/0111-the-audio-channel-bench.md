@@ -26,7 +26,8 @@ a bench only after it reproduces published figures for a known modem.
    give the same samples, every one of them, from codec2 1.2.0, 1.3.0 and e39d3f9 (interface
    versions 15, 16 and 17), so any codec2 library from 1.2.0 on is accepted, as Linux
    distributions package it. A test compares the waveform with a stored one. This replaces the
-   pin of decision 0110 point 4.
+   pin of decision 0110 point 4. *Corrected in 0112: the stored waveform holds every 97th sample;
+   the comparison of every sample was made once, by hand.*
 4. **NumPy, for sound only.** The bench uses NumPy, through the optional extra `modem`. The
    protocol core still needs the standard library only, and the binding to the codec2 library
    does too.

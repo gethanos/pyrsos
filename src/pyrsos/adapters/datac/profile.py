@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Pyrsos-DATAC link profile 0x8002 v1 (docs/profiles/pyrsos-datac.md; T7.3).
+
+The values mirror docs/registry/link-profiles.toml, and tests check that they
+agree with it, with the document and with the waveform. The profile MUST NOT be
+used on RF until field testing and the regulatory review are complete.
+"""
+
+from dataclasses import dataclass
+from typing import Final
+
+from pyrsos.adapters.datac.codec2 import DatacMode
+from pyrsos.link_api import ProfileRef
+
+PROFILE: Final = ProfileRef(0x8002, 1)
+MTU: Final = 124
+DISCOVERY_MAX: Final = 124
+BLOCKS_PER_BURST: Final = 1
+ANTI_REPLAY_WINDOW: Final = 64
+ROBUST_MODE: Final = 0
+
+
+@dataclass(frozen=True, slots=True)
+class Mode:
+    """One mode of the ladder."""
+
+    waveform: DatacMode
+    burst_ms: int
+    audio_hz: tuple[int, int]  # holds 99% of the power; above the dial on upper sideband
+
+
+MODES: Final = {
+    0: Mode(DatacMode.DATAC3, 3_410, (1_100, 1_900)),
+    1: Mode(DatacMode.DATAC1, 4_400, (650, 2_350)),
+}

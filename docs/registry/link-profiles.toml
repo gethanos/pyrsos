@@ -35,3 +35,33 @@ rate_bps = 1200
 mode = 2
 name = "FAST"
 rate_bps = 2400
+
+[[profile]]
+id = 0x8002
+version = 1
+name = "Pyrsos-DATAC"
+range = "experimental"
+definition = "docs/profiles/pyrsos-datac.md"
+rf = false                     # MUST NOT be used on RF before the review of M8
+mtu = 124                      # section 1
+discovery_max = 124            # section 1
+blocks_per_burst = 1           # section 1
+max_burst_s = 4.4              # section 1
+anti_replay_window = 64        # section 1
+link_arq = "none"              # section 1
+soft_combining = false         # section 1
+robust_mode = 0                # section 2
+
+[[profile.mode]]               # section 2
+mode = 0
+name = "DATAC3"
+payload_bytes = 126
+burst_ms = 3410
+audio_hz = [1100, 1900]
+
+[[profile.mode]]
+mode = 1
+name = "DATAC1"
+payload_bytes = 510
+burst_ms = 4400
+audio_hz = [650, 2350]

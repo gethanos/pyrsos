@@ -115,6 +115,7 @@ class LinkProfileId(enum.IntEnum):
     """docs/registry/link-profiles.toml."""
 
     PYRSOS_SIM = 0x8001
+    PYRSOS_DATAC = 0x8002
 
 
 class AppProfileId(enum.IntEnum):

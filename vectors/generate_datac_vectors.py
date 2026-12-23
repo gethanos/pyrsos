@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: CC-BY-SA-4.0
+"""Generator of the Pyrsos-DATAC block vectors (docs/profiles/pyrsos-datac.md).
+
+Deliberately independent of the pyrsos package: every block is built by hand
+from section 3 of the profile, around frames of pyrsos-v1-vectors.json.
+Licence: CC BY-SA 4.0 (same as the specification).
+"""
+
+import json
+import pathlib
+
+HERE = pathlib.Path(__file__).parent
+SIZE = {0: 126, 1: 510}
+SESSION = bytes.fromhex("3A7C51E2")
+
+core = json.loads((HERE / "pyrsos-v1-vectors.json").read_text(encoding="utf-8"))
+FRAMES = {v["id"]: bytes.fromhex(v["frame_hex"]) for v in core["frames_valid"]}
+BEACON = FRAMES["V-BEACON-001"]
+REQUEST = FRAMES["V-SESSION-REQUEST-001"]
+FRAGMENT = FRAMES["V-RECORD-FRAGMENT-001"]
+# Bytes only: a block does not look inside the frames it carries.
+FULL = [bytes((first + i) % 256 for i in range(124)) for first in (1, 2, 3, 4)]
+
+
+def frame(data):
+    return bytes([len(data)]) + data
+
+
+def rate(code, transaction, current, requested):
+    return bytes([code, 7]) + SESSION + bytes([transaction, current, requested])
+
+
+def block(mode, *parts):
+    return (b"\x51" + b"".join(parts)).ljust(SIZE[mode], b"\x00")
+
+
+def shown(data):
+    return data.hex().upper()
+
+
+def f(data):
+    return {"frame_hex": shown(data)}
+
+
+def r(kind, transaction, current, requested):
+    return {
+        "rate": kind,
+        "session_id": shown(SESSION),
+        "transaction": transaction,
+        "current_mode": current,
+        "requested_mode": requested,
+    }
+
+
+valid = [
+    ("D-BEACON", "One frame, padded", 0, block(0, frame(BEACON)), [f(BEACON)]),
+    ("D-FULL-0", "The longest frame fills mode 0", 0, block(0, frame(FULL[0])), [f(FULL[0])]),
+    ("D-SHORTEST", "A frame of 1 byte", 0, block(0, frame(b"\x07")), [f(b"\x07")]),
+    (
+        "D-FULL-1",
+        "Four frames of the longest size in mode 1",
+        1,
+        block(1, *map(frame, FULL)),
+        [f(x) for x in FULL],
+    ),
+    (
+        "D-NO-PADDING",
+        "A rate item beside four such frames fills mode 1",
+        1,
+        block(1, *map(frame, FULL), rate(0x81, 7, 0, 1)),
+        [*(f(x) for x in FULL), r("REQUEST", 7, 0, 1)],
+    ),
+    (
+        "D-MIXED",
+        "Frames of different lengths keep their order",
+        1,
+        block(1, frame(FRAGMENT), frame(REQUEST), frame(FRAGMENT)),
+        [f(FRAGMENT), f(REQUEST), f(FRAGMENT)],
+    ),
+    ("D-RATE-REQUEST", "On its own", 0, block(0, rate(0x81, 1, 0, 1)), [r("REQUEST", 1, 0, 1)]),
+    (
+        "D-RATE-ACCEPT",
+        "An answer in front of a frame",
+        0,
+        block(0, rate(0x82, 1, 0, 1), frame(FRAGMENT)),
+        [r("ACCEPT", 1, 0, 1), f(FRAGMENT)],
+    ),
+    (
+        "D-RATE-CONFIRM",
+        "Transaction 255, behind a frame",
+        0,
+        block(0, frame(FRAGMENT), rate(0x83, 255, 1, 0)),
+        [f(FRAGMENT), r("CONFIRM", 255, 1, 0)],
+    ),
+    (
+        "D-UNKNOWN-CONTROL",
+        "Unknown link control items are skipped",
+        0,
+        block(0, b"\x80\x00", b"\xff\x03\x01\x02\x03", frame(BEACON)),
+        [f(BEACON)],
+    ),
+    ("D-ONLY-UNKNOWN", "Nothing known in it", 0, block(0, b"\x84\x01\x00"), []),
+    (
+        "D-CONTROL-FILLS",
+        "An unknown item up to the last byte",
+        0,
+        b"\x51\x90\x7b" + b"\xaa" * 123,
+        [],
+    ),
+]
+
+flipped = bytearray(block(0, frame(BEACON)))
+flipped[-1] = 1
+invalid = [
+    ("DX-FORMAT", "Another format byte", 0, b"\x50" + block(0, frame(BEACON))[1:]),
+    ("DX-EMPTY", "No item", 0, block(0)),
+    ("DX-SHORT", "A byte is missing", 0, block(0, frame(BEACON))[:-1]),
+    ("DX-LONG", "A byte too many", 0, block(0, frame(BEACON)) + b"\x00"),
+    ("DX-WRONG-MODE", "A block of mode 0 in mode 1", 1, block(0, frame(BEACON))),
+    ("DX-PADDING", "The last padding byte is not zero", 0, bytes(flipped)),
+    ("DX-LENGTH-125", "A frame longer than the MTU", 1, block(1, b"\x7d" + b"\x01" * 125)),
+    ("DX-LENGTH-127", "A frame longer than the MTU", 1, block(1, b"\x7f" + b"\x01" * 127)),
+    (
+        "DX-FRAME-CUT",
+        "The second frame ends behind the block",
+        0,
+        block(0, frame(FULL[0][:100]), b"\x19" + b"\x01" * 24),
+    ),
+    (
+        "DX-CONTROL-CUT",
+        "An unknown item ends behind the block",
+        0,
+        block(0, frame(BEACON), b"\x90\xff"),
+    ),
+    (
+        "DX-CONTROL-NO-LENGTH",
+        "A link control item in the last byte",
+        0,
+        block(0, frame(FULL[0][:123]), b"\x81"),
+    ),
+    ("DX-RATE-SHORT", "A rate item of 6 bytes", 0, block(0, b"\x81\x06" + SESSION + b"\x01\x01")),
+    (
+        "DX-RATE-LONG",
+        "A rate item of 8 bytes",
+        0,
+        block(0, b"\x82\x08" + SESSION + b"\x01\x00\x01\x00"),
+    ),
+    ("DX-RATE-CURRENT", "Unknown current mode", 0, block(0, rate(0x81, 1, 2, 1))),
+    (
+        "DX-RATE-REQUESTED",
+        "Unknown requested mode behind a good frame",
+        0,
+        block(0, frame(BEACON), rate(0x81, 1, 0, 2)),
+    ),
+]
+
+doc = {
+    "profile": "Pyrsos-DATAC 0x8002 v1",
+    "licence": "CC BY-SA 4.0",
+    "generated_by": "vectors/generate_datac_vectors.py (independent of the pyrsos package)",
+    "blocks_valid": [
+        {"id": i, "description": d, "mode": m, "block_hex": shown(b), "items": items}
+        for i, d, m, b, items in valid
+    ],
+    "blocks_invalid": [
+        {"id": i, "description": d, "mode": m, "block_hex": shown(b)} for i, d, m, b in invalid
+    ],
+}
+with open(HERE / "pyrsos-datac-vectors.json", "w", encoding="utf-8") as out:
+    json.dump(doc, out, indent=2, ensure_ascii=False)
+    out.write("\n")
+print(len(valid), "valid,", len(invalid), "invalid blocks")

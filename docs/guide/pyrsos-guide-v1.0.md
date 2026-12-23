@@ -154,9 +154,12 @@ pyrsos/
     guide/                 pyrsos-guide-v1.0.md, this guide
     decisions/             short decision notes made while coding
     registry/              link-profiles.toml, app-profiles.toml
+    profiles/              link profiles defined outside the specification
   vectors/
     generate_vectors.py    independent generator (never imports pyrsos)
     pyrsos-v1-vectors.json
+    generate_datac_vectors.py   the same for the first link profile
+    pyrsos-datac-vectors.json   blocks of the first link profile
   src/pyrsos/
     codec/                 constants, registry, clock, interface; then crc32c, callsign, envelopes, frames, tlv
     state/                 pure machines: session, channel, records, qsy, timers
@@ -482,6 +485,8 @@ class ModemAdapter(Protocol):
 
 `adapters/sim/` holds the Pyrsos-SIM parameters of spec Appendix A, checked against the link profile registry, and the A.3 burst codec; the encoder refuses a burst the profile cannot carry, including one longer than 10 s in its mode. `adapters/loopback/` sends each job as one burst over a perfect in-memory link to every other attached adapter, which decodes it back into exact frames (decision 0019). It loses, delays and reorders nothing; the channel models (T2.4) and the simulator (T2.5) add that.
 
+`adapters/datac/` holds the binding to the codec2 library (decision 0110) and the Pyrsos-DATAC profile (decision 0112, `docs/profiles/pyrsos-datac.md`): `profile.py` its parameters, checked against the registry and the waveform, and `block.py` its block codec.
+
 ### 6.5 Application API (`pyrsos/transport/api.py`)
 
 ```python
@@ -730,7 +735,7 @@ A scenario is a Python function of a seed: it builds the stations and their conf
 1. `ruff check` and `ruff format --check`.
 2. `mypy --strict src/ tools/`.
 3. Import-boundary check (section 5).
-4. `python vectors/generate_vectors.py` and a check that the committed JSON is unchanged.
+4. `python vectors/generate_vectors.py`, then `python vectors/generate_datac_vectors.py`, and a check that the committed JSON is unchanged.
 5. `pytest` on Python 3.12 and 3.13, with the scenario seeds of section 7.2; every test has a 120 s limit, so a test that hangs fails by name (decision 0058).
 6. Coverage at least 95% for `codec` and `state`, 90% for `transport` and `apps`, 80% overall.
 7. Every conformance ID required by the enforced milestone (now M5) has a passing test.
