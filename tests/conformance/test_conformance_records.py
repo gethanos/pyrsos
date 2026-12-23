@@ -134,6 +134,49 @@ def _fragment(rid: int, index: int, count: int, data: bytes) -> FrameReceived:
     return FrameReceived(Frame(header, RecordFragment(1, rid, index, count, data)))
 
 
+def test_a_lost_ack_makes_no_held_fragment_go_again() -> None:
+    # Decision 0118: B holds 0 to 9 and 11. The ACKs it sent on the way are lost, the
+    # next one arrives, and A sends the only fragment missing.
+    sim, a, b = pair(seed=22)
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    b.runtime.register_application(IM_APP, lambda record: Answer(True))
+    room = a.adapter.capabilities.mtu - FRAGMENT_OVERHEAD
+    lost = {"fragment 10": 1}
+
+    def on_fragment(frame: bytes) -> bool:
+        raw = decode_envelope(frame, CTX)
+        if raw.header.type is not FrameType.RECORD_FRAGMENT or not lost["fragment 10"]:
+            return False
+        body = decode_body(raw.header.type, raw.payload)
+        assert isinstance(body, RecordFragment)
+        lost["fragment 10"] -= body.index == 10
+        return body.index == 10
+
+    held: list[int] = []
+
+    def on_ack(frame: bytes) -> bool:
+        raw = decode_envelope(frame, CTX)
+        if raw.header.type is not FrameType.RECORD_ACK:
+            return False
+        session = b.runtime.session_for(raw.header.session_id)  # type: ignore[union-attr]
+        assert session is not None and session.receiver is not None
+        partial = session.receiver.records(1).partial.get(0)
+        held.append(12 if partial is None else len(partial.parts))
+        return held[-1] < 11  # until B holds all but fragment 10
+
+    b.port.drop_rx, a.port.drop_rx = on_fragment, on_ack
+    a.runtime.send_record(key, 1, bytes(range(256)) * (12 * room // 256) + bytes(12 * room % 256))
+    run_until(sim, lambda: bool(held) and held[-1] == 11, limit_ms=900_000)
+    assert held[-1] == 11
+    run_for(sim, 200)
+    before = len(record_frames(sim, A))
+    run_until(sim, lambda: bool(results(a)), limit_ms=900_000)
+    assert results(a) == [RecordDone(1, 0, Outcome.ACCEPTED)]
+    again = [body.index for _, _, body in record_frames(sim, A)[before:]]  # type: ignore[attr-defined]
+    assert again == [10]
+
+
 @pytest.mark.conformance("R02")
 def test_R02_300_fragment_record_out_of_order() -> None:
     rx, state = _receiver()
@@ -210,9 +253,9 @@ def test_R03_partial_acks_across_several_frames_accumulate() -> None:
             rstate = rx.step(rstate, FrameReceived(frame), 0).state
     first = rx.entry(rstate, 1, 0)  # base 0: fragments 0 to 255
     rstate = rx.step(rstate, FrameReceived(sent[5]), 0).state
-    second = rx.entry(rstate, 1, 0)  # base 144: fragments 144 to 299
+    second = rx.entry(rstate, 1, 0)  # base 48: fragments 48 to 299
     assert isinstance(first, AckPartial) and isinstance(second, AckPartial)
-    assert (first.base, second.base) == (0, 144)
+    assert (first.base, second.base) == (0, 48)
 
     def deliver(state: object, entry: object) -> object:
         header = SessionHeader(FrameType.RECORD_ACK, sid, 9, True, False)

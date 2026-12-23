@@ -15,7 +15,8 @@
 2. **Entries.** Newest change first; at most 16 entries and the MTU per frame,
    further entries in further frames. A PARTIAL entry starts at the first missing
    fragment rounded down to a multiple of 8 and covers up to 256 fragments, never
-   past the count. RECEIVED, ACCEPTED and REJECTED entries for finished records.
+   past the count. *Corrected in 0118: it ends at the last fragment held and starts as
+   early as 256 fragments allow.* RECEIVED, ACCEPTED and REJECTED entries for finished records.
 3. **Changes leave the list on the air.** A change stays listed until a RECORD_ACK
    reporting the record's current entry is on the air; one superseded meanwhile
    stays listed. A lost ACK is repaired by the next poll.
