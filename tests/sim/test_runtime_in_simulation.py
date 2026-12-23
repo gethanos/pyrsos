@@ -1189,3 +1189,27 @@ def test_the_stations_keep_to_the_frame_sizes_of_their_adapter(
     assert [r.data for _, _, r in b.runtime.received_records] == [record]
     longest = max(len(r["frame"]) // 2 for r in sim.capture.records if r["dir"] == "tx")
     assert longest == 124
+
+
+def test_a_probe_that_waits_for_the_radio_does_not_lose_the_link() -> None:
+    # Decision 0120: the radio holds A's keepalive probe back for 50 s, longer than three
+    # waits for a reply. The link is good, and the probe is answered once it goes out.
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    sim.run(until_ms=sim.now_ms + 20_000)
+    transmit, held = a.port.transmit, {"until": 0}
+
+    def holding(frames: tuple[bytes, ...], robust: bool) -> tuple[str, int | None] | None:
+        if not held["until"]:
+            held["until"] = sim.now_ms + 50_000
+        if sim.now_ms < held["until"]:
+            return "duty_cycle", held["until"]
+        return transmit(frames, robust)
+
+    a.port.transmit = holding  # type: ignore[method-assign]
+    sim.run(until_ms=sim.now_ms + 420_000)
+    assert held["until"] and sim.now_ms > held["until"] + 30_000
+    assert a.runtime.sessions[key].state.phase is Phase.CONNECTED
+    assert "link_lost" not in kinds(a)
+    assert a.runtime.sessions[key].state.probes_unanswered == 0  # it was answered

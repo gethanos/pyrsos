@@ -172,7 +172,7 @@ class Pair:
         lost = any(s == sender and start <= self.now < end for s, start, end in self.cuts)
         self.frames.append((self.now, sender, frame, not lost))
         if isinstance(frame.header, SessionHeader):
-            self._at(self.now, lambda: self.feed(sender, FrameSent()))
+            self._at(self.now, lambda: self.feed(sender, FrameSent(frame)))
         if lost:
             return
         receiver = B if sender == A else A

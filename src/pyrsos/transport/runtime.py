@@ -1675,8 +1675,11 @@ class StationRuntime:
         self._frequency_check()
 
     def _not_sent(self, frame: Frame, key: int | None) -> None:
-        """A frame did not go on the air: its record machine queues it again (K02)."""
+        """A frame did not go on the air: its machine learns so, and a record machine
+        queues it again (K02)."""
         session = self.sessions.get(key) if key is not None else None
+        if session is not None:
+            self._post(("session", session.key), FrameNotSent(frame))
         if session is not None and session.records is not None:
             self._post(("records", session.key), FrameNotSent(frame))
         if session is not None and session.qsy_machine is not None:

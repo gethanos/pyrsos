@@ -299,6 +299,7 @@ class SessionState:
     probe_id: int = 0
     disconnect_reason: int = 0
     probes_unanswered: int = 0  # initiator, spec 8.2
+    probe_queued: int | None = None  # the ID of the last of them until its job ends (0120)
     outstanding: bool = False  # records awaiting an answer
     # Replies to the peer's recent probes, newest last, for their duplicates (spec
     # 8.1, 9.3): a duplicate of an older probe still gets its own reply (0076).
@@ -487,21 +488,11 @@ class Initiator:
         )
         if not valid:  # spec 6.4: fail locally and send nothing
             return _close(state, kind="unsupported_feature")
-        # The first session frame polls for a reply; until one arrives it is an
-        # unanswered probe, repeated after the probe wait (spec 6.6, 8.2).
-        new = replace(
-            state, phase=Phase.CONNECTED, accept=accept, attempts=0, probe_id=1, probes_unanswered=1
-        )
-        probe = _session(new, False, FrameType.LINK_PROBE, LinkProbe(1, 0, 0), poll=True)
-        return Step(
-            new,
-            (
-                CancelTimer("request"),
-                probe,  # spec 6.6: the first session frame confirms the session
-                StartTimer("keepalive", now_ms + self.cfg.timers.probe_wait_ms),
-                Notify("connected"),
-            ),
-        )
+        # The first session frame confirms the session and polls for a reply; until
+        # one arrives it is an unanswered probe (spec 6.6, 8.2).
+        new = replace(state, phase=Phase.CONNECTED, accept=accept, attempts=0)
+        probe = self._probe(new, now_ms)
+        return Step(probe.state, (CancelTimer("request"), *probe.actions, Notify("connected")))
 
     def _glare(self, state: SessionState, frame: Frame) -> Step[SessionState]:
         # Spec 6.7: the lower callsign keeps its own request.
@@ -514,19 +505,15 @@ class Initiator:
     def _connected(self, state: SessionState, event: Event, now_ms: int) -> Step[SessionState]:
         t = self.cfg.timers
         if isinstance(event, TimerFired) and event.name == "keepalive":
-            if state.probes_unanswered >= t.probe_limit:  # spec 8.2
-                return self._start_recovery(state, now_ms)
-            new = replace(
-                state,
-                probe_id=(state.probe_id + 1) & 0xFFFF,
-                probes_unanswered=state.probes_unanswered + 1,
-            )
-            probe = _session(
-                new, False, FrameType.LINK_PROBE, LinkProbe(new.probe_id, 0, 0), poll=True
-            )
-            return Step(new, (probe, StartTimer("keepalive", now_ms + t.probe_wait_ms)))
+            if state.probe_queued is not None or state.probes_unanswered >= t.probe_limit:
+                return self._start_recovery(state, now_ms)  # spec 8.2
+            return self._probe(state, now_ms)
         if isinstance(event, TimerFired) and event.name == "silence":
             return self._start_recovery(state, now_ms)  # spec 8.2: silence under traffic
+        if isinstance(event, FrameSent | FrameNotSent) and _probe_ended(state, event.frame):
+            # Its job ended, on the air or not: the wait for the reply starts (0120).
+            new = replace(state, probe_queued=None)
+            return Step(new, (StartTimer("keepalive", now_ms + t.probe_wait_ms),))
         if isinstance(event, FrameSent):
             if state.probes_unanswered:  # waiting for a reply: keep that timer
                 return Step(state)
@@ -576,6 +563,20 @@ class Initiator:
             return Step(alive.state, (*alive.actions, onward))
         return Step(state)
 
+    def _probe(self, state: SessionState, now_ms: int) -> Step[SessionState]:
+        """A probe that has to be answered. The wait for its reply starts when its job
+        ends, however long it waits for the channel (decision 0120). A job that has not
+        ended after the silence timeout never will: the link counts as lost then."""
+        new = replace(
+            state,
+            probe_id=(state.probe_id + 1) & 0xFFFF,
+            probes_unanswered=state.probes_unanswered + 1,
+        )
+        new = replace(new, probe_queued=new.probe_id)
+        probe = LinkProbe(new.probe_id, 0, 0)
+        send = _session(new, False, FrameType.LINK_PROBE, probe, poll=True)
+        return Step(new, (send, StartTimer("keepalive", now_ms + self.cfg.timers.silence_ms)))
+
     def _alive(
         self, state: SessionState, now_ms: int, answers_probes: bool = True
     ) -> Step[SessionState]:
@@ -590,7 +591,7 @@ class Initiator:
         if state.outstanding:
             actions.append(StartTimer("silence", now_ms + t.traffic_silence_ms))
         if answers_probes:  # the awaited reply, or the link confirmed another way
-            state = replace(state, probes_unanswered=0)
+            state = replace(state, probes_unanswered=0, probe_queued=None)
         if not state.probes_unanswered:
             actions.append(StartTimer("keepalive", now_ms + t.keepalive_ms))
         return Step(state, tuple(actions))
@@ -1045,6 +1046,12 @@ def _answer_probe(
     reply = LinkProbeReply(probe.probe_id, probe.transition_id, 0, None, credit)
     kept = tuple(r for r in state.probe_replies if r.probe_id != probe.probe_id)
     return replace(state, probe_replies=(*kept, reply)[-PROBE_REPLIES_KEPT:]), reply
+
+
+def _probe_ended(state: SessionState, frame: Frame | None) -> bool:
+    """Whether ``frame`` is the probe whose job the initiator waits for."""
+    body = None if frame is None else frame.body
+    return isinstance(body, LinkProbe) and body.probe_id == state.probe_queued
 
 
 def _duplicate_probe(state: SessionState, frame: Frame, responder: bool) -> Step[SessionState]:
