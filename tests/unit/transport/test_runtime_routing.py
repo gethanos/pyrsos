@@ -328,3 +328,29 @@ def test_adapters_declare_a_valid_burst_size() -> None:
         dataclasses.replace(caps, frames_per_burst=0)
     with pytest.raises(ValueError):
         dataclasses.replace(caps, frames_per_burst=256)
+
+
+def test_what_the_modem_may_know_of_a_frame() -> None:
+    # Decision 0116: its session, whether it is data, whether it polls, and whether
+    # the session has just lost its link. Nothing for frames of other stations.
+    from pyrsos.link_api import LinkFrame
+
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    sid = a.runtime.sessions[key].session_id or 0
+    a.runtime.send_record(key, 1, b"short")
+    sim.run(until_ms=sim.now_ms + 20_000)
+    frames = [bytes.fromhex(r["frame"]) for r in sim.capture.records if r["dir"] == "tx"]
+    seen = [a.runtime.link_frame(f) for f in frames]
+    assert None in seen  # beacons
+    assert LinkFrame(sid, data=True, polls=True) in seen
+    assert LinkFrame(sid, data=False, polls=False) in seen
+    assert all(x is None or x.session_id == sid for x in seen)
+    record = frames[seen.index(LinkFrame(sid, data=True, polls=True))]
+    a.runtime._robust_sessions.add(key)
+    assert a.runtime.link_frame(record) == LinkFrame(sid, True, True, restart=True)
+    assert a.runtime.link_frame(b"\x01junk") is None
+    a.runtime.disconnect(key)
+    sim.run(until_ms=sim.now_ms + 120_000)
+    assert a.runtime.link_frame(record) is None

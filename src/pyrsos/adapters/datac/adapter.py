@@ -11,9 +11,10 @@ Everything runs on one thread, in calls from its owner and its device. While it
 transmits it is deaf: what the device hears then is replaced with silence, which
 keeps the receivers' time.
 
-Data frames go in ``data_mode``, the robust mode unless told otherwise; choosing
-it is the rate control of T7.5, and until then received rate items are left
-alone. The frames of one job share a burst.
+The mode of data frames is the rate control's choice for their session
+(``rate.py``; decision 0116). It needs ``link_of``, with which the station says
+what a frame is; without it data goes in ``data_mode``. The frames of one job
+share a burst, and rate items join a robust one where there is room.
 """
 
 from __future__ import annotations
@@ -21,13 +22,21 @@ from __future__ import annotations
 import asyncio
 import math
 from collections import deque
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING, Protocol
 
 from pyrsos.adapters.datac import profile
-from pyrsos.adapters.datac.block import BlockError, decode_block, encode_block
+from pyrsos.adapters.datac.block import (
+    BlockError,
+    Item,
+    RateItem,
+    decode_block,
+    encode_block,
+    item_size,
+    room,
+)
 from pyrsos.adapters.datac.busy import BusyDetector
 from pyrsos.adapters.datac.codec2 import (
     SAMPLE_BYTES,
@@ -38,6 +47,7 @@ from pyrsos.adapters.datac.codec2 import (
     Received,
     silence,
 )
+from pyrsos.adapters.datac.rate import RateControl
 from pyrsos.adapters.datac.receiver import ModeReceiver
 from pyrsos.link_api import (
     AdapterCapabilities,
@@ -48,6 +58,7 @@ from pyrsos.link_api import (
     HealthEvent,
     JobEvent,
     JobState,
+    LinkFrame,
     Metrics,
     ModemAdapter,
     ProfileRef,
@@ -65,6 +76,7 @@ FRAMES_PER_BURST = 4  # of the longest frames, in the faster mode
 DECODING_MS = 200
 SNR_TO_2500_HZ_DB = 10 * math.log10(3_000 / 2_500)  # the modem estimates in 3 kHz
 GOODPUT_OVER_MS = 60_000
+RATE_ITEM_SIZE = 9  # bytes of a block
 _PER_MS = SAMPLE_RATE // 1_000
 
 
@@ -112,6 +124,7 @@ class DatacAdapter:
         *,
         library: Callable[[], Codec2] = Codec2,
         data_mode: int = profile.ROBUST_MODE,
+        link_of: Callable[[bytes], LinkFrame | None] | None = None,
     ) -> None:
         """``defer`` runs a call soon, after the present one has returned: the event
         loop's ``call_soon``, or the simulator's queue."""
@@ -119,6 +132,8 @@ class DatacAdapter:
         self.device = device
         self.defer = defer
         self.data_mode = data_mode
+        self.link_of = link_of
+        self.rate = RateControl()
         self.listener: Callable[[AdapterEvent], None] | None = None  # instead of events()
         self.capabilities = AdapterCapabilities(
             api_version=1,
@@ -151,6 +166,8 @@ class DatacAdapter:
         self._next_id = 1
         self._queue: deque[_Waiting] = deque()
         self._playing: int | None = None  # the job on the device
+        self._playing_data: tuple[int, list[LinkFrame]] = (0, [])  # its mode and data frames
+        self._overlap = False  # bursts overlapped since the channel was last clear of them
         self._ok = self._failed = 0
         self._delivered: deque[tuple[int, int]] = deque()  # (time, bytes of frames)
         self._pending: deque[AdapterEvent] = deque()
@@ -208,11 +225,7 @@ class DatacAdapter:
                 return
 
     def fits(self, job: TxJob) -> bool:
-        try:
-            encode_block(self._mode(job), job.frames)
-        except BlockError:
-            return False
-        return True
+        return _fits(self._mode(job), job.frames)
 
     def queue_depth(self) -> int:
         return len(self._queue)
@@ -231,8 +244,44 @@ class DatacAdapter:
 
     # ------------------------------------------------------------ transmitting
 
+    def permit(self, modes: frozenset[int]) -> None:
+        """The modes the channel profile in use permits, by their occupied bandwidth.
+        The robust mode always is one."""
+        self.rate.permit(modes)
+
+    def airtime_ms(self, job: TxJob) -> int:
+        """How long the job keeps the radio transmitting, in the mode it would go in
+        now."""
+        return profile.PTT_ON_MS + profile.MODES[self._mode(job)].burst_ms
+
+    def audio_hz(self, job: TxJob) -> tuple[int, int]:
+        """The band the job occupies above the dial, in the mode it would go in now."""
+        return profile.MODES[self._mode(job)].audio_hz
+
+    def _links(self, frames: Iterable[Item]) -> list[LinkFrame]:
+        """The frames of this station's sessions. One whose link was lost starts from
+        the robust mode again, whatever its frame is."""
+        if self.link_of is None:
+            return []
+        links = [link for f in frames if isinstance(f, bytes) and (link := self.link_of(f))]
+        for link in links:
+            if link.restart:
+                self.rate.restart(link.session_id)
+        return links
+
     def _mode(self, job: TxJob) -> int:
-        return profile.ROBUST_MODE if job.robust else self.data_mode
+        if job.robust:
+            return profile.ROBUST_MODE
+        if self.link_of is None:
+            return self.data_mode
+        # Data of several sessions shares a burst only in a mode all of them have.
+        links = self._links(job.frames)
+        if len(links) < len(job.frames):
+            return profile.ROBUST_MODE
+        mode = min(self.rate.mode(link.session_id) for link in links)
+        if mode != profile.ROBUST_MODE and _fits(profile.ROBUST_MODE, job.frames):
+            return profile.ROBUST_MODE  # shorter and more robust (profile section 4)
+        return mode
 
     def _next(self) -> None:
         if self._playing is not None or not self._queue:
@@ -247,8 +296,12 @@ class DatacAdapter:
             self._job(job_id, S.FAILED, error=ErrorCategory.CONFIG)
             self.defer(self._next)
             return
+        links = self._links(job.frames)
+        if mode == profile.ROBUST_MODE:
+            block = self._with_rate_items(job.frames, links) or block
         self._job(job_id, S.QUEUED)
         self._playing = job_id
+        self._playing_data = (mode, [link for link in links if link.data])
         self._report(True, self.clock.monotonic_ms())
         self.device.play(
             self._modulators[mode].modulate(block),
@@ -256,6 +309,19 @@ class DatacAdapter:
             partial(self._started, job_id),
             partial(self._ended, job_id),
         )
+
+    def _with_rate_items(self, frames: tuple[bytes, ...], links: list[LinkFrame]) -> bytes | None:
+        """The robust block with what there is to say to these sessions' peers, as far
+        as there is room; None if nothing."""
+        items: tuple[Item, ...] = frames
+        free = room(profile.ROBUST_MODE) - sum(map(item_size, frames))
+        for session_id in dict.fromkeys(link.session_id for link in links):
+            if free < 2 * RATE_ITEM_SIZE:  # both kinds may be due at once
+                break
+            said = self.rate.take_items(session_id)
+            items += said
+            free -= sum(map(item_size, said))
+        return None if items is frames else encode_block(profile.ROBUST_MODE, items)
 
     def _started(self, job_id: int, at_ms: int) -> None:
         if job_id == self._playing:
@@ -265,6 +331,10 @@ class DatacAdapter:
         if job_id != self._playing:
             return
         self._playing = None
+        mode, data = self._playing_data
+        for session_id in {link.session_id for link in data}:
+            polls = any(link.polls for link in data if link.session_id == session_id)
+            self.rate.sent(session_id, mode, polls)
         self._job(job_id, S.TX_COMPLETED, at_ms)
         self._job(job_id, S.COMPLETED, at_ms)
         self._next()
@@ -296,14 +366,38 @@ class DatacAdapter:
             self._deaf = False
             self._detector.resume()
         ended = []
+        self._note_overlap()
         for mode, receiver in self._receivers.items():
             ended += [(r.end_sample, mode, r) for r in receiver.receive(audio)]
+        self._note_overlap(clears=not ended)
         for end, mode, burst in sorted(ended, key=lambda e: e[:2]):
             self._burst(mode, burst, at_ms - (self._heard - end) // _PER_MS)
         if not self._deaf:
             self._detector.hear(audio)
             if self._detector.settled:
                 self._assess(at_ms)
+
+    def _note_overlap(self, clears: bool = False) -> None:
+        """Two receivers in a burst at once: two stations transmitting, which noise
+        and fading do not look like (decision 0116)."""
+        bursts = sum(receiver.bursts for receiver in self._receivers.values())
+        if bursts > 1:
+            self._overlap = True
+        elif bursts == 0 and clears:
+            self._overlap = False
+
+    def _rate(self, mode: int, items: tuple[Item, ...], snr_db: float) -> None:
+        """What a received block means for the modes of the sessions it is about."""
+        links = self._links(items)
+        sessions = {link.session_id for link in links}
+        for session_id in sessions:
+            self.rate.heard(session_id)
+        for item in items:
+            # A rate item counts only next to a frame of its session.
+            if isinstance(item, RateItem) and item.session_id in sessions:
+                self.rate.item(item)
+        for session_id in {link.session_id for link in links if link.data}:
+            self.rate.data(session_id, mode, snr_db)
 
     def _burst(self, mode: int, burst: Received, at_ms: int) -> None:
         snr_db = round(burst.snr_db + SNR_TO_2500_HZ_DB, 1)
@@ -313,9 +407,11 @@ class DatacAdapter:
             items = None
         if items is None:
             self._failed += 1
+            self.rate.failed(mode, self._overlap)
             self._emit(RxFailure(mode, at_ms))
         else:
             self._ok += 1
+            self._rate(mode, items, burst.snr_db)
             frames = [item for item in items if isinstance(item, bytes)]
             for frame in frames:
                 self._emit(RxFrame(frame, mode, at_ms, snr_db))
@@ -402,6 +498,14 @@ class DatacAdapter:
     def _notify(self) -> None:
         if self._wakeup is not None:
             self._wakeup.set()
+
+
+def _fits(mode: int, frames: tuple[bytes, ...]) -> bool:
+    try:
+        encode_block(mode, frames)
+    except BlockError:
+        return False
+    return True
 
 
 if TYPE_CHECKING:

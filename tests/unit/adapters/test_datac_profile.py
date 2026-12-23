@@ -166,10 +166,10 @@ def test_invalid_vectors(vector: dict[str, Any]) -> None:
         (1, (bytes(125),)),
         (0, (bytes(124), b"a")),
         (1, (bytes(124),) * 4 + (RATE, b"a")),
-        (0, (RateItem(RateCode.ACCEPT, 1 << 32, 1, 0, 1),)),
-        (0, (RateItem(RateCode.ACCEPT, 1, 256, 0, 1),)),
-        (0, (RateItem(RateCode.ACCEPT, 1, 1, 2, 1),)),
-        (0, (RateItem(RateCode.ACCEPT, 1, 1, 0, 2),)),
+        (0, (RateItem(RateCode.CONFIRM, 1 << 32, 1, 0, 1),)),
+        (0, (RateItem(RateCode.CONFIRM, 1, 256, 0, 1),)),
+        (0, (RateItem(RateCode.CONFIRM, 1, 1, 2, 1),)),
+        (0, (RateItem(RateCode.CONFIRM, 1, 1, 0, 2),)),
     ],
 )
 def test_the_encoder_refuses_what_the_profile_cannot_carry(
