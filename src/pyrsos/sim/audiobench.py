@@ -152,7 +152,7 @@ class ScenarioBench(AudioBench):
 
 
 if TYPE_CHECKING:
-    from pyrsos.adapters.datac.adapter import AudioDevice
+    from pyrsos.adapters.sound import AudioDevice
 
     def _conforms(device: BenchDevice) -> AudioDevice:
         return device  # mypy proves the bench device is an AudioDevice
