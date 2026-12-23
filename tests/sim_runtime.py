@@ -3,11 +3,14 @@
 with PYRSOS_STATIONS=modem or inside ``the_modem()``, on the real one (K05; decision
 0117)."""
 
+import dataclasses
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from pyrsos.codec import ProfileRef
+from pyrsos.codec.tlv import LinkProfiles
 from pyrsos.demo.simstation import (
     BAND_HZ,
     CHANNEL_PROFILE,
@@ -39,13 +42,39 @@ def the_modem(**options: Any) -> Iterator[None]:
         _modem = before
 
 
+SIM = ProfileRef(0x8001, 1)
+DATAC = ProfileRef(0x8002, 1)
+
+
+def for_the_modem(config: RuntimeConfig) -> RuntimeConfig:
+    """The same station with the real modem's link profile where the tests name the
+    simulated one's: a station offers and announces only what its modem has."""
+
+    def renamed(profiles: tuple[ProfileRef, ...]) -> tuple[ProfileRef, ...]:
+        return tuple(DATAC if p == SIM else p for p in profiles)
+
+    station = dataclasses.replace(
+        config.station, link_profiles=renamed(config.station.link_profiles)
+    )
+    beacon = config.beacon
+    if beacon is not None:
+        tlvs = tuple(
+            dataclasses.replace(t, profiles=renamed(t.profiles))
+            if isinstance(t, LinkProfiles)
+            else t
+            for t in beacon.tlvs
+        )
+        beacon = dataclasses.replace(beacon, tlvs=tlvs)
+    return dataclasses.replace(config, station=station, beacon=beacon)
+
+
 def runtime_station(sim: Simulation, config: RuntimeConfig, **kw: Any) -> RuntimeStation:
     if _modem is None:
         return simulated_station(sim, config, **kw)
     from pyrsos.demo.modemstation import modem_station
 
     kw.pop("rate_control", None)  # the modem always chooses its speed
-    return modem_station(sim, config, **_modem, **kw)
+    return modem_station(sim, for_the_modem(config), **_modem, **kw)
 
 
 __all__ = [
@@ -54,7 +83,9 @@ __all__ = [
     "DIAL_HZ",
     "PASSBAND_HZ",
     "RuntimeStation",
+    "SIM",
     "SimPort",
+    "for_the_modem",
     "on_the_modem",
     "run_now",
     "runtime_station",

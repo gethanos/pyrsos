@@ -22,6 +22,7 @@ from functools import partial
 
 from pyrsos.adapters.sim import profile as sim_profile
 from pyrsos.codec.registry import Capability
+from pyrsos.gateway.link import fitted
 from pyrsos.gateway.txcontrol import (
     DutyCycle,
     Grant,
@@ -40,6 +41,7 @@ from pyrsos.link_api import (
     JobState,
     JobTracker,
     Metrics,
+    ProfileRef,
     RxFrame,
     TimingDecl,
     TxJob,
@@ -251,10 +253,12 @@ def runtime_station(
     radio: SimRadio | None = None,
     timing_uncertainty_ms: int = sim_profile.TIMING_UNCERTAINTY_MS,
     rx_late_ms: int = 0,
+    link_profiles: tuple[ProfileRef, ...] | None = None,
 ) -> RuntimeStation:
     """A simulated station running ``StationRuntime``; call ``runtime.start()``.
-    The last two set what the adapter declares about its timing and a timing
-    error it does not declare (``Simulation.add_station``)."""
+    ``timing_uncertainty_ms`` and ``rx_late_ms`` set what the adapter declares about
+    its timing and a timing error it does not declare (``Simulation.add_station``);
+    ``link_profiles``, that it has other link profiles than its own (S04)."""
     name = config.station.callsign
     adapter = sim.add_station(
         name,
@@ -265,6 +269,8 @@ def runtime_station(
         timing_uncertainty_ms=timing_uncertainty_ms,
         rx_late_ms=rx_late_ms,
     )
+    if link_profiles is not None:
+        adapter.capabilities = dataclasses.replace(adapter.capabilities, profiles=link_profiles)
     return assemble(
         sim,
         config,
@@ -288,9 +294,9 @@ def assemble(
 ) -> RuntimeStation:
     """The station around ``adapter``: its transmit controller, port and runtime."""
     name = config.station.callsign
-    # The frame and burst sizes are the link profile's, as the adapter declares them
-    # (spec 11.1, decision 0044).
-    config = config.for_adapter(adapter.capabilities)
+    # The link profile, with its frame and burst sizes, is the adapter's (spec 11.1,
+    # decisions 0044 and 0117); a station that names another does not start.
+    config = fitted(config, adapter.capabilities)
     config, qsy_off = _qsy_within_timing(config, adapter.capabilities.timing)
     policy = TxPolicy(
         frozenset({CHANNEL_PROFILE}),

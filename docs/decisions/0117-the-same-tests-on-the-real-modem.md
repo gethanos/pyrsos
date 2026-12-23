@@ -64,6 +64,8 @@ that only the simulated modem has.
 - The station takes sizes and timers from its adapter, but not the link profile it offers: in these
   tests the sessions still name Pyrsos-SIM's. Nothing in a session depends on the name today. A station
   has to refuse a profile its adapter does not have before the modem comes to the gateway (T7.8).
+  *Changed in T7.8: a station that offers, accepts or announces a link profile its adapter does not
+  have is refused at start (`gateway/link.py`), and in these tests it names the modem's.*
 - The twelve-station runs are T7.7's.
 - Sound cards, radios and the real behaviour of PTT are T7.8 and T7.10. Nothing here was
   measured on a radio.

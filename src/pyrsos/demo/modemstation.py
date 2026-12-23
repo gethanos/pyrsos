@@ -19,7 +19,7 @@ from pyrsos.adapters.datac import profile
 from pyrsos.adapters.datac.adapter import DatacAdapter
 from pyrsos.demo.simstation import CHANNEL_PROFILE, RuntimeStation, SimPort, assemble
 from pyrsos.gateway.txcontrol import SimRadio, run_now
-from pyrsos.link_api import AdapterEvent, JobEvent, JobState, RxFrame, TxJob
+from pyrsos.link_api import AdapterEvent, JobEvent, JobState, ProfileRef, RxFrame, TxJob
 from pyrsos.sim.audio import Multipath
 from pyrsos.sim.audiobench import ScenarioBench
 from pyrsos.sim.clock import StationClock
@@ -47,7 +47,7 @@ class ModemPort(SimPort):
         assert self.runtime is not None
         self.modem.link_of = self.runtime.link_frame
         self._permit()
-        run_now(self.modem.open(profile.PROFILE))
+        run_now(self.modem.open(self.modem.capabilities.profiles[0]))
 
     def _permit(self) -> None:
         """The modes that fit the station's channel where the dial is (decision 0116
@@ -143,6 +143,7 @@ def modem_station(
     timing_uncertainty_ms: int | None = None,
     rx_late_ms: int = 0,
     multipath: Multipath | None = None,
+    link_profiles: tuple[ProfileRef, ...] | None = None,
 ) -> RuntimeStation:
     """As ``simstation.runtime_station``, with the real modem. ``multipath``: how every
     path of the simulation fades, as its first station has it."""
@@ -160,6 +161,8 @@ def modem_station(
             adapter.capabilities.timing, tx_uncertainty_ms=t, rx_uncertainty_ms=t, measured=False
         )
         adapter.capabilities = replace(adapter.capabilities, timing=timing)
+    if link_profiles is not None:
+        adapter.capabilities = replace(adapter.capabilities, profiles=link_profiles)
     port = type("Port", (ModemPort,), {"bench": bench, "rx_late_ms": rx_late_ms})
     return assemble(
         sim,

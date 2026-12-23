@@ -43,7 +43,7 @@ from tests.sim_runtime import RuntimeStation, runtime_station
 
 SEEDS = int(os.environ.get("PYRSOS_SCENARIO_SEEDS", "20"))
 SIM = ProfileRef(0x8001, 1)
-OTHER_LINK = ProfileRef(0x8002, 1)
+OTHER_LINK = ProfileRef(0x80FF, 1)  # no modem of the tests has it but S04's own
 IM = AppSupport(ProfileRef(0x0001, 1))
 TEL = ProfileRef(0x0100, 1)
 A, B, C = "SV1TEU", "QD1ABC", "QK1A"
@@ -86,8 +86,8 @@ class World:
     stations: dict[str, RuntimeStation] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
 
-    def add(self, cfg: RuntimeConfig) -> RuntimeStation:
-        station = runtime_station(self.sim, cfg)
+    def add(self, cfg: RuntimeConfig, **options: Any) -> RuntimeStation:
+        station = runtime_station(self.sim, cfg, **options)
         self.stations[cfg.station.callsign] = station
         station.runtime.start()
         return station
@@ -296,7 +296,10 @@ def s03(seed: int) -> list[str]:
 
 def s04(seed: int) -> list[str]:
     """No common link profile: REJECT reason 2."""
-    w = world(seed, config(A), config(B, links=(OTHER_LINK,)))
+    w = World(seed, Simulation(seed, channel(seed)))
+    w.add(config(A))
+    w.add(config(B, links=(OTHER_LINK,)), link_profiles=(OTHER_LINK,))
+    w.run(START)
     key = w.stations[A].runtime.connect(B, (IM.app,))
     w.run(60_000)
     rejects = [f.body.reason for _, f in w.sent(B, FrameType.SESSION_REJECT)]  # type: ignore[union-attr]
