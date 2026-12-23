@@ -82,6 +82,9 @@ class ReplayAdapter:
     async def cancel(self, job_id: int) -> None:
         return None
 
+    def fits(self, job: TxJob) -> bool:
+        return len(job.frames) <= self.capabilities.frames_per_burst
+
     def queue_depth(self) -> int:
         return 0
 

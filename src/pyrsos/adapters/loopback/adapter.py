@@ -114,6 +114,13 @@ class LoopbackAdapter:
                 self._emit(JobEvent(job_id, S.CANCELLED, self._now(), bytes_on_air=False))
                 return
 
+    def fits(self, job: TxJob) -> bool:
+        try:
+            encode_burst(DataBurst(self._mode(job), job.frames))
+        except BurstError:
+            return False
+        return True
+
     def queue_depth(self) -> int:
         return len(self._queue)
 
@@ -137,9 +144,12 @@ class LoopbackAdapter:
             job_id, job = self._queue.popleft()
             self._transmit(job_id, job)
 
+    def _mode(self, job: TxJob) -> int:
+        return self.capabilities.robust_mode if job.robust else self.data_mode
+
     def _transmit(self, job_id: int, job: TxJob) -> None:
         now = self._now()
-        mode = self.capabilities.robust_mode if job.robust else self.data_mode
+        mode = self._mode(job)
         try:
             burst = encode_burst(DataBurst(mode, job.frames))
         except BurstError:

@@ -163,7 +163,7 @@ def test_only_a_completed_burst_counts_as_sent() -> None:
     frame = Frame(SessionHeader(FrameType.CALLSIGN_ID, sid, 9, False, False), CallsignId(A))
     for ok in (False, True):
         posted.clear()
-        a.runtime._in_flight, a.runtime._transmitting = frame, True
+        a.runtime._in_flight, a.runtime._transmitting = (frame,), True
         a.runtime.transmitted(ok)
         kinds_posted = {type(e) for e in posted}
         assert (FrameSent in kinds_posted, CallsignSent in kinds_posted) == (ok, ok)
@@ -201,9 +201,9 @@ def test_records_through_the_runtime() -> None:
     # The burst carrying it fails: the same frame is queued again (K02).
     frame = next(f for f, *_ in rt._tx if f.header.type == FrameType.RECORD_SINGLE)
     rt._tx.clear()
-    rt._in_flight, rt._transmitting = frame, True
+    rt._in_flight, rt._transmitting = (frame,), True
     rt.transmitted(False)
-    assert any(f.body == frame.body for f, *_ in rt._tx) or rt._in_flight is not None
+    assert any(f.body == frame.body for f, *_ in rt._tx) or rt._in_flight
     # The session ends: its outstanding record ends without a delivery report.
     rt.disconnect(key)
     sim.run(until_ms=sim.now_ms + 60_000)
@@ -245,7 +245,7 @@ def test_after_a_poll_the_peer_has_the_floor() -> None:
     rt = a.runtime
     polled = Frame(SessionHeader(FrameType.LINK_PROBE, sid, 50, False, True), LinkProbe(9, 0, 0))
     b.adapter.closed = True  # nobody answers
-    rt._in_flight, rt._transmitting = polled, True
+    rt._in_flight, rt._transmitting = (polled,), True
     rt.transmitted(True)
     held_from = rt.now()
     assert rt._floor_until == held_from + POLL_FLOOR_MS

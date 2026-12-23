@@ -119,9 +119,12 @@ class SimPort:
         assert self.runtime is not None
         self.runtime.retuned(ok)
 
-    def transmit(self, frame: bytes, robust: bool) -> tuple[str, int | None] | None:
-        burst = 3 + 2 + len(frame)  # A.3: header, length, frame
-        airtime = PTT_ON_MS + sim_profile.airtime_ms(burst, sim_profile.ROBUST_MODE)
+    def fits(self, frames: tuple[bytes, ...], robust: bool) -> bool:
+        return self.adapter.fits(TxJob(frames, robust=robust, pollable_last=False))
+
+    def transmit(self, frames: tuple[bytes, ...], robust: bool) -> tuple[str, int | None] | None:
+        job = TxJob(frames, robust=robust, pollable_last=False)
+        airtime = PTT_ON_MS + self.adapter.airtime_ms(job)
         # A rate burst of the simulated modem may still be on the air ahead of the
         # job (decision 0045): the grant covers it too.
         rate_burst = PTT_ON_MS + sim_profile.airtime_ms(4, sim_profile.ROBUST_MODE) + 20
@@ -132,7 +135,6 @@ class SimPort:
         except TxDenied as denied:
             at = self.controller.retry_at(request) if denied.reason == "duty_cycle" else None
             return denied.reason, None if at is None else self._true_time(at)
-        job = TxJob((frame,), robust=robust, pollable_last=False)
         try:
             job_id = run_now(self.adapter.submit(job))
         except Exception:
