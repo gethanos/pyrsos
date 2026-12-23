@@ -80,17 +80,17 @@ valid = [
     ),
     ("D-RATE-REQUEST", "On its own", 0, block(0, rate(0x81, 1, 0, 1)), [r("REQUEST", 1, 0, 1)]),
     (
-        "D-RATE-ACCEPT",
-        "An answer in front of a frame",
+        "D-RATE-IN-FRONT",
+        "A rate item in front of a frame",
         0,
         block(0, rate(0x82, 1, 0, 1), frame(FRAGMENT)),
-        [r("ACCEPT", 1, 0, 1), f(FRAGMENT)],
+        [r("CONFIRM", 1, 0, 1), f(FRAGMENT)],
     ),
     (
         "D-RATE-CONFIRM",
         "Transaction 255, behind a frame",
         0,
-        block(0, frame(FRAGMENT), rate(0x83, 255, 1, 0)),
+        block(0, frame(FRAGMENT), rate(0x82, 255, 1, 0)),
         [f(FRAGMENT), r("CONFIRM", 255, 1, 0)],
     ),
     (

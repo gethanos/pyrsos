@@ -74,7 +74,7 @@ from pyrsos.codec.frames import (
 )
 from pyrsos.codec.registry import Capability, ChannelStatus, FrameType
 from pyrsos.codec.tlv import Tlv
-from pyrsos.link_api import AdapterCapabilities
+from pyrsos.link_api import AdapterCapabilities, LinkFrame
 from pyrsos.state import (
     Abandon,
     AcceptRequest,
@@ -211,6 +211,8 @@ ANSWERS = frozenset({FrameType.RECORD_ACK, FrameType.LINK_PROBE_REPLY})
 # Phase.QSY only the QSY transaction's frames go out (decision 0101 point 10).
 HELD_PHASES = frozenset({Phase.LINK_RECOVERY, Phase.QSY})
 RECOVERY_FRAMES = frozenset({FrameType.RESUME, FrameType.RESUME_ACK})
+# What may leave the robust mode (spec 11.2).
+DATA_FRAMES = frozenset({FrameType.RECORD_SINGLE, FrameType.RECORD_FRAGMENT, FrameType.DATAGRAM})
 # Frames of an established session that may share a burst (decision 0115).
 SHARED_BURST_FRAMES = frozenset(
     {
@@ -585,6 +587,25 @@ class StationRuntime:
 
     def session_for(self, session_id: int) -> Session | None:
         return next((s for s in self.sessions.values() if s.session_id == session_id), None)
+
+    def link_frame(self, data: bytes) -> LinkFrame | None:
+        """What the modem's rate control may know of a frame, sent or received; None
+        for one of no open session of this station (decision 0116)."""
+        try:
+            header = decode_envelope(data, self.cfg.context).header
+        except DecodeError:
+            return None
+        if not isinstance(header, SessionHeader):
+            return None
+        session = self.session_for(header.session_id)
+        if session is None or session.state.phase is Phase.CLOSED:
+            return None
+        return LinkFrame(
+            header.session_id,
+            data=header.type in DATA_FRAMES,
+            polls=header.poll,
+            restart=session.key in self._robust_sessions,
+        )
 
     # ======================================================== receiving
 

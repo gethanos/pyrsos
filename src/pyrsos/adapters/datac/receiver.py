@@ -54,7 +54,12 @@ class ModeReceiver:
 
     @property
     def in_burst(self) -> bool:
-        return any(r.modem.in_burst for r in self._running)
+        return self.bursts > 0
+
+    @property
+    def bursts(self) -> int:
+        """How many bursts are being received now: 2 when they overlap."""
+        return sum(r.modem.in_burst for r in self._running)
 
     @property
     def running(self) -> int:

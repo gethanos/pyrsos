@@ -54,6 +54,7 @@ every path had 5 dB or more, so DATAC4's reach counted for nothing.
    that an acknowledgement or a rate change need not cost a burst of its own. Unknown link
    control items are skipped, which leaves room for later ones.
 7. **Rate items name their session.** Pyrsos-SIM's do not, which serves one link only (decision 0045).
+   *Corrected in 0116: RATE_ACCEPT is removed, and the criteria are those of 0116.*
 8. **One block per burst, and no link ARQ.** Records are already retransmitted by the transport.
    Whether several blocks per burst are worth their longer collisions is measured in T7.5.
 9. **The stated bandwidth is the measured one.** DATAC3 and DATAC1 hold 99% of their power in 720 and

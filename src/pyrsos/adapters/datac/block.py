@@ -22,8 +22,7 @@ _RATE = struct.Struct(">IBBB")  # Session ID, transaction ID, current and reques
 
 class RateCode(enum.IntEnum):
     REQUEST = 0x81
-    ACCEPT = 0x82
-    CONFIRM = 0x83
+    CONFIRM = 0x82
 
 
 class BlockError(ValueError):

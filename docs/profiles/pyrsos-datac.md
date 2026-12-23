@@ -67,8 +67,7 @@ The padding is absent when the items fill the block. A sender puts at least one 
 | Code | Link control item | Body |
 | --- | --- | --- |
 | `0x81` | RATE\_REQUEST | Session ID (4), transaction ID (1), current mode (1), requested mode (1) |
-| `0x82` | RATE\_ACCEPT | The same |
-| `0x83` | RATE\_CONFIRM | The same |
+| `0x82` | RATE\_CONFIRM | The same |
 
 Multi-byte fields are big-endian. A receiver skips a link control item with a code it does not
 know. It discards the whole block if the format byte differs, an item is cut off by the end of
@@ -84,8 +83,9 @@ RECORD\_ACK and a LINK\_PROBE travel together in one DATAC3 burst.
 
 1. Discovery frames, session control, RECORD\_ACK, LINK\_PROBE, RESUME, QSY frames and all link
    control items use mode 0 (11.2).
-2. RECORD\_SINGLE, RECORD\_FRAGMENT and DATAGRAM frames use mode 0, or mode 1 once it is confirmed
-   in that direction and the channel profile permits it.
+2. RECORD\_SINGLE, RECORD\_FRAGMENT and DATAGRAM frames use mode 0, or mode 1 once the receiver has
+   asked for it (section 6) and if the channel profile permits it. Frames of several sessions share
+   a mode 1 block only if all of those sessions send in mode 1.
 3. In mode 1, frames that would fit one DATAC3 block still go in mode 0: the burst is shorter and
    more robust.
 
@@ -106,26 +106,39 @@ that has not declared it does not offer QSY.
 
 ## 6. Rate control
 
-The receiver of a direction decides its mode, as in A.5, with these differences:
+Each direction of a session has its own mode, and the station that receives it decides which. It
+says so with rate items in the mode 0 blocks it sends the peer anyway, such as its acknowledgements.
+A change of mode therefore takes no burst of its own. All numbers here are *provisional* (T7.7).
 
-- Rate items name the session, so several links on one channel do not disturb each other. A
-  station ignores a rate item whose Session ID is not one of its open sessions.
-- **Upshift** to mode 1 after 4 consecutive blocks with record or datagram frames, received in mode 0
-  with a signal-to-noise ratio of at least 5 dB, and at least 3 blocks since the last change
-  (*provisional*, T7.5).
-- **Downshift** to mode 0 after 2 consecutive mode 1 blocks that did not decode, or a ratio below 2.5 dB
-  (*provisional*, T7.5); at once after link loss or recovery.
-- The sender's first mode 1 block after RATE\_ACCEPT activates the change. The receiver confirms once it
-  decoded that block, and repeats the confirmation with each of the next 2. Without a
-  confirmation after 2 mode 1 blocks, or without an answer after 3 requests, both stay with the
-  last mode both confirmed.
-- Transaction IDs increase by one per request. A duplicate gets the same answer again and moves
-  nothing. Until RATE\_CONFIRM the previous mode stays the fallback.
+- **A rate item belongs to the session it names,** and is sent only in a block that also carries a
+  frame of that session. A station ignores an item without such a frame of one of its open sessions.
+- **Upshift.** The receiver asks for mode 1 when it has received at least 4 mode 0 blocks with record or
+  datagram frames since the last change, and the signal-to-noise ratio of the last 4 averages 2.5 dB
+  or more. It asks only for a mode that the channel profile permits.
+- **Downshift.** The receiver asks for mode 0 after 2 mode 1 blocks in a row that did not decode. A block
+  lost while a second burst was being received does not count: that is a collision, and a slower
+  mode would be exposed to more of them.
+- **RATE\_REQUEST** carries a transaction ID, one more than the last, and is repeated with the same ID in up
+  to 3 blocks. If the mode is still not seen, the receiver gives up and needs twice as many blocks
+  before it asks for mode 1 again.
+- **Activation.** The sender uses the requested mode from its next data block on. A request with an ID it
+  has seen, or an older one, moves nothing.
+- **RATE\_CONFIRM.** The receiver treats mode 1 as active when it has decoded a block in it, and says so in
+  its next 3 blocks to the peer. Mode 0 needs no confirmation.
+- **The sender goes back to mode 0 by itself** after 3 mode 1 blocks without a RATE\_CONFIRM, or, once it is
+  confirmed, after 3 mode 1 blocks with a POLL and no block from the peer in between. This covers
+  a request for mode 0 that does not arrive.
+- **Hysteresis.** Each time the sender went back because of lost blocks, the receiver needs twice as many
+  mode 0 blocks before it asks again, up to 16. After 8 mode 1 blocks in a row it needs 4 again.
+- After link loss or recovery both directions start from mode 0, and transaction IDs go on. The same
+  holds for a session when the channel profile no longer permits its mode.
 - Frames not yet sent when the mode changes are packed into blocks again. Their bytes never change.
+
+A receiver listens in both modes at all times, so mode 0 stays usable throughout.
 
 The ratios here and in section 7 are the modem's own estimate in 3 kHz. It reads low, the more so the
 stronger the signal: on the bench without fading, a true 3, 8 and 15 dB reads as about 1, 5 and 8 dB
-in mode 0, and a true 3 dB as 2.5 dB in mode 1 (decision 0113).
+in mode 0 (decision 0113).
 
 ## 7. Metrics
 
@@ -134,7 +147,7 @@ asks (0.8 dB above the figure in 3 kHz), decode successes, the mode and its band
 goodput. A burst that was sensed and not decoded counts as a failure when the adapter can tell
 that it was one of this profile's.
 
-Quality classes (*provisional*, T7.5), by the ratio in 3 kHz: Good at or above 5 dB, Fair 1 to 5 dB,
+Quality classes (*provisional* and not reported yet, T7.7), by the ratio in 3 kHz: Good at or above 5 dB, Fair 1 to 5 dB,
 Poor -1 to 1 dB, Very poor below -1 dB, Lost after link loss.
 
 ## 8. Test data

@@ -134,6 +134,17 @@ class RxFrame:
 
 
 @dataclass(frozen=True, slots=True)
+class LinkFrame:
+    """What a link profile with rate control has to know of a frame, and no more
+    (decision 0116). The station tells it, so that no adapter reads frames."""
+
+    session_id: int  # an open session of this station
+    data: bool  # a record or datagram frame, which may leave the robust mode
+    polls: bool
+    restart: bool = False  # the session lost its link: back to the robust mode
+
+
+@dataclass(frozen=True, slots=True)
 class RxFailure:
     mode: int | None
     at_ms: int
