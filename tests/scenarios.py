@@ -50,6 +50,9 @@ A, B, C = "SV1TEU", "QD1ABC", "QK1A"
 CTX = DecodeContext(256, 128)
 START = 130_000  # after the start-up silence
 SETTLE = 1_800_000  # invariant 1: every session settles within this
+# A session whose link is lost just then: the recovery budget of spec 8.3, twice the
+# timing bound, and the bursts around them.
+SETTLES_WITHIN = 240_000
 
 CLOSE_KINDS = {
     "closed",
@@ -127,17 +130,29 @@ def world(seed: int, *configs: RuntimeConfig) -> World:
 # ---------------------------------------------------------------- invariants
 
 
+def unsettled(w: World) -> dict[tuple[str, int], Phase]:
+    """The sessions that are neither CONNECTED nor CLOSED now."""
+    return {
+        (call, key): s.state.phase
+        for call, st in w.stations.items()
+        for key, s in st.runtime.sessions.items()
+        if s.state.phase not in (Phase.CONNECTED, Phase.CLOSED)
+    }
+
+
 def check_invariants(w: World) -> None:
     """Invariants 1, 2, 5, 6 and 7 of spec 14.3, after the scenario settled."""
     w.run(SETTLE)
+    # 1. Every session reaches CONNECTED or CLOSED within a bounded time. An idle one
+    # may lose its link at any moment, this one too: it then has its limit to settle.
+    waiting, deadline = unsettled(w), w.sim.now_ms + SETTLES_WITHIN
+    while waiting and w.sim.now_ms < deadline:
+        w.run(1_000)
+        waiting = {who: phase for who, phase in unsettled(w).items() if who in waiting}
+    for (call, _), phase in waiting.items():
+        w.expect(False, f"{call} session in {phase}")
     for call, st in w.stations.items():
         rt = st.runtime
-        # 1. Every session reaches CONNECTED or CLOSED within a bounded time.
-        for s in rt.sessions.values():
-            w.expect(
-                s.state.phase in (Phase.CONNECTED, Phase.CLOSED),
-                f"{call} session in {s.state.phase}",
-            )
         # 2. No sequence number is reused for different bytes.
         seen: dict[tuple[object, int], bytes] = {}
         for r in w.sim.capture.records:
