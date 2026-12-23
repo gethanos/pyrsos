@@ -34,6 +34,28 @@ played on to the end, and the burst was reported to the transport as sent.
 6. **Recovery waits for the readback.** Within the second and a half that the readback of a stopped
    transmission takes on a real radio, the operator's recovery is refused as `radio_busy`.
 
+7. **The card is reached through ALSA's own library,** loaded with `ctypes` as codec2 is, and opened itself,
+   not through a sound server. When the device under a sound server's stream was removed, playback went
+   on without an error, on another device.
+8. **The card is found by its identity,** its place in the USB tree and its name as setup saved them. Its
+   number is looked up each time. A card that is missing, that is another one, or that cannot be told
+   from a second one is not used, and nothing takes its place. `alsa:NAME` names any other device.
+9. **Formats.** 16-bit sound in one or two channels at 48 or 44.1 kHz, without conversion by ALSA. Both
+   channels of a stereo card play the same, and the left one is heard. A card without such a format is
+   refused, with what it offers. One filter in NumPy converts both rates to the modem's 8 kHz and back:
+   flat for every mode of the profile, images and aliases 55 dB down or more.
+10. **One thread moves the sound,** and the modem stays on the event loop. Playback never stops: it is
+    silence between bursts, with 80 ms kept ahead of the card.
+11. **The end of a burst** is known from the card's position, the frames written less those it has not
+    played. It is reported once the position has passed the last sample by the device's uncertainty, 20 ms
+    until T7.10.
+12. **What goes wrong.** The device is lost when a call fails and it cannot be prepared again, when it
+    stands still for 200 ms during a burst, and when nothing is captured for a second. The event loop
+    watches for the last two, because the thread may hang in the driver, and because a device that
+    stands still can report that everything was played. A burst during which playback runs dry fails and
+    the device goes on. Captured sound that was not read in time reaches the receivers as silence and the
+    busy detector not at all, since silence would become its noise floor.
+
 ## Evidence
 
 - Each cause ends a burst on the simulated modem and on Pyrsos-DATAC in the bench: PTT released, the
@@ -46,4 +68,9 @@ played on to the end, and the burst was reported to the transport as sent.
 - After an operator's stop, a session with a record to send keys nothing for two minutes, and goes on
   after the recovery.
 
-Not shown on a radio: that is T7.10.
+- The sound device on scripted streams, each fault of point 12, and both rates, mono and stereo.
+- Two modems in real time through a sound server's virtual devices, which ALSA opens by name: frames cross
+  both ways with their times within the declared bounds, and a server that dies or freezes during a burst
+  fails it within 0.6 s.
+
+No real sound card was opened, and nothing was shown on a radio: that is T7.10.

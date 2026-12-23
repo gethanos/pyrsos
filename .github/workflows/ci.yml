@@ -106,13 +106,16 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ matrix.python }}
-      - name: Hamlib and codec2, for the rigctld and modem tests (decisions 0085, 0111)
-        run: sudo apt-get update && sudo apt-get install -y libhamlib-utils libcodec2-1.2
+      - name: Hamlib, codec2 and a sound server, for the rigctld, modem and sound tests (decisions 0085, 0111, 0119)
+        run: >-
+          sudo apt-get update && sudo apt-get install -y libhamlib-utils libcodec2-1.2
+          pulseaudio pulseaudio-utils libasound2-plugins
       - run: uv sync
       - name: "5 pytest"
         env:
           PYRSOS_REQUIRE_HAMLIB: "1"
           PYRSOS_REQUIRE_CODEC2: "1"
+          PYRSOS_REQUIRE_SOUND: "1"
         run: >-
           uv run pytest
           --cov --cov-report=term --cov-report=json:coverage.json
