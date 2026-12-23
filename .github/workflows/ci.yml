@@ -104,12 +104,13 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ matrix.python }}
-      - name: Hamlib, for the rigctld tests (decision 0085)
-        run: sudo apt-get update && sudo apt-get install -y libhamlib-utils
+      - name: Hamlib and codec2, for the rigctld and modem tests (decisions 0085, 0111)
+        run: sudo apt-get update && sudo apt-get install -y libhamlib-utils libcodec2-1.2
       - run: uv sync
       - name: "5 pytest"
         env:
           PYRSOS_REQUIRE_HAMLIB: "1"
+          PYRSOS_REQUIRE_CODEC2: "1"
         run: >-
           uv run pytest
           --cov --cov-report=term --cov-report=json:coverage.json
