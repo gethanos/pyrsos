@@ -248,10 +248,53 @@ jobs:
           PYRSOS_REQUIRE_HAMLIB: "1" # and a missing Hamlib too
         run: uv run --extra gateway --group browser pytest tests/e2e -p no:cacheprovider
 
+  # K05: the station tests once more, their stations on the real modem (decision 0117).
+  modem:
+    name: "13 Stations on the real modem: ${{ matrix.part }}"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: sessions
+            tests: tests/conformance/test_conformance_sessions.py
+          - part: records, messaging and QSY
+            tests: >-
+              tests/conformance/test_conformance_adapter_swap.py
+              tests/conformance/test_conformance_channels.py
+              tests/conformance/test_conformance_datagrams.py
+              tests/conformance/test_conformance_disconnect_errors.py
+              tests/conformance/test_conformance_flow.py
+              tests/conformance/test_conformance_gateway.py
+              tests/conformance/test_conformance_im.py
+              tests/conformance/test_conformance_liveness.py
+              tests/conformance/test_conformance_presence.py
+              tests/conformance/test_conformance_records.py
+              tests/conformance/test_conformance_runtime.py
+              tests/sim/test_qsy_runtime.py
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+      - name: The codec2 library (decision 0111)
+        run: sudo apt-get update && sudo apt-get install -y libcodec2-1.2
+      - run: uv sync
+      - name: The tests, one seed each
+        env:
+          PYRSOS_REQUIRE_CODEC2: "1"
+          PYRSOS_STATIONS: modem
+          PYRSOS_SCENARIO_SEEDS: "1"
+        run: uv run pytest ${{ matrix.tests }} -p no:cacheprovider --timeout=1200
+
   gates:
     name: CI gates
     if: always()
-    needs: [lint, types, imports, vectors, tests, dco, rust, gateway-extra, demo, browser]
+    needs: [lint, types, imports, vectors, tests, dco, rust, gateway-extra, demo, browser, modem]
     runs-on: ubuntu-24.04
     steps:
       - name: All gates green

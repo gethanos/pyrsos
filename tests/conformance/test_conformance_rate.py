@@ -13,7 +13,11 @@ from pyrsos.sim.channel import Delivery
 from pyrsos.state import AppSupport, RecordDone, StationConfig
 from pyrsos.transport.runtime import Answer, RuntimeConfig
 from tests.sim.test_runtime_in_simulation import SIM, A, B, connected
-from tests.sim_runtime import RuntimeStation, runtime_station
+from tests.sim_runtime import RuntimeStation, on_the_modem, runtime_station
+
+pytestmark = pytest.mark.skipif(
+    on_the_modem(), reason="Pyrsos-SIM's rate control; the modem's is in test_datac_stations"
+)
 
 IM = AppSupport(ProfileRef(0x0001, 1))
 

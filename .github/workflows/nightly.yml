@@ -103,3 +103,38 @@ jobs:
         run: >-
           uv run pytest tests/sim/test_records_scenario.py -p no:cacheprovider
           --timeout=7200
+
+  modem:
+    name: "M7: stations on the real modem (K05)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+      - name: The codec2 library (decision 0111)
+        run: sudo apt-get update && sudo apt-get install -y libcodec2-1.2
+      - run: uv sync
+      - name: "Messages between two gateways over fading channels, 20 seeds"
+        env:
+          PYRSOS_REQUIRE_CODEC2: "1"
+          PYRSOS_STATIONS: modem
+          PYRSOS_SCENARIO_SEEDS: "20"
+        run: >-
+          uv run pytest tests/conformance/test_conformance_adapter_swap.py
+          -p no:cacheprovider --timeout=7200
+      - name: "Sessions, records, QSY and whole gateways, 4 seeds each"
+        if: always()
+        env:
+          PYRSOS_REQUIRE_CODEC2: "1"
+          PYRSOS_STATIONS: modem
+          PYRSOS_SCENARIO_SEEDS: "4"
+        run: >-
+          uv run pytest tests/conformance/test_conformance_sessions.py
+          tests/sim/test_records_scenario.py tests/sim/test_qsy_scenarios.py
+          tests/sim/test_m5_scenario.py tests/sim/test_shared_channel.py
+          -p no:cacheprovider --timeout=10800

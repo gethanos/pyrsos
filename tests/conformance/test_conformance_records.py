@@ -38,6 +38,7 @@ from pyrsos.state import (
     SendRecord,
     Status,
 )
+from pyrsos.state.records import FRAGMENT_OVERHEAD
 from pyrsos.transport.runtime import Answer, ReceivedRecord
 from tests.sim.test_runtime_in_simulation import A, connected, pair
 from tests.sim_runtime import RuntimeStation
@@ -98,7 +99,9 @@ def test_R04_only_missing_fragments_are_resent() -> None:
     sim.run(until_ms=130_000)
     key = connected(sim, a, b)
     sid = a.runtime.sessions[key].session_id or 0
-    data = bytes(range(256)) * 3  # four fragments at a 256-byte MTU
+    # Four fragments whatever the adapter's MTU: three full ones and a short one.
+    room = a.adapter.capabilities.mtu - FRAGMENT_OVERHEAD
+    data = (bytes(range(256)) * 4)[: 3 * room + 40]
     # Only the ACKs this test writes reach A, so the partial state is exact.
     a.port.drop_rx = lambda frame: decode_envelope(frame, CTX).header.type is FrameType.RECORD_ACK
     assert a.runtime.send_record(key, 1, data) == 0
@@ -342,7 +345,7 @@ def test_R12_retry_exhaustion_is_reported_as_delivery_unknown() -> None:
     sim, a, b = pair(seed=28)
     sim.run(until_ms=130_000)
     key = connected(sim, a, b)
-    b.adapter.closed = True  # B hears nothing more
+    b.port.drop_rx = lambda frame: True  # B hears nothing more
     a.runtime.send_record(key, 1, b"into the void")
     run_until(sim, lambda: bool(results(a)), limit_ms=900_000)
     assert results(a) == [RecordDone(1, 0, Outcome.DELIVERY_UNKNOWN)]

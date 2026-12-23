@@ -45,7 +45,7 @@ from pyrsos.gateway.txcontrol import SimRadio, run_now
 from pyrsos.sim import Simulation
 from pyrsos.sim.channel import PathModel
 from tests.conformance.test_conformance_im import config
-from tests.sim_runtime import runtime_station
+from tests.sim_runtime import SimPort, runtime_station
 
 SEEDS = int(os.environ.get("PYRSOS_SCENARIO_SEEDS", "5"))
 A, B = "SV1TEU", "QD1ABC"
@@ -64,6 +64,7 @@ class Station:
     started: Started | None = None
     http: TestClient | None = None
     events: EventBus | None = None
+    port: SimPort | None = None
     problems: list[str] = field(default_factory=list)
 
     def station_file(self) -> Path:
@@ -90,7 +91,7 @@ class Station:
             self.token = new_token()
             store.client_add("operator", "operator", token_hash(self.token), None)
         rs = runtime_station(sim, config(self.call), half_store=store, radio=self.radio)
-        runtime = rs.runtime
+        runtime, self.port = rs.runtime, rs.port
         im = ImService(runtime, store, randbits=random.Random(f"{seed}:{self.call}").getrandbits)
         self.events = EventBus(runtime.clock.utc_s, monotonic_ms=runtime.clock.monotonic_ms)
         self.events.attach(runtime, im)
@@ -122,7 +123,17 @@ def text_for(rng: random.Random) -> str:
     return f"#{rng.randint(0, 9999)} " + "x" * rng.randint(1, 900)
 
 
-def run_one(seed: int, folder: Path) -> list[str]:
+def run_one(
+    seed: int,
+    folder: Path,
+    snr_db: float = 15.0,
+    lives: int = LIVES,
+    minutes: tuple[int, int] = (10, 40),
+    last_minutes: int = 120,
+    outage_minutes: int = 0,
+) -> list[str]:
+    """One run. ``minutes``: how long a life that ends abruptly may last.
+    ``outage_minutes``: for so long, in each of them, nobody hears anybody."""
     rng = random.Random(f"m5:{seed}")
     stations = {c: Station(c, folder / c.lower()) for c in (A, B)}
     for s in stations.values():
@@ -145,19 +156,24 @@ def run_one(seed: int, folder: Path) -> list[str]:
         if uids.setdefault(key, uid) != uid:
             problems.append(f"{key}: the same key gave two messages")
 
-    for life in range(LIVES + 1):
-        last = life == LIVES
+    def hearing(possible: bool) -> None:
+        for s in stations.values():
+            assert s.port is not None
+            s.port.drop_rx = None if possible else lambda frame: True
+
+    for life in range(lives + 1):
+        last = life == lives
         loss = 0.0 if last else rng.choice((0.0, 0.05, 0.1, 0.15))
-        sim = Simulation(seed * 10 + life, PathModel(loss=loss))
+        sim = Simulation(seed * 10 + life, PathModel(loss=loss, snr_db=snr_db))
         for s in stations.values():
             s.boot(sim, f"{seed}:{life}")
         sim.run(until_ms=sim.now_ms + 125_000)  # the start-up discovery silence
         a, b = stations[A], stations[B]
         if last:
             a.api("POST", "/api/v1/sessions", json={"peer": B})
-            sim.run(until_ms=sim.now_ms + 120 * MINUTE)
+            sim.run(until_ms=sim.now_ms + last_minutes * MINUTE)
             break
-        length = rng.randint(10, 40) * MINUTE
+        length = rng.randint(*minutes) * MINUTE
         actions = []
         for _ in range(rng.randint(3, 8)):
             sender, to = (a, B) if rng.random() < 0.5 else (b, A)
@@ -187,6 +203,10 @@ def run_one(seed: int, folder: Path) -> list[str]:
                         st.api("DELETE", f"/api/v1/sessions/{s['id']}")
 
             actions.append((rng.randint(0, length), close))
+        if outage_minutes:
+            lost = rng.randint(0, length // 3)
+            back = lost + outage_minutes * MINUTE
+            actions += [(lost, lambda: hearing(False)), (back, lambda: hearing(True))]
         start_ms = sim.now_ms
         for when, action in sorted(actions, key=lambda x: x[0]):
             sim.run(until_ms=start_ms + when)

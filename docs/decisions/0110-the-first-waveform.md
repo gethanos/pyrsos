@@ -110,6 +110,8 @@ A Raspberry Pi was not measured.
    same waveform with separate software. It needs a way to deliver frames that do not carry its
    packet types, and to hear two modes at once. The profile is not shaped around either; a
    change is offered to that project, or another second adapter is chosen, in T7.6.
+   *Corrected in 0117: K05 is met by Pyrsos-SIM and Pyrsos-DATAC; a second open modem is a goal of
+   its own.*
 4. **The waveform is pinned.** The profile names the exact version of the codec2 library its
    waveforms are taken from, so that a later change there cannot change what is sent unnoticed.
    The library builds its data modes only when asked to, so the gateway checks for them at start.

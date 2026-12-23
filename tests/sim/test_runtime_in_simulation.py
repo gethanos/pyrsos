@@ -10,7 +10,7 @@ from pyrsos.codec.tlv import LinkProfiles
 from pyrsos.sim import Simulation
 from pyrsos.state import AppSupport, BeaconConfig, Phase, StationConfig
 from pyrsos.transport.runtime import CLOSED_LINGER_MS, RuntimeConfig
-from tests.sim_runtime import RuntimeStation, runtime_station
+from tests.sim_runtime import RuntimeStation, on_the_modem, runtime_station
 
 SIM = ProfileRef(0x8001, 1)
 IM = AppSupport(ProfileRef(0x0001, 1))
@@ -145,7 +145,7 @@ def test_final_callsign_id_after_link_loss_goes_through_the_controller() -> None
     sim, a, b = pair()
     sim.run(until_ms=130_000)
     connected(sim, a, b)
-    b.adapter.closed = True  # B goes deaf: A's link is lost
+    b.port.drop_rx = lambda frame: True  # B goes deaf: A's link is lost
     lost_at = sim.now_ms
     sim.run(until_ms=sim.now_ms + 600_000)
     assert "unconfirmed_records" in kinds(a)
@@ -306,6 +306,7 @@ def test_records_are_delivered_exactly_once_over_a_lossy_channel() -> None:
         assert outcomes == dict.fromkeys(range(5), Outcome.ACCEPTED), (seed, outcomes)
 
 
+@pytest.mark.skipif(on_the_modem(), reason="hours of sound; the budget is not the modem's")
 def test_a_long_stream_with_alternating_answers_keeps_its_budget() -> None:
     # T4.4: the application accepts every other record and rejects the rest.
     # Both answers release the record's bytes, the receiver's credit returns to
@@ -382,7 +383,7 @@ def test_bulk_never_starves_interactive() -> None:
     sent_at: dict[int, int] = {}
     bulk_sent = 0
     for minute in range(20):
-        for _ in range(60):
+        for _ in range(90):
             while (
                 bulk_sent
                 - sum(
@@ -533,6 +534,7 @@ def test_adapter_health_reaches_the_transmit_controller() -> None:
     sim = Simulation(92)
     a = runtime_station(sim, cfg(A))
     a.runtime.start()
+    sim.run(until_ms=5_000)  # whatever the adapter says while it starts
     port = a.port
     port.on_event(HealthEvent(Health.DEGRADED, degraded=("snr_reporting", "busy_detection")))
     assert port.degraded == ("snr_reporting", "busy_detection")
@@ -590,7 +592,7 @@ def test_a_recovering_session_sends_none_of_its_frames() -> None:
     cut = True
     a.port.drop_rx = lambda f: cut  # the link is lost both ways
     b.port.drop_rx = lambda f: cut
-    for _ in range(60):  # until A has started recovering
+    for _ in range(90):  # until A has started recovering
         sim.run(until_ms=sim.now_ms + 5_000)
         if a.runtime.sessions[key].state.phase.value == "link_recovery":
             break
@@ -653,7 +655,7 @@ def test_close_works_in_every_phase() -> None:
     sim.run(until_ms=130_000)
     key = connected(sim, a, b)
     a.port.drop_rx = b.port.drop_rx = lambda f: True
-    for _ in range(60):
+    for _ in range(90):
         sim.run(until_ms=sim.now_ms + 5_000)
         if a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY:
             break
@@ -672,7 +674,7 @@ def test_a_closed_session_answers_resume_at_once() -> None:
     key = connected(sim, a, b)
     b_key = next(iter(b.runtime.sessions))
     a.port.drop_rx = b.port.drop_rx = lambda f: True  # the link is lost
-    for _ in range(60):
+    for _ in range(90):
         sim.run(until_ms=sim.now_ms + 5_000)
         if a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY:
             break
@@ -777,7 +779,7 @@ def test_a_closing_peers_identification_does_not_end_recovery() -> None:
     key = connected(sim, a, b)
     b_key = next(iter(b.runtime.sessions))
     a.port.drop_rx = b.port.drop_rx = lambda f: True
-    for _ in range(60):
+    for _ in range(90):
         sim.run(until_ms=sim.now_ms + 5_000)
         if a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY:
             break
@@ -789,7 +791,7 @@ def test_a_closing_peers_identification_does_not_end_recovery() -> None:
     assert a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY
     a.port.drop_rx = b.port.drop_rx = None  # back at once: B's last frames are heard
     phases = []
-    for _ in range(60):
+    for _ in range(90):
         sim.run(until_ms=sim.now_ms + 1_000)
         phases.append(a.runtime.sessions[key].state.phase)
     assert Phase.CONNECTED not in phases  # never resumed on the identification
@@ -806,7 +808,7 @@ def test_a_disconnect_during_recovery_closes() -> None:
     key = connected(sim, a, b)
     b_key = next(iter(b.runtime.sessions))
     a.port.drop_rx = lambda f: True  # only A loses the link
-    for _ in range(60):
+    for _ in range(90):
         sim.run(until_ms=sim.now_ms + 5_000)
         if a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY:
             break
@@ -1100,8 +1102,13 @@ def test_what_counts_as_sent_when_a_job_ends() -> None:
 
 def test_nothing_is_keyed_before_the_adapter_is_ready() -> None:
     # Finding 44, decision 0079: the controller starts with the adapter not ready;
-    # an assembled station is ready once its adapter has spoken.
+    # an assembled station is ready once its adapter has spoken. The simulated modem
+    # speaks at once, the real one when it has listened.
     sim, a, b = pair()
+    if on_the_modem():
+        assert a.controller.adapter_down == "not_ready"
+        assert a.port.transmit((b"too early",), True) == ("adapter_unavailable", None)
+        sim.run(until_ms=5_000)
     assert a.controller.adapter_down is None
 
 
