@@ -31,6 +31,8 @@ Issues = "https://github.com/gethanos/pyrsos/issues"
 [project.optional-dependencies]
 fast = ["crc32c>=2.4"]
 gateway = ["fastapi>=0.115", "uvicorn>=0.30", "websockets>=13", "pyserial>=3.5"]
+# Audio: the channel bench (decision 0111). The protocol core needs none of it.
+modem = ["numpy>=2"]
 
 [dependency-groups]
 dev = [
@@ -43,6 +45,7 @@ dev = [
     "crc32c>=2.4",
     "fastapi>=0.115",
     "httpx2>=2.16.2",
+    "numpy>=2",
     "pytest-timeout>=2.3",
     "uvicorn>=0.30",
     "websockets>=13",
