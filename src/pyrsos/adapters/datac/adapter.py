@@ -38,6 +38,7 @@ from pyrsos.adapters.datac.codec2 import (
     Received,
     silence,
 )
+from pyrsos.adapters.datac.receiver import ModeReceiver
 from pyrsos.link_api import (
     AdapterCapabilities,
     AdapterEvent,
@@ -142,7 +143,7 @@ class DatacAdapter:
         self._is_open = False
         self._closed = False
         self._modulators: dict[int, DatacModem] = {}
-        self._receivers: dict[int, DatacModem] = {}
+        self._receivers: dict[int, ModeReceiver] = {}
         self._detector = BusyDetector()
         self._busy: bool | None = None  # as last reported
         self._heard = 0  # samples given to the receivers
@@ -168,7 +169,7 @@ class DatacAdapter:
             library = self._library()
             for mode, m in profile.MODES.items():
                 self._modulators[mode] = library.modem(m.waveform)
-                self._receivers[mode] = library.modem(m.waveform)
+                self._receivers[mode] = ModeReceiver(library, m.waveform)
         except Codec2Error:
             self._release()
             self._emit(HealthEvent(Health.FAILED, ErrorCategory.MODEM))
@@ -360,10 +361,12 @@ class DatacAdapter:
 
     def _release(self) -> None:
         self._is_open = False
-        for modems in (self._modulators, self._receivers):
-            for modem in modems.values():
-                modem.close()
-            modems.clear()
+        for modulator in self._modulators.values():
+            modulator.close()
+        for receiver in self._receivers.values():
+            receiver.close()
+        self._modulators.clear()
+        self._receivers.clear()
 
     # ----------------------------------------------------------------- helpers
 

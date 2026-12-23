@@ -163,9 +163,7 @@ def test_cancel_before_and_during_the_burst() -> None:
     run_now(a.adapter.cancel(waiting))
     run_now(a.adapter.cancel(first))
     run_now(a.adapter.cancel(99))  # an unknown job is no matter
-    # The receiver waits for the end the cut burst should have had (decision 0113).
-    sim.run(until_ms=6_000)
-    last = a.submit(BEACON)
+    last = a.submit(BEACON)  # at once, while the receiver still waits for the cut one's end
     sim.run(until_ms=12_000)
     assert [e.state for e in a.jobs(waiting)] == [S.CANCELLED]
     assert a.jobs(waiting)[0].bytes_on_air is False
