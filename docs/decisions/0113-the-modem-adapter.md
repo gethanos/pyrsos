@@ -59,7 +59,7 @@ The simulator lets the stronger of two bursts win from 6 dB up, whichever starts
 so it is optimistic about bursts that start second. T7.7 puts this right with the rest of the
 recalibration. A second receiver, started when the first finds a burst, received 6 to 10 of the 12 that
 started 0.6 to 3 s after, and 1 or 2 of those that started 0.2 s after. Whether to add it is decided
-separately.
+separately. *Corrected in 0114: it is added, and better figures are given there.*
 
 ## Limits
 
