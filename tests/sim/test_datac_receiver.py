@@ -113,6 +113,21 @@ def test_one_burst_received_twice_is_reported_once() -> None:
     assert [b.payload for b in hear(receiver, 500)] == [b"a"]
 
 
+def test_a_repeat_is_known_with_another_burst_in_between() -> None:
+    library, receiver = scripted()
+    library.opened[0].in_burst = True
+    hear(receiver, 5_000)
+    first, spare = library.opened
+    found = []
+    first.results = [Received(b"a", 5_100, 1.0)]
+    found += hear(receiver, 200)
+    spare.results = [Received(b"b", 250, 1.0)]
+    found += hear(receiver, 200)
+    spare.results = [Received(b"a", 420, 1.0)]
+    found += hear(receiver, 200)
+    assert [b.payload for b in found] == [b"a", b"b"]
+
+
 def test_different_bursts_are_both_reported() -> None:
     library, receiver = scripted()
     library.opened[0].in_burst = True

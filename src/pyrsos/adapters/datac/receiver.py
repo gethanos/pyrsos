@@ -49,7 +49,7 @@ class ModeReceiver:
         self._heard = 0
         self._running = [_Running(library.modem(mode), 0)]
         self._burst = self._running[0].modem.burst_samples
-        self._last: Received | None = None
+        self._recent: list[Received] = []  # reported, less than half a burst ago
         self._keep_until = 0  # samples heard: the spare stays open until then
 
     @property
@@ -80,15 +80,12 @@ class ModeReceiver:
         return sorted(found, key=lambda b: b.end_sample)
 
     def _is_new(self, burst: Received) -> bool:
-        last = self._last
-        same = (
-            last is not None
-            and abs(burst.end_sample - last.end_sample) < self._burst // 2
-            and burst.payload in (None, last.payload)
-        )
-        if not same:
-            self._last = burst
-        return not same
+        near = self._burst // 2
+        self._recent = [r for r in self._recent if abs(burst.end_sample - r.end_sample) < near]
+        if any(burst.payload in (None, r.payload) for r in self._recent):
+            return False
+        self._recent.append(burst)
+        return True
 
     def _keep_spare(self) -> None:
         if self.in_burst:
