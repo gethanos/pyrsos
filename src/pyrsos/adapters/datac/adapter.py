@@ -207,6 +207,13 @@ class DatacAdapter:
                 self._job(job_id, S.CANCELLED, bytes_on_air=False)
                 return
 
+    def fits(self, job: TxJob) -> bool:
+        try:
+            encode_block(self._mode(job), job.frames)
+        except BlockError:
+            return False
+        return True
+
     def queue_depth(self) -> int:
         return len(self._queue)
 
@@ -224,13 +231,16 @@ class DatacAdapter:
 
     # ------------------------------------------------------------ transmitting
 
+    def _mode(self, job: TxJob) -> int:
+        return profile.ROBUST_MODE if job.robust else self.data_mode
+
     def _next(self) -> None:
         if self._playing is not None or not self._queue:
             return
         waiting = self._queue.popleft()
         job_id, job = waiting.job_id, waiting.job
         self._job(job_id, S.ACCEPTED)
-        mode = profile.ROBUST_MODE if job.robust else self.data_mode
+        mode = self._mode(job)
         try:
             block = encode_block(mode, job.frames)
         except BlockError:

@@ -215,6 +215,9 @@ class _Adapter:
     async def cancel(self, job_id: int) -> None:
         return None
 
+    def fits(self, job: TxJob) -> bool:
+        return True
+
     def queue_depth(self) -> int:
         return self.depth
 

@@ -211,6 +211,19 @@ ANSWERS = frozenset({FrameType.RECORD_ACK, FrameType.LINK_PROBE_REPLY})
 # Phase.QSY only the QSY transaction's frames go out (decision 0101 point 10).
 HELD_PHASES = frozenset({Phase.LINK_RECOVERY, Phase.QSY})
 RECOVERY_FRAMES = frozenset({FrameType.RESUME, FrameType.RESUME_ACK})
+# Frames of an established session that may share a burst (decision 0115).
+SHARED_BURST_FRAMES = frozenset(
+    {
+        FrameType.LINK_PROBE,
+        FrameType.LINK_PROBE_REPLY,
+        FrameType.CALLSIGN_ID,
+        FrameType.RECORD_SINGLE,
+        FrameType.RECORD_FRAGMENT,
+        FrameType.RECORD_ACK,
+        FrameType.RECORD_CANCEL,
+        FrameType.DATAGRAM,
+    }
+)
 QSY_FRAMES = frozenset(
     {
         FrameType.QSY_PROPOSE,
@@ -315,7 +328,13 @@ class RadioPort(Protocol):
     wait). The port calls ``StationRuntime.transmitted`` when the burst ends and
     ``StationRuntime.receive`` for every frame heard."""
 
-    def transmit(self, frame: bytes, robust: bool) -> tuple[str, int | None] | None: ...
+    def transmit(
+        self, frames: tuple[bytes, ...], robust: bool
+    ) -> tuple[str, int | None] | None: ...
+
+    def fits(self, frames: tuple[bytes, ...], robust: bool) -> bool:
+        """Whether one burst can carry ``frames`` now (spec 11.1)."""
+        ...
 
     @property
     def channel_sensing(self) -> bool:
@@ -463,7 +482,7 @@ class StationRuntime:
         self._timers: dict[tuple[Any, str], int] = {}
         self._tx = TxQueue(quantum=config.context.mtu)  # the scheduler (decision 0044)
         self._transmitting = False
-        self._in_flight: Frame | None = None  # handed to the radio, not yet completed
+        self._in_flight: tuple[Frame, ...] = ()  # handed to the radio, not yet completed
         self._retry_scheduled = False
         self._floor_until = 0  # station clock: the peer has the floor until then
         self._access = ChannelAccess(sensing=port.channel_sensing)
@@ -815,8 +834,13 @@ class StationRuntime:
             ours = self.session_for(header.session_id) is not None or any(
                 sid == header.session_id for _, _, sid in self.closed
             )
-        if not ours:
-            self._external.append((now, self.port.on_air_ms(data, True)))
+        if ours:
+            return
+        airtime = self.port.on_air_ms(data, True)
+        if self._external and self._external[-1][0] == now:
+            # Frames that arrive together shared a burst: its longest counts, once.
+            airtime = max(airtime, self._external.pop()[1])
+        self._external.append((now, airtime))
 
     def _drain(self) -> None:
         """Handles queued events one at a time, in arrival order."""
@@ -1477,27 +1501,51 @@ class StationRuntime:
             self._drain()
 
     def _transmit(self) -> None:
-        index = self._next_allowed()
-        if index is None or self._transmitting:
+        if self._transmitting or self._next_allowed() is None:
             return
-        entry = self._tx[index]
-        frame, data = entry.frame, entry.data
         self._post(("access",), Sent())  # this attempt ends channel access
-        # A session told to fall back to the robust mode (spec 8.3 step 2) sends
-        # everything robust until the peer answers it again (decision 0071).
-        robust = entry.robust or entry.key in self._robust_sessions
-        frame, data = self._commit_stamped(frame, data, entry.key, robust)
+        restore = self._tx.saved()
+        frames, data, robust = self._compose()
         refused = self.port.transmit(data, robust=robust)
         if refused is not None:
+            restore()
             reason, at = refused
             self.log.append((self.now(), f"radio refused: {reason}"))
             self._retry_at(at if at is not None else self.scheduler.now_ms + RETRY_BUSY_MS)
             self._drain()
             return
-        self._tx.take(index)
         self._transmitting = True
-        self._in_flight = frame
+        self._in_flight = frames
         self._drain()
+
+    def _compose(self) -> tuple[tuple[Frame, ...], tuple[bytes, ...], bool]:
+        """Takes the next burst from the queue: the scheduler's next frame, then the
+        ones after it while they fit and may travel together (decision 0115). A
+        burst ends with a frame that carries POLL, since the peer answers what it
+        holds when it reads the POLL."""
+        frames: list[Frame] = []
+        data: list[bytes] = []
+        robust = True
+        while (index := self._next_allowed()) is not None:
+            entry = self._tx[index]
+            # A session told to fall back to the robust mode (spec 8.3 step 2) sends
+            # everything robust until the peer answers it again (decision 0071).
+            needs_robust = entry.robust or entry.key in self._robust_sessions
+            if not frames:
+                robust = needs_robust
+                frame, raw = self._commit_stamped(entry.frame, entry.data, entry.key, robust)
+            else:
+                frame, raw = entry.frame, entry.data
+                if needs_robust and not robust:
+                    break
+                if not _shares_a_burst(frame) or not self.port.fits((*data, raw), robust):
+                    break
+            self._tx.take(index)
+            frames.append(frame)
+            data.append(raw)
+            if not _shares_a_burst(frame) or _polls(frame):
+                break
+        return tuple(frames), tuple(data), robust
 
     def _commit_stamped(
         self, frame: Frame, data: bytes, key: int | None, robust: bool
@@ -1572,20 +1620,23 @@ class StationRuntime:
 
     def transmitted(self, ok: bool) -> None:
         """The port: the burst ended. ``ok`` means the adapter reported the job
-        completed, the frame was transmitted locally; it says nothing about
+        completed, its frames were transmitted locally; it says nothing about
         reception, which only the peer's answers confirm. A burst that failed,
         was cancelled or was cut short counts as not sent: no machine learns of
         it, so keepalive and identification are never fooled (decision 0030)."""
-        frame, self._in_flight = self._in_flight, None
-        self._transmitting = False
-        if ok and frame is not None:
-            self._sent(frame)
-        elif not ok:
+        frames, self._in_flight = self._in_flight, ()
+        # Still transmitting as far as the rest is concerned until every frame has
+        # been told of: the last one may have given the peer the floor.
+        if not ok:
             self.log.append((self.now(), "burst failed"))
-            if frame is not None and isinstance(frame.header, SessionHeader):
+        for frame in frames:
+            if ok:
+                self._sent(frame)
+            elif isinstance(frame.header, SessionHeader):
                 session = self._session_by_id(frame.header.session_id)
                 self._not_sent(frame, None if session is None else session.key)
                 self._drain()
+        self._transmitting = False
         waiting, self._tune_waiting = self._tune_waiting, None
         if waiting is not None:
             self._retune(*waiting)
@@ -1752,6 +1803,16 @@ class StationRuntime:
         self._drain()
         refused = any(isinstance(r[2], RecordRefused) for r in self.record_results[before:])
         return None if refused else record_id
+
+
+def _shares_a_burst(frame: Frame) -> bool:
+    """Whether ``frame`` may travel in a burst with others. Frames that open, close,
+    recover or move a session change what may follow them, so they go alone."""
+    return frame.header.type in SHARED_BURST_FRAMES and not _transaction_frame(frame)
+
+
+def _polls(frame: Frame) -> bool:
+    return isinstance(frame.header, SessionHeader) and frame.header.poll
 
 
 def _transaction_frame(frame: Frame) -> bool:

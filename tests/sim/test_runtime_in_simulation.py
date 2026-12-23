@@ -556,11 +556,12 @@ def _transmissions(station: RuntimeStation) -> list[tuple[str, bool, str]]:
     original = station.port.transmit
     ctx = DecodeContext(256, 128)
 
-    def watched(frame: bytes, robust: bool) -> tuple[str, int | None] | None:
-        kind = FrameType(decode_envelope(frame, ctx).header.type).name
+    def watched(frames: tuple[bytes, ...], robust: bool) -> tuple[str, int | None] | None:
         phases = {s.state.phase.value for s in station.runtime.sessions.values()}
-        sent.append((kind, robust, ",".join(sorted(phases))))
-        return original(frame, robust)
+        for frame in frames:
+            kind = FrameType(decode_envelope(frame, ctx).header.type).name
+            sent.append((kind, robust, ",".join(sorted(phases))))
+        return original(frames, robust)
 
     station.port.transmit = watched  # type: ignore[method-assign]
     return sent
@@ -912,10 +913,11 @@ def test_a_repeated_record_frame_reaches_the_receiver_and_is_answered() -> None:
     record_frames: list[bytes] = []
     original = a.port.transmit
 
-    def keep(frame: bytes, robust: bool) -> tuple[str, int | None] | None:
-        if decode_envelope(frame, DecodeContext(256, 128)).header.type == FrameType.RECORD_SINGLE:
-            record_frames.append(frame)
-        return original(frame, robust)
+    def keep(frames: tuple[bytes, ...], robust: bool) -> tuple[str, int | None] | None:
+        for frame in frames:
+            if decode_envelope(frame, CTX).header.type == FrameType.RECORD_SINGLE:
+                record_frames.append(frame)
+        return original(frames, robust)
 
     a.port.transmit = keep  # type: ignore[method-assign]
     a.runtime.send_record(key, 1, b"once")
@@ -1044,10 +1046,10 @@ def test_a_refused_submission_releases_its_grant() -> None:
         raise QueueFull()
 
     a.adapter.submit = full  # type: ignore[method-assign]
-    assert a.port.transmit(b"\x01x", True) == ("adapter_refused", None)
+    assert a.port.transmit((b"\x01x",), True) == ("adapter_refused", None)
     assert not a.controller.radio.keyed and a.controller._grant is None
     a.adapter.submit = real  # type: ignore[method-assign]
-    assert a.port.transmit(b"\x01x", True) is None  # the next one goes
+    assert a.port.transmit((b"\x01x",), True) is None  # the next one goes
 
 
 def test_what_counts_as_sent_when_a_job_ends() -> None:
@@ -1062,7 +1064,7 @@ def test_what_counts_as_sent_when_a_job_ends() -> None:
     a.adapter.listener = None  # events are given by hand below
 
     def end(*states: JobState) -> None:
-        assert a.port.transmit(b"\x01x", True) is None
+        assert a.port.transmit((b"\x01x",), True) is None
         job = a.port._job
         assert job is not None
         for state in states:
@@ -1072,7 +1074,7 @@ def test_what_counts_as_sent_when_a_job_ends() -> None:
     assert outcomes[-1] is True  # on the air before it failed
     end(JobState.FAILED)
     assert outcomes[-1] is False
-    assert a.port.transmit(b"\x01x", True) is None
+    assert a.port.transmit((b"\x01x",), True) is None
     grant = a.port._grant
     assert grant is not None
     a.controller._watchdog(grant)  # cut before the adapter says anything
@@ -1080,14 +1082,14 @@ def test_what_counts_as_sent_when_a_job_ends() -> None:
     assert outcomes[-1] is False and not a.controller.radio.keyed
     # Both orders of a cut and the burst completing: the burst completed on the air
     # before the cut stays sent; one that completes only after the cut does not.
-    assert a.port.transmit(b"\x01x", True) is None
+    assert a.port.transmit((b"\x01x",), True) is None
     job, grant = a.port._job or 0, a.port._grant
     assert grant is not None
     a.port.on_event(JobEvent(job, JobState.TX_COMPLETED, a.runtime.now()))
     a.controller._watchdog(grant)
     a.port.on_event(JobEvent(job, JobState.COMPLETED, a.runtime.now()))
     assert outcomes[-1] is True
-    assert a.port.transmit(b"\x01x", True) is None
+    assert a.port.transmit((b"\x01x",), True) is None
     job, grant = a.port._job or 0, a.port._grant
     assert grant is not None
     a.controller._watchdog(grant)

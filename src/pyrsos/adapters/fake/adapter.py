@@ -139,6 +139,9 @@ class FakeAdapter:
         fake.emitted.append(S.CANCELLED)
         self._emit(JobEvent(job_id, S.CANCELLED, self._now(), bytes_on_air=fake.on_air))
 
+    def fits(self, job: TxJob) -> bool:
+        return len(job.frames) <= self.capabilities.frames_per_burst
+
     def queue_depth(self) -> int:
         return sum(1 for f in self.jobs.values() if not f.done and not f.on_air)
 

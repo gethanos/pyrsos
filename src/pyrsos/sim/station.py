@@ -51,7 +51,9 @@ if TYPE_CHECKING:
 S = JobState
 PTT_ON_MS = 50  # A.4
 PTT_OFF_MS = 20  # A.4
-RATE_WAIT_MS = 6_000  # for RATE_ACCEPT and the first burst before asking again
+# For RATE_ACCEPT and the first burst before asking again: a burst already on the
+# air, of up to 10 s (A.1), may have to end first.
+RATE_WAIT_MS = 15_000
 
 
 class SimAdapter:
@@ -116,6 +118,18 @@ class SimAdapter:
                 self._job(job_id, S.CANCELLED, bytes_on_air=False)
                 return
 
+    def fits(self, job: TxJob) -> bool:
+        try:
+            encode_burst(DataBurst(self._mode(job), job.frames))
+        except BurstError:
+            return False
+        return True
+
+    def airtime_ms(self, job: TxJob) -> int:
+        """How long the job's burst lasts in the mode it would go in now (A.2, A.3)."""
+        size = 3 + sum(2 + len(frame) for frame in job.frames)
+        return sim_profile.airtime_ms(size, self._mode(job))
+
     def queue_depth(self) -> int:
         return len(self._queue)
 
@@ -138,6 +152,11 @@ class SimAdapter:
 
     # ------------------------------------------------------------ transmitting
 
+    def _mode(self, job: TxJob) -> int:
+        if job.robust:
+            return self.capabilities.robust_mode
+        return self.rate.data_mode() if self.rate_control else self.data_mode
+
     def _next(self) -> None:
         if self._busy:
             return
@@ -147,10 +166,8 @@ class SimAdapter:
         if not self._queue:
             return
         job_id, job = self._queue.popleft()
-        if job.robust:
-            mode = self.capabilities.robust_mode
-        else:
-            mode = self.rate.data_mode() if self.rate_control else self.data_mode
+        mode = self._mode(job)
+        if not job.robust:
             self.rate.data_sent(mode)
         self._job(job_id, S.ACCEPTED)
         try:

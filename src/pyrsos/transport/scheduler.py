@@ -115,6 +115,17 @@ class TxQueue:
         self._entries = [e for e in self._entries if not drop(e)]
         self._forget_idle()
 
+    def saved(self) -> Callable[[], None]:
+        """Remembers the queue as it is; the returned call puts it back, for a burst
+        that was composed and then refused."""
+        entries, deficit = list(self._entries), dict(self._deficit)
+        rotation = {lane: list(flows) for lane, flows in self._rotation.items()}
+
+        def restore() -> None:
+            self._entries, self._deficit, self._rotation = entries, deficit, rotation
+
+        return restore
+
     # ------------------------------------------------------------ choosing
 
     def choose(self, allowed: Callable[[Queued], bool]) -> int | None:

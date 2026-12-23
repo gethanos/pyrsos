@@ -225,5 +225,9 @@ class ModemAdapter(Protocol):
         released only under a TxGrant from the transmit controller."""
 
     async def cancel(self, job_id: int) -> None: ...
+    def fits(self, job: TxJob) -> bool:
+        """Whether one burst can carry the job's frames, in the mode it would go in
+        now (spec 11.1; decision 0115)."""
+
     def queue_depth(self) -> int: ...
     def events(self) -> AsyncIterator[AdapterEvent]: ...
