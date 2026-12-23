@@ -76,8 +76,10 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: "3.12"
-      # The generator is independent of pyrsos and uses only the standard library.
-      - run: uv run --no-project python vectors/generate_vectors.py
+      # The generators are independent of pyrsos and use only the standard library.
+      - run: |
+          uv run --no-project python vectors/generate_vectors.py
+          uv run --no-project python vectors/generate_datac_vectors.py
         env:
           UV_LOCKED: "false" # no project, so no lockfile to check
       - name: Committed vector file is unchanged
@@ -85,7 +87,7 @@ jobs:
           if [ -n "$(git status --porcelain -- vectors/)" ]; then
             git status --short -- vectors/
             git diff --stat -- vectors/
-            echo "::error::vectors/ differs from generate_vectors.py output; regenerate and commit both"
+            echo "::error::vectors/ differs from the generators' output; regenerate and commit both"
             exit 1
           fi
 

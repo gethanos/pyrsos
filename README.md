@@ -122,7 +122,7 @@ with empty stores. [TESTING.md](TESTING.md) has things to try and how to report 
 ## Where it stands
 
 The latest release is [0.2.0](docs/releases/v0.2.0.md): Pyrsos now runs next to a real radio,
-on Linux. There is no modem yet, so nothing is sent over the air.
+on Linux. Messages do not pass through a modem yet, so nothing is sent over the air.
 
 - **Works, in simulation:** the protocol's transport (sessions, reliable records, datagrams,
   flow control, recovery), Pyrsos-IM messaging between two gateways with a web interface and
@@ -150,7 +150,11 @@ on Linux. There is no modem yet, so nothing is sent over the air.
   [performance report](docs/reports/m6-performance.md) says where the rest are lost and what
   is still open. Senders pace themselves when they hear other stations, so heavy contention
   slows delivery instead of flooding the channel.
-- **Not yet:** messages over a real radio, real modems, and moving off the calling frequency on
+- **In progress, the first modem:** two open waveforms are chosen and measured on a simulated radio
+  channel ([decision 0111](docs/decisions/0111-the-audio-channel-bench.md)), and the
+  [link profile](docs/profiles/pyrsos-datac.md) that carries Pyrsos over them is written, as an
+  experimental one.
+- **Not yet:** messages through a modem or over a real radio, and moving off the calling frequency on
   the air. Those are the next milestones, in the
   [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).
 
@@ -163,6 +167,7 @@ on Linux. There is no modem yet, so nothing is sent over the air.
 | --- | --- |
 | [Protocol specification](docs/spec/pyrsos-spec-v1.0.md) | The normative description: frames, procedures, registries, the Pyrsos-IM profile |
 | [Implementation guide](docs/guide/pyrsos-guide-v1.0.md) | How the reference implementation is built and tested, and the task plan |
+| [Link profile Pyrsos-DATAC](docs/profiles/pyrsos-datac.md) | How frames travel over the first modem; experimental |
 | [Golden vectors](vectors/pyrsos-v1-vectors.json) | Valid and invalid frames, to check any implementation byte for byte |
 | [Decision notes](docs/decisions/) | Every decision taken while building, with its reasons |
 | [Release notes](docs/releases/) | What each release contains, what was verified, and its known limits |
