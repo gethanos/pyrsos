@@ -1,10 +1,10 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # Link profile 0x8002 v1: Pyrsos-DATAC
 
-Status: experimental (decision 0112). The profile MUST NOT be used on RF until field testing and
-the regulatory review are complete. Section numbers without a document name refer to the
-Pyrsos Protocol Specification v1.0. Items marked *provisional* are first values, set again from
-measurement in the task named.
+Status: experimental (decision 0112). It is not tested on RF. Until field testing is complete, its use there
+is for testing, at the operator's responsibility. Section numbers without a document name
+refer to the Pyrsos Protocol Specification v1.0. Items marked *provisional* are first values, set again
+from measurement in the task named.
 
 ## 1. Parameters
 

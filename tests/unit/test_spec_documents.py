@@ -151,7 +151,7 @@ def test_pyrsos_sim_entry_matches_appendix_a(spec: str) -> None:
     assert params["Link ARQ"].lower().startswith(sim["link_arq"])
     assert params["Soft combining"] == ("Supported" if sim["soft_combining"] else "Not supported")
     assert sim["rf"] is False
-    assert "MUST NOT be used on RF" in section(spec, "Appendix A. Link profile 0x8001 v1")
+    assert "exists only in simulation" in section(spec, "Appendix A. Link profile 0x8001 v1")
 
     modes = table(spec, "A.2 Modes and airtime")
     assert [(m["mode"], m["name"], f"{m['rate_bps']} bit/s") for m in sim["mode"]] == [

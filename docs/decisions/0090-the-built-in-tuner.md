@@ -102,3 +102,5 @@ A tune on an antenna with a poor match lasts longer than into a dummy load; that
       was allowed again about 3 s later, once PTT read back released.
     - With the 30 s limit again, a tune completed 2.6 s after the tuner was started, the time to
       the readback that found PTT released.
+
+*Changed in 0127: the operator's choice of frequency is not compared with a band list, and a tune does not end or need the end of a session; the gateway follows with T7.8 and after it.*

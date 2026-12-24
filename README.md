@@ -161,8 +161,9 @@ on Linux. Messages do not pass through a modem yet, so nothing is sent over the 
   the air. Those are the next milestones, in the
   [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).
 
-> ⚠️ **Not on the air yet.** Do not transmit with Pyrsos software until field testing and the
-> regulatory review are complete.
+> ⚠️ **Not on the air yet.** Pyrsos has not been tested over a radio link. Until field testing is
+> complete, use on the air is for testing, and no message should depend on it. Operators use it at
+> their own responsibility.
 
 ## Documents
 

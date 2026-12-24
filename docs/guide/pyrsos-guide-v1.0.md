@@ -72,7 +72,7 @@ Pyrsos borrows proven mechanisms and avoids known failure patterns; nothing belo
 | PACTOR | Memory ARQ (combining repeated copies) is a large gain on fading channels | Combining stays inside the modem; the link layer's own retries repeat byte-identical frames so a modem can combine them, and each link profile declares whether it does (spec 11.7). Pyrsos's own retransmissions are new frames |
 | Winlink B2F | Stable message IDs prevent duplicates across reconnects | Pyrsos-IM 64-bit UID and duplicate store (spec 10) |
 | Reticulum | A generic resource transfer frees applications from reliability code | Reliable records (spec 7) |
-| Reticulum | Built-in encryption can make a protocol unsuitable in some amateur-radio contexts, depending on national rules | No encryption in v1; encryption research only behind the lab boundary (spec 13.1, 13.6) |
+| Reticulum | Built-in encryption can make a protocol unsuitable in some amateur-radio contexts, depending on national rules | The transport defines no encryption and does not examine an application's data (spec 13.1) |
 | TCP | Head-of-line blocking stalls unrelated data | Sequence numbers are anti-replay only (spec 4.4) |
 | TCP | Adaptive retransmission timers with Karn's rule (never time a retransmitted unit) | Record ACK timeout estimator (section 6.7 of this guide, Appendix A.4) |
 | QUIC | Connection IDs, ACK ranges, and never reusing a packet number | Session ID, aggregated ACKs, new sequence for every new frame |

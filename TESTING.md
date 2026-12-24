@@ -266,5 +266,5 @@ Security problems go privately as [SECURITY.md](SECURITY.md) describes.
 ## Not yet
 
 Messages over a real radio (no modem yet), many stations on one channel, moving off the calling
-frequency, and anything on the air. **Do not transmit on the air with Pyrsos software** until
-field testing and the regulatory review are complete.
+frequency, and anything on the air. **Until field testing is complete, use on the air is for
+testing,** and no message should depend on it. Operators use it at their own responsibility.
