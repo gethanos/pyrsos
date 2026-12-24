@@ -4,10 +4,11 @@ time (decision 0119)."""
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 
 import pytest
 
-from pyrsos.gateway.txcontrol import SimRadio, TxController, TxDenied
+from pyrsos.gateway.txcontrol import SimRadio, TxController, TxDenied, TxRequest
 from tests.unit.gateway.test_txcontrol import REQ, SlowRadio, loop_controller
 
 
@@ -28,7 +29,9 @@ class DialRadio(SlowRadio):
 
 
 def entering(
-    during: Callable[[DialRadio, TxController], None], sent: bool = False
+    during: Callable[[DialRadio, TxController], None],
+    sent: bool = False,
+    request: TxRequest = REQ,
 ) -> tuple[DialRadio, TxController, str | None]:
     """A transmission is asked for; ``during`` happens while the dial is read, or
     while the key command is out (``sent``). Returns why it was refused."""
@@ -44,7 +47,7 @@ def entering(
         async def transmit() -> None:
             nonlocal reason
             try:
-                async with await ctl.request(REQ):
+                async with await ctl.request(request):
                     pass
             except TxDenied as denied:
                 reason = denied.reason
@@ -156,5 +159,72 @@ def test_after_a_shutdown_nothing_is_keyed_whatever_is_recovered() -> None:
             assert denied.value.reason == "shutting_down"
             await ctl.emergency_stop()
             assert await ctl.recover() == "ok"
+
+    asyncio.run(go())
+
+
+def test_a_hold_set_while_the_dial_is_read_keeps_the_radio_unkeyed() -> None:
+    # Decision 0130: a pause pressed at the last moment.
+    radio, ctl, reason = entering(lambda radio, ctl: ctl.holds.add("pause"))
+    assert reason == "held" and radio.keyed_count == 0
+    assert ctl.inhibited is None and ctl.idle
+
+
+def test_a_hold_leaves_a_transmission_being_keyed_to_its_own_end() -> None:
+    radio, ctl, reason = entering(lambda radio, ctl: ctl.holds.add("pause"), sent=True)
+    assert reason is None and radio.keyed_count == 1
+    assert not any("cut" in what for _, what in ctl.log)
+
+
+def test_what_the_operator_starts_himself_passes_a_hold() -> None:
+    async def go() -> None:
+        radio = SlowRadio()
+        ctl = loop_controller(radio)
+        ctl.holds.update({"pause", "tune"})
+        with pytest.raises(TxDenied, match="held"):
+            await ctl.request(REQ)
+        assert await (await ctl.request(replace(REQ, by_hand=True))).tune()
+        ctl.holds.discard("tune")
+        with pytest.raises(TxDenied, match="held"):
+            await ctl.request(REQ)  # each hold counts
+        ctl.holds.discard("pause")
+        await ctl.request(REQ)
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("sent", [False, True])
+def test_a_busy_channel_does_not_stop_what_is_sent_anyway(sent: bool) -> None:
+    # Decision 0130: at the request, while the dial is read, and while the key
+    # command is out.
+    def hears(radio: DialRadio, ctl: TxController) -> None:
+        busy(ctl, after_ms=0 if sent else None)
+
+    radio, ctl, reason = entering(hears, sent, replace(REQ, anyway=True))
+    assert reason is None and radio.keyed_count == 1
+    assert not any("cut" in what for _, what in ctl.log)
+
+
+def test_sent_anyway_passes_over_the_detector_and_nothing_else() -> None:
+    async def go() -> None:
+        radio = SlowRadio()
+        ctl = loop_controller(radio)
+        anyway = replace(REQ, anyway=True)
+        ctl.policy = replace(ctl.policy, listen_ms=300)
+        for assessed_busy, refused in ((True, "channel_busy"), (False, "listen")):
+            ctl.channel_assessed(assessed_busy, ctl.clock.monotonic_ms())
+            with pytest.raises(TxDenied, match=refused):
+                await ctl.request(REQ)
+            await ctl.request(anyway)
+        ctl.channel_assessed(None, None)
+        with pytest.raises(TxDenied, match="channel_unknown"):
+            await ctl.request(anyway)
+        ctl.channel_assessed(True, ctl.clock.monotonic_ms())
+        ctl.holds.add("pause")
+        with pytest.raises(TxDenied, match="held"):
+            await ctl.request(anyway)
+        ctl.radio_fault()
+        with pytest.raises(TxDenied, match="inhibited"):
+            await ctl.request(replace(anyway, by_hand=True))
 
     asyncio.run(go())

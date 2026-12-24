@@ -11,7 +11,8 @@ import asyncio
 import logging
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -533,6 +534,109 @@ def test_a_turned_dial_pauses_and_the_operator_chooses_any_frequency(tmp_path: P
         finally:
             manager.cancel()
             await asyncio.gather(manager, return_exceptions=True)
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+HERE = 14_074_000
+BOTH = TxPolicy(
+    frozenset({1, TUNE_CARRIER}),
+    {1: ((14_000_000, 14_350_000),), TUNE_CARRIER: None},
+    DutyCycle(4_000, 1.0),
+    0,
+)
+
+
+@asynccontextmanager
+async def working(tmp_path: Path, emulated: KenwoodRadio) -> AsyncIterator[Station]:
+    """A station with a modem that heard a quiet channel, on the operator's frequency."""
+    s = Station(tmp_path, policy=BOTH, timing=READBACK, modem=True)
+    s.plug(emulated)
+    await s.radio.open()
+    assert s.radio.controller is not None
+    s.radio.controller.adapter_ready()
+    s.radio.controller.channel_assessed(False, 0)
+    s.radio.work_on(HERE)
+    try:
+        yield s
+    finally:
+        await s.radio.close()
+
+
+def test_a_tune_waits_for_the_burst_under_way_and_holds_the_next(tmp_path: Path) -> None:
+    # Decision 0130: the burst comes to its own end, the tune goes next, and the
+    # station's own traffic after it. The modem is told anew where it works, since
+    # what it heard during the carrier says nothing about the channel.
+    async def go(emulated: KenwoodRadio) -> None:
+        async with working(tmp_path, emulated) as s:
+            controller = s.radio.controller
+            assert controller is not None
+            told: list[int | None] = []
+            s.radio.on_working = told.append
+            async with await controller.request(request(3_000)) as burst:
+                asked = asyncio.create_task(s.radio.tune(HERE))
+                await asyncio.sleep(0.5)
+                assert burst.keyed and not asked.done() and not emulated.tunes
+                with pytest.raises(TxDenied, match="busy"):
+                    await s.radio.tune(HERE)  # one at a time
+            assert not burst.cut
+            tune = await asked
+            with pytest.raises(TxDenied, match=r"busy|held"):
+                await controller.request(request(500))
+            assert not told and await tune
+            assert emulated.tunes == 1 and told == [HERE] and not controller.holds
+            await controller.request(request(500))
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_tune_waits_a_while_for_a_quiet_channel_unless_sent_anyway(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def go(emulated: KenwoodRadio) -> None:
+        async with working(tmp_path, emulated) as s:
+            controller = s.radio.controller
+            assert controller is not None
+            now = controller.clock.monotonic_ms
+            controller.channel_assessed(True, now())
+            monkeypatch.setattr("pyrsos.gateway.radio.station.TUNE_WAIT_MS", 300)
+            with pytest.raises(TxDenied, match="channel_busy"):
+                await s.radio.tune(HERE)
+            assert not controller.holds and not emulated.tunes
+            assert await (await s.radio.tune(HERE, anyway=True)) and emulated.tunes == 1
+            monkeypatch.setattr("pyrsos.gateway.radio.station.TUNE_WAIT_MS", 60_000)
+            controller.channel_assessed(True, now())
+            asked = asyncio.create_task(s.radio.tune(HERE))
+            await asyncio.sleep(0.3)
+            assert not asked.done()
+            controller.channel_assessed(False, now())
+            assert await (await asked) and emulated.tunes == 2
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_pause_answers_after_the_transmission_and_a_tune_passes_it(tmp_path: Path) -> None:
+    async def go(emulated: KenwoodRadio) -> None:
+        async with working(tmp_path, emulated) as s:
+            controller = s.radio.controller
+            assert controller is not None
+            async with await controller.request(request(3_000)) as burst:
+                pausing = asyncio.create_task(s.radio.pause())
+                await asyncio.sleep(0.3)
+                assert burst.keyed and s.radio.paused_by_operator and not pausing.done()
+            assert not burst.cut
+            await pausing
+            assert controller.idle and not s.radio.paused  # the dial is where it was
+            with pytest.raises(TxDenied, match="held"):
+                await controller.request(request(500))
+            assert await (await s.radio.tune(HERE)) and s.radio.paused_by_operator
+            with pytest.raises(TxDenied, match="held"):
+                await controller.request(request(500))
+            s.radio.go_on()
+            await controller.request(request(500))
 
     with KenwoodRadio() as emulated:
         run(lambda: go(emulated))

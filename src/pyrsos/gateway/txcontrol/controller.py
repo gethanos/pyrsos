@@ -289,6 +289,7 @@ class TxController:
         # Hears each reading of the dial before a transmission.
         self.on_dial: Callable[[int], None] | None = None
         self.inhibited: str | None = None  # reason, until recovered()
+        self.holds: set[str] = set()  # why the station sends nothing by itself now
         # The adapter restarting or failed (spec 13.3): latched apart from the radio's
         # faults, so the adapter's READY never clears a radio fault (decision 0071).
         # The adapter starts not ready: nothing is keyed before it has said READY,
@@ -390,6 +391,8 @@ class TxController:
             return blocked
         if self._grant is not grant or self._in_flight or self.radio.keyed:
             return "busy"  # a command still in flight may yet act on the radio
+        if self.holds and not req.by_hand:
+            return "held"
         if req.channel_profile not in self.policy.authorized:
             return "not_authorized"
         if not self.policy.in_band(req.channel_profile, req.dial_hz, req.occupied_hz):
@@ -398,9 +401,9 @@ class TxController:
             busy, since = self.channel
             if busy is None or since is None:
                 return "channel_unknown"  # unknown is never clear (spec 3.5 item 6)
-            if busy:
+            if busy and not req.anyway:
                 return "channel_busy"
-            if now - since < self.policy.listen_ms:
+            if now - since < self.policy.listen_ms and not req.anyway:
                 return "listen"
         if req.est_airtime_ms > self.policy.duty.max_keydown_ms:
             return "max_keydown"
@@ -457,7 +460,7 @@ class TxController:
             self._drop("ptt_unverified")
             raise TxDenied("key_timeout")
         grant.phase = Phase.KEYED
-        if grant.was_busy:
+        if grant.was_busy and not grant.request.anyway:
             self._end_early(grant, "channel busy")
             raise TxDenied("channel_busy")
         self.log.append((now, "keyed"))

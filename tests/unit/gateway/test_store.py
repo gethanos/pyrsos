@@ -379,3 +379,12 @@ def test_the_working_frequency_is_kept(tmp_path: Path) -> None:
         store.set_working_frequency(5_351_500)
     with Store(tmp_path / "s.sqlite3") as store:
         assert store.working_frequency() == 5_351_500
+
+
+def test_a_pause_is_kept(tmp_path: Path) -> None:
+    # Decision 0130: a restart does not end it.
+    for paused in (True, True, False):
+        with Store(tmp_path / "s.sqlite3") as store:
+            store.set_paused(paused)
+        with Store(tmp_path / "s.sqlite3") as store:
+            assert store.paused() is paused

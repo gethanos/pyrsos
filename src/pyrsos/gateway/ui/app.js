@@ -45,6 +45,8 @@ const state = {
   socket: null,
   retryMs: 1000,
   reloadTimer: null,
+  pausedByOperator: false,
+  pausing: false, // asked, and the transmission under way is not over yet
   mode: "station", // or "setup", while the gateway has no station file
 };
 
@@ -102,6 +104,7 @@ function showLogin(message) {
   $("helpbutton").hidden = true;
   $("statusbutton").hidden = true;
   $("stopbutton").hidden = true;
+  $("pausebutton").hidden = true;
   $("transmit").hidden = true;
   $("stream").hidden = true;
   $("call").textContent = "";
@@ -155,6 +158,7 @@ async function showStatus() {
   rows.push(["Modem", !s.modem ? "None yet: no messages over the radio"
     : s.modem_unavailable ? "Unavailable: " + s.modem_unavailable : "Ready"]);
   if (s.modem && r.kind !== "sim") rows.push(["Frequency", frequencyText(r)]);
+  if (r.paused_by_operator) rows.push(["Paused", "By the operator: nothing is sent by itself until Continue is pressed"]);
   rows.push(["Transmit", r.transmit === "ok" ? "Ready" : "Inhibited: " + r.transmit]);
   rows.push(["Gateway", s.version + (s.commit ? " (" + s.commit + ")" : "")]);
   $("statusactions").hidden = r.kind === "sim" || r.transmit === "ok" || s.you.role !== "operator";
@@ -229,6 +233,24 @@ async function stopTransmitting() {
   await reloadAll();
 }
 
+// Nothing is sent by itself until Continue (decision 0130). The gateway answers a
+// pause once the transmission under way is over, and only then the page says Paused.
+async function pauseOrContinue() {
+  const button = $("pausebutton");
+  const wanted = !state.pausedByOperator;
+  button.disabled = true;
+  if (wanted) $("transmit").textContent = "Pausing...";
+  state.pausing = wanted;
+  const result = await api("POST", "/api/v1/radio/" + (wanted ? "pause" : "continue")).catch(() => null);
+  state.pausing = false;
+  button.disabled = false;
+  await reloadAll().catch(() => null);
+  if (!result || result.status !== 200) {
+    $("transmit").textContent = (wanted ? "Pause" : "Continue") + " refused: " + (result ? detail(result) : "the gateway did not answer");
+    $("transmit").className = "pill bad";
+  }
+}
+
 async function recoverTransmit() {
   $("recoverbutton").disabled = true;
   $("statusresult").textContent = "Reading PTT back from the radio...";
@@ -262,10 +284,14 @@ async function reloadAll(status) {
   // Stopping is for any user or operator of a real radio; recovery is the
   // operator's, in Status (decision 0096).
   $("stopbutton").hidden = s.radio !== "rigctld" || state.role === "viewer";
+  state.pausedByOperator = s.paused_by_operator;
+  $("pausebutton").hidden = s.radio !== "rigctld" || !s.modem || state.role !== "operator";
+  $("pausebutton").textContent = s.paused_by_operator && !state.pausing ? "Continue" : "Pause";
   const transmit = $("transmit");
   transmit.hidden = false;
   transmit.textContent = s.transmit !== "ok" ? "Transmit inhibited: " + s.transmit
-    : s.paused ? "Paused: see Status" : "Transmit ready";
+    : state.pausing ? "Pausing..."
+    : s.paused_by_operator ? "Paused" : s.paused ? "Paused: see Status" : "Transmit ready";
   transmit.className = "pill " + (s.transmit !== "ok" ? "bad" : s.paused ? "" : "ok");
   $("connectform").hidden = state.role !== "operator" || !s.modem;
   await Promise.all([loadStations(), loadSessions(), loadMessages()]);
@@ -1260,6 +1286,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("stopbutton").addEventListener("click", stopTransmitting);
   $("recoverbutton").addEventListener("click", recoverTransmit);
   $("usebutton").addEventListener("click", useFrequency);
+  $("pausebutton").addEventListener("click", pauseOrContinue);
   $("statusclose").addEventListener("click", () => $("status").close());
   $("helpclose").addEventListener("click", () => $("help").close());
   $("peerconnect").addEventListener("click", () => {

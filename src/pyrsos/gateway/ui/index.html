@@ -14,6 +14,7 @@
   <span class="brand"><svg viewBox="0 0 20 24" aria-hidden="true"><path d="M10 1c2 4 6 7 6 12a6 6 0 0 1-12 0c0-3 2-5 3-7 .8 2 2 3 3 3-.7-3-.7-5 0-8z"/></svg><span id="brandname">Pyrsos-IM</span></span>
   <span class="call" id="call"></span>
   <span class="pill" id="transmit" hidden></span>
+  <button class="btn ghost small" id="pausebutton" type="button" hidden title="Send nothing until you continue, for example while you change the antenna">Pause</button>
   <button class="btn stop small" id="stopbutton" type="button" hidden title="Stop any transmission now">Stop</button>
   <span class="pill" id="stream" hidden></span>
   <button class="link" id="statusbutton" type="button" hidden>Status</button>
@@ -215,6 +216,8 @@
     <dt>Delivered</dt><dd>The other station has stored it. That is all a station can confirm; it does not mean someone has read it yet.</dd>
     <dt>Not delivered</dt><dd>The other station refused it, it was longer than that station accepts, or it waited longer than a day. The reason is shown with it.</dd>
   </dl>
+  <h3>Pause and Stop</h3>
+  <p><i>Pause</i> lets the transmission under way finish and then sends nothing until you press <i>Continue</i>, for example while you change the antenna. Sessions and messages wait. <i>Stop</i> ends a transmission at once, and an operator has to recover the station under <i>Status</i>.</p>
   <h3>Signing out</h3>
   <p>Signing out closes this page only. The station keeps running: its sessions stay open and it keeps receiving messages, which are here when you sign in again.</p>
   <p class="muted small" id="helpdemo">This is the Pyrsos-IM demo, running on the Pyrsos simulator: both stations run on this computer, and nothing is transmitted.</p>

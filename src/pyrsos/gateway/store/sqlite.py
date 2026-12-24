@@ -375,6 +375,18 @@ class Store:
             "INSERT OR REPLACE INTO working_frequency (only, dial_hz) VALUES (1, ?)", (dial_hz,)
         )
 
+    @_serialized
+    def paused(self) -> bool:
+        """The operator paused the station (decision 0130)."""
+        return self.db.execute("SELECT 1 FROM paused").fetchone() is not None
+
+    @_serialized
+    def set_paused(self, paused: bool) -> None:
+        if paused:
+            self.db.execute("INSERT OR IGNORE INTO paused (only) VALUES (1)")
+        else:
+            self.db.execute("DELETE FROM paused")
+
     # ------------------------------------------- Session ID halves (spec 4.2)
 
     @_serialized

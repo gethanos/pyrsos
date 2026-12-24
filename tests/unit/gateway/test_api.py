@@ -44,6 +44,8 @@ ROUTES = [
     ("POST", "/api/v1/messages"),
     ("POST", "/api/v1/radio/tune"),
     ("POST", "/api/v1/radio/stop"),
+    ("POST", "/api/v1/radio/pause"),
+    ("POST", "/api/v1/radio/continue"),
     ("POST", "/api/v1/radio/recover"),
 ]
 
@@ -129,6 +131,7 @@ def test_state_endpoints(api: Api) -> None:
         "dial_hz": None,  # the radio's dial and where Pyrsos works (decision 0119)
         "works_on_hz": None,
         "paused": False,
+        "paused_by_operator": False,
     }
     assert api.http.get("/api/v1/stations", headers=viewer).json() == []
     key = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).json()["id"]
@@ -442,20 +445,18 @@ def test_the_devices_found_with_their_suggested_models(api: Api) -> None:
     }
 
 
-def test_a_tune_is_the_operators_names_a_frequency_and_never_runs_during_a_session(
-    api: Api,
-) -> None:
+def test_a_tune_is_the_operators_and_names_a_frequency(api: Api) -> None:
     # Spec 13.2; decision 0090: the request names a frequency, never a PTT action;
-    # the controller's refusal comes back with its reason, and a session in
-    # progress refuses it.
+    # the controller's refusal comes back with its reason. A session does not refuse
+    # it (decision 0130).
     from pyrsos.gateway.txcontrol import TxDenied
 
-    asked: list[int] = []
+    asked: list[tuple[int, bool]] = []
 
-    async def tune(frequency_hz: int) -> None:
-        if frequency_hz < 14_000_000:
-            raise TxDenied("band")
-        asked.append(frequency_hz)
+    async def tune(frequency_hz: int, anyway: bool) -> None:
+        if frequency_hz < 14_000_000 and not anyway:
+            raise TxDenied("channel_busy")
+        asked.append((frequency_hz, anyway))
 
     user, operator = api.h("user"), api.h("operator")
     body = {"frequency_hz": 14_200_000}
@@ -470,20 +471,45 @@ def test_a_tune_is_the_operators_names_a_frequency_and_never_runs_during_a_sessi
         {"frequency_hz": "14200000"},
         {"frequency_hz": 14_200_000.5},
         {"frequency_hz": 14_200_000, "ptt": 1},
+        {"frequency_hz": 14_200_000, "anyway": 1},
     ):
         r = api.http.post("/api/v1/radio/tune", headers=operator, json=bad)
         assert r.status_code == 422, bad
-    r = api.http.post("/api/v1/radio/tune", headers=operator, json={"frequency_hz": 7_100_000})
-    assert (r.status_code, r.json()) == (409, {"detail": "band"})
+    low = {"frequency_hz": 7_100_000}
+    r = api.http.post("/api/v1/radio/tune", headers=operator, json=low)
+    assert (r.status_code, r.json()) == (409, {"detail": "channel_busy"})
+    r = api.http.post("/api/v1/radio/tune", headers=operator, json={**low, "anyway": True})
+    assert r.status_code == 202 and asked.pop() == (7_100_000, True)
     r = api.http.post("/api/v1/radio/tune", headers=operator, json=body)
     assert (r.status_code, r.json()) == (202, {"frequency_hz": 14_200_000, "state": "tuning"})
     high = {"frequency_hz": 1_296_200_000}  # no upper limit: the radio says what it can do
     assert api.http.post("/api/v1/radio/tune", headers=operator, json=high).status_code == 202
-    assert asked == [14_200_000, 1_296_200_000]
+    assert asked == [(14_200_000, False), (1_296_200_000, False)]
     assert api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).status_code == 201
     r = api.http.post("/api/v1/radio/tune", headers=operator, json=body)
-    assert (r.status_code, r.json()) == (409, {"detail": "session_active"})
-    assert len(asked) == 2
+    assert r.status_code == 202 and len(asked) == 3
+
+
+def test_the_operator_pauses_the_station_and_lets_it_continue(api: Api) -> None:
+    # Decision 0130.
+    user, operator = api.h("user"), api.h("operator")
+    r = api.http.post("/api/v1/radio/pause", headers=operator)
+    assert (r.status_code, r.json()) == (409, {"detail": "no_radio"})
+    held = False
+
+    async def pause(wanted: bool) -> None:
+        nonlocal held
+        held = wanted
+
+    api.gw.pause = pause
+    api.gw.dial = lambda: Dial(14_100_000, 14_100_000, False, held)
+    assert api.http.post("/api/v1/radio/pause", headers=user).status_code == 403
+    for action, paused in (("pause", True), ("continue", False)):
+        r = api.http.post(f"/api/v1/radio/{action}", headers=operator)
+        assert r.json() == {"paused_by_operator": paused, "transmit": "ok"} and held is paused
+        status = api.http.get("/api/v1/status", headers=user).json()
+        assert status["paused"] is status["paused_by_operator"] is paused
+        assert api.http.get("/api/v1/radio", headers=user).json()["paused"] is False  # the dial
 
 
 def test_a_user_stops_transmitting_and_only_an_operator_recovers(api: Api) -> None:
