@@ -32,6 +32,19 @@ without sound. What the busy detector says of the time after the key command doe
 count, because a radio that goes over to transmit changes what is heard. Whoever enters
 the grant is told why nothing may be sent, and plays nothing.
 
+**Holds** (decision 0130). A hold, such as the operator's pause or a tune that waits for
+its turn, refuses every request but the operator's own (``TxRequest.by_hand``) as
+``held``. It is looked at with every other check, so again in ``CHECKING`` before the
+key command goes out. A grant from ``KEYING`` on is not touched and comes to its own
+end; whoever set the hold waits for ``idle``. A hold is no fault: it inhibits nothing,
+and it is over as soon as it is lifted.
+
+**Although busy** (decision 0130). A request the operator started by hand may name that
+he sends it although the channel is busy (``TxRequest.anyway``). It then passes over
+the busy detector's word: a busy channel and the listen period, at the request, in
+``CHECKING`` and after the key command. A channel that was never assessed still refuses
+it, as does every other check.
+
 **Shutdown.** ``shut_down`` ends a transmission under way early, as below, and
 refuses everything from then on. The radio is closed once nothing is in flight.
 
@@ -62,7 +75,8 @@ sound is ever played under it.
 other, with the key-down limit as its planned airtime, reserved in the duty
 cycle before it starts. In ``DIALING`` it holds the radio while the dial is set
 and read back, which transmits nothing, so the watchdog is not yet armed; a
-fault meanwhile ends it there, and the tuner is never started. Once the dial is
+fault meanwhile ends it there, and the tuner is never started. A hold does not apply to
+it. Once the dial is
 set, the inhibit, the adapter and the radio's health are checked again: any of
 them now refusing a transmission ends the grant without starting the tuner.
 Only then ``KEYING``, with the watchdog armed: its command starts the radio's tuner,
