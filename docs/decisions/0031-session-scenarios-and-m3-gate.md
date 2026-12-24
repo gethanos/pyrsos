@@ -83,3 +83,5 @@ with its invariant checks:
 | S10 Channels partly accepted | 2,000 | 0 |
 
 With H01, H02, L01 to L07, A05 and A06 passing, the M3 gate of spec 15.2 is met.
+
+*Corrected in 0126: the SESSION_REJECT of a refused request also stays in the queue when the attempt closes (point 5).*

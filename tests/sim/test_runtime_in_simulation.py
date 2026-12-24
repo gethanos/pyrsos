@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The station runtime driven by the simulator in virtual time (T3.6)."""
 
+from dataclasses import replace
+
 import pytest
 
 from pyrsos.adapters.sim import profile as sim_profile
@@ -65,6 +67,29 @@ def test_two_stations_connect_open_a_channel_and_disconnect() -> None:
     sim.run(until_ms=sim.now_ms + 30_000)
     assert session.state.phase is Phase.CLOSED and other.state.phase is Phase.CLOSED
     assert a.port.violations == [] and b.port.violations == []
+
+
+@pytest.mark.parametrize("why", ["declined", "busy", "no common link profile"])
+def test_a_refused_request_is_answered_at_once(why: str) -> None:
+    # Decision 0126: the first request is answered, not a repeat of it.
+    sim, a, b = pair(b_auto=why != "declined")
+    if why == "busy":
+        b.runtime.cfg = replace(b.runtime.cfg, max_sessions=0)
+    sim.run(until_ms=130_000)
+    if why == "no common link profile":
+        a.runtime.cfg = replace(
+            a.runtime.cfg,
+            station=replace(a.runtime.cfg.station, link_profiles=(ProfileRef(0x80FF, 1),)),
+        )
+    a.runtime.connect(B, (IM.app,))
+    while why == "declined" and "request" not in kinds(b):
+        sim.run(until_ms=sim.now_ms + 100)
+    if why == "declined":
+        b.runtime.decide(next(iter(b.runtime.sessions)), accept=False)
+    sim.run(until_ms=sim.now_ms + 60_000)
+    assert kinds(a) == ["rejected"]
+    assert sent_types(sim, A) == [FrameType.SESSION_REQUEST]
+    assert sent_types(sim, B) == [FrameType.SESSION_REJECT]
 
 
 def test_same_seed_same_capture() -> None:

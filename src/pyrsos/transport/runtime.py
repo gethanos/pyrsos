@@ -1355,10 +1355,10 @@ class StationRuntime:
             self._request_ids[key] = self.now() + REQUEST_ID_REUSE_MS
         self.closed.append((self.now(), session.key, session.session_id))
         # Invariant 7: nothing of a closed session goes out except the answer to
-        # its DISCONNECT and, below, the final CALLSIGN_ID (decision 0031).
-        self._tx.remove_where(
-            lambda e: e.key == session.key and e.frame.header.type != FrameType.DISCONNECT_ACK
-        )
+        # its DISCONNECT and, below, the final CALLSIGN_ID (decision 0031). A refused
+        # request was never a session: its answer goes out (decision 0126).
+        answers = (FrameType.DISCONNECT_ACK, FrameType.SESSION_REJECT)
+        self._tx.remove_where(lambda e: e.key == session.key and e.frame.header.type not in answers)
         # Shutdown: every machine of the session ends before its state goes, and
         # their last frames (CLOSE, the final CALLSIGN_ID) are queued now.
         if session.channels is not None:
