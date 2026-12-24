@@ -56,6 +56,8 @@ def test_an_old_measurement_is_stale_and_a_silent_station_goes_stale(two) -> Non
     sim.run(until_ms=sim.now_ms + (LINK_STALE_S + 60) * 1000)
     info = stations(http, a.token)[b.call]
     assert info["link"]["stale"] is True and info["link"]["age_s"] > LINK_STALE_S
+    sim.run(until_ms=sim.now_ms + 1_200_000)  # the longest TTL of a beacon here (0129)
+    info = stations(http, a.token)[b.call]
     assert info["presence"] == "stale"  # still listed, and said to be old
 
 

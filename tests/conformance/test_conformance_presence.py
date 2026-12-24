@@ -49,7 +49,8 @@ class Listener:
 
 
 def beaconing(sim: Simulation, adapter: object, first_sequence: int) -> Host:
-    cfg = BeaconConfig("SV1TEU", Capability.DATAGRAM, 7, TLVS)
+    # Steady beacons from the first on: the start of decision 0129 is not tested here.
+    cfg = BeaconConfig("SV1TEU", Capability.DATAGRAM, 7, TLVS, first_stations=1)
     host = Host(sim, adapter, BeaconScheduler(cfg), BeaconState(), first_sequence)  # type: ignore[arg-type]
     host.feed(StationsHeard(1))
     host.feed(BeaconsOn())

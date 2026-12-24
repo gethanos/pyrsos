@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Beacon scheduling, presence and channel access: spec 6.1, 6.2, 4.4 (T3.2)."""
 
+from dataclasses import replace
+
 import pytest
 
 from pyrsos.codec import Beacon, DiscoveryHeader, Frame, LinkProbe, ProfileRef, SessionHeader
@@ -89,20 +91,54 @@ def test_beacon_frame_and_next_interval() -> None:
     assert isinstance(frame, SendFrame)
     assert frame.frame == Frame(
         DiscoveryHeader(FrameType.BEACON, 0, "SV1TEU", None),
-        Beacon(0, Capability.DATAGRAM, 100, 7, CFG.tlvs),
+        Beacon(0, Capability.DATAGRAM, 1200, 7, CFG.tlvs),  # the first: for 12 stations (0129)
     )
     assert timer == StartBackoff("beacon", 30_000, 20_000)  # [30 s, 50 s] = 40 s +/- 25 %
     assert step.state.sent == 1
 
 
 def test_more_stations_and_status_change_the_beacon() -> None:
-    state = SCHED.step(started(), StationsHeard(4), 0).state
+    first = SCHED.step(started(), TimerFired("beacon", 0), 0).state
+    state = SCHED.step(replace(first, sent=2), StationsHeard(4), 0).state
     state = SCHED.step(state, StatusChanged(StationStatus.BUSY), 0).state
     frame, timer = SCHED.step(state, TimerFired("beacon", 200_000), 200_000).actions
     assert isinstance(frame, SendFrame) and isinstance(frame.frame.body, Beacon)
     assert frame.frame.body.status == 1 and frame.frame.body.presence_ttl == 500  # T_i 200 s
     assert timer == StartBackoff("beacon", 150_000, 100_000)
     assert SCHED.step(state, StationsHeard(0), 0).state.stations == 1
+
+
+def test_a_beacon_too_soon_for_the_stations_heard_since_waits() -> None:
+    # Decision 0129. The last beacon, the third, reckoned with this station alone: T_i 40 s.
+    alone = SCHED.step(replace(started(), sent=2), TimerFired("beacon", 0), 0).state
+    assert (alone.sent, alone.sent_at_ms, alone.ttl_ms) == (3, 0, 100_000)
+    two = SCHED.step(alone, StationsHeard(1), 0).state  # T_i 80 s: from 60 s on
+    due = SCHED.step(two, TimerFired("beacon", 45_000), 45_000)
+    assert due.state == two  # nothing sent; up to 80 s, four fifths of the TTL
+    assert due.actions == (StartBackoff("beacon", 15_000, 20_000),)
+    assert SCHED.step(two, TimerFired("beacon", 60_000), 60_000).state.sent == 4
+    # However many are heard, it goes out before its presence ends.
+    many = SCHED.step(alone, StationsHeard(30), 0).state
+    assert SCHED.step(many, TimerFired("beacon", 45_000), 45_000).actions == (
+        StartBackoff("beacon", 35_000, 0),
+    )
+    assert SCHED.step(many, TimerFired("beacon", 80_000), 80_000).state.sent == 4
+
+
+def test_after_the_first_beacon_a_station_that_hears_others_reckons_with_twelve() -> None:
+    # Decision 0129. T_i for 12 stations is 480 s, the TTL of the first beacon 1200 s.
+    first = SCHED.step(started(), TimerFired("beacon", 0), 0).state
+    assert first.ttl_ms == 1_200_000
+    # Nobody heard: the station keeps its own pace.
+    assert SCHED.step(first, TimerFired("beacon", 40_000), 40_000).state.sent == 2
+    heard = SCHED.step(first, StationsHeard(1), 0).state
+    assert SCHED.step(heard, TimerFired("beacon", 40_000), 40_000).actions == (
+        StartBackoff("beacon", 320_000, 240_000),
+    )
+    second = SCHED.step(heard, TimerFired("beacon", 360_000), 360_000).state
+    assert second.sent == 2 and second.ttl_ms == 200_000  # from here on, those heard: two
+    third = SCHED.step(second, TimerFired("beacon", 420_000), 420_000).state
+    assert third.sent == 3
 
 
 def test_beacons_off_stops_them() -> None:
