@@ -128,7 +128,7 @@ class TuneIn(BaseModel):
     """A frequency and nothing else: never a PTT action (spec 13.2)."""
 
     model_config = ConfigDict(extra="forbid")
-    frequency_hz: int = Field(gt=0, le=1_000_000_000, strict=True)
+    frequency_hz: int = Field(gt=0, strict=True)  # the radio says what it can do
 
 
 class SessionIn(BaseModel):

@@ -27,8 +27,8 @@ is the connection manager (Guide 4.1):
   ends on its own. One with another cause, an emergency stop or a PTT read
   back keyed, needs the operator.
 - **Tunes.** ``tune`` starts the radio's own tuner on the operator's request,
-  under a grant like any transmission (spec 13.2, 13.3; decision 0090): within
-  the station file's tuner bands, the key-down limit reserved in the duty cycle.
+  under a grant like any transmission (spec 13.2, 13.3; decision 0090): on the
+  frequency the operator names, the key-down limit reserved in the duty cycle.
   The radio ends its tune; PTT read back released completes it. Each tune is
   reported as ``radio.tune_started``, then ``radio.tune_completed`` or
   ``radio.tune_failed``.
@@ -77,8 +77,7 @@ FAULT = "radio"
 # A tune past the key-down limit is lifted the same way: the radio ends it.
 HEALTH_INHIBITS = frozenset({"radio_fault", "radio_check", "ptt_unverified", "tune_overrun"})
 TUNE_CARRIER = -2  # the channel profile a tune is authorized under (the PTT test's is -1)
-# A tune's carrier, around the dial, kept clear of the band edges: wide enough for
-# any tuning carrier near the dial, since its exact place is the radio's.
+# A tune's carrier, around the dial: its exact place is the radio's.
 TUNE_PASSBAND_HZ = (-3_000, 3_000)
 
 
@@ -90,13 +89,14 @@ def authorizes_nothing() -> TxPolicy:
 
 def station_policy(config: GatewayConfig) -> TxPolicy:
     """The gateway's policy from its station file: the key-down limit and duty
-    cycle of ``[limits]``; with a built-in tuner, tunes within its bands
-    (decision 0090). Nothing else is authorized before a modem (decision 0089)."""
+    cycle of ``[limits]``; with a built-in tuner, a tune on any frequency, since the
+    operator names it (decisions 0090, 0119). Nothing else is authorized before a
+    modem (decision 0089)."""
     limits = config.limits
     duty = DutyCycle(limits.max_key_down_s * 1000, limits.duty_fraction)
     if config.tuner.kind != "builtin":
         return TxPolicy(frozenset(), {}, duty)
-    return TxPolicy(frozenset({TUNE_CARRIER}), {TUNE_CARRIER: config.tuner.bands}, duty)
+    return TxPolicy(frozenset({TUNE_CARRIER}), {TUNE_CARRIER: None}, duty)
 
 
 def settings(radio: RadioConfig, caps: SerialCaps) -> RadioSettings:

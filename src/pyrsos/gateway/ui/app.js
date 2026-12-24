@@ -906,30 +906,6 @@ function searchSoon() {
   setup.searchTimer = setTimeout(search, 300);
 }
 
-function addRange() {
-  const row = document.createElement("div");
-  row.className = "inline range";
-  for (const label of ["From kHz", "to kHz"]) {
-    const input = document.createElement("input");
-    input.type = "number";
-    input.min = "1";
-    input.step = "0.001";
-    input.placeholder = label;
-    input.setAttribute("aria-label", label);
-    row.append(input);
-  }
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.className = "btn ghost small";
-  remove.textContent = "Remove";
-  remove.addEventListener("click", () => {
-    row.remove();
-    changed();
-  });
-  row.append(remove);
-  $("ranges").append(row);
-}
-
 // Every choice at once, as the setup endpoints take them. The gateway checks
 // them; this only collects them. The CAT rate is the one chosen under Advanced,
 // else the one the gateway found; with neither, the gateway finds it.
@@ -949,11 +925,7 @@ function collect(extra) {
   const rate = $("rate").value ? Number($("rate").value) : setup.rate;
   if (rate) body.serial_speed = rate;
   if ($("card").value) body.audio = $("card").value;
-  if (!$("tuner").hidden && $("tuneron").checked) {
-    body.tuner_bands = [...$("ranges").children].map((row) =>
-      [...row.querySelectorAll("input")].map((input) => Math.round(Number(input.value) * 1000)),
-    );
-  }
+  if (!$("tuner").hidden && $("tuneron").checked) body.tuner = true;
   for (const box of $("statements").querySelectorAll("input[data-key]")) {
     body.confirmations[box.dataset.key] = box.checked;
   }
@@ -1013,7 +985,6 @@ function show(view) {
   listInto("notes", view.notes);
   $("tuner").hidden = !view.tuner_offered;
   $("tunernote").textContent = view.tuner_note || "";
-  if (view.tuner_offered && !$("ranges").children.length) addRange();
   $("pttnote").textContent = view.ptt_confirmation.why;
   $("dummyloadtext").textContent = view.ptt_confirmation.statement;
   $("file").textContent = view.file;
@@ -1265,7 +1236,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("claimform").addEventListener("submit", claim);
   $("setupform").addEventListener("submit", setUp);
   for (const id of ["radio", "port"]) $(id).addEventListener("change", radioChanged);
-  for (const id of ["callsign", "device", "radioport", "ptt", "rate", "card", "tuneron", "ranges"]) {
+  for (const id of ["callsign", "device", "radioport", "ptt", "rate", "card", "tuneron"]) {
     $(id).addEventListener("input", changed);
   }
   $("found").addEventListener("change", modelChanged);
@@ -1278,10 +1249,6 @@ document.addEventListener("DOMContentLoaded", () => {
     $("advanced").open = !$("advanced").open;
   });
   $("retry").addEventListener("click", loadRadios);
-  $("tuneron").addEventListener("change", () => {
-    $("tunerranges").hidden = !$("tuneron").checked;
-  });
-  $("addrange").addEventListener("click", addRange);
   $("saveanyway").addEventListener("click", saveAnyway);
   $("readfrequency").addEventListener("click", readFrequency);
   $("pttbutton").addEventListener("click", pttTest);

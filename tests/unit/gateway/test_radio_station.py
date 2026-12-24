@@ -352,35 +352,28 @@ def test_the_radio_fault_clears_only_once_ptt_reads_back_released(tmp_path: Path
         run(lambda: go(emulated))
 
 
-# A built-in tuner allowed on 20 m, with a 4 s key-down limit. A tune is read back
+# A built-in tuner, with a 4 s key-down limit. A tune is read back
 # with the readback's own timing: Hamlib's Kenwood backend answers PTT from a
 # cache for a moment after the tune starts (decision 0088).
-TUNING = TxPolicy(
-    frozenset({TUNE_CARRIER}), {TUNE_CARRIER: ((14_000_000, 14_350_000),)}, DutyCycle(4_000, 1.0)
-)
+TUNING = TxPolicy(frozenset({TUNE_CARRIER}), {TUNE_CARRIER: None}, DutyCycle(4_000, 1.0))
 READBACK = {"settle_s": 1.0, "confirm_s": 0.5, "poll_s": 0.25}
 
 
 def test_a_tune_runs_under_a_grant_and_the_radio_ends_it(tmp_path: Path) -> None:
-    # Spec 13.2, 13.3; decision 0090: the operator's tune is refused where the
-    # station file does not allow it, and otherwise starts the radio's tuner,
-    # which ends its tune on its own; PTT read back released completes it.
+    # Spec 13.2, 13.3; decision 0090: the operator's tune starts the radio's
+    # tuner on whatever frequency was named, a band edge or a band of one country
+    # included (decision 0119). The radio ends its tune on its own; PTT read back
+    # released completes it.
     async def go(emulated: KenwoodRadio) -> None:
         s = Station(tmp_path, policy=TUNING, timing=READBACK)
         s.plug(emulated)
         await s.radio.open()
         try:
-            with pytest.raises(TxDenied) as refused:
-                await s.radio.tune(7_100_000)  # outside the tuner's bands
-            assert refused.value.reason == "band" and emulated.tunes == 0
-            with pytest.raises(TxDenied) as refused:
-                await s.radio.tune(14_349_000)  # its carrier would pass the band edge
-            assert refused.value.reason == "band"
             emulated.tune_s = 1.5
-            assert await (await s.radio.tune(14_200_000))
-            assert emulated.tunes == 1 and emulated.frequency == "00014200000"
+            assert await (await s.radio.tune(5_351_500))
+            assert emulated.tunes == 1 and emulated.frequency == "00005351500"
             assert [what for what, _ in s.told] == ["radio.tune_started", "radio.tune_completed"]
-            assert s.told[1][1]["frequency_hz"] == 14_200_000 and s.told[1][1]["seconds"] > 1
+            assert s.told[1][1]["frequency_hz"] == 5_351_500 and s.told[1][1]["seconds"] > 1
             assert s.radio.controller is not None and s.radio.controller.inhibited is None
         finally:
             await s.radio.close()

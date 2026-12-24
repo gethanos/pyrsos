@@ -18,11 +18,9 @@ from __future__ import annotations
 import glob
 import json
 import os
-import re
 import secrets
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from decimal import Decimal
 from functools import partial
 from pathlib import Path
 
@@ -57,8 +55,8 @@ HUB_NOTE = (
 NO_CARD_NOTE = "No sound card set: write [audio] in the station file when the modem comes (M7)."
 TUNER_NOTE = (
     "The radio has a built-in tuner that Hamlib can start. Pyrsos can start it when you ask for"
-    " a tune, within frequency ranges you list; a tune transmits a carrier, so list only ranges"
-    " where you may transmit. It is off unless you choose it (decision 0090)."
+    " a tune, on the frequency you ask for; a tune transmits a carrier. It is off unless you"
+    " choose it (decision 0090)."
 )
 NO_PROFILE_CHECKLIST = (
     "Enable the radio's transmit time-out timer if it has one: the last PTT release path that"
@@ -89,7 +87,7 @@ class Choices:
     own_usb: bool = False  # the USB identity names the radio: its own port, not an interface
     rts_keys_transmitter: bool | None = None  # the operator's statement (decision 0085)
     connected: bool = False  # the connection test passed
-    tuner_bands: tuple[tuple[int, int], ...] = ()  # empty: no built-in tuner (decision 0090)
+    tuner: bool = False  # the built-in tuner (decision 0090)
 
 
 # ------------------------------------------------------------- the radio and its port
@@ -234,49 +232,11 @@ def tuner_offered(c: Choices) -> bool:
     return c.caps.tune
 
 
-KHZ = re.compile(r"\d{1,9}(?:\.\d{1,3})?")  # kHz with at most Hz resolution
-
-
-def parse_bands_khz(text: str) -> tuple[tuple[int, int], ...]:
-    """Ranges in kHz, such as ``7000-7200, 14000-14350``, as Hz pairs. Only plain
-    decimal numbers are taken: no exponent, sign, infinity or NaN."""
-    bands: list[tuple[int, int]] = []
-    for part in text.replace(";", ",").split(","):
-        part = part.strip()
-        if not part:
-            continue
-        low, _, high = (x.strip() for x in part.partition("-"))
-        if not (KHZ.fullmatch(low) and KHZ.fullmatch(high)):
-            raise InvalidChoice(f"{part!r}: a range in kHz, such as 14000-14350")
-        bands.append((int(Decimal(low) * 1000), int(Decimal(high) * 1000)))
-    if not bands:
-        raise InvalidChoice("List at least one range, such as 14000-14350.")
-    return check_bands(bands)
-
-
-def check_bands(bands: Sequence[Sequence[int]]) -> tuple[tuple[int, int], ...]:
-    """The ranges where a tune may transmit, in Hz, as the station file takes them."""
-    checked: list[tuple[int, int]] = []
-    for band in bands:
-        if len(band) != 2 or not all(isinstance(x, int) and not isinstance(x, bool) for x in band):
-            raise InvalidChoice(f"{list(band)!r}: a range is [low, high] in Hz")
-        low, high = band
-        if not 0 < low < high:
-            raise InvalidChoice(f"{low}-{high} Hz: low must be above 0 and below high")
-        checked.append((low, high))
-    if not checked:
-        raise InvalidChoice("List at least one range.")
-    return tuple(checked)
-
-
-def set_tuner(c: Choices, bands: Sequence[Sequence[int]] | None) -> None:
-    """The built-in tuner within ``bands``, or none."""
-    if not bands:
-        c.tuner_bands = ()
-        return
-    if not tuner_offered(c):
+def set_tuner(c: Choices, wanted: bool) -> None:
+    """The built-in tuner, or none."""
+    if wanted and not tuner_offered(c):
         raise InvalidChoice("Hamlib cannot start this model's tuner (it offers no TUNE operation)")
-    c.tuner_bands = check_bands(bands)
+    c.tuner = wanted
 
 
 # --------------------------------------------- before the port opens, and the test
@@ -466,7 +426,7 @@ def resolve(
     hamlib_model: int | None = None,
     serial_speed: int | None = None,
     audio: str | None = None,
-    tuner_bands: Sequence[Sequence[int]] | None = None,
+    tuner: bool = False,
 ) -> tuple[Choices, list[str]]:
     """The choices a front end gives all at once, as setup in the browser does,
     through the same steps the terminal wizard asks one by one; the notes those
@@ -508,7 +468,7 @@ def resolve(
         notes.append(note)
     load_caps(c, hamlib)
     set_rate(c, serial_speed or default_rate(c))
-    set_tuner(c, tuner_bands)
+    set_tuner(c, tuner)
     if audio is not None:
         card = next((x for x in found.audio if x.id == audio), None)
         if card is None:
@@ -564,13 +524,11 @@ def station_toml(c: Choices, store: str, port: int = DEFAULT_PORT) -> str:
     if c.audio is not None:
         card = f"{{ id = {q(c.audio.id)}, name = {q(c.audio.name)} }}"
         lines += ["", "[audio]", f"input = {card}", f"output = {card}"]
-    if c.tuner_bands:
-        bands = ", ".join(f"[{low}, {high}]" for low, high in c.tuner_bands)
+    if c.tuner:
         lines += [
             "",
-            "[tuner]  # started only when the operator asks, within these ranges (decision 0090)",
+            "[tuner]  # started only when the operator asks (decision 0090)",
             'kind = "builtin"',
-            f"bands = [{bands}]",
         ]
     if port != DEFAULT_PORT:
         lines += ["", "[api]", f"port = {port}"]

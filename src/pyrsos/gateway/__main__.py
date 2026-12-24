@@ -116,7 +116,7 @@ async def open_station(
                 f'tuner.kind is "builtin", but Hamlib cannot start the tuner of model'
                 f" {r.hamlib_model} (it offers no TUNE operation)"
             )
-        policy = station_policy(config)  # tunes within the tuner's bands (decision 0090)
+        policy = station_policy(config)  # with a built-in tuner, tunes (decision 0090)
         station = StationRadio(settings(r, caps), clock, policy, **radio_options)
         opened.append(station)
         return await station.open()

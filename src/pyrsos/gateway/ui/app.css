@@ -151,4 +151,3 @@ details{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:
 details[open]{display:grid;gap:8px}
 summary{cursor:pointer;color:var(--muted)}
 pre.file{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--night);font:13px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
-.range input{font-family:var(--mono)}

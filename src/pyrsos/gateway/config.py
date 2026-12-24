@@ -23,7 +23,6 @@ store, and every problem is reported at once, not only the first.
     [tuner]
     kind = "none"                          # none, builtin, external
     tune_on_new_frequency = false
-    bands = [[14000000, 14350000]]         # where a tune may transmit, Hz
 
     [limits]
     duty_fraction = 0.5
@@ -57,8 +56,8 @@ Hamlib's default for the model. The
 duty-cycle fraction is the profile's unless ``[limits]`` sets one.
 
 ``tuner.kind = "builtin"`` lets an operator ask the gateway to start the radio's
-own tuner (spec 13.2), on a radio reached through ``rigctld``, within the ranges
-``tuner.bands`` lists: the operator states them, and no band plan is built in.
+own tuner (spec 13.2), on a radio reached through ``rigctld``, on the frequency the
+operator names. ``tuner.bands``, which older files have, no longer has an effect.
 External tuners and ``tune_on_new_frequency`` are refused (decision 0090).
 
 Relative paths are taken from the directory of the station file. On Windows, a path
@@ -119,7 +118,6 @@ class AudioConfig:
 class TunerConfig:
     kind: str = "none"
     tune_on_new_frequency: bool = False
-    bands: tuple[tuple[int, int], ...] = ()  # where a tune may transmit, absolute Hz
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +156,7 @@ class GatewayConfig:
     im_max_text: int = 4096
     api: ApiConfig = field(default_factory=ApiConfig)
     source: Path | None = None
+    notes: tuple[str, ...] = ()  # settings that no longer do anything, for the log
 
 
 # section -> allowed keys; every other section or key is an error
@@ -191,6 +190,7 @@ class _Reader:
         self.data = data
         self.base = base
         self.problems: list[str] = []
+        self.notes: list[str] = []
 
     def section(self, name: str) -> Mapping[str, Any]:
         value = self.data.get(name, {})
@@ -307,7 +307,17 @@ def load_config(
         raise ConfigError(source, r.problems)
     assert store_path is not None
     return GatewayConfig(
-        callsign, radio, store_path, audio, tuner, limits, log, max_text, api, source
+        callsign,
+        radio,
+        store_path,
+        audio,
+        tuner,
+        limits,
+        log,
+        max_text,
+        api,
+        source,
+        tuple(r.notes),
     )
 
 
@@ -317,20 +327,11 @@ def _tuner(r: _Reader, radio: RadioConfig) -> TunerConfig:
     that no setting looks active and does nothing (decision 0079)."""
     kind = r.choice("tuner", "kind", {"none", "builtin", "external"}, "none")
     automatic = r.get("tuner", "tune_on_new_frequency", bool, False)
-    raw = r.get("tuner", "bands", list, [])
-    bands: list[tuple[int, int]] = []
-    for band in raw:
-        if (
-            not isinstance(band, list)
-            or len(band) != 2
-            or not all(isinstance(edge, int) and not isinstance(edge, bool) for edge in band)
-            or not 0 < band[0] < band[1]
-        ):
-            r.problems.append(
-                f"tuner.bands: {band!r} must be [low, high] in Hz, low below high and above 0"
-            )
-            continue
-        bands.append((band[0], band[1]))
+    if "bands" in r.section("tuner"):
+        r.notes.append(
+            "tuner.bands has no effect any more: a tune transmits on the frequency the operator"
+            " asks for (decision 0119)"
+        )
     if kind == "external":
         r.problems.append('tuner.kind "external" is not supported yet: use "none" or "builtin"')
     if automatic:
@@ -340,12 +341,7 @@ def _tuner(r: _Reader, radio: RadioConfig) -> TunerConfig:
         )
     if kind == "builtin" and radio.kind != "rigctld":
         r.problems.append('tuner.kind "builtin" needs a radio reached through rigctld')
-    if kind == "builtin" and not bands and not raw:
-        r.problems.append(
-            "tuner.bands is missing: list the ranges where a tune may transmit, such as"
-            " [[14000000, 14350000]]"
-        )
-    return TunerConfig(kind, automatic, tuple(bands))
+    return TunerConfig(kind, automatic)
 
 
 def _radio(r: _Reader, profiles: Mapping[str, RadioProfile] | None) -> RadioConfig:

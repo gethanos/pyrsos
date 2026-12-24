@@ -123,6 +123,8 @@ async def start(
             raise StartupError(f"api.tls_cert and api.tls_key cannot be used: {e}") from e
     logger = setup_logging(config.log, to_stderr)  # 2
     logger.info("station %s, store %s", config.callsign, config.store_path)
+    for note in config.notes:
+        logger.warning("%s", note)
     try:
         store = Store(config.store_path)  # 3
     except StoreError as e:

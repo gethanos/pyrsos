@@ -69,7 +69,7 @@ body:
     id: tuner
     attributes:
       label: 6. The tuner
-      description: The two tune requests, what the radio did, the gateway's log lines, and the kill during a tune. Or "no tuner".
+      description: The tune request, what the radio did, the gateway's log lines, and the kill during a tune. Or "no tuner".
   - type: textarea
     id: notes
     attributes:

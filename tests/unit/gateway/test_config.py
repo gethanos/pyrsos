@@ -215,31 +215,28 @@ def tuner(tmp_path: Path, section: str) -> str:
     return text.replace('kind = "none"\ntune_on_new_frequency = false', section)
 
 
-def test_a_builtin_tuner_with_the_bands_it_may_transmit_in(tmp_path: Path) -> None:
-    # Decision 0090: the operator states where a tune may transmit; no band plan
-    # is built in.
-    section = 'kind = "builtin"\nbands = [[7000000, 7200000], [14000000, 14350000]]'
-    c = load_config(write(tmp_path, tuner(tmp_path, section)))
-    assert c.tuner.kind == "builtin"
-    assert c.tuner.bands == ((7_000_000, 7_200_000), (14_000_000, 14_350_000))
+def test_a_builtin_tuner_and_a_file_that_still_lists_its_bands(tmp_path: Path) -> None:
+    # Decision 0119: a tune goes where the operator asks; the old list, whatever is in
+    # it, neither limits a tune nor stops the gateway, and is said once in the log.
+    c = load_config(write(tmp_path, tuner(tmp_path, 'kind = "builtin"')))
+    assert c.tuner.kind == "builtin" and c.notes == ()
+    for bands in ("[[7000000, 7200000]]", "[]", '"20m"'):
+        c = load_config(write(tmp_path, tuner(tmp_path, f'kind = "builtin"\nbands = {bands}')))
+        assert c.tuner.kind == "builtin"
+        assert len(c.notes) == 1 and "tuner.bands has no effect any more" in c.notes[0]
 
 
 def test_tuner_settings_the_gateway_cannot_honour_are_refused(tmp_path: Path) -> None:
     # Decisions 0079 and 0090: a setting that would look active and do nothing is
-    # refused, naming why: an external tuner, automatic tuning, a built-in tuner
-    # without the bands it may transmit in, or bands that are not ranges.
+    # refused, naming why: an external tuner or automatic tuning.
     for section, why in (
         ('kind = "external"', 'tuner.kind "external" is not supported'),
         ("tune_on_new_frequency = true", "only on the operator's request"),
-        ('kind = "builtin"', "tuner.bands is missing"),
-        ('kind = "builtin"\nbands = [[14350000, 14000000]]', "low below high"),
-        ('kind = "builtin"\nbands = [[14000000]]', "must be \\[low, high\\]"),
-        ('kind = "builtin"\nbands = [["7", "8"]]', "must be \\[low, high\\]"),
     ):
         with pytest.raises(ConfigError, match=why):
             load_config(write(tmp_path, tuner(tmp_path, section)))
     sim = '[station]\ncallsign = "SV1TEU"\n[radio]\nkind = "sim"\n[store]\npath = "s.db"\n'
-    sim += '[tuner]\nkind = "builtin"\nbands = [[14000000, 14350000]]\n'
+    sim += '[tuner]\nkind = "builtin"\n'
     with pytest.raises(ConfigError, match="needs a radio reached through rigctld"):
         load_config(write(tmp_path, sim))
 

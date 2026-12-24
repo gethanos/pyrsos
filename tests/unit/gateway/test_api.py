@@ -474,11 +474,13 @@ def test_a_tune_is_the_operators_names_a_frequency_and_never_runs_during_a_sessi
     assert (r.status_code, r.json()) == (409, {"detail": "band"})
     r = api.http.post("/api/v1/radio/tune", headers=operator, json=body)
     assert (r.status_code, r.json()) == (202, {"frequency_hz": 14_200_000, "state": "tuning"})
-    assert asked == [14_200_000]
+    high = {"frequency_hz": 1_296_200_000}  # no upper limit: the radio says what it can do
+    assert api.http.post("/api/v1/radio/tune", headers=operator, json=high).status_code == 202
+    assert asked == [14_200_000, 1_296_200_000]
     assert api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).status_code == 201
     r = api.http.post("/api/v1/radio/tune", headers=operator, json=body)
     assert (r.status_code, r.json()) == (409, {"detail": "session_active"})
-    assert asked == [14_200_000]
+    assert len(asked) == 2
 
 
 def test_a_user_stops_transmitting_and_only_an_operator_recovers(api: Api) -> None:

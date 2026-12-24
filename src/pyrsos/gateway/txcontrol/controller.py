@@ -162,8 +162,9 @@ class TxPolicy:
 
     authorized: frozenset[int]  # channel profiles the operator authorized
     # channel profile -> the ranges it may occupy, absolute Hz: the whole occupied
-    # passband falls inside one of them
-    bands_hz: Mapping[int, tuple[tuple[int, int], ...]]
+    # passband falls inside one of them. None: any frequency, since the operator names
+    # it with each request.
+    bands_hz: Mapping[int, tuple[tuple[int, int], ...] | None]
     duty: DutyCycle = field(compare=False)
     listen_ms: int = 0  # minimum quiet time before keying
 
@@ -171,6 +172,8 @@ class TxPolicy:
         """Whether a signal ``occupied_hz`` above the dial falls inside one range."""
         low, high = dial_hz + occupied_hz[0], dial_hz + occupied_hz[1]
         ranges = self.bands_hz.get(channel_profile, ())
+        if ranges is None:
+            return True
         return any(edge_low <= low and high <= edge_high for edge_low, edge_high in ranges)
 
 

@@ -171,7 +171,8 @@ def test_start_up_on_the_real_radio_and_the_api_without_a_modem(tmp_path: Path) 
 @needs_hamlib
 def test_a_tune_asked_through_the_api_on_the_real_radio(tmp_path: Path) -> None:
     # Decision 0090: with a built-in tuner in the station file, the operator's
-    # request starts the radio's tuner within the tuner's bands; the radio ends
+    # request starts the radio's tuner on the frequency it names, whatever an older
+    # station file still lists (decision 0119); the radio ends
     # its tune and the events say so. The API is served on the gateway's loop.
     import httpx2
 
@@ -191,13 +192,9 @@ def test_a_tune_asked_through_the_api_on_the_real_radio(tmp_path: Path) -> None:
             transport = httpx2.ASGITransport(app=create_app(running.gateway))
             async with httpx2.AsyncClient(transport=transport, base_url="http://gw") as http:
                 assert (await http.get("/api/v1/radio", headers=h)).json()["tuner"] == "builtin"
-                r = await http.post(
-                    "/api/v1/radio/tune", headers=h, json={"frequency_hz": 7_100_000}
-                )
-                assert (r.status_code, r.json()) == (409, {"detail": "band"})
                 radio.tune_s = 1.5
                 r = await http.post(
-                    "/api/v1/radio/tune", headers=h, json={"frequency_hz": 14_200_000}
+                    "/api/v1/radio/tune", headers=h, json={"frequency_hz": 7_100_000}
                 )
                 assert r.status_code == 202
             events = running.gateway.events
@@ -207,12 +204,13 @@ def test_a_tune_asked_through_the_api_on_the_real_radio(tmp_path: Path) -> None:
                 await asyncio.sleep(0.02)
             tunes = [e.type for e in events.kept if e.type.startswith("radio.tune")]
             assert tunes == ["radio.tune_started", "radio.tune_completed"]
-            assert radio.tunes == 1 and radio.frequency == "00014200000"
+            assert radio.tunes == 1 and radio.frequency == "00007100000"
         finally:
             await running.close()
         log = (tmp_path / "gateway.log").read_text(encoding="utf-8")
-        assert "tune started on 14200000 Hz" in log
-        assert "tune completed on 14200000 Hz after " in log
+        assert log.count("tuner.bands has no effect any more") == 1
+        assert "tune started on 7100000 Hz" in log
+        assert "tune completed on 7100000 Hz after " in log
 
     with KenwoodRadio() as radio:
         run(go(radio))
@@ -224,7 +222,7 @@ def test_a_builtin_tuner_hamlib_cannot_start_stops_start_up(tmp_path: Path) -> N
         def caps(self, number: int) -> SerialCaps:
             return SerialCaps(True, 4800, 38400, False, tune=False)
 
-    tuner = '[tuner]\nkind = "builtin"\nbands = [[14000000, 14350000]]\n'
+    tuner = '[tuner]\nkind = "builtin"\n'
     with pytest.raises(StartupError, match="offers no TUNE operation"):
         run(
             open_station(

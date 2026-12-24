@@ -235,7 +235,7 @@ class ChoicesIn(BaseModel):
     hamlib_model: int | None = Field(default=None, ge=1, strict=True)
     serial_speed: int | None = Field(default=None, ge=1, strict=True)
     audio: str | None = Field(default=None, max_length=256)
-    tuner_bands: list[list[int]] | None = Field(default=None, max_length=32)
+    tuner: bool = Field(default=False, strict=True)
     confirmations: dict[str, bool] = Field(default_factory=dict, max_length=8)
 
 
@@ -244,7 +244,7 @@ class PttTestIn(ChoicesIn):
     confirmed the radio may transmit on; the test refuses any other."""
 
     seconds: int = Field(default=2, ge=1, le=PTT_TEST_MAX_S, strict=True)
-    frequency_hz: int = Field(gt=0, le=1_000_000_000, strict=True)
+    frequency_hz: int = Field(gt=0, strict=True)
 
 
 class Tester(Protocol):
@@ -306,7 +306,7 @@ class SetupMode:
             hamlib_model=body.hamlib_model,
             serial_speed=body.serial_speed,
             audio=body.audio,
-            tuner_bands=body.tuner_bands,
+            tuner=body.tuner,
         )
 
 

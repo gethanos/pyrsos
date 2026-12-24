@@ -55,6 +55,11 @@ played on to the end, and the burst was reported to the transport as sent.
     stands still can report that everything was played. A burst during which playback runs dry fails and
     the device goes on. Captured sound that was not read in time reaches the receivers as silence and the
     busy detector not at all, since silence would become its noise floor.
+13. **A tune may be asked for on any frequency** (decision 0127). The operator is licensed and names the frequency, and
+    bands change and differ by country, so no list limits it. `tuner.bands` is gone: setup no longer asks
+    for it, and a station file that still has it starts as before, with one line in the log. A request
+    has no upper limit either: the radio says what it can do, and its refusal is shown. Everything else
+    about a tune stays as decision 0090 has it.
 
 ## Evidence
 
