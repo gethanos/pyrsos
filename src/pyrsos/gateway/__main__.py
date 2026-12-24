@@ -229,6 +229,12 @@ def _assembled(
         if station.paused_by_operator == wanted:  # not ended while it waited
             events.publish("radio.paused_by_operator" if wanted else "radio.continued", {})
 
+    def send_anyway(key: int) -> str:
+        assert modem is not None
+        if station.paused or station.paused_by_operator:
+            return "paused"
+        return "ok" if modem.port.send_anyway(key) else "not_calling"
+
     version, commit = build_info()
     ptt = station.ptt
     gateway = Gateway(
@@ -249,6 +255,8 @@ def _assembled(
             station.frequency_hz, station.works_on_hz, station.paused, station.paused_by_operator
         ),
         pause=None if modem is None else pause,
+        channel_busy=lambda: modem is not None and controller.channel[0] is True,
+        send_anyway=None if modem is None else send_anyway,
         use_frequency=None if modem is None else use_frequency,
         modem_unavailable=lambda: None if modem is None else modem.unavailable,
     )

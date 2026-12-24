@@ -343,6 +343,41 @@ def test_the_operator_pauses_and_the_page_waits_for_the_burst(demo) -> None:  # 
         browser.close()
 
 
+def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0130: offered only while a call waits on a busy channel.
+    port, (token, _) = demo
+    channel = {"channel_busy": False}
+    posted: list[str] = []
+
+    def anyway(route: Any) -> None:
+        posted.append(route.request.url)
+        channel["channel_busy"] = False
+        route.fulfill(status=202, json={"id": 1, "state": "sending"})
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page()
+        errors: list[str] = []
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        a.route(
+            "**/api/v1/status",
+            lambda route: route.fulfill(json={**route.fetch().json(), **channel}),
+        )
+        a.route("**/api/v1/sessions/*/send-anyway", anyway)
+        sign_in(a, port, token)
+        a.fill("#connectform input", "QK1A")
+        a.click("#connectform button")
+        a.locator("#peerstate", has_text="Calling").wait_for(timeout=10_000)
+        assert a.is_hidden("#sendanyway")
+        channel["channel_busy"] = True
+        a.locator("#sendanyway").wait_for(timeout=10_000)
+        assert "The channel is busy" in a.inner_text("#peerstate")
+        a.click("#sendanyway")
+        a.locator("#sendanyway").wait_for(state="hidden", timeout=10_000)
+        assert len(posted) == 1 and not errors
+        browser.close()
+
+
 def test_a_browser_that_cannot_launch_skips_unless_one_is_required(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -123,6 +123,11 @@ class Gateway:
     # The operator pauses the station, True, or lets it continue (decision 0130);
     # returns once no transmission is under way. None as for ``use_frequency``.
     pause: Callable[[bool], Awaitable[None]] | None = None
+    # Whether the busy detector hears something on the channel now.
+    channel_busy: Callable[[], bool] = lambda: False
+    # Sends a call the operator started although the channel is busy (decision 0130);
+    # returns "ok" or why not. None without a modem on a real radio.
+    send_anyway: Callable[[int], str] | None = None
     _recent: dict[int, deque[int]] = field(default_factory=dict)
 
     def now(self) -> int:
@@ -378,6 +383,7 @@ def create_app(gw: Gateway) -> FastAPI:
             "modem_unavailable": None if rt is None else gw.modem_unavailable(),
             "paused": gw.dial().paused or gw.dial().paused_by_operator,
             "paused_by_operator": gw.dial().paused_by_operator,
+            "channel_busy": gw.channel_busy(),
             "radio": gw.config.radio.kind,  # "sim" in the demo, "rigctld" on a real radio
             "sessions": len(open_sessions),
             "you": {"name": c.name, "role": c.role},
@@ -584,6 +590,21 @@ def create_app(gw: Gateway) -> FastAPI:
         if key not in runtime.sessions:
             raise HTTPException(404, "no such session")
         runtime.disconnect(key)
+
+    @app.post("/api/v1/sessions/{key}/send-anyway", status_code=202)
+    async def send_anyway(key: int, c: Operator) -> dict[str, Any]:
+        """The call this station makes in session ``key`` goes out although the busy
+        detector says busy: once, not its repeats (decision 0130)."""
+        runtime, _ = gw.modem()
+        if key not in runtime.sessions:
+            raise HTTPException(404, "no such session")
+        if gw.send_anyway is None:
+            raise HTTPException(409, "no_radio")
+        result = gw.send_anyway(key)
+        if result != "ok":
+            raise HTTPException(409, result)
+        log.info("%s sends the call to %s although busy", c.name, runtime.sessions[key].peer)
+        return {"id": key, "state": "sending"}
 
     @app.get("/api/v1/messages")
     async def messages(

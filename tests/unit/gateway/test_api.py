@@ -40,6 +40,7 @@ ROUTES = [
     ("GET", "/api/v1/sessions"),
     ("POST", "/api/v1/sessions"),
     ("DELETE", "/api/v1/sessions/1"),
+    ("POST", "/api/v1/sessions/1/send-anyway"),
     ("GET", "/api/v1/messages"),
     ("POST", "/api/v1/messages"),
     ("POST", "/api/v1/radio/tune"),
@@ -510,6 +511,25 @@ def test_the_operator_pauses_the_station_and_lets_it_continue(api: Api) -> None:
         status = api.http.get("/api/v1/status", headers=user).json()
         assert status["paused"] is status["paused_by_operator"] is paused
         assert api.http.get("/api/v1/radio", headers=user).json()["paused"] is False  # the dial
+
+
+def test_the_operator_sends_a_waiting_call_anyway(api: Api) -> None:
+    # Decision 0130.
+    user, operator = api.h("user"), api.h("operator")
+    assert api.http.get("/api/v1/status", headers=user).json()["channel_busy"] is False
+    key = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).json()["id"]
+    url = f"/api/v1/sessions/{key}/send-anyway"
+    assert api.http.post(url, headers=operator).json() == {"detail": "no_radio"}
+    answers = {key: "ok"}
+    api.gw.send_anyway = lambda asked: answers.pop(asked, "not_calling")
+    api.gw.channel_busy = lambda: True
+    assert api.http.get("/api/v1/status", headers=user).json()["channel_busy"] is True
+    assert api.http.post(url, headers=user).status_code == 403
+    r = api.http.post(url, headers=operator)
+    assert (r.status_code, r.json()) == (202, {"id": key, "state": "sending"})
+    r = api.http.post(url, headers=operator)
+    assert (r.status_code, r.json()) == (409, {"detail": "not_calling"})
+    assert api.http.post("/api/v1/sessions/99/send-anyway", headers=operator).status_code == 404
 
 
 def test_a_user_stops_transmitting_and_only_an_operator_recovers(api: Api) -> None:

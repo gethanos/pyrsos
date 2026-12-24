@@ -6,11 +6,14 @@ The tests skip where PulseAudio or ALSA's plug-in for it is missing, except wher
 PYRSOS_REQUIRE_SOUND is set, as in CI."""
 
 import os
+import random
 import shutil
 import signal
 import subprocess
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -80,6 +83,22 @@ class SoundServer:
                     )
                 )
         time.sleep(2.5)  # the first step
+
+    @contextmanager
+    def noise(self, name: str) -> Iterator[None]:
+        """Card ``name`` plays white noise that the other one hears."""
+        sound = self.folder / "noise.raw"
+        rng = random.Random(1)
+        samples = (rng.randrange(-3_000, 3_000) for _ in range(2 * 44_100))
+        second = b"".join(x.to_bytes(2, "little", signed=True) for x in samples)
+        sound.write_bytes(second * 90)
+        command = ["pacat", f"--server=unix:{self.socket}", f"--device=from_{name}", str(sound)]
+        player = subprocess.Popen(command, stderr=subprocess.DEVNULL)
+        try:
+            yield
+        finally:
+            player.kill()
+            player.wait()
 
     def _signal(self, number: int) -> None:
         assert self.process is not None

@@ -431,3 +431,28 @@ def test_a_session_goes_on_after_a_tune(server: SoundServer, tmp_path: Path) -> 
 
     with KenwoodRadio() as radio_a, KenwoodRadio() as radio_b:
         asyncio.run(go(radio_a, radio_b))
+
+
+def test_a_call_goes_out_over_a_noise_when_the_operator_says_so(
+    server: SoundServer, tmp_path: Path
+) -> None:
+    # Decision 0130: a noise that starts after the modem and does not end.
+    async def test(a: Gateway) -> None:
+        await until(lambda: a.modem.unavailable is None, 10, "the card open")
+        await until(lambda: a.controller.channel[0] is False, 20, "a quiet channel")
+        with server.noise("b"):
+            await until(lambda: a.controller.channel[0] is True, 20, "the noise")
+            answer = await a.http.post("/api/v1/sessions", json={"peer": "QK1A"})
+            key = answer.json()["id"]
+            await asyncio.sleep(5)
+            assert "TX" not in a.radio.heard
+            assert (await a.http.get("/api/v1/status")).json()["channel_busy"] is True
+            sent = await a.http.post(f"/api/v1/sessions/{key}/send-anyway")
+            assert sent.status_code == 202, sent.text
+            await until(lambda: a.radio.transmitting, 10, f"the call {a.refused}")
+            await until(lambda: a.controller.idle, 15, "its end")
+            await asyncio.sleep(10)
+            assert a.radio.heard.count("TX") == 1  # its repeats wait
+        await until(lambda: a.radio.heard.count("TX") > 1, 60, f"a repeat {a.refused}")
+
+    with_one(tmp_path, test)

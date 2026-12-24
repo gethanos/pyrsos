@@ -9,6 +9,12 @@ and a real one: the controller's ``spawn`` completes the work at once in the
 simulator, and runs it on the event loop on a real radio, where keying takes time.
 What depends on the modem and the radio, such as how long a burst keeps the
 radio, its subclasses say.
+
+**Although busy** (decision 0130). ``send_anyway`` sends one call the operator started
+by hand on a channel the busy detector calls busy. Until the call is keyed, or is over,
+the runtime is told the operator's word, that it may send, in place of the detector's.
+The controller keeps the detector's word, and passes over it for that call alone: any
+other burst the runtime tries meanwhile is refused as always.
 """
 
 from __future__ import annotations
@@ -18,6 +24,9 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from pyrsos.codec.clock import Clock
+from pyrsos.codec.envelopes import decode_envelope
+from pyrsos.codec.interface import DecodeContext, DiscoveryHeader
+from pyrsos.codec.registry import FrameType
 from pyrsos.gateway.txcontrol import Grant, TxController, TxDenied, TxRequest, run_now
 from pyrsos.link_api import (
     AdapterCapabilities,
@@ -32,6 +41,7 @@ from pyrsos.link_api import (
     RxFrame,
     TxJob,
 )
+from pyrsos.state import Phase
 from pyrsos.transport.runtime import StationRuntime
 from pyrsos.transport.scheduler import Quality
 
@@ -73,6 +83,7 @@ class StationPort:
     _left: bool = False  # the current job's burst completed on the air
     _starting: bool = False  # inside ``transmit``, which can still refuse
     _refused: tuple[str, int | None] | None = None
+    _anyway: int | None = None  # the call, by its session's key, to be sent although busy
 
     def __post_init__(self) -> None:
         self.tracker = JobTracker(self.adapter.capabilities)
@@ -119,12 +130,66 @@ class StationPort:
         if self._job is not None:
             run_now(self.adapter.cancel(self._job))
 
+    def send_anyway(self, key: int) -> bool:
+        """The operator sends the call of session ``key`` although the channel is busy:
+        its next transmission, not the repeats. False: there is no such call."""
+        if self._called(key) is None:
+            return False
+        self._anyway = key
+        self._tell_channel()
+        return True
+
+    def _called(self, key: int) -> str | None:
+        """Whom the station calls in session ``key``, while nobody has answered."""
+        session = None if self.runtime is None else self.runtime.sessions.get(key)
+        if session is None or session.responder or session.state.phase is not Phase.REQUEST_SENT:
+            return None
+        return session.peer
+
+    def _tell_channel(self) -> None:
+        """The runtime hears the channel's state again: the detector's word, or the
+        operator's in its place."""
+        busy = self.controller.channel[0]
+        if self.runtime is None:
+            return
+        if busy is None:
+            self.runtime.channel_unknown()
+        else:
+            now = self.adapter.clock.monotonic_ms()
+            self.runtime.channel_busy(busy and self._anyway is None, now)
+
+    def _end_anyway(self) -> None:
+        self._anyway = None
+        # Not now: the runtime may be waiting for the answer of ``transmit``.
+        now = self.scheduler_time(self.adapter.clock.monotonic_ms())
+        self.controller.scheduler.schedule(now, self._tell_channel)
+
+    def _goes_anyway(self, frames: tuple[bytes, ...]) -> bool:
+        """Whether this burst is the call the operator sends although busy."""
+        if self._anyway is None:
+            return False
+        peer = self._called(self._anyway)
+        if peer is None or self.paused or self.controller.holds:
+            self._end_anyway()  # answered, given up or paused since
+            return False
+        header = decode_envelope(frames[0], DecodeContext(len(frames[0]), len(frames[0]))).header
+        return (
+            isinstance(header, DiscoveryHeader)
+            and header.type == FrameType.SESSION_REQUEST
+            and header.destination == peer
+        )
+
     def transmit(self, frames: tuple[bytes, ...], robust: bool) -> tuple[str, int | None] | None:
+        anyway = self._goes_anyway(frames)
         if self.paused:
             return "paused", None
         job = TxJob(frames, robust=robust, pollable_last=False)
         request = TxRequest(
-            self.channel_profile, self.dial_hz, self.passband_hz(job), self.reserved_ms(job)
+            self.channel_profile,
+            self.dial_hz,
+            self.passband_hz(job),
+            self.reserved_ms(job),
+            anyway=anyway,
         )
         try:
             grant = run_now(self.controller.request(request))
@@ -148,6 +213,8 @@ class StationPort:
         except TxDenied as denied:
             self._not_keyed(*self._refusal(request, denied))
             return
+        if request.anyway:
+            self._end_anyway()  # it covers this transmission
         try:
             job_id = await self.adapter.submit(job)
         except Exception:
@@ -195,7 +262,8 @@ class StationPort:
             self.degraded = ()
             self.controller.adapter_ready()
             self.controller.channel_assessed(event.health is Health.BUSY, event.at_ms)
-            self.runtime.channel_busy(event.health is Health.BUSY, event.at_ms)
+            busy = event.health is Health.BUSY and self._anyway is None
+            self.runtime.channel_busy(busy, event.at_ms)
         elif event.health is Health.DEGRADED:
             self.degraded = event.degraded
         else:  # RESTARTING, FAILED: nothing it said about the channel holds now

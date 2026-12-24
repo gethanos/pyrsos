@@ -161,6 +161,7 @@
         <h2 id="peer">Choose a conversation</h2>
         <span class="muted small" id="peerstate"></span>
         <button class="btn ghost small" id="peerconnect" type="button" hidden></button>
+        <button class="btn ghost small" id="sendanyway" type="button" hidden title="Send this call once although something is heard on the channel">Send anyway</button>
       </header>
       <p class="nomodem" id="nomodem" hidden>No modem yet. This station controls the radio; messages go over the air once a modem is configured. Messages stored earlier stay readable.</p>
       <div class="start" id="start" hidden>
@@ -218,6 +219,8 @@
   </dl>
   <h3>Pause and Stop</h3>
   <p><i>Pause</i> lets the transmission under way finish and then sends nothing until you press <i>Continue</i>, for example while you change the antenna. Sessions and messages wait. <i>Stop</i> ends a transmission at once, and an operator has to recover the station under <i>Status</i>.</p>
+  <h3>A busy channel</h3>
+  <p>A station sends only when it hears nothing. If your call waits on a busy channel and you can tell that nobody is using it, for example because it is a steady noise, <i>Send anyway</i> sends the call once.</p>
   <h3>Signing out</h3>
   <p>Signing out closes this page only. The station keeps running: its sessions stay open and it keeps receiving messages, which are here when you sign in again.</p>
   <p class="muted small" id="helpdemo">This is the Pyrsos-IM demo, running on the Pyrsos simulator: both stations run on this computer, and nothing is transmitted.</p>

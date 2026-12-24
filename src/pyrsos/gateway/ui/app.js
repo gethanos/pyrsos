@@ -45,6 +45,8 @@ const state = {
   socket: null,
   retryMs: 1000,
   reloadTimer: null,
+  channelBusy: false, // as last asked, while a call waits
+  channelTimer: null,
   pausedByOperator: false,
   pausing: false, // asked, and the transmission under way is not over yet
   mode: "station", // or "setup", while the gateway has no station file
@@ -534,6 +536,7 @@ function sessionLabel(s) {
 function renderSessions() {
   renderStations(); // sessions are shown with their stations
   renderThread(); // the conversation's state and its messages' labels follow them
+  watchChannel();
 }
 
 function peers() {
@@ -601,6 +604,7 @@ function sessionWith(peer) {
 function renderPeerState() {
   const connectButton = $("peerconnect");
   connectButton.hidden = true;
+  $("sendanyway").hidden = true;
   if (!state.peer) {
     $("peerstate").textContent = "";
     return;
@@ -609,7 +613,9 @@ function renderPeerState() {
   if (session && session.state === "connected") {
     $("peerstate").textContent = "Connected";
   } else if (session) {
-    $("peerstate").textContent = sessionLabel(session) + "…";
+    const waits = calling(session) && state.channelBusy;
+    $("peerstate").textContent = sessionLabel(session) + "…" + (waits ? " The channel is busy." : "");
+    $("sendanyway").hidden = !waits || state.role !== "operator";
   } else if (!state.modem) {
     $("peerstate").textContent = "No modem: no session can open";
   } else {
@@ -620,6 +626,37 @@ function renderPeerState() {
       connectButton.hidden = false;
     }
   }
+}
+
+function calling(session) {
+  return session.state === "request_sent" && !session.responder;
+}
+
+// While a call waits, the page asks whether the channel is busy, so that the operator
+// can send it anyway (decision 0130).
+function watchChannel() {
+  if (state.channelTimer !== null || !state.sessions.some(calling)) return;
+  state.channelTimer = setTimeout(async () => {
+    state.channelTimer = null;
+    const result = await api("GET", "/api/v1/status").catch(() => null);
+    if (result && result.status !== 200) return; // signed out
+    state.channelBusy = !!result && result.data.channel_busy;
+    renderPeerState();
+    watchChannel();
+  }, 1000);
+}
+
+async function sendAnyway() {
+  const session = sessionWith(state.peer);
+  if (!session) return;
+  $("sendanyway").disabled = true;
+  const result = await api("POST", "/api/v1/sessions/" + session.id + "/send-anyway").catch(() => null);
+  $("sendanyway").disabled = false;
+  $("sendanyway").hidden = true;
+  $("peerstate").textContent = !result ? "The gateway did not answer."
+    : result.status === 202 ? "Calling… The call goes out in a moment."
+    : result.data.detail === "not_calling" ? "The call is over."
+    : result.data.detail === "paused" ? "The station is paused." : detail(result);
 }
 
 function when(seconds) {
@@ -1287,6 +1324,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("recoverbutton").addEventListener("click", recoverTransmit);
   $("usebutton").addEventListener("click", useFrequency);
   $("pausebutton").addEventListener("click", pauseOrContinue);
+  $("sendanyway").addEventListener("click", sendAnyway);
   $("statusclose").addEventListener("click", () => $("status").close());
   $("helpclose").addEventListener("click", () => $("help").close());
   $("peerconnect").addEventListener("click", () => {
