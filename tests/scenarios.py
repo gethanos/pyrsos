@@ -403,7 +403,7 @@ def s08(seed: int) -> list[str]:
 def s09(seed: int) -> list[str]:
     """Session ID halves: never zero, unique among open sessions, not reused within the horizon."""
     w = world(seed, config(A), config(B), config(C))
-    ids: list[int] = []
+    ids: dict[str, list[int]] = {A: [], C: []}  # a call can fail: each caller's own
     for _ in range(12):
         ka = w.stations[A].runtime.connect(B, (IM.app,))
         kc = w.stations[C].runtime.connect(B, (IM.app,))
@@ -419,17 +419,17 @@ def s09(seed: int) -> list[str]:
         w.expect(
             len({sid & 0xFFFF for sid in open_b if sid}) == len(open_b), "responder halves clash"
         )
-        for key, st in ((ka, w.stations[A]), (kc, w.stations[C])):
+        for call, key in ((A, ka), (C, kc)):
+            st = w.stations[call]
             sid = st.runtime.sessions[key].session_id
             if sid is not None:
-                ids.append(sid)
+                ids[call].append(sid)
                 w.expect(sid >> 16 != 0 and sid & 0xFFFF != 0, "zero half")
             st.runtime.disconnect(key)
         w.run(60_000)
-    a_halves = [sid >> 16 for sid in ids[0::2]]
-    b_halves_for_a = [sid & 0xFFFF for sid in ids[0::2]]
-    w.expect(len(set(a_halves)) == len(a_halves), "A reused a half with B")
-    w.expect(len(set(b_halves_for_a)) == len(b_halves_for_a), "B reused a half with A")
+    for call, sids in ids.items():
+        w.expect(len({sid >> 16 for sid in sids}) == len(sids), f"{call} reused a half with B")
+        w.expect(len({sid & 0xFFFF for sid in sids}) == len(sids), f"B reused a half with {call}")
     check_invariants(w)
     # Settled: every session open at B is one its initiator holds too.
     initiators = {s.session_id for call in (A, C) for s in w.connected(call)}
