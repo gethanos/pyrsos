@@ -200,3 +200,5 @@ runtime sends while a transaction runs. The lifecycle is repeated in the docstri
     discovery frames. Spec 12 does not repeat spec 8.5 for a moved session or say how the radio is
     shared; point 16 and these details of point 19 go to the specification revision at the end
     of M6.
+
+*Changed in 0127: a candidate that the operator names is proposed as it was named (point 8); the code follows.*
