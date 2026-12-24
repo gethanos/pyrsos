@@ -328,7 +328,8 @@ class RadioPort(Protocol):
 
     ``transmit`` returns None once the burst is keyed and handed to the adapter,
     or the controller's refusal and the time to try again (None: after a short
-    wait). The port calls ``StationRuntime.transmitted`` when the burst ends and
+    wait). The port calls ``StationRuntime.transmitted`` when the burst ends, or
+    ``StationRuntime.not_keyed`` when it took one and could not key it after all, and
     ``StationRuntime.receive`` for every frame heard."""
 
     def transmit(
@@ -1045,26 +1046,30 @@ class StationRuntime:
         channels keeps them). Frames of other channels stay. A frame already with the
         modem is not in the queue and finishes. Returns the record parts taken back,
         as (record ID, part index) (decision 0074)."""
-        withdrawn: set[tuple[int, int]] = set()
-        kept: list[Queued] = []
-        for entry in self._tx:
+
+        def without_channel(entry: Queued) -> Queued | None:
             body = entry.frame.body
             if entry.key != key:
-                kept.append(entry)
-            elif isinstance(body, RecordSingle | RecordFragment) and body.channel == number:
-                index = body.index if isinstance(body, RecordFragment) else 0
-                withdrawn.add((body.record_id, index))
-            elif isinstance(body, Datagram) and body.channel == number:
-                continue
-            elif isinstance(body, RecordAck) and any(e.channel == number for e in body.entries):
+                return entry
+            if isinstance(body, RecordSingle | RecordFragment | Datagram):
+                return None if body.channel == number else entry
+            if isinstance(body, RecordAck) and any(e.channel == number for e in body.entries):
                 others = tuple(e for e in body.entries if e.channel != number)
-                if others:
-                    frame = Frame(entry.frame.header, replace(body, entries=others))
-                    kept.append(entry._replace(frame=frame, data=encode_frame(frame)))
-            else:
-                kept.append(entry)
-        self._tx.replace_all(kept)
-        return frozenset(withdrawn)
+                if not others:
+                    return None
+                frame = Frame(entry.frame.header, replace(body, entries=others))
+                return entry._replace(frame=frame, data=encode_frame(frame))
+            return entry
+
+        withdrawn = frozenset(
+            (body.record_id, body.index if isinstance(body, RecordFragment) else 0)
+            for entry in self._tx
+            if entry.key == key
+            and isinstance(body := entry.frame.body, RecordSingle | RecordFragment)
+            and body.channel == number
+        )
+        self._tx.edit(without_channel)
+        return withdrawn
 
     def _withdraw_control(self, key: int, number: int, frame_type: FrameType) -> None:
         """A channel transaction completed: copies of its OPEN or CLOSE still waiting
@@ -1556,6 +1561,7 @@ class StationRuntime:
         holds when it reads the POLL."""
         frames: list[Frame] = []
         data: list[bytes] = []
+        taken: list[Queued] = []
         robust = True
         while (index := self._next_allowed()) is not None:
             entry = self._tx[index]
@@ -1571,11 +1577,12 @@ class StationRuntime:
                     break
                 if not _shares_a_burst(frame) or not self.port.fits((*data, raw), robust):
                     break
-            self._tx.take(index)
+            taken.append(self._tx.take(index))
             frames.append(frame)
             data.append(raw)
             if not _shares_a_burst(frame) or _polls(frame):
                 break
+        self._tx.hand_over(taken)
         return tuple(frames), tuple(data), robust
 
     def _commit_stamped(
@@ -1656,6 +1663,7 @@ class StationRuntime:
         was cancelled or was cut short counts as not sent: no machine learns of
         it, so keepalive and identification are never fooled (decision 0030)."""
         frames, self._in_flight = self._in_flight, ()
+        self._tx.hand_over([])
         # Still transmitting as far as the rest is concerned until every frame has
         # been told of: the last one may have given the peer the floor.
         if not ok:
@@ -1667,12 +1675,46 @@ class StationRuntime:
                 session = self._session_by_id(frame.header.session_id)
                 self._not_sent(frame, None if session is None else session.key)
                 self._drain()
+        self._burst_over()
+
+    def not_keyed(self, reason: str, retry_at: int | None = None) -> None:
+        """The port: the burst it took was not keyed after all, for ``reason``, such as
+        a channel that became busy while the radio was checked. It is the refusal of
+        ``RadioPort.transmit`` come late (decision 0122): nothing was on the air, no
+        machine is told and no failure counts. The frames wait first in line again, as
+        they were numbered, except those withdrawn meanwhile, and channel access starts
+        again at ``retry_at``, or after a short wait."""
+        assert self._transmitting
+        self.log.append((self.now(), f"radio did not key: {reason}"))
+        self._in_flight = ()
+        self._tx.put_back()
+        self._forget_repeats()
+        self._retry_at(retry_at if retry_at is not None else self.scheduler.now_ms + RETRY_BUSY_MS)
+        self._burst_over()
+
+    def _burst_over(self) -> None:
+        """The radio is free again: a retune that waited for it goes first."""
         self._transmitting = False
         waiting, self._tune_waiting = self._tune_waiting, None
         if waiting is not None:
             self._retune(*waiting)
         self._pump()
         self._frequency_check()
+
+    def _forget_repeats(self) -> None:
+        """One copy of a frame waits (decision 0032): a repeat queued while the first
+        was with the radio goes now that the first is back."""
+        seen: list[tuple[int | None, Frame]] = []
+
+        def first(entry: Queued) -> Queued | None:
+            frame = entry.frame
+            same = (entry.key, Frame(replace(frame.header, sequence=0), frame.body))
+            if same in seen:
+                return None
+            seen.append(same)
+            return entry
+
+        self._tx.edit(first)
 
     def _not_sent(self, frame: Frame, key: int | None) -> None:
         """A frame did not go on the air: its machine learns so, and a record machine
