@@ -8,7 +8,7 @@ from pyrsos.codec.registry import Capability
 from pyrsos.sim import PathModel, Simulation
 from pyrsos.state import AppSupport, Phase, StationConfig
 from pyrsos.transport.runtime import RuntimeConfig
-from tests.sim_runtime import runtime_station
+from tests.sim_runtime import runtime_station, waits
 
 SIM = ProfileRef(0x8001, 1)
 IM = AppSupport(ProfileRef(0x0001, 1))
@@ -29,7 +29,7 @@ def busy_pairs(pairs: list[tuple[str, str]], seed: int = 3) -> dict[str, object]
     keys = {}
     for init, resp in pairs:
         keys[init] = stations[init].runtime.connect(resp, (IM.app,))
-        sim.run(until_ms=sim.now_ms + 60_000)
+        sim.run(until_ms=sim.now_ms + waits(60_000))
     for init, _ in pairs:
         rt = stations[init].runtime
         assert rt.sessions[keys[init]].state.phase is Phase.CONNECTED
@@ -65,7 +65,7 @@ def test_what_was_heard_on_the_old_frequency_does_not_count_after_a_retune() -> 
     d.runtime.start()
     sim.run(until_ms=sim.now_ms + 130_000)
     busy = c.runtime.connect("QK2B", (IM.app,))  # another pair, staying on the calling frequency
-    sim.run(until_ms=sim.now_ms + 60_000)
+    sim.run(until_ms=sim.now_ms + waits(60_000))
     for n in range(20):
         c.runtime.send_record(busy, 1, bytes([n]) * 200)
     sim.run(until_ms=sim.now_ms + 120_000)
@@ -73,7 +73,7 @@ def test_what_was_heard_on_the_old_frequency_does_not_count_after_a_retune() -> 
     session = a.runtime.sessions[key]
     session.records = replace(session.records, loss=0.5)  # this session had seen losses
     a.runtime.move(key, TO_WORKING)
-    sim.run(until_ms=sim.now_ms + 180_000)
+    sim.run(until_ms=sim.now_ms + waits(180_000))
     assert a.runtime.dial_hz == WORKING
     assert not a.runtime._channel_shared()  # type: ignore[attr-defined]
     # The session's own loss estimate is not the station's history: it moves with it.

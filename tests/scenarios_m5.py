@@ -45,7 +45,7 @@ from pyrsos.gateway.txcontrol import SimRadio, run_now
 from pyrsos.sim import Simulation
 from pyrsos.sim.channel import PathModel
 from tests.conformance.test_conformance_im import config
-from tests.sim_runtime import SimPort, runtime_station
+from tests.sim_runtime import SimPort, runtime_station, waits
 
 SEEDS = int(os.environ.get("PYRSOS_SCENARIO_SEEDS", "5"))
 A, B = "SV1TEU", "QD1ABC"
@@ -171,7 +171,7 @@ def run_one(
         a, b = stations[A], stations[B]
         if last:
             a.api("POST", "/api/v1/sessions", json={"peer": B})
-            sim.run(until_ms=sim.now_ms + last_minutes * MINUTE)
+            sim.run(until_ms=sim.now_ms + waits(last_minutes * MINUTE))
             break
         length = rng.randint(*minutes) * MINUTE
         actions = []

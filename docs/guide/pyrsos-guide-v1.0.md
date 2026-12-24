@@ -165,7 +165,7 @@ pyrsos/
     state/                 pure machines: session, channel, records, qsy, timers
     transport/             runtime wiring: anti-replay, scheduler, flow control
     link_api/              adapter protocol, job lifecycle, metrics, profiles
-    adapters/              fake/, loopback/, sim/ (Pyrsos-SIM), datac/ (codec2 modems)
+    adapters/              fake/, loopback/, sim/ (Pyrsos-SIM), datac/ (codec2 modems), ardop/ (tests only)
     apps/im/               Pyrsos-IM codec, inbox, duplicate store
     gateway/               config, api/, auth, store/, ui/ (web interface), radio/, txcontrol/
     sim/                   channel models, audio channel bench, scenarios, runner, pyrcap replay
@@ -486,6 +486,8 @@ class ModemAdapter(Protocol):
 
 `adapters/sim/` holds the Pyrsos-SIM parameters of spec Appendix A, checked against the link profile registry, and the A.3 burst codec; the encoder refuses a burst the profile cannot carry, including one longer than 10 s in its mode. `adapters/loopback/` sends each job as one burst over a perfect in-memory link to every other attached adapter, which decodes it back into exact frames (decision 0019). It loses, delays and reorders nothing; the channel models (T2.4) and the simulator (T2.5) add that.
 
+`adapters/sound.py` is what the adapters of modems that work on sound have in common: the queue of jobs, the job on the `AudioDevice`, and the events. `adapters/ardop/` is such a modem, for the tests alone (decision 0121): ARDOP's own, built as a library by `tools/ardop/build.sh`. No other package may import it.
+
 `adapters/datac/` holds the binding to the codec2 library (decision 0110) and the Pyrsos-DATAC profile (decision 0112, `docs/profiles/pyrsos-datac.md`): `profile.py` its parameters, checked against the registry and the waveform, and `block.py` its block codec. `adapter.py` is the modem adapter (decision 0113): it plays a job's block on an `AudioDevice`, listens in every mode at once, with a spare receiver for a burst that starts during another (`receiver.py`, decision 0114), and joins the energy detector of `busy.py` with the receivers' own to tell whether the channel is busy. `rate.py` decides the mode of each session's data (decision 0116); the station tells the adapter what a frame is with `StationRuntime.link_frame`, so that the adapter reads no frames. `sim/audiobench.py` is an `AudioDevice` on the audio channel, in the simulator's time. The station takes the MTU, the discovery maximum, the frames of a burst, the initial record ACK timeout and the airtime of a robust burst from the adapter's capabilities (`RuntimeConfig.for_adapter`). `gateway/link.py` does this for every station and refuses, before it starts, one that offers, accepts or announces a link profile its adapter does not have. `demo/modemstation.py` is the simulated station with this adapter in it, on the simulator's own channel (decision 0117).
 
 ### 6.5 Application API (`pyrsos/transport/api.py`)
@@ -746,7 +748,7 @@ A scenario is a Python function of a seed: it builds the stations and their conf
 11. The demo works on Linux and Windows: its tests and the gateway's pass, and `tools/ci/demo_smoke.py` runs the real demo as a browser would (pages, event streams, a session, a message delivered and announced) (decision 0067).
 12. The web interface in a real browser: `tests/e2e` drives the interface's JavaScript in Chromium against the demo, two operators talking and the messages read page by page, and against the gateway in setup mode, a station set up against an emulated radio through Hamlib's real `rigctld`; it fails rather than skips if the browser or Hamlib is missing (decisions 0092, 0094).
 
-The nightly workflow runs the long checks, each test with a 2-hour limit (decision 0061): 100,000 fuzzed inputs per decoder, the session scenarios over 2,000 seeds, the record scenario over 2,000, the M5 scenario over 200, and 500,000 mutated frames through both codecs.
+The nightly workflow runs the long checks, each test with a 2-hour limit (decision 0061): 100,000 fuzzed inputs per decoder, the session scenarios over 2,000 seeds, the record scenario over 2,000, the M5 scenario over 200, and 500,000 mutated frames through both codecs. Two more jobs run the station tests on real modems: Pyrsos-DATAC (decision 0117) and ARDOP, which is built from its pinned source there and nowhere else in CI (decision 0121).
 
 ## 8. Task plan
 

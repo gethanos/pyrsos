@@ -28,7 +28,7 @@ from pyrsos.state.interface import Step
 from pyrsos.state.records import RecordSender, SenderState
 from pyrsos.transport.runtime import Answer, ReceivedRecord, RuntimeConfig
 from tests.scenarios import World, check_invariants
-from tests.sim_runtime import on_the_modem, runtime_station
+from tests.sim_runtime import on_the_modem, runtime_station, waits
 
 SEEDS = int(os.environ.get("PYRSOS_SCENARIO_SEEDS", "20"))
 SIM = ProfileRef(0x8001, 1)
@@ -135,7 +135,7 @@ def _run(w: World, rng: random.Random) -> None:
     for station, sizes in plan.items():
         for n, size in enumerate(sizes):
             w.stations[station].runtime.send_record(keys[station], 1, bytes([n]) * size)
-    sim.run(until_ms=sim.now_ms + 1_800_000)
+    sim.run(until_ms=sim.now_ms + waits(1_800_000))
 
     for sender, receiver in ((A, B), (B, A)):
         rt = w.stations[sender].runtime

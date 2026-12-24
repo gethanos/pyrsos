@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The stations of the tests: ``pyrsos.demo.simstation``, on the simulated modem or,
 with PYRSOS_STATIONS=modem or inside ``the_modem()``, on the real one (K05; decision
-0117)."""
+0117). PYRSOS_STATIONS=ardop: on ARDOP, the modem of the tests alone (decision 0121)."""
 
 import dataclasses
 import os
@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from pyrsos.adapters.sim.profile import capabilities as sim_capabilities
 from pyrsos.codec import ProfileRef
 from pyrsos.codec.tlv import LinkProfiles
 from pyrsos.demo.simstation import (
@@ -24,7 +25,17 @@ from pyrsos.demo.simstation import runtime_station as simulated_station
 from pyrsos.sim import Simulation
 from pyrsos.transport.runtime import RuntimeConfig
 
-_modem: dict[str, Any] | None = {} if os.environ.get("PYRSOS_STATIONS") == "modem" else None
+
+def _chosen(stations: str) -> dict[str, Any] | None:
+    """The options of ``modem_station`` for PYRSOS_STATIONS; None: the simulated modem."""
+    if stations == "ardop":
+        from tests.ardop import ARDOP
+
+        return {"modem": ARDOP}
+    return {"": None, "modem": {}}[stations]
+
+
+_modem = _chosen(os.environ.get("PYRSOS_STATIONS", ""))
 
 
 def on_the_modem() -> bool:
@@ -33,9 +44,10 @@ def on_the_modem() -> bool:
 
 @contextmanager
 def the_modem(**options: Any) -> Iterator[None]:
-    """Stations made in here have the real modem; ``options`` as ``modem_station``'s."""
+    """Stations made in here have a real modem, the one chosen for the run if there is one;
+    ``options`` as ``modem_station``'s."""
     global _modem
-    before, _modem = _modem, options
+    before, _modem = _modem, {**(_modem or {}), **options}
     try:
         yield
     finally:
@@ -44,14 +56,26 @@ def the_modem(**options: Any) -> Iterator[None]:
 
 SIM = ProfileRef(0x8001, 1)
 DATAC = ProfileRef(0x8002, 1)
+SIM_BURST_MS = sim_capabilities().robust_burst_ms
 
 
-def for_the_modem(config: RuntimeConfig) -> RuntimeConfig:
+def waits(ms: int) -> int:
+    """How long to wait for bursts to cross that take ``ms`` on the simulated modem: as
+    much longer on another one as its robust burst is."""
+    if _modem is None:
+        return ms
+    from pyrsos.demo.modemstation import DATAC as FIRST
+
+    burst_ms = _modem.get("modem", FIRST).robust_burst_ms
+    return ms * max(burst_ms, SIM_BURST_MS) // SIM_BURST_MS
+
+
+def for_the_modem(config: RuntimeConfig, profile: ProfileRef = DATAC) -> RuntimeConfig:
     """The same station with the real modem's link profile where the tests name the
     simulated one's: a station offers and announces only what its modem has."""
 
     def renamed(profiles: tuple[ProfileRef, ...]) -> tuple[ProfileRef, ...]:
-        return tuple(DATAC if p == SIM else p for p in profiles)
+        return tuple(profile if p == SIM else p for p in profiles)
 
     station = dataclasses.replace(
         config.station, link_profiles=renamed(config.station.link_profiles)
@@ -74,7 +98,8 @@ def runtime_station(sim: Simulation, config: RuntimeConfig, **kw: Any) -> Runtim
     from pyrsos.demo.modemstation import modem_station
 
     kw.pop("rate_control", None)  # the modem always chooses its speed
-    return modem_station(sim, for_the_modem(config), **_modem, **kw)
+    profile = _modem["modem"].profile if "modem" in _modem else DATAC
+    return modem_station(sim, for_the_modem(config, profile), **_modem, **kw)
 
 
 __all__ = [
@@ -90,4 +115,5 @@ __all__ = [
     "run_now",
     "runtime_station",
     "the_modem",
+    "waits",
 ]

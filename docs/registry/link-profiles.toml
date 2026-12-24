@@ -65,3 +65,25 @@ name = "DATAC1"
 payload_bytes = 510
 burst_ms = 4400
 audio_hz = [650, 2350]
+
+[[profile]]                    # for tests only: no document defines it for use on the air
+id = 0x8003
+version = 1
+name = "Test-ARDOP"
+range = "experimental"
+definition = "docs/decisions/0121-ardop-as-a-test-modem.md"
+rf = false                     # only in the tests (decision 0121)
+mtu = 64
+discovery_max = 64
+frames_per_burst = 1
+max_burst_s = 4.44
+link_arq = "none"
+soft_combining = false
+robust_mode = 0
+
+[[profile.mode]]
+mode = 0
+name = "4PSK.200.100"
+payload_bytes = 64
+burst_ms = 4440
+audio_hz = [1350, 1650]

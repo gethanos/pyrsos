@@ -4,8 +4,8 @@
 The station tests of this directory build their stations with
 ``tests.sim_runtime.runtime_station``. They run on Pyrsos-SIM here and, with
 PYRSOS_STATIONS=modem, on Pyrsos-DATAC in a CI job of their own. This one always runs
-on Pyrsos-DATAC: the two whole gateways of the M5 scenario, their messages sent
-through the REST API, over a fading channel."""
+on a real modem, Pyrsos-DATAC unless PYRSOS_STATIONS=ardop: the two whole gateways of
+the M5 scenario, their messages sent through the REST API, over a fading channel."""
 
 import os
 from pathlib import Path
@@ -15,15 +15,17 @@ import pytest
 pytest.importorskip("numpy")
 
 from pyrsos.sim.audio import DISTURBED, MODERATE
+from tests.ardop import needs_ardop
 from tests.codec2 import needs_codec2
 from tests.scenarios_m5 import run_one
 from tests.sim_runtime import on_the_modem, the_modem
 
 SEEDS = int(os.environ.get("PYRSOS_SCENARIO_SEEDS", "1")) if on_the_modem() else 1
+needs_the_modem = needs_ardop if os.environ.get("PYRSOS_STATIONS") == "ardop" else needs_codec2
 CHANNELS = ((MODERATE, 4.0), (DISTURBED, 8.0), (MODERATE, 8.0), (DISTURBED, 4.0))  # and dB
 
 
-@needs_codec2
+@needs_the_modem
 @pytest.mark.conformance("K05")
 @pytest.mark.timeout(900)  # the modem hears about an hour of sound
 @pytest.mark.parametrize("seed", range(1, SEEDS + 1))

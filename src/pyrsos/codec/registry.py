@@ -116,6 +116,7 @@ class LinkProfileId(enum.IntEnum):
 
     PYRSOS_SIM = 0x8001
     PYRSOS_DATAC = 0x8002
+    TEST_ARDOP = 0x8003  # for tests only
 
 
 class AppProfileId(enum.IntEnum):
