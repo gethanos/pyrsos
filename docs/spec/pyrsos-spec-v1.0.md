@@ -896,7 +896,7 @@ A profile registration contains: ID and version, waveform reference and licence,
 
 ## 12. QSY extension (optional)
 
-QSY moves an established session from the discovery channel to a working channel on the same band and keeps every record, channel and sequence space intact. It is enabled only when both stations negotiate capability bit 0, both adapters meet the timing bound (3.6), and the regulatory review (13.5) has cleared automatic frequency changes. It is not required for v1 conformance. The reference implementation builds and tests it in simulation at milestone M6 (15.2); it is used on air only after the M8 regulatory review.
+QSY moves an established session from the discovery channel to a working channel, usually on the same band (12.1), and keeps every record, channel and sequence space intact. It is enabled only when both stations negotiate capability bit 0, both adapters meet the timing bound (3.6), and the regulatory review (13.5) has cleared automatic frequency changes. It is not required for v1 conformance. The reference implementation builds and tests it in simulation at milestone M6 (15.2); it is used on air only after the M8 regulatory review.
 
 ### 12.1 Frequencies and candidates
 
@@ -1235,7 +1235,7 @@ Nothing is open for development: every item below is a decided default that meas
 | Authentication | None in v1, not planned | Only via an enhancement proposal |
 | Licensing and governance | Section 15.3 | Fixed |
 | Regulatory review | A task before RF trials (M8); every RF behaviour is configurable, so code structure does not depend on its outcome | Before M8 |
-| Antenna tuning during QSY | A tuning carrier is never keyed in a rendezvous (12.3); a station uses only candidates its operator has declared reachable without one (12.1). A tuner that restores a remembered setting without a carrier is not counted | After measuring tuner memory on hardware |
+| Antenna tuning during QSY | A tuning carrier is never keyed in a rendezvous (12.3); a station moves by itself only to candidates its operator has declared reachable without one, and a candidate that the operator names needs no declaration (12.1). A tuner that restores a remembered setting without a carrier is not counted | After measuring tuner memory on hardware |
 | Hardware beyond radio and tuner (external tuners, rotators, antenna switches) | Gateway hardware adapters, separate from modem adapters; outside this specification | When a station needs them |
 | Reliable streams, ordered delivery, read receipts, file transfer, store-and-forward | Deferred; records, channels and TLVs already leave room | When an application needs them |
 
