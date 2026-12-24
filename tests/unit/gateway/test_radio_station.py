@@ -35,7 +35,7 @@ QUICK = {"settle_s": 0.1, "confirm_s": 0.1, "poll_s": 0.05}  # line PTT: no CAT 
 
 
 def request(airtime_ms: int) -> TxRequest:
-    return TxRequest(1, 14_100_000, (300, 2800), airtime_ms)
+    return TxRequest(1, 14_074_000, (300, 2800), airtime_ms)
 
 
 def run(coro: Callable[[], Any]) -> Any:
@@ -107,8 +107,8 @@ def test_health_reads_never_run_during_a_grant_or_its_readback(tmp_path: Path) -
             await asyncio.sleep(0.3)  # health reads while idle
             assert emulated.heard.count("FA") >= 3
             grant = await controller.request(request(800))
-            start = len(emulated.heard)
             async with grant:
+                start = len(emulated.heard)  # its own look at the dial is before it keys
                 await asyncio.sleep(0.6)
             await until(lambda: controller.idle)  # the readback is done
             during = emulated.heard[start:]
@@ -352,35 +352,28 @@ def test_the_radio_fault_clears_only_once_ptt_reads_back_released(tmp_path: Path
         run(lambda: go(emulated))
 
 
-# A built-in tuner allowed on 20 m, with a 4 s key-down limit. A tune is read back
+# A built-in tuner, with a 4 s key-down limit. A tune is read back
 # with the readback's own timing: Hamlib's Kenwood backend answers PTT from a
 # cache for a moment after the tune starts (decision 0088).
-TUNING = TxPolicy(
-    frozenset({TUNE_CARRIER}), {TUNE_CARRIER: ((14_000_000, 14_350_000),)}, DutyCycle(4_000, 1.0)
-)
+TUNING = TxPolicy(frozenset({TUNE_CARRIER}), {TUNE_CARRIER: None}, DutyCycle(4_000, 1.0))
 READBACK = {"settle_s": 1.0, "confirm_s": 0.5, "poll_s": 0.25}
 
 
 def test_a_tune_runs_under_a_grant_and_the_radio_ends_it(tmp_path: Path) -> None:
-    # Spec 13.2, 13.3; decision 0090: the operator's tune is refused where the
-    # station file does not allow it, and otherwise starts the radio's tuner,
-    # which ends its tune on its own; PTT read back released completes it.
+    # Spec 13.2, 13.3; decision 0090: the operator's tune starts the radio's
+    # tuner on whatever frequency was named, a band edge or a band of one country
+    # included (decision 0119). The radio ends its tune on its own; PTT read back
+    # released completes it.
     async def go(emulated: KenwoodRadio) -> None:
         s = Station(tmp_path, policy=TUNING, timing=READBACK)
         s.plug(emulated)
         await s.radio.open()
         try:
-            with pytest.raises(TxDenied) as refused:
-                await s.radio.tune(7_100_000)  # outside the tuner's bands
-            assert refused.value.reason == "band" and emulated.tunes == 0
-            with pytest.raises(TxDenied) as refused:
-                await s.radio.tune(14_349_000)  # its carrier would pass the band edge
-            assert refused.value.reason == "band"
             emulated.tune_s = 1.5
-            assert await (await s.radio.tune(14_200_000))
-            assert emulated.tunes == 1 and emulated.frequency == "00014200000"
+            assert await (await s.radio.tune(5_351_500))
+            assert emulated.tunes == 1 and emulated.frequency == "00005351500"
             assert [what for what, _ in s.told] == ["radio.tune_started", "radio.tune_completed"]
-            assert s.told[1][1]["frequency_hz"] == 14_200_000 and s.told[1][1]["seconds"] > 1
+            assert s.told[1][1]["frequency_hz"] == 5_351_500 and s.told[1][1]["seconds"] > 1
             assert s.radio.controller is not None and s.radio.controller.inhibited is None
         finally:
             await s.radio.close()
@@ -497,6 +490,49 @@ def test_a_tune_past_the_key_down_limit_is_lifted_once_the_radio_ends_it(tmp_pat
             manager.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await manager
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_turned_dial_pauses_and_the_operator_chooses_any_frequency(tmp_path: Path) -> None:
+    # Decision 0119: the operator owns the radio. A dial elsewhere is a state, not a
+    # fault; Pyrsos goes on by itself when it is back, and works elsewhere only when told.
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, policy=TUNING, timing=READBACK, modem=True)
+        s.plug(emulated)
+        working: list[int | None] = []
+        s.radio.on_working = working.append
+        await s.radio.open()
+        controller = s.radio.controller
+        assert controller is not None
+        controller.adapter_ready()
+        controller.channel_assessed(False, 0)
+        manager = asyncio.create_task(s.radio.run())
+        try:
+            assert s.radio.paused and not working  # none was ever chosen
+            assert await s.radio.use_frequency() == "ok"
+            assert not s.radio.paused and working == [14_074_000]
+            emulated.frequency = "00005351500"
+            await until(lambda: s.radio.paused)
+            assert working[-1] is None and s.radio.works_on_hz == 14_074_000
+            emulated.frequency = "00014074000"
+            await until(lambda: not s.radio.paused)
+            assert working == [14_074_000, None, 14_074_000]
+            assert await (await s.radio.tune(7_100_000))  # a tune leaves the dial there
+            assert s.radio.paused and s.radio.frequency_hz == 7_100_000
+            assert await s.radio.use_frequency() == "ok" and working[-1] == 7_100_000
+            assert controller.inhibited is None and not s.events
+            await controller.emergency_stop()  # a frequency is chosen while stopped, too
+            emulated.frequency = "00005351500"
+            await until(lambda: s.radio.paused)
+            assert await s.radio.use_frequency() == "ok" and not s.radio.paused
+            assert controller.inhibited == "emergency_stop"
+            s.radio.ptt.healthy = False  # type: ignore[union-attr]
+            assert await s.radio.use_frequency() == "radio_unhealthy"
+        finally:
+            manager.cancel()
+            await asyncio.gather(manager, return_exceptions=True)
 
     with KenwoodRadio() as emulated:
         run(lambda: go(emulated))

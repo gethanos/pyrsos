@@ -23,7 +23,10 @@ store, and every problem is reported at once, not only the first.
     [tuner]
     kind = "none"                          # none, builtin, external
     tune_on_new_frequency = false
-    bands = [[14000000, 14350000]]         # where a tune may transmit, Hz
+
+    [modem]
+    kind = "datac"                         # none, datac
+    accept_calls = false                   # answer every call without asking
 
     [limits]
     duty_fraction = 0.5
@@ -57,9 +60,14 @@ Hamlib's default for the model. The
 duty-cycle fraction is the profile's unless ``[limits]`` sets one.
 
 ``tuner.kind = "builtin"`` lets an operator ask the gateway to start the radio's
-own tuner (spec 13.2), on a radio reached through ``rigctld``, within the ranges
-``tuner.bands`` lists: the operator states them, and no band plan is built in.
+own tuner (spec 13.2), on a radio reached through ``rigctld``, on the frequency the
+operator names. ``tuner.bands``, which older files have, no longer has an effect.
 External tuners and ``tune_on_new_frequency`` are refused (decision 0090).
+
+``modem.kind = "datac"`` runs the Pyrsos-DATAC modem on the sound card of
+``[audio]`` (decision 0119), on a radio reached through ``rigctld``. The station
+works on the frequency the operator chooses while the gateway runs, and transmits
+nowhere else. Setup does not write this section yet.
 
 Relative paths are taken from the directory of the station file. On Windows, a path
 that starts with / but names no drive is taken on the station file's drive, as
@@ -119,7 +127,12 @@ class AudioConfig:
 class TunerConfig:
     kind: str = "none"
     tune_on_new_frequency: bool = False
-    bands: tuple[tuple[int, int], ...] = ()  # where a tune may transmit, absolute Hz
+
+
+@dataclass(frozen=True, slots=True)
+class ModemConfig:
+    kind: str = "none"
+    accept_calls: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +171,8 @@ class GatewayConfig:
     im_max_text: int = 4096
     api: ApiConfig = field(default_factory=ApiConfig)
     source: Path | None = None
+    notes: tuple[str, ...] = ()  # settings that no longer do anything, for the log
+    modem: ModemConfig = field(default_factory=ModemConfig)
 
 
 # section -> allowed keys; every other section or key is an error
@@ -174,6 +189,7 @@ _KEYS: dict[str, set[str]] = {
     },
     "audio": {"input", "output"},
     "tuner": {"kind", "tune_on_new_frequency", "bands"},
+    "modem": {"kind", "accept_calls"},
     "limits": {"duty_fraction", "max_key_down_s"},
     "store": {"path"},
     "log": {"path", "json", "max_bytes", "backups"},
@@ -182,6 +198,7 @@ _KEYS: dict[str, set[str]] = {
 }
 _REQUIRED = {"station", "radio", "store"}
 PTT = set(PTT_METHODS)
+MODEM_KEY_DOWN_S = 5  # holds the longest burst and what the sound card needs around it
 
 
 class _Reader:
@@ -191,6 +208,7 @@ class _Reader:
         self.data = data
         self.base = base
         self.problems: list[str] = []
+        self.notes: list[str] = []
 
     def section(self, name: str) -> Mapping[str, Any]:
         value = self.data.get(name, {})
@@ -282,6 +300,7 @@ def load_config(
     if "duty_fraction" not in r.section("limits") and radio.profile is not None:
         duty = radio.profile.duty_fraction  # spec 13.3: the fraction per radio profile
     limits = LimitsConfig(duty, r.number("limits", "max_key_down_s", int, 1, 600, 30))
+    modem = _modem(r, radio, audio, limits)
     store_path = r.path("store", "path", required=True)
     log = LogConfig(
         r.path("log", "path"),
@@ -307,8 +326,38 @@ def load_config(
         raise ConfigError(source, r.problems)
     assert store_path is not None
     return GatewayConfig(
-        callsign, radio, store_path, audio, tuner, limits, log, max_text, api, source
+        callsign,
+        radio,
+        store_path,
+        audio,
+        tuner,
+        limits,
+        log,
+        max_text,
+        api,
+        source,
+        tuple(r.notes),
+        modem,
     )
+
+
+def _modem(r: _Reader, radio: RadioConfig, audio: AudioConfig, limits: LimitsConfig) -> ModemConfig:
+    """The [modem] section (decision 0119)."""
+    kind = r.choice("modem", "kind", {"none", "datac"}, "none")
+    accept = r.get("modem", "accept_calls", bool, False)
+    if kind != "none":
+        if radio.kind != "rigctld":
+            r.problems.append(f'modem.kind "{kind}" needs a radio reached through rigctld')
+        if audio.input is None or audio.output is None:
+            r.problems.append(
+                f'modem.kind "{kind}" needs the radio\'s sound card: audio.input and audio.output'
+            )
+        if limits.max_key_down_s < MODEM_KEY_DOWN_S:
+            r.problems.append(
+                f"limits.max_key_down_s must be at least {MODEM_KEY_DOWN_S} with a modem: its"
+                " longest burst would never be sent"
+            )
+    return ModemConfig(kind, accept)
 
 
 def _tuner(r: _Reader, radio: RadioConfig) -> TunerConfig:
@@ -317,20 +366,11 @@ def _tuner(r: _Reader, radio: RadioConfig) -> TunerConfig:
     that no setting looks active and does nothing (decision 0079)."""
     kind = r.choice("tuner", "kind", {"none", "builtin", "external"}, "none")
     automatic = r.get("tuner", "tune_on_new_frequency", bool, False)
-    raw = r.get("tuner", "bands", list, [])
-    bands: list[tuple[int, int]] = []
-    for band in raw:
-        if (
-            not isinstance(band, list)
-            or len(band) != 2
-            or not all(isinstance(edge, int) and not isinstance(edge, bool) for edge in band)
-            or not 0 < band[0] < band[1]
-        ):
-            r.problems.append(
-                f"tuner.bands: {band!r} must be [low, high] in Hz, low below high and above 0"
-            )
-            continue
-        bands.append((band[0], band[1]))
+    if "bands" in r.section("tuner"):
+        r.notes.append(
+            "tuner.bands has no effect any more: a tune transmits on the frequency the operator"
+            " asks for (decision 0119)"
+        )
     if kind == "external":
         r.problems.append('tuner.kind "external" is not supported yet: use "none" or "builtin"')
     if automatic:
@@ -340,12 +380,7 @@ def _tuner(r: _Reader, radio: RadioConfig) -> TunerConfig:
         )
     if kind == "builtin" and radio.kind != "rigctld":
         r.problems.append('tuner.kind "builtin" needs a radio reached through rigctld')
-    if kind == "builtin" and not bands and not raw:
-        r.problems.append(
-            "tuner.bands is missing: list the ranges where a tune may transmit, such as"
-            " [[14000000, 14350000]]"
-        )
-    return TunerConfig(kind, automatic, tuple(bands))
+    return TunerConfig(kind, automatic)
 
 
 def _radio(r: _Reader, profiles: Mapping[str, RadioProfile] | None) -> RadioConfig:

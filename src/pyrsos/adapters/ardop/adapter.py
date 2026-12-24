@@ -155,6 +155,12 @@ class ArdopAdapter(SoundAdapter):
         if self._playing is None:
             self._assess(at_ms)
 
+    def missed(self, samples: int, at_ms: int) -> None:
+        """The modem gets silence, which keeps its time."""
+        if self._modem is not None and self._is_open:
+            for burst in self._modem.receive(bytes(samples * SAMPLE_BYTES)):
+                self._burst(burst, at_ms)
+
     def _burst(self, burst: Received, at_ms: int) -> None:
         if burst.payload is None:
             self._failed += 1

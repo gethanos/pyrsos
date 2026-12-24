@@ -118,15 +118,13 @@ uv run python -m pyrsos.gateway.tokens ~/pyrsos-station.toml add me operator
 uv run python -m pyrsos.gateway ~/pyrsos-station.toml
 ```
 
-Each prints what to open and how. The gateway has no modem yet, so it sends no messages.
+Each prints what to open and how. Setup does not offer the modem yet, so the station sends no messages.
 
-**Built-in tuner.** If the radio has one, allow it in the station file, in Hz, only where you
-allow a tune to transmit:
+**Built-in tuner.** If the radio has one, allow it in the station file:
 
 ```toml
 [tuner]
 kind = "builtin"
-bands = [[7000000, 7200000], [14000000, 14350000]]
 ```
 
 Then, with the gateway running and a dummy load connected:
@@ -147,8 +145,8 @@ goes into its profile. It takes about an hour, on Linux.
 
 The steps record what the radio does; a radio does not fail. The gateway fails if it transmits
 without your confirmation or tune request, reports PTT released while the radio transmits, tunes
-outside the allowed bands, or leaves `rigctld` running after it ends. Report any of those as a
-bug.
+on another frequency than you asked for, or leaves `rigctld` running after it ends. Report any
+of those as a bug.
 
 **Before you start.**
 
@@ -230,24 +228,22 @@ for i in $(seq 1 20); do sleep 1; echo "$i $(curl -s -H "$H" $U/radio)"; done
 Expected: `"answers":true`, then `"answers":false` with `radio_fault`, then answering again and
 `"transmit":"ok"` once PTT reads back released. Record the gateway's log.
 
-**6. The tuner, if the radio has one.** Allow only 20 m in the station file:
+**6. The tuner, if the radio has one.** Allow it in the station file:
 
 ```toml
 [tuner]
 kind = "builtin"
-bands = [[14000000, 14350000]]
 ```
 
-Start the gateway and ask for a tune outside the band, then inside it:
+Start the gateway and ask for a tune, with the radio on another band:
 
 ```bash
 tune() { curl -s -H "$H" -H 'Content-Type: application/json' -X POST $U/radio/tune -d "{\"frequency_hz\": $1}"; echo; }
-tune 7100000
 tune 14200000; sleep 8; curl -s -H "$H" $U/radio; echo
 ```
 
-The first is refused with `band` and nothing transmits; the second tunes on 14.200 MHz. Then kill
-the gateway during a tune, as in step 3, and record whether the radio finished it.
+The radio goes to 14.200 MHz and tunes there. Then kill the gateway during a tune, as in step 3, and
+record whether the radio finished it.
 
 **Sending the results.** Open an issue, choose **Radio verification**, and paste each step's
 output; a skipped step is fine, say so.
@@ -265,6 +261,6 @@ Security problems go privately as [SECURITY.md](SECURITY.md) describes.
 
 ## Not yet
 
-Messages over a real radio (no modem yet), many stations on one channel, moving off the calling
+Messages over a real radio, many stations on one channel, moving off the calling
 frequency, and anything on the air. **Until field testing is complete, use on the air is for
 testing,** and no message should depend on it. Operators use it at their own responsibility.

@@ -16,8 +16,8 @@ written here, on the station, before the gateway runs. The wizard:
    hardware, and the operator decides;
 4. asks for the PTT method, the CAT rate and the sound card, each defaulting to
    the profile's or to what discovery found, and, for a model whose Hamlib caps
-   offer TUNE, whether to use the radio's built-in tuner and within which
-   ranges (decision 0090; off by default);
+   offer TUNE, whether to use the radio's built-in tuner (decision 0090; off by
+   default);
 5. warns that opening the serial port can key some interfaces briefly, and,
    for a model with hardware handshake whose USB identity does not name the radio,
    that an interface keying on RTS would transmit while the port is open; the
@@ -75,7 +75,6 @@ from pyrsos.gateway.station_setup import (
     default_rate,
     load_caps,
     paired_card,
-    parse_bands_khz,
     profile_label,
     profile_state,
     profiles_for_model,
@@ -362,17 +361,7 @@ class Wizard:
         if not tuner_offered(c):
             return
         ui.say(f"  {TUNER_NOTE}")
-        if not yes_no(ui, "Use the radio's built-in tuner through Pyrsos", False):
-            return
-        while True:
-            answer = ui.ask(
-                "Ranges where a tune may transmit, in kHz (for example: 7000-7200, 14000-14350)"
-            )
-            try:
-                set_tuner(c, parse_bands_khz(answer))
-                return
-            except InvalidChoice as e:
-                ui.say(f"  {e}")
+        set_tuner(c, yes_no(ui, "Use the radio's built-in tuner through Pyrsos", False))
 
     def _audio(self, c: Choices, candidate: RadioCandidate | None) -> None:
         card, note = paired_card(candidate)

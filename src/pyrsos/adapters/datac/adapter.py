@@ -231,12 +231,19 @@ class DatacAdapter(SoundAdapter):
         last sample."""
         if not self._is_open:
             return
-        self._heard += len(audio) // SAMPLE_BYTES
         if self._playing is not None:
             audio, self._deaf = silence(len(audio) // SAMPLE_BYTES), True
         elif self._deaf:
             self._deaf = False
             self._detector.resume()
+        self._receive(audio, at_ms)
+        if not self._deaf:
+            self._detector.hear(audio)
+            if self._detector.settled:
+                self._assess(at_ms)
+
+    def _receive(self, audio: bytes, at_ms: int) -> None:
+        self._heard += len(audio) // SAMPLE_BYTES
         ended = []
         self._note_overlap()
         for mode, receiver in self._receivers.items():
@@ -244,10 +251,13 @@ class DatacAdapter(SoundAdapter):
         self._note_overlap(clears=not ended)
         for end, mode, burst in sorted(ended, key=lambda e: e[:2]):
             self._burst(mode, burst, at_ms - (self._heard - end) // _PER_MS)
-        if not self._deaf:
-            self._detector.hear(audio)
-            if self._detector.settled:
-                self._assess(at_ms)
+
+    def missed(self, samples: int, at_ms: int) -> None:
+        """The receivers get silence, which keeps their time; the busy detector does not,
+        since its noise floor would follow it."""
+        if self._is_open:
+            self._receive(silence(samples), at_ms)
+            self._detector.resume()
 
     def _note_overlap(self, clears: bool = False) -> None:
         """Two receivers in a burst at once: two stations transmitting, which noise

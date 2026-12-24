@@ -109,6 +109,13 @@ class RadioPtt:
         else:
             await (await self.connection()).command("set_ptt", "0")
 
+    async def where(self) -> int:
+        answer = await self.client.command("get_freq")
+        try:
+            return round(float(answer["Frequency"]))
+        except (KeyError, ValueError):
+            raise RigctldError(f"the radio's frequency cannot be read from {answer}") from None
+
     async def dial(self, dial_hz: int) -> None:
         """Sets the dial for a tune and reads it back. The dial counts as set when
         it reads back so, whatever the radio answered: some radios refuse a
@@ -122,13 +129,10 @@ class RadioPtt:
             if e.code is None:
                 raise  # no answer, or the connection lost: nothing is known
             refused = f"{e}; "
-        answer = await self.client.command("get_freq")
         try:
-            dial = round(float(answer["Frequency"]))
-        except (KeyError, ValueError):
-            raise RigctldError(
-                f"{refused}the radio's frequency cannot be read from {answer}: no tune"
-            ) from None
+            dial = await self.where()
+        except RigctldError as e:
+            raise RigctldError(f"{refused}{e}: no tune") from None
         if dial != dial_hz:
             raise RigctldError(f"{refused}the radio reads {dial} Hz, not {dial_hz} Hz: no tune")
         if refused:

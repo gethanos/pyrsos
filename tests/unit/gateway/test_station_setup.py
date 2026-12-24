@@ -18,13 +18,11 @@ from pyrsos.gateway.station_setup import (
     InvalidChoice,
     SetupError,
     StationFileExists,
-    check_bands,
     check_callsign,
     confirmations,
     create_station_file,
     default_rate,
     paired_card,
-    parse_bands_khz,
     remove_stale_temporaries,
     safe_to_open,
     set_model,
@@ -47,37 +45,15 @@ def models(*numbers: int) -> ModelList:
     return ModelList(tuple(m for m in found if m is not None), ())
 
 
-def test_bands_in_khz() -> None:
-    assert parse_bands_khz("7000-7200, 14000-14350") == (
-        (7_000_000, 7_200_000),
-        (14_000_000, 14_350_000),
-    )
-    assert parse_bands_khz("3500.5-3600;") == ((3_500_500, 3_600_000),)
-    assert parse_bands_khz("14000.001-14000.002") == ((14_000_001, 14_000_002),)
-    bad_ones = ("", " , ", "14000", "14350-14000", "a-b", "0-100", "1e3-2e3", "-5-10")
-    # numbers that float() reads but are no frequency, or overflow when rounded
-    bad_ones += ("1e309-2e309", "inf-1", "7000-inf", "nan-5", "7000-7200.0001", "1_000-2_000")
-    for bad in bad_ones:
-        with pytest.raises(InvalidChoice):
-            parse_bands_khz(bad)
-
-
-def test_bands_in_hz_as_the_browser_sends_them() -> None:
-    assert check_bands([[7_000_000, 7_200_000]]) == ((7_000_000, 7_200_000),)
-    for bad in ([], [[1]], [[2, 1]], [[1.5, 2]], [[True, 2]], [[0, 5]]):
-        with pytest.raises(InvalidChoice):
-            check_bands(bad)  # type: ignore[arg-type]
-
-
 def test_a_tuner_only_where_hamlib_can_start_it() -> None:
     c = Choices(caps=SerialCaps(True))
     with pytest.raises(InvalidChoice, match="no TUNE"):
-        set_tuner(c, [[14_000_000, 14_350_000]])
-    set_tuner(c, None)
-    assert c.tuner_bands == ()
+        set_tuner(c, True)
+    set_tuner(c, False)
+    assert not c.tuner
     c.caps = SerialCaps(True, tune=True)
-    set_tuner(c, [[14_000_000, 14_350_000]])
-    assert c.tuner_bands == ((14_000_000, 14_350_000),)
+    set_tuner(c, True)
+    assert c.tuner
 
 
 def test_a_profile_the_installed_hamlib_does_not_know_stops_setup() -> None:
@@ -141,7 +117,7 @@ def test_the_same_choices_write_the_same_file_and_it_reads_back(tmp_path: Path) 
         c.caps = SerialCaps(True, 4800, 115200, tune=True)
         set_ptt(c, "rts")
         set_rate(c, 115200)
-        set_tuner(c, [[14_000_000, 14_350_000], [7_000_000, 7_200_000]])
+        set_tuner(c, True)
         return c
 
     text = station_toml(choices(), "gateway.sqlite3")
@@ -150,7 +126,7 @@ def test_the_same_choices_write_the_same_file_and_it_reads_back(tmp_path: Path) 
     path.write_text(text, encoding="utf-8")
     config = load_config(path)
     assert config.tuner.kind == "builtin"
-    assert config.tuner.bands == ((14_000_000, 14_350_000), (7_000_000, 7_200_000))
+    assert config.notes == ()
     assert config.radio.serial_speed == 115200 and config.radio.ptt == "rts"
 
 

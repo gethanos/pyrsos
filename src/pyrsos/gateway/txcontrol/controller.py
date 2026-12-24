@@ -8,29 +8,49 @@ progress, operator authorization of the channel profile, band edges of the
 occupied passband, the listen period, the key-down limit and the duty cycle;
 any failure raises ``TxDenied`` and keys nothing.
 
-**A grant's life** (``Phase``): ``READY`` when given; ``KEYING`` while its key
-command is out, with the watchdog already armed for the planned airtime or the
-key-down limit, whichever is shorter; ``KEYED``; ``UNKEYING`` while its unkey
-command is out, at its own end; ``VERIFYING`` while PTT is read back from the
+**A grant's life** (``Phase``): ``READY`` when given; ``CHECKING`` while the
+radio's dial is read before it is keyed; ``KEYING`` while its key command is out,
+with the watchdog already armed for the planned airtime or the key-down limit,
+whichever is shorter; ``KEYED``; ``UNKEYING`` while its unkey command is out, at
+its own end; ``VERIFYING`` while PTT is read back from the
 radio, after its own end or an early one; ``ENDED`` once that is over. Its
 key-down time counts for the duty cycle from keying to unkeying. The grant holds
-the radio from ``KEYING`` until it ends, so nothing else keys meanwhile.
+the radio from ``CHECKING`` until it ends, so nothing else keys meanwhile.
+
+**Before the radio is keyed** (decision 0119). A request is checked at once, but asking
+a real radio anything takes time, and what was checked may change meanwhile. So in
+``CHECKING``, where nothing transmits, the dial is read and told to whoever follows it
+(``on_dial``). A dial that is not where the request was checked ends the grant as
+``dial_moved``, with nothing keyed: the operator owns the radio, so a turned dial is no
+fault and inhibits nothing, but nothing goes out on a frequency the station does not
+work on. Whoever follows the dial then holds the station's bursts back until it is there
+again. A dial that cannot be read is a failed radio operation. Then every check is made
+again, the channel's included, and only then does the key command go out. A channel that
+was busy before the key command went out, but is only reported so while it is out, ends
+the grant early as soon as the command has returned: the radio was keyed for a moment,
+without sound. What the busy detector says of the time after the key command does not
+count, because a radio that goes over to transmit changes what is heard. Whoever enters
+the grant is told why nothing may be sent, and plays nothing.
+
+**Shutdown.** ``shut_down`` ends a transmission under way early, as below, and
+refuses everything from then on. The radio is closed once nothing is in flight.
 
 **An early end** (decision 0119) is any end of a transmission but its own: the
-watchdog, an adapter fault, a radio fault, an emergency stop, a key command
-that fails or returns too late, or any other fault while the grant is
-``KEYING`` or ``KEYED``. There is one rule for all of them. In one step PTT is
-released by the most direct path the radio offers and the modem is told to stop
-(``on_cut``): sound left playing could key a radio on VOX, or go out under the
-next grant. The grant is marked ``cut``, and its burst counts as not sent,
-whatever the modem says afterwards. Then, in ``VERIFYING``, the radio is unkeyed
-once more by the normal command and PTT is read back; the grant holds the radio
-until that is over. A PTT that reads keyed is ``ptt_stuck``; one that cannot be
-read inhibits as ``ptt_unverified``, or keeps the reason of the fault that ended
-the transmission. Whatever ends the grant again meanwhile releases PTT again and
-has it read back once more, so that no readback begun before a release decides.
-What inhibits transmission is up to the cause: the watchdog and an adapter fault
-do not by themselves, the faults below do.
+watchdog, an adapter fault, a job the modem fails or breaks off (``cut``), a
+radio fault, an emergency stop, a shutdown, a key command that fails or returns
+too late, or any other fault while the grant is ``KEYING`` or ``KEYED``. There
+is one rule for all of them. In one step PTT is released by the most direct path
+the radio offers and the modem is told to stop (``on_cut``): sound left playing
+could key a radio on VOX, or go out under the next grant. The grant is marked
+``cut``, and its burst counts as not sent, whatever the modem says afterwards.
+Then, in ``VERIFYING``, the radio is unkeyed once more by the normal command and
+PTT is read back; the grant holds the radio until that is over. A PTT that reads
+keyed is ``ptt_stuck``; one that cannot be read inhibits as ``ptt_unverified``,
+or keeps the reason of the fault that ended the transmission. Whatever ends the
+grant again meanwhile releases PTT again and has it read back once more, so that
+no readback begun before a release decides. What inhibits transmission is up to
+the cause: the watchdog and an adapter fault do not by themselves, the faults
+below do.
 
 **A late key.** A key command that returns after its grant was cut may have keyed
 the radio after the release. It is an early end once more, from ``ENDED`` too:
@@ -146,6 +166,10 @@ class LoopScheduler:
         self.loop = loop if loop is not None else asyncio.get_running_loop()
         self._tasks: set[asyncio.Task[None]] = set()
 
+    @property
+    def now_ms(self) -> int:
+        return self.clock.monotonic_ms()
+
     def schedule(self, at_ms: int, action: Callable[[], None]) -> None:
         delay_s = max(0, at_ms - self.clock.monotonic_ms()) / 1000
         self.loop.call_later(delay_s, action)
@@ -162,8 +186,9 @@ class TxPolicy:
 
     authorized: frozenset[int]  # channel profiles the operator authorized
     # channel profile -> the ranges it may occupy, absolute Hz: the whole occupied
-    # passband falls inside one of them
-    bands_hz: Mapping[int, tuple[tuple[int, int], ...]]
+    # passband falls inside one of them. None: any frequency, since the operator names
+    # it with each request.
+    bands_hz: Mapping[int, tuple[tuple[int, int], ...] | None]
     duty: DutyCycle = field(compare=False)
     listen_ms: int = 0  # minimum quiet time before keying
 
@@ -171,6 +196,8 @@ class TxPolicy:
         """Whether a signal ``occupied_hz`` above the dial falls inside one range."""
         low, high = dial_hz + occupied_hz[0], dial_hz + occupied_hz[1]
         ranges = self.bands_hz.get(channel_profile, ())
+        if ranges is None:
+            return True
         return any(edge_low <= low and high <= edge_high for edge_low, edge_high in ranges)
 
 
@@ -178,6 +205,7 @@ class Phase(Enum):
     """A grant's life; see the module's description."""
 
     READY = "ready"
+    CHECKING = "checking"  # the dial being read: nothing transmits yet
     DIALING = "dialing"  # a tune's dial being set: nothing transmits yet
     KEYING = "keying"
     KEYED = "keyed"
@@ -197,6 +225,7 @@ class Grant:
     ended_at: int | None = None  # key-down counted from keyed_at to here
     cut: bool = False  # ended early: its burst counts as not sent
     read_again: bool = False  # PTT was released again while it was read back
+    was_busy: bool = False  # the channel, before the key command went out
     tuning: bool = False  # a tune: the radio, not the controller, ends it
 
     async def __aenter__(self) -> Grant:
@@ -243,6 +272,8 @@ class TxController:
         self.channel: tuple[bool | None, int | None] = (None, None)
         # A transmission ended early: the modem has to stop at once (decision 0119).
         self.on_cut: Callable[[], None] | None = None
+        # Hears each reading of the dial before a transmission.
+        self.on_dial: Callable[[int], None] | None = None
         self.inhibited: str | None = None  # reason, until recovered()
         # The adapter restarting or failed (spec 13.3): latched apart from the radio's
         # faults, so the adapter's READY never clears a radio fault (decision 0071).
@@ -255,6 +286,7 @@ class TxController:
         self._grant: Grant | None = None  # the grant holding the radio
         self._in_flight = 0  # radio operations sent and not yet returned
         self._faults = 0  # times the fault path has run
+        self._closing = False
 
     # -------------------------------------------------------------- contract
 
@@ -273,6 +305,10 @@ class TxController:
             last = self.channel[1]
             if last is not None and at_ms < last:
                 return
+            grant = self._grant
+            if busy and grant is not None and grant.phase is Phase.KEYING:
+                assert grant.keyed_at is not None
+                grant.was_busy = grant.was_busy or at_ms <= grant.keyed_at
         self.channel = (busy, at_ms)
 
     def adapter_fault(self, reason: str) -> None:
@@ -282,9 +318,8 @@ class TxController:
         whose dial is still being set never starts the tuner (decision 0090)."""
         self.adapter_down = reason
         self.log.append((self._now(), f"adapter {reason}"))
-        grant = self._grant
-        if grant is not None and grant.phase in (Phase.KEYING, Phase.KEYED) and not grant.tuning:
-            self._end_early(grant, f"adapter {reason}")  # a tune is the radio's
+        if self._grant is not None:
+            self.cut(self._grant, f"adapter {reason}")
 
     def adapter_ready(self) -> None:
         """The adapter reports READY again. Clears only the adapter's own latch; a
@@ -301,6 +336,18 @@ class TxController:
     async def emergency_stop(self) -> None:
         self._drop("emergency_stop")
 
+    def shut_down(self) -> None:
+        """Nothing is transmitted any more; a transmission under way ends early."""
+        self._closing = True
+        if self._grant is not None:
+            self.cut(self._grant, "shutdown")
+
+    def cut(self, grant: Grant, why: str) -> None:
+        """Ends a transmission early, if it is keyed or being keyed; a tune is the
+        radio's, and is left to it."""
+        if grant.phase in (Phase.KEYING, Phase.KEYED) and not grant.tuning:
+            self._end_early(grant, why)
+
     def inhibit(self, reason: str) -> None:
         """A fault found outside the controller, such as start-up's PTT check:
         the one fault path, with its reason."""
@@ -311,6 +358,8 @@ class TxController:
     def _blocked(self) -> str | None:
         """Why nothing may transmit now, whatever is asked: the inhibit, the
         adapter, the radio's health."""
+        if self._closing:
+            return "shutting_down"
         if self.inhibited is not None:
             return "inhibited"
         if self.adapter_down is not None:
@@ -319,12 +368,13 @@ class TxController:
             return "radio_unhealthy"
         return None
 
-    def _refusal(self, req: TxRequest) -> str | None:
+    def _refusal(self, req: TxRequest, grant: Grant | None = None) -> str | None:
+        """Why ``req`` may not be sent now; ``grant``: its own, already checking."""
         now = self._now()
         blocked = self._blocked()
         if blocked is not None:
             return blocked
-        if self._grant is not None or self._in_flight or self.radio.keyed:
+        if self._grant is not grant or self._in_flight or self.radio.keyed:
             return "busy"  # a command still in flight may yet act on the radio
         if req.channel_profile not in self.policy.authorized:
             return "not_authorized"
@@ -374,10 +424,10 @@ class TxController:
         reason = self._refusal(grant.request)  # time may have passed since request()
         if reason is not None:
             raise TxDenied(reason)
+        await self._check(grant)
         now = self._now()
         grant.keyed_at = now
         grant.phase = Phase.KEYING
-        self._grant = grant
         # The watchdog is armed before the radio is keyed, so a key command that
         # hangs is still cut at the limit.
         limit = min(grant.request.est_airtime_ms, self.policy.duty.max_keydown_ms)
@@ -393,7 +443,33 @@ class TxController:
             self._drop("ptt_unverified")
             raise TxDenied("key_timeout")
         grant.phase = Phase.KEYED
+        if grant.was_busy:
+            self._end_early(grant, "channel busy")
+            raise TxDenied("channel_busy")
         self.log.append((now, "keyed"))
+
+    async def _check(self, grant: Grant) -> None:
+        """What may have changed since the request (see the module's description);
+        raises TxDenied, with nothing keyed."""
+        self._grant = grant
+        grant.phase = Phase.CHECKING
+        try:
+            dial_hz = await self._radio_op("dial read", self.radio.where)
+        except Exception as e:  # released and inhibited: refuse the grant
+            raise TxDenied("radio_unhealthy") from e
+        if grant.phase is not Phase.CHECKING:
+            raise TxDenied(self._blocked() or "ended")  # a fault ended it meanwhile
+        if dial_hz is not None and self.on_dial is not None:
+            self.on_dial(dial_hz)
+        if dial_hz is not None and dial_hz != grant.request.dial_hz:
+            reason: str | None = "dial_moved"
+        else:
+            reason = self._refusal(grant.request, grant)
+        if reason is not None:
+            grant.phase = Phase.ENDED
+            self._grant = None
+            self.log.append((self._now(), f"not keyed {reason}"))
+            raise TxDenied(reason)
 
     async def _send_key(self, grant: Grant) -> None:
         try:

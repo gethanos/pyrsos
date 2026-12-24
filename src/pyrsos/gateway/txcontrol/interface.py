@@ -56,6 +56,10 @@ class Ptt(Protocol):
         """Reads PTT back from the radio: True only when it reads released; raises
         when it cannot be read."""
 
+    async def where(self) -> int | None:
+        """The frequency the radio's dial reads now; None for a radio that has no dial
+        to read. Raises when it cannot be read."""
+
     async def dial(self, dial_hz: int) -> None:
         """Sets the radio to ``dial_hz`` for a tune; raises unless it then reads
         that frequency back."""

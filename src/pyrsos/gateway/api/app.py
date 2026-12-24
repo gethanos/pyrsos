@@ -43,7 +43,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from importlib import resources
-from typing import Annotated, Any
+from typing import Annotated, Any, NamedTuple
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, WebSocket
 from fastapi.exceptions import RequestValidationError
@@ -82,6 +82,14 @@ STORE_UNAVAILABLE = "store_unavailable"
 log = logging.getLogger(LOGGER)
 
 
+class Dial(NamedTuple):
+    """Where the radio's dial is and where Pyrsos works (decision 0119)."""
+
+    dial_hz: int | None  # None: not read yet
+    works_on_hz: int | None  # None: the operator has not chosen a frequency
+    paused: bool
+
+
 @dataclass
 class Gateway:
     """What the API serves: one station."""
@@ -104,6 +112,12 @@ class Gateway:
     # (decision 0096); None where no real radio is controlled.
     stop: Callable[[], Awaitable[None]] | None = None
     recover: Callable[[], Awaitable[str]] | None = None
+    # Why the modem cannot be used now, such as a sound card in use; None: it can.
+    modem_unavailable: Callable[[], str | None] = lambda: None
+    dial: Callable[[], Dial] = lambda: Dial(None, None, False)
+    # The operator's choice: Pyrsos works where the dial is now. None without a modem
+    # on a real radio.
+    use_frequency: Callable[[], Awaitable[str]] | None = None
     _recent: dict[int, deque[int]] = field(default_factory=dict)
 
     def now(self) -> int:
@@ -128,7 +142,14 @@ class TuneIn(BaseModel):
     """A frequency and nothing else: never a PTT action (spec 13.2)."""
 
     model_config = ConfigDict(extra="forbid")
-    frequency_hz: int = Field(gt=0, le=1_000_000_000, strict=True)
+    frequency_hz: int = Field(gt=0, strict=True)  # the radio says what it can do
+
+
+class UseFrequencyIn(BaseModel):
+    """The frequency is the dial's, so none is given."""
+
+    model_config = ConfigDict(extra="forbid")
+    end_sessions: bool = Field(default=False, strict=True)
 
 
 class SessionIn(BaseModel):
@@ -348,6 +369,8 @@ def create_app(gw: Gateway) -> FastAPI:
             "commit": gw.commit,
             "transmit": gw.inhibited() or "ok",
             "modem": rt is not None,
+            "modem_unavailable": None if rt is None else gw.modem_unavailable(),
+            "paused": gw.dial().paused,
             "radio": gw.config.radio.kind,  # "sim" in the demo, "rigctld" on a real radio
             "sessions": len(open_sessions),
             "you": {"name": c.name, "role": c.role},
@@ -373,6 +396,7 @@ def create_app(gw: Gateway) -> FastAPI:
             "answers": gw.radio_answers(),
             "transmit": gw.inhibited() or "ok",
             "tuner": gw.config.tuner.kind,
+            **gw.dial()._asdict(),
         }
 
     @app.post("/api/v1/radio/tune", status_code=202)
@@ -421,6 +445,26 @@ def create_app(gw: Gateway) -> FastAPI:
             "radio.recovery_refused", {"reason": now, "refusal": result, "by": c.name}
         )
         raise HTTPException(409, result)
+
+    @app.post("/api/v1/radio/use-frequency")
+    async def use_frequency(body: UseFrequencyIn, c: Operator) -> dict[str, Any]:
+        """Pyrsos works from now on where the radio's dial is, whatever frequency that
+        is: the operator's choice (decision 0119). A session does not come along, so
+        with one open the choice must say that it ends."""
+        rt, _ = gw.modem()
+        if gw.use_frequency is None:
+            raise HTTPException(409, "no_radio")
+        left = [key for key, s in rt.sessions.items() if s.state.phase.value != "closed"]
+        if left and not body.end_sessions:
+            raise HTTPException(409, "session_active")
+        result = await gw.use_frequency()
+        if result != "ok":
+            raise HTTPException(409, result)
+        for key in left:
+            rt.disconnect(key)
+        works_on_hz = gw.dial().works_on_hz
+        log.info("%s chose %s Hz", c.name, works_on_hz)
+        return {"works_on_hz": works_on_hz, "sessions_ended": len(left)}
 
     @app.get("/api/v1/radio/profiles")
     async def radio_profiles(c: Operator) -> list[dict[str, Any]]:

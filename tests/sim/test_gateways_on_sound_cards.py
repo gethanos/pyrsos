@@ -1,0 +1,359 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Whole gateways on virtual sound cards, in real time (T7.8; decision 0119): the
+gateway's own start-up, Hamlib's real rigctld against emulated radios, and the
+modem's sound through a sound server of the test's own. Nothing here is a real
+radio or a real card: that is T7.10's."""
+
+import asyncio
+import re
+import sys
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+import httpx2 as httpx
+import pytest
+
+pytest.importorskip("numpy")
+
+from pyrsos.gateway.__main__ import Running, open_station
+from pyrsos.gateway.api.app import Dial, create_app
+from pyrsos.gateway.api.auth import new_token, token_hash
+from pyrsos.gateway.clock import SystemClock
+from pyrsos.gateway.radio.discovery import Discovery
+from pyrsos.state import Phase
+from tests.codec2 import needs_codec2
+from tests.hamlib import needs_hamlib
+from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines
+from tests.sound_server import SoundServer, needs_sound
+
+pytestmark = [
+    pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only"),
+    needs_codec2,
+    needs_hamlib,
+    needs_sound,
+]
+
+CALLS = {"a": "SV1TEU", "b": "QD1ABC"}
+# PTT by CAT, so that the emulated radio shows it; longer than Hamlib's caches.
+READBACK = {"settle_s": 0.6, "confirm_s": 0.2, "poll_s": 0.1}
+
+
+class Clock(SystemClock):
+    """The system's, moved on once past the silence after start-up (spec 4.4)."""
+
+    ahead = 0
+
+    def monotonic_ms(self) -> int:
+        return super().monotonic_ms() + self.ahead
+
+
+@pytest.fixture
+def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[SoundServer]:
+    server = SoundServer(monkeypatch)
+    yield server
+    server.close()
+
+
+def station_file(folder: Path, name: str, radio: KenwoodRadio) -> Path:
+    folder = folder / name
+    folder.mkdir()
+    path = folder / "station.toml"
+    path.write_text(
+        f"""[station]
+callsign = "{CALLS[name]}"
+[radio]
+kind = "rigctld"
+hamlib_model = {TS480}
+ptt = "cat"
+serial_speed = 38400
+serial = {{ id = "{radio.path}" }}
+[audio]
+output = {{ id = "alsa:{name}_out" }}
+input = {{ id = "alsa:{name}_in" }}
+[modem]
+kind = "datac"
+accept_calls = true
+[store]
+path = "gateway.sqlite3"
+[log]
+path = "gateway.log"
+""",
+        encoding="utf-8",
+    )
+    return path
+
+
+class Gateway:
+    def __init__(self, running: Running, radio: KenwoodRadio, http: httpx.AsyncClient) -> None:
+        self.running, self.radio, self.http = running, radio, http
+        assert running.modem is not None and running.radio.controller is not None
+        self.modem = running.modem
+        self.controller = running.radio.controller
+
+    @property
+    def refused(self) -> list[str]:
+        return [what for _, what in self.modem.runtime.log if "radio" in what]
+
+    async def inbox(self) -> list[str]:
+        answer = await self.http.get("/api/v1/messages")
+        return [m["text"] for m in answer.json()["inbox"]]
+
+
+@asynccontextmanager
+async def gateway(path: Path, radio: KenwoodRadio, choose: bool = True) -> AsyncIterator[Gateway]:
+    """``choose``: the operator has Pyrsos work where the dial is."""
+    clock = Clock()
+    running = await open_station(
+        path,
+        find_devices=lambda: Discovery((), (), ()),
+        clock=clock,
+        to_stderr=False,
+        lines=RecordedLines(),
+        **READBACK,
+    )
+    token = new_token()
+    running.started.store.client_add(token[:8], "operator", token_hash(token), None)
+    assert running.modem is not None
+    start = running.modem.runtime.start
+
+    def start_and_wait() -> None:
+        start()
+        clock.ahead = 121_000
+
+    running.modem.runtime.start = start_and_wait  # type: ignore[method-assign]
+    manager = asyncio.create_task(running.run())
+    transport = httpx.ASGITransport(app=create_app(running.gateway))
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test", headers=headers
+        ) as http:
+            if choose:
+                assert (await http.post("/api/v1/radio/use-frequency", json={})).is_success
+            yield Gateway(running, radio, http)
+    finally:
+        manager.cancel()
+        await asyncio.gather(manager, return_exceptions=True)
+        await running.close()
+
+
+async def until(condition: Callable[[], Any], seconds: float, what: str) -> None:
+    try:
+        async with asyncio.timeout(seconds):
+            while True:
+                result = condition()
+                if asyncio.iscoroutine(result):
+                    result = await result
+                if result:
+                    return
+                await asyncio.sleep(0.05)
+    except TimeoutError:
+        raise AssertionError(f"not within {seconds} s: {what}") from None
+
+
+@pytest.mark.timeout(300)
+def test_two_gateways_exchange_messages_through_sound_cards(
+    server: SoundServer, tmp_path: Path
+) -> None:
+    async def go(radio_a: KenwoodRadio, radio_b: KenwoodRadio) -> None:
+        async with (
+            gateway(station_file(tmp_path, "a", radio_a), radio_a) as a,
+            gateway(station_file(tmp_path, "b", radio_b), radio_b) as b,
+        ):
+            for station in (a, b):
+                await until(lambda s=station: s.modem.unavailable is None, 10, "the card open")
+            said = {"SV1TEU": "καλημέρα από την Αθήνα", "QD1ABC": "good morning to you"}
+            for station, to in ((a, "QD1ABC"), (b, "SV1TEU")):
+                text = said[station.running.started.config.callsign]
+                answer = await station.http.post(
+                    "/api/v1/messages",
+                    json={"to": to, "text": text},
+                    headers={"Idempotency-Key": "one"},
+                )
+                assert answer.status_code == 202
+            assert (await a.http.post("/api/v1/sessions", json={"peer": "QD1ABC"})).is_success
+
+            def arrived(station: Gateway, text: str) -> Callable[[], Any]:
+                async def check() -> bool:
+                    return await station.inbox() == [text]
+
+                return check
+
+            await until(arrived(b, said["SV1TEU"]), 120, "A's message at B")
+            await until(arrived(a, said["QD1ABC"]), 120, "B's message at A")
+            for station in (a, b):
+                assert station.controller.inhibited is None
+                assert not station.modem.port.violations
+                (session,) = station.modem.runtime.sessions.values()
+                assert session.state.phase is Phase.CONNECTED
+
+        assert not radio_a.transmitting and not radio_b.transmitting
+
+    with KenwoodRadio() as radio_a, KenwoodRadio() as radio_b:
+        asyncio.run(go(radio_a, radio_b))
+
+
+async def calling(station: Gateway) -> None:
+    """The station calls, and its radio transmits."""
+    await until(lambda: station.modem.unavailable is None, 10, "the card open")
+    answer = await station.http.post("/api/v1/sessions", json={"peer": "QK1A"})
+    assert answer.is_success
+    await until(lambda: station.radio.transmitting, 30, f"a call {station.refused}")
+
+
+def with_one(tmp_path: Path, test: Callable[[Gateway], Any], choose: bool = True) -> None:
+    async def go(radio: KenwoodRadio) -> None:
+        async with gateway(station_file(tmp_path, "a", radio), radio, choose) as station:
+            await test(station)
+
+    with KenwoodRadio() as radio:
+        asyncio.run(go(radio))
+
+
+@pytest.mark.parametrize("what", ["disappears", "freezes"])
+def test_losing_the_card_during_a_transmission_releases_ptt(
+    server: SoundServer, tmp_path: Path, what: str
+) -> None:
+    async def test(a: Gateway) -> None:
+        await calling(a)
+        await asyncio.sleep(0.5)
+        outcomes: list[bool] = []
+        told = a.modem.runtime.transmitted
+        a.modem.runtime.transmitted = lambda ok: (outcomes.append(ok), told(ok))[1]  # type: ignore[method-assign]
+        loop = asyncio.get_running_loop()
+        at = loop.time()
+        server.kill() if what == "disappears" else server.freeze()
+        await until(lambda: not a.radio.transmitting, 2, "PTT released")
+        assert loop.time() - at < 1.0  # a burst has more than two seconds left
+        await until(lambda: outcomes, 1, "the runtime told")
+        assert outcomes == [False]
+        await until(lambda: a.controller.idle, 5, "PTT read back")
+        assert a.controller.inhibited is None  # the radio is fine
+        assert a.controller.adapter_down is not None  # and nothing keys it
+        status = (await a.http.get("/api/v1/status")).json()
+        assert status["modem_unavailable"] and "modem" in a.running.started.faults.active
+        keyed = a.radio.heard.count("TX")
+        await asyncio.sleep(3)
+        assert a.radio.heard.count("TX") == keyed
+        if what == "freezes":
+            server.kill()
+        await asyncio.to_thread(server.start)  # the card is back: found by itself
+        await until(lambda: a.modem.unavailable is None, 40, "the card opened again")
+        assert "modem" not in a.running.started.faults.active
+        await until(lambda: a.radio.transmitting, 60, f"the next call {a.refused}")
+
+    with_one(tmp_path, test)
+
+
+def test_a_moved_dial_is_never_transmitted_on_and_pauses(
+    server: SoundServer, tmp_path: Path
+) -> None:
+    async def test(a: Gateway) -> None:
+        a.running.radio.interval_s = 3_600  # only the look before keying finds it
+        await until(lambda: a.modem.unavailable is None, 10, "the card open")
+        await asyncio.sleep(2.5)  # past the health read that was already due
+        a.radio.frequency = "00005351500"
+        assert (await a.http.post("/api/v1/sessions", json={"peer": "QK1A"})).is_success
+        await until(lambda: a.running.radio.paused, 30, "the pause")
+        assert a.controller.inhibited is None and "TX" not in a.radio.heard
+        await until(lambda: a.refused.count("radio refused: paused") >= 2, 30, "held back")
+        assert a.refused.count("radio did not key: dial_moved") == 1  # and never tried again
+        assert "TX" not in a.radio.heard
+        assert (await a.http.get("/api/v1/status")).json()["paused"] is True
+        used = {"end_sessions": True}  # the call goes with the old frequency
+        answer = await a.http.post("/api/v1/radio/use-frequency", json=used)
+        assert answer.json() == {"works_on_hz": 5_351_500, "sessions_ended": 1}
+        await calling(a)  # there, on a frequency of no list
+        assert a.modem.port.dial_hz == 5_351_500 and a.radio.frequency == "00005351500"
+
+    with_one(tmp_path, test)
+
+
+def test_a_dial_turned_away_and_back_is_noticed_between_transmissions(
+    server: SoundServer, tmp_path: Path
+) -> None:
+    async def test(a: Gateway) -> None:
+        a.running.radio.interval_s = 0.2
+        await until(lambda: a.modem.unavailable is None, 10, "the card open")
+        a.radio.frequency = "00014200000"
+        await until(lambda: a.running.radio.paused, 10, "the pause")
+        assert not a.running.started.faults.active and a.controller.inhibited is None
+        a.radio.frequency = "00014074000"
+        await until(lambda: not a.running.radio.paused, 10, "going on by itself")
+        kept = [e for e in a.running.gateway.events.kept if e.type.startswith("radio.")]
+        assert [e.type for e in kept] == ["radio.working", "radio.paused", "radio.working"]
+        assert kept[1].data == {"dial_hz": 14_200_000, "works_on_hz": 14_074_000}
+        await calling(a)
+
+    with_one(tmp_path, test)
+
+
+def test_nothing_is_sent_until_a_frequency_was_chosen_and_the_choice_is_kept(
+    server: SoundServer, tmp_path: Path
+) -> None:
+    async def test(a: Gateway) -> None:
+        await until(lambda: a.modem.unavailable is None, 10, "the card open")
+        assert (await a.http.post("/api/v1/sessions", json={"peer": "QK1A"})).is_success
+        await until(lambda: "radio refused: paused" in a.refused, 20, "a refusal")
+        assert "TX" not in a.radio.heard
+        shown = (await a.http.get("/api/v1/radio")).json()
+        assert (shown["dial_hz"], shown["works_on_hz"], shown["paused"]) == (14_074_000, None, True)
+        used = {"end_sessions": True}
+        assert (await a.http.post("/api/v1/radio/use-frequency", json=used)).is_success
+
+    async def again(radio: KenwoodRadio, frequency: str) -> Dial:
+        radio.frequency = frequency
+        async with gateway(tmp_path / "a/station.toml", radio, choose=False) as a:
+            return a.running.gateway.dial()
+
+    with_one(tmp_path, test, choose=False)
+    with KenwoodRadio() as radio:
+        path = tmp_path / "a/station.toml"
+        path.write_text(
+            re.sub(r"serial = .*", f'serial = {{ id = "{radio.path}" }}', path.read_text())
+        )
+        assert asyncio.run(again(radio, "00014074000")) == Dial(14_074_000, 14_074_000, False)
+        assert asyncio.run(again(radio, "00007100000")) == Dial(7_100_000, 14_074_000, True)
+
+
+def test_stopping_the_gateway_ends_a_transmission_first(
+    server: SoundServer, tmp_path: Path
+) -> None:
+    async def test(a: Gateway) -> None:
+        await calling(a)
+        a.running.radio.closed_with = None  # type: ignore[attr-defined]
+        close = a.running.radio.close
+
+        async def closing() -> None:
+            a.running.radio.closed_with = a.radio.transmitting, a.controller.idle  # type: ignore[attr-defined]
+            await close()
+
+        a.running.radio.close = closing  # type: ignore[method-assign]
+        stopped.append(a)
+
+    stopped: list[Gateway] = []
+    with_one(tmp_path, test)
+    (a,) = stopped
+    assert not a.radio.transmitting
+    assert any(what == "cut shutdown" for _, what in a.controller.log)
+    assert a.running.radio.closed_with == (False, True)  # type: ignore[attr-defined]
+
+
+def test_a_missing_card_leaves_the_gateway_running_and_the_modem_unavailable(
+    server: SoundServer, tmp_path: Path
+) -> None:
+    async def go(radio: KenwoodRadio) -> None:
+        path = station_file(tmp_path, "a", radio)
+        text = path.read_text().replace('"alsa:a_out"', '"usb-9-9", name = "Device"')
+        path.write_text(text)
+        async with gateway(path, radio) as a:
+            await until(lambda: "missing" in str(a.modem.unavailable), 10, "the reason")
+            assert "Device at usb-9-9 is missing" in str(a.modem.unavailable)
+            assert (await a.http.post("/api/v1/sessions", json={"peer": "QK1A"})).is_success
+            await asyncio.sleep(3)
+            assert "TX" not in radio.heard
+
+    with KenwoodRadio() as radio:
+        asyncio.run(go(radio))

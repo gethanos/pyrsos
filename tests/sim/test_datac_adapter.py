@@ -283,6 +283,36 @@ def test_a_lost_device_fails_every_job_until_the_adapter_is_opened_again() -> No
     assert [f.data for f in b.frames()[count:]] == [BEACON]
 
 
+def test_a_burst_that_broke_off_fails_alone_and_the_modem_goes_on() -> None:
+    sim, a, b = two()
+    a.adapter.burst_failed()  # nothing is playing: nothing happens
+    job = a.submit(RECORD)
+    sim.run(until_ms=3_000)
+    a.device.stop()  # what a sound card does when its sound runs dry
+    a.adapter.burst_failed()
+    assert a.jobs(job)[-1].state is S.FAILED and a.jobs(job)[-1].error is ErrorCategory.DEVICE
+    sim.run(until_ms=9_000)
+    job = a.submit(BEACON)
+    sim.run(until_ms=15_000)
+    assert [e.state for e in a.jobs(job)] == SENT and b.frames()[-1].data == BEACON
+
+
+def test_missed_sound_keeps_the_time_and_is_not_taken_for_a_quiet_channel() -> None:
+    sim, a, b = two()
+    sim.run(until_ms=10_000)
+    b.device.listener = None  # nothing reaches the modem for ten seconds
+    sim.run(until_ms=20_000)
+    b.adapter.missed(80_000, b.clock.monotonic_ms())
+    b.device.listener = b.adapter
+    before = len(b.channel())
+    sim.run(until_ms=30_000)
+    assert len(b.channel()) == before  # silence as the noise floor would mean busy for ever
+    job = a.submit(RECORD)
+    sim.run(until_ms=36_000)
+    completed = a.jobs(job)[3].at_ms
+    assert 0 < b.frames()[-1].at_ms - completed <= 100
+
+
 def test_open_refuses_another_profile_and_a_missing_library() -> None:
     sim, a, _ = two()
     before = len(a.log)

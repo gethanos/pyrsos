@@ -17,30 +17,21 @@ from __future__ import annotations
 import dataclasses
 import random
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import partial
 
 from pyrsos.adapters.sim import profile as sim_profile
 from pyrsos.codec.registry import Capability
 from pyrsos.gateway.link import fitted
+from pyrsos.gateway.stationport import StationPort
 from pyrsos.gateway.txcontrol import (
     DutyCycle,
-    Grant,
     SimRadio,
     TxController,
-    TxDenied,
     TxPolicy,
-    TxRequest,
-    run_now,
 )
 from pyrsos.link_api import (
     AdapterEvent,
-    Health,
-    HealthEvent,
-    JobEvent,
-    JobState,
-    JobTracker,
-    Metrics,
     ProfileRef,
     RxFrame,
     TimingDecl,
@@ -51,7 +42,6 @@ from pyrsos.sim.runner import Simulation
 from pyrsos.sim.station import PTT_OFF_MS, PTT_ON_MS, SimAdapter
 from pyrsos.transport.halves import HalfHistory, HalfStore
 from pyrsos.transport.runtime import RuntimeConfig, StationRuntime
-from pyrsos.transport.scheduler import Quality
 
 CHANNEL_PROFILE = 1
 # Where the simulated stations start, and the band their transmit controller
@@ -59,49 +49,21 @@ CHANNEL_PROFILE = 1
 DIAL_HZ = DISCOVERY_HZ
 PASSBAND_HZ = (300, 2_800)
 BAND_HZ = (7_000_000, 7_200_000)
-_TERMINAL = (JobState.COMPLETED, JobState.FAILED, JobState.CANCELLED)
 
 
 @dataclass
-class SimPort:
-    """The runtime's radio: one burst at a time, keyed through the controller."""
+class SimPort(StationPort):
+    """The station's port over the simulated modem, in the simulator's time."""
 
     adapter: SimAdapter
-    controller: TxController
-    runtime: StationRuntime | None = None
-    tracker: JobTracker = field(init=False)
-    _grant: Grant | None = None
-    _job: int | None = None
-    violations: list[object] = field(default_factory=list)
+    channel_profile: int = CHANNEL_PROFILE
+    dial_hz: int = DIAL_HZ
     drop_rx: Callable[[bytes], bool] | None = None  # a test loses chosen frames on arrival
-    # hears what the modem reports with each received frame: (SNR in dB, mode)
-    on_link: Callable[[float | None, int], None] | None = None
-    degraded: tuple[str, ...] = ()  # what the adapter last said is reduced (DEGRADED)
-    dial_hz: int = DIAL_HZ  # where the radio is: the controller checks each burst there
     fail_retune: Callable[[int], bool] | None = None  # a test fails chosen retunes
-    # The adapter's Metrics reports, with their age in milliseconds.
-    on_metrics: Callable[[Metrics, int], None] | None = None
-    _left: bool = False  # the current job's burst completed on the air
-
-    def __post_init__(self) -> None:
-        self.tracker = JobTracker(self.adapter.capabilities)
-        self.adapter.listener = self.on_event
-        self.controller.on_cut = self._cut
 
     def attached(self) -> None:
         """The runtime is in place: the detector's first word (decision 0078)."""
         self.on_event(self.adapter.assessment())
-
-    def _cut(self) -> None:
-        """The controller ended the transmission early: the modem stops as well. The
-        job's end is then reported as not sent, whatever the modem says (decisions
-        0079, 0119)."""
-        if self._job is not None:
-            run_now(self.adapter.cancel(self._job))
-
-    @property
-    def channel_sensing(self) -> bool:
-        return self.adapter.capabilities.channel_sensing
 
     def passband_hz(self, job: TxJob) -> tuple[int, int]:
         """What the job occupies above the dial, for the controller's check."""
@@ -126,111 +88,20 @@ class SimPort:
         self.dial_hz = dial_hz
         sim.schedule(sim.now_ms + self.adapter.settle_ms, partial(self._retuned, True))
 
-    def _retuned(self, ok: bool) -> None:
-        assert self.runtime is not None
-        self.runtime.retuned(ok)
-
-    def fits(self, frames: tuple[bytes, ...], robust: bool) -> bool:
-        return self.adapter.fits(TxJob(frames, robust=robust, pollable_last=False))
-
-    def transmit(self, frames: tuple[bytes, ...], robust: bool) -> tuple[str, int | None] | None:
-        job = TxJob(frames, robust=robust, pollable_last=False)
-        airtime = PTT_ON_MS + self.adapter.airtime_ms(job)
+    def reserved_ms(self, job: TxJob) -> int:
         # A rate burst of the simulated modem may still be on the air ahead of the
         # job (decision 0045): the grant covers it too.
         rate_burst = PTT_ON_MS + sim_profile.airtime_ms(4, sim_profile.ROBUST_MODE) + 20
-        request = TxRequest(
-            CHANNEL_PROFILE, self.dial_hz, self.passband_hz(job), airtime + rate_burst + 100
-        )
-        try:
-            grant = run_now(self.controller.request(request))
-            run_now(grant.__aenter__())
-        except TxDenied as denied:
-            at = self.controller.retry_at(request) if denied.reason == "duty_cycle" else None
-            return denied.reason, None if at is None else self._true_time(at)
-        try:
-            job_id = run_now(self.adapter.submit(job))
-        except Exception:
-            # Refused (QueueFull) or failed: no job, so no event will ever end this
-            # grant. Release it now; nothing was sent (decision 0079).
-            run_now(grant.__aexit__(None, None, None))
-            return "adapter_refused", None
-        self._grant, self._job, self._left = grant, job_id, False
-        violation = self.tracker.submitted(job_id, self.adapter.clock.monotonic_ms())
-        if violation is not None:
-            self.violations.append(violation)
-        return None
+        return PTT_ON_MS + self.adapter.airtime_ms(job) + rate_burst + 100
 
-    def _metrics(self, m: Metrics) -> None:
-        """An adapter's Metrics report (spec 11.6; decision 0078): its quality class
-        drives the scheduler, and the whole report goes to the gateway."""
-        assert self.runtime is not None
-        if m.quality is not None:
-            self.runtime.set_link_quality(Quality(m.quality))
-        if self.on_metrics is not None:
-            # Both times are the adapter's clock, so the age is exact (decision 0081).
-            age = max(0, self.adapter.clock.monotonic_ms() - m.at_ms)
-            self.on_metrics(m, age)
-
-    def _health(self, event: HealthEvent) -> None:
-        """Adapter health (spec 3.5 item 6, 13.3; decision 0071). BUSY and READY are
-        also the busy detector. DEGRADED keeps the station working and records what
-        is reduced; it grants nothing: the channel-access rules still treat a missing
-        or stale assessment as unknown. RESTARTING and FAILED abort any transmission
-        and stop new ones until READY."""
-        assert self.runtime is not None
-        if event.health in (Health.BUSY, Health.READY):
-            assert event.at_ms is not None  # HealthEvent requires it
-            self.degraded = ()
-            self.controller.adapter_ready()
-            self.controller.channel_assessed(event.health is Health.BUSY, event.at_ms)
-            self.runtime.channel_busy(event.health is Health.BUSY, event.at_ms)
-        elif event.health is Health.DEGRADED:
-            self.degraded = event.degraded
-        else:  # RESTARTING, FAILED: nothing it said about the channel holds now
-            self.controller.adapter_fault(event.health.value)
-            self.controller.channel_assessed(None, None)
-            self.runtime.channel_unknown()
-
-    def _true_time(self, station_ms: int) -> int:
+    def scheduler_time(self, station_ms: int) -> int:
         # The controller works in the station's clock; the scheduler in true time.
         return self.adapter.sim.now_ms + (station_ms - self.adapter.clock.monotonic_ms())
 
     def on_event(self, event: AdapterEvent) -> None:
-        assert self.runtime is not None
-        if isinstance(event, HealthEvent):
-            self._health(event)
-        elif isinstance(event, Metrics):
-            self._metrics(event)
-        elif isinstance(event, RxFrame):
-            if self.drop_rx is None or not self.drop_rx(event.data):
-                if self.on_link is not None:
-                    self.on_link(event.snr_db, event.mode)
-                self.runtime.receive(event.data, event.snr_db, event.mode, event.at_ms)
-        elif isinstance(event, JobEvent) and event.job_id == self._job:
-            violation = self.tracker.observe(event)
-            if violation is not None:
-                self.violations.append(violation)
-            grant = self._grant
-            assert grant is not None
-            if event.state is JobState.TX_COMPLETED and not grant.cut:
-                self._left = True  # the whole burst went on the air under the grant
-            if event.state in _TERMINAL:
-                self._grant, self._job = None, None
-                run_now(grant.__aexit__(None, None, None))
-                self.runtime.transmitted(self._sent(event.state, grant))
-
-    def _sent(self, state: JobState, grant: Grant) -> bool:
-        """Whether a finished job's frame counts as sent (decision 0079). A burst
-        that completed on the air before PTT dropped was sent, even if the job
-        failed after it (a link-ARQ step, say): the peer may have it, and the
-        protocol's own acknowledgements settle the rest. A burst the controller cut
-        was not, whatever the adapter reports afterwards: the controller could no
-        longer vouch for it, so it goes again and the peer's duplicate handling
-        covers a copy that did arrive."""
-        if self._left:
-            return True
-        return state is JobState.COMPLETED and not grant.cut
+        lost = self.drop_rx is not None and isinstance(event, RxFrame) and self.drop_rx(event.data)
+        if not lost:
+            super().on_event(event)
 
 
 @dataclass

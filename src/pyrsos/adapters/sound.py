@@ -35,7 +35,9 @@ GOODPUT_OVER_MS = 60_000
 
 class AudioDevice(Protocol):
     """The sound to and from the radio, as an adapter needs it. Its owner calls the
-    adapter's ``heard`` with every piece of sound, and ``device_lost`` when it fails."""
+    adapter's ``heard`` with every piece of sound, ``missed`` for sound that was lost
+    before it, ``burst_failed`` when what it plays broke off, and ``device_lost`` when
+    the device itself fails."""
 
     @property
     def uncertainty_ms(self) -> int:
@@ -104,6 +106,15 @@ class SoundAdapter(ABC):
     def _sound(self, job: TxJob) -> bytes:
         """The burst of a job, which is played next. Raises ``NoSound``."""
 
+    @abstractmethod
+    def heard(self, audio: bytes, at_ms: int) -> None:
+        """The next piece of sound, without gaps; ``at_ms`` is the clock's time of its
+        last sample."""
+
+    @abstractmethod
+    def missed(self, samples: int, at_ms: int) -> None:
+        """So much sound was lost, the last of it at ``at_ms``."""
+
     def _sent(self) -> None:  # noqa: B027
         """The burst has been played to its end."""
 
@@ -157,6 +168,13 @@ class SoundAdapter(ABC):
                 return
             self._wakeup = asyncio.Event()
             await self._wakeup.wait()
+
+    def burst_failed(self) -> None:
+        """What the device was playing broke off; the device goes on."""
+        job_id, self._playing = self._playing, None
+        if job_id is not None:
+            self._job(job_id, S.FAILED, error=ErrorCategory.DEVICE)
+            self.defer(self._next)
 
     def device_lost(self) -> None:
         """The sound device failed: every job fails, and nothing works until ``open``."""

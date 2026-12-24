@@ -682,18 +682,15 @@ def hamlib_with_tune(number: str) -> Hamlib:
 
 
 def test_the_built_in_tuner_is_asked_for_a_model_that_can_tune(tmp_path: Path) -> None:
-    # Decision 0094, point 5: a choice only where Hamlib offers TUNE, with the
-    # ranges where a tune may transmit; a range that is not one is asked again.
-    op = Operator(
-        ["1", "1", "", "", "y", "14350-14000", "7000-7200, 14000-14350", "", "SV1TEU", "y", "n"]
-    )
+    # Decision 0094, point 5: a choice only where Hamlib offers TUNE, and no
+    # list of ranges is asked for (decision 0119).
+    op = Operator(["1", "1", "", "", "y", "", "SV1TEU", "y", "n"])
     path = tmp_path / "station.toml"
     wizard(op, ham=hamlib_with_tune("3073")).run(path, args())
     config = load_config(path)
     assert config.tuner.kind == "builtin"
-    assert config.tuner.bands == ((7_000_000, 7_200_000), (14_000_000, 14_350_000))
+    assert "bands" not in path.read_text(encoding="utf-8")
     assert any("built-in tuner that Hamlib can start" in line for line in op.said)
-    assert any("low must be above 0 and below high" in line for line in op.said)
 
 
 def test_the_built_in_tuner_is_off_unless_chosen(tmp_path: Path) -> None:

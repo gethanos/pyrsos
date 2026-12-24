@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from pyrsos.gateway.api.app import Gateway, create_app
+from pyrsos.gateway.api.app import Dial, Gateway, create_app
 from pyrsos.gateway.api.auth import Client, new_token, token_hash
 from pyrsos.gateway.config import ApiConfig, GatewayConfig, RadioConfig
 from pyrsos.gateway.im import ImService
@@ -126,6 +126,9 @@ def test_state_endpoints(api: Api) -> None:
         "answers": None,  # a simulated station: no radio is watched
         "transmit": "ptt_stuck",
         "tuner": "none",
+        "dial_hz": None,  # the radio's dial and where Pyrsos works (decision 0119)
+        "works_on_hz": None,
+        "paused": False,
     }
     assert api.http.get("/api/v1/stations", headers=viewer).json() == []
     key = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).json()["id"]
@@ -474,11 +477,13 @@ def test_a_tune_is_the_operators_names_a_frequency_and_never_runs_during_a_sessi
     assert (r.status_code, r.json()) == (409, {"detail": "band"})
     r = api.http.post("/api/v1/radio/tune", headers=operator, json=body)
     assert (r.status_code, r.json()) == (202, {"frequency_hz": 14_200_000, "state": "tuning"})
-    assert asked == [14_200_000]
+    high = {"frequency_hz": 1_296_200_000}  # no upper limit: the radio says what it can do
+    assert api.http.post("/api/v1/radio/tune", headers=operator, json=high).status_code == 202
+    assert asked == [14_200_000, 1_296_200_000]
     assert api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).status_code == 201
     r = api.http.post("/api/v1/radio/tune", headers=operator, json=body)
     assert (r.status_code, r.json()) == (409, {"detail": "session_active"})
-    assert asked == [14_200_000]
+    assert len(asked) == 2
 
 
 def test_a_user_stops_transmitting_and_only_an_operator_recovers(api: Api) -> None:
@@ -647,3 +652,37 @@ def test_the_page_is_named_by_the_address_the_gateway_listens_on() -> None:
         assert lines(wildcard, tls=True) == ["Open https://hamrasp:8443/ in a browser."]
     assert lines("192.168.1.199", tls=True) == ["Open https://192.168.1.199:8443/ in a browser."]
     assert lines("fd00::7", tls=True) == ["Open https://[fd00::7]:8443/ in a browser."]
+
+
+def test_the_operator_chooses_the_frequency_and_a_session_stays_behind(api: Api) -> None:
+    # Decision 0119: the operator's alone, on whatever frequency the dial is; with a
+    # session open the choice has to say that it ends.
+    user, operator = api.h("user"), api.h("operator")
+    url = "/api/v1/radio/use-frequency"
+    assert api.http.post(url, headers=operator, json={}).json() == {"detail": "no_radio"}
+    dial = Dial(5_351_500, 14_100_000, True)
+    answers = ["radio_busy", "ok", "ok"]
+
+    async def use() -> str:
+        nonlocal dial
+        result = answers.pop(0)
+        if result == "ok":
+            dial = Dial(5_351_500, 5_351_500, False)
+        return result
+
+    api.gw.use_frequency, api.gw.dial = use, lambda: dial
+    assert api.http.get("/api/v1/status", headers=user).json()["paused"] is True
+    assert api.http.get("/api/v1/radio", headers=user).json()["dial_hz"] == 5_351_500
+    assert api.http.post(url, headers=user, json={}).status_code == 403
+    r = api.http.post(url, headers=operator, json={"frequency_hz": 7_000_000})
+    assert r.status_code == 422  # it is the dial's, so none is given
+    r = api.http.post(url, headers=operator, json={})
+    assert (r.status_code, r.json()["detail"]) == (409, "radio_busy") and dial.paused
+    r = api.http.post(url, headers=operator, json={})
+    assert r.json() == {"works_on_hz": 5_351_500, "sessions_ended": 0}
+    key = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).json()["id"]
+    r = api.http.post(url, headers=operator, json={})
+    assert (r.status_code, r.json()["detail"]) == (409, "session_active") and len(answers) == 1
+    r = api.http.post(url, headers=operator, json={"end_sessions": True})
+    assert r.json()["sessions_ended"] == 1
+    assert api.station.runtime.sessions[key].state.phase.value == "closed"

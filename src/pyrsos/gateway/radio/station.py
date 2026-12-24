@@ -26,9 +26,16 @@ is the connection manager (Guide 4.1):
   readback then verifies, and a tune past the key-down limit, which the radio
   ends on its own. One with another cause, an emergency stop or a PTT read
   back keyed, needs the operator.
+- **The dial** (decision 0119), on a station with a modem. The operator owns the radio
+  and chooses the frequency Pyrsos works on (``use_frequency``), any frequency. While
+  the dial is elsewhere, or none was chosen, Pyrsos is **paused**: a state of its
+  own, no fault and no inhibit, in which the station's bursts are held back. It goes
+  on by itself once the dial is back, and never follows or moves the dial by itself.
+  Each read of the dial counts: the health reads', the controller's own before it
+  keys, and a tune's.
 - **Tunes.** ``tune`` starts the radio's own tuner on the operator's request,
-  under a grant like any transmission (spec 13.2, 13.3; decision 0090): within
-  the station file's tuner bands, the key-down limit reserved in the duty cycle.
+  under a grant like any transmission (spec 13.2, 13.3; decision 0090): on the
+  frequency the operator names, the key-down limit reserved in the duty cycle.
   The radio ends its tune; PTT read back released completes it. Each tune is
   reported as ``radio.tune_started``, then ``radio.tune_completed`` or
   ``radio.tune_failed``.
@@ -76,9 +83,10 @@ FAULT = "radio"
 # once the radio answers again and PTT reads back released.
 # A tune past the key-down limit is lifted the same way: the radio ends it.
 HEALTH_INHIBITS = frozenset({"radio_fault", "radio_check", "ptt_unverified", "tune_overrun"})
+STATION_CHANNEL = 1  # the channel profile the station's own bursts are authorized under
+LISTEN_MS = 300  # a channel this long quiet before the station keys (spec 13.3)
 TUNE_CARRIER = -2  # the channel profile a tune is authorized under (the PTT test's is -1)
-# A tune's carrier, around the dial, kept clear of the band edges: wide enough for
-# any tuning carrier near the dial, since its exact place is the radio's.
+# A tune's carrier, around the dial: its exact place is the radio's.
 TUNE_PASSBAND_HZ = (-3_000, 3_000)
 
 
@@ -90,13 +98,19 @@ def authorizes_nothing() -> TxPolicy:
 
 def station_policy(config: GatewayConfig) -> TxPolicy:
     """The gateway's policy from its station file: the key-down limit and duty
-    cycle of ``[limits]``; with a built-in tuner, tunes within its bands
-    (decision 0090). Nothing else is authorized before a modem (decision 0089)."""
+    cycle of ``[limits]``; with a built-in tuner, a tune on any frequency, since the
+    operator names it (decisions 0090, 0119); with a modem, the station's bursts, on
+    no frequency until the operator has chosen one (decision 0119). Nothing else is
+    authorized."""
     limits = config.limits
     duty = DutyCycle(limits.max_key_down_s * 1000, limits.duty_fraction)
-    if config.tuner.kind != "builtin":
-        return TxPolicy(frozenset(), {}, duty)
-    return TxPolicy(frozenset({TUNE_CARRIER}), {TUNE_CARRIER: config.tuner.bands}, duty)
+    bands: dict[int, tuple[tuple[int, int], ...] | None] = {}
+    if config.tuner.kind == "builtin":
+        bands[TUNE_CARRIER] = None
+    if config.modem.kind != "none":
+        bands[STATION_CHANNEL] = ()
+    listen_ms = 0 if config.modem.kind == "none" else LISTEN_MS
+    return TxPolicy(frozenset(bands), bands, duty, listen_ms)
 
 
 def settings(radio: RadioConfig, caps: SerialCaps) -> RadioSettings:
@@ -157,8 +171,14 @@ class StationRadio:
         first_pause_s: float = 1.0,
         max_pause_s: float = 30.0,
         lines: Lines | None = None,
+        modem: bool = False,
         **ptt_timing: float,
     ) -> None:
+        self.modem = modem
+        self.works_on_hz: int | None = None  # the frequency the operator chose
+        # hears where the station may work: that frequency, or None while paused
+        self.on_working: Callable[[int | None], None] | None = None
+        self._working_hz: int | None = None  # as last told
         self.settings = settings
         self.clock = clock
         self.policy = policy
@@ -196,8 +216,14 @@ class StationRadio:
             self.ptt = RadioPtt(client, self.settings.ptt, owned.port, **self.ptt_timing)
             scheduler = LoopScheduler(self.clock)
             self.controller = TxController(
-                self.clock, scheduler, self.ptt, self.policy, spawn=scheduler.spawn, modem=False
+                self.clock,
+                scheduler,
+                self.ptt,
+                self.policy,
+                spawn=scheduler.spawn,
+                modem=self.modem,
             )
+            self.controller.on_dial = self._dial_read
         else:
             self.ptt.client = client
             self.ptt.port = owned.port
@@ -242,6 +268,7 @@ class StationRadio:
             self._tell("radio.tune_failed", failed)
             return False
         if done:
+            self._dial_read(frequency_hz)
             assert grant.keyed_at is not None and grant.ended_at is not None
             seconds = round((grant.ended_at - grant.keyed_at) / 1000, 1)
             completed: dict[str, Any] = {"frequency_hz": frequency_hz, "seconds": seconds}
@@ -265,10 +292,49 @@ class StationRadio:
         assert self.ptt is not None
         answer = await (await self.ptt.connection()).command("get_freq")
         try:
-            self.frequency_hz = round(float(answer["Frequency"]))
+            frequency_hz = round(float(answer["Frequency"]))
         except (KeyError, ValueError):
             raise RigctldError(f"the radio's frequency cannot be read from {answer}") from None
         self.ptt.healthy = True
+        self._dial_read(frequency_hz)
+
+    # ------------------------------------------------------------- the dial
+
+    @property
+    def paused(self) -> bool:
+        """The dial is not on the frequency the operator chose, or none was chosen."""
+        return self.modem and (self.works_on_hz is None or self.frequency_hz != self.works_on_hz)
+
+    def _dial_read(self, frequency_hz: int) -> None:
+        self.frequency_hz = frequency_hz
+        self._tell_working()
+
+    def work_on(self, frequency_hz: int | None) -> None:
+        """The frequency the operator chose, now or before the gateway was started
+        again; None: none was ever chosen."""
+        self.works_on_hz = frequency_hz
+        self._tell_working()
+
+    def _tell_working(self) -> None:
+        working_hz = None if self.paused else self.works_on_hz
+        if working_hz != self._working_hz:
+            self._working_hz = working_hz
+            if self.on_working is not None:
+                self.on_working(working_hz)
+
+    async def use_frequency(self) -> str:
+        """The operator's choice: Pyrsos works where the dial is now, whatever that
+        frequency is. Returns "ok", or why the dial cannot be read."""
+        if self.controller is None or self.ptt is None or not self.ptt.healthy:
+            return "radio_unhealthy"
+        if not self.controller.idle:
+            return "radio_busy"
+        try:
+            await self._read_health()
+        except RigctldError:
+            return "radio_unhealthy"
+        self.work_on(self.frequency_hz)
+        return "ok"
 
     def _unhealthy(self, reason: str) -> None:
         self._told_held = False
@@ -340,6 +406,7 @@ class StationRadio:
 __all__ = [
     "FAULT",
     "HEALTH_INHIBITS",
+    "STATION_CHANNEL",
     "StationRadio",
     "TUNE_CARRIER",
     "TUNE_PASSBAND_HZ",

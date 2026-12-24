@@ -369,3 +369,13 @@ def test_many_threads_share_one_store_safely(tmp_path: Path) -> None:
     assert errors == []
     assert len(store.inbox()) == 12 * 400 and len(store.load_halves(None)) == 12 * 400
     store.close()
+
+
+def test_the_working_frequency_is_kept(tmp_path: Path) -> None:
+    # Decision 0119: the operator's last choice, whatever it is, over a restart.
+    with Store(tmp_path / "s.sqlite3") as store:
+        assert store.working_frequency() is None
+        store.set_working_frequency(14_100_000)
+        store.set_working_frequency(5_351_500)
+    with Store(tmp_path / "s.sqlite3") as store:
+        assert store.working_frequency() == 5_351_500

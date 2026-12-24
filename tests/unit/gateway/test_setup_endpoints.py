@@ -221,7 +221,7 @@ def test_a_hardware_handshake_model_through_an_interface_needs_the_rts_statement
         ({"audio": "usb-9-9"}, "no sound card"),
         ({"usb_path": "9-9"}, "no radio or interface"),
         ({"device": DIGIRIG_PORT.id}, "is not a serial port of the radio"),
-        ({"tuner_bands": [[14_000_000, 14_350_000]]}, "no TUNE"),
+        ({"tuner": True}, "no TUNE"),
     ],
 )
 def test_choices_setup_cannot_take(store: Store, change: dict[str, Any], says: str) -> None:
@@ -231,11 +231,11 @@ def test_choices_setup_cannot_take(store: Store, change: dict[str, Any], says: s
 
 def test_the_built_in_tuner_from_the_browser(store: Store) -> None:
     c = http(setup_mode(store, hamlib=hamlib_with_tune("3073")))
-    body = {**IC7300_CHOICES, "tuner_bands": [[14_000_000, 14_350_000]]}
+    body = {**IC7300_CHOICES, "tuner": True}
     view = post(c, "check", body).json()
     assert view["tuner_offered"] and "decision 0090" in view["tuner_note"]
-    assert 'kind = "builtin"' in view["file"] and "bands = [[14000000, 14350000]]" in view["file"]
-    assert post(c, "check", {**body, "tuner_bands": [[2, 1]]}).status_code == 422
+    assert 'kind = "builtin"' in view["file"] and "bands" not in view["file"]
+    assert post(c, "check", {**body, "tuner_bands": [[1, 2]]}).status_code == 422
 
 
 def test_bodies_must_be_json_and_nothing_else(store: Store) -> None:

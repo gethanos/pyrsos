@@ -361,6 +361,20 @@ class Store:
         )
         return cur.rowcount == 1
 
+    # --------------------------------------- the working frequency (decision 0119)
+
+    @_serialized
+    def working_frequency(self) -> int | None:
+        """The dial the operator chose for the station; None: none was ever chosen."""
+        row = self.db.execute("SELECT dial_hz FROM working_frequency").fetchone()
+        return None if row is None else int(row[0])
+
+    @_serialized
+    def set_working_frequency(self, dial_hz: int) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO working_frequency (only, dial_hz) VALUES (1, ?)", (dial_hz,)
+        )
+
     # ------------------------------------------- Session ID halves (spec 4.2)
 
     @_serialized
