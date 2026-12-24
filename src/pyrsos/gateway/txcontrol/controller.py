@@ -8,29 +8,49 @@ progress, operator authorization of the channel profile, band edges of the
 occupied passband, the listen period, the key-down limit and the duty cycle;
 any failure raises ``TxDenied`` and keys nothing.
 
-**A grant's life** (``Phase``): ``READY`` when given; ``KEYING`` while its key
-command is out, with the watchdog already armed for the planned airtime or the
-key-down limit, whichever is shorter; ``KEYED``; ``UNKEYING`` while its unkey
-command is out, at its own end; ``VERIFYING`` while PTT is read back from the
+**A grant's life** (``Phase``): ``READY`` when given; ``CHECKING`` while the
+radio's dial is read before it is keyed; ``KEYING`` while its key command is out,
+with the watchdog already armed for the planned airtime or the key-down limit,
+whichever is shorter; ``KEYED``; ``UNKEYING`` while its unkey command is out, at
+its own end; ``VERIFYING`` while PTT is read back from the
 radio, after its own end or an early one; ``ENDED`` once that is over. Its
 key-down time counts for the duty cycle from keying to unkeying. The grant holds
-the radio from ``KEYING`` until it ends, so nothing else keys meanwhile.
+the radio from ``CHECKING`` until it ends, so nothing else keys meanwhile.
+
+**Before the radio is keyed** (decision 0119). A request is checked at once, but asking
+a real radio anything takes time, and what was checked may change meanwhile. So in
+``CHECKING``, where nothing transmits, the dial is read and told to whoever follows it
+(``on_dial``). A dial that is not where the request was checked ends the grant as
+``dial_moved``, with nothing keyed: the operator owns the radio, so a turned dial is no
+fault and inhibits nothing, but nothing goes out on a frequency the station does not
+work on. Whoever follows the dial then holds the station's bursts back until it is there
+again. A dial that cannot be read is a failed radio operation. Then every check is made
+again, the channel's included, and only then does the key command go out. A channel that
+was busy before the key command went out, but is only reported so while it is out, ends
+the grant early as soon as the command has returned: the radio was keyed for a moment,
+without sound. What the busy detector says of the time after the key command does not
+count, because a radio that goes over to transmit changes what is heard. Whoever enters
+the grant is told why nothing may be sent, and plays nothing.
+
+**Shutdown.** ``shut_down`` ends a transmission under way early, as below, and
+refuses everything from then on. The radio is closed once nothing is in flight.
 
 **An early end** (decision 0119) is any end of a transmission but its own: the
-watchdog, an adapter fault, a radio fault, an emergency stop, a key command
-that fails or returns too late, or any other fault while the grant is
-``KEYING`` or ``KEYED``. There is one rule for all of them. In one step PTT is
-released by the most direct path the radio offers and the modem is told to stop
-(``on_cut``): sound left playing could key a radio on VOX, or go out under the
-next grant. The grant is marked ``cut``, and its burst counts as not sent,
-whatever the modem says afterwards. Then, in ``VERIFYING``, the radio is unkeyed
-once more by the normal command and PTT is read back; the grant holds the radio
-until that is over. A PTT that reads keyed is ``ptt_stuck``; one that cannot be
-read inhibits as ``ptt_unverified``, or keeps the reason of the fault that ended
-the transmission. Whatever ends the grant again meanwhile releases PTT again and
-has it read back once more, so that no readback begun before a release decides.
-What inhibits transmission is up to the cause: the watchdog and an adapter fault
-do not by themselves, the faults below do.
+watchdog, an adapter fault, a job the modem fails or breaks off (``cut``), a
+radio fault, an emergency stop, a shutdown, a key command that fails or returns
+too late, or any other fault while the grant is ``KEYING`` or ``KEYED``. There
+is one rule for all of them. In one step PTT is released by the most direct path
+the radio offers and the modem is told to stop (``on_cut``): sound left playing
+could key a radio on VOX, or go out under the next grant. The grant is marked
+``cut``, and its burst counts as not sent, whatever the modem says afterwards.
+Then, in ``VERIFYING``, the radio is unkeyed once more by the normal command and
+PTT is read back; the grant holds the radio until that is over. A PTT that reads
+keyed is ``ptt_stuck``; one that cannot be read inhibits as ``ptt_unverified``,
+or keeps the reason of the fault that ended the transmission. Whatever ends the
+grant again meanwhile releases PTT again and has it read back once more, so that
+no readback begun before a release decides. What inhibits transmission is up to
+the cause: the watchdog and an adapter fault do not by themselves, the faults
+below do.
 
 **A late key.** A key command that returns after its grant was cut may have keyed
 the radio after the release. It is an early end once more, from ``ENDED`` too:
