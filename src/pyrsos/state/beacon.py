@@ -41,7 +41,7 @@ class BeaconConfig:
     capabilities: Capability
     channel_profile: int
     tlvs: tuple[BeaconTlv, ...]  # link profiles (mandatory), applications, locator
-    airtime_ms: int = 2_000  # T_b, measured on the link profile (spec 16.1: 2.0 s in simulation)
+    airtime_ms: int = 2_000  # T_b at least (spec 16.1); the runtime knows the link profile's
     occupancy: float = 0.05  # C (spec 6.2 simulation default)
     startup_silence_ms: int = DISCOVERY_IDLE_LIMIT_MS
 
@@ -117,20 +117,22 @@ class BeaconScheduler:
 
     def _send(self, state: BeaconState) -> Step[BeaconState]:
         interval = self.interval_ms(state)
-        body = Beacon(
-            int(state.status),
-            self.config.capabilities,
-            presence_ttl_s(interval),
-            self.config.channel_profile,
-            self.config.tlvs,
-        )
-        frame = Frame(DiscoveryHeader(FrameType.BEACON, 0, self.config.callsign, None), body)
         # Spec 6.2: randomized by plus or minus 25 %, uniform in [0.75, 1.25] x T_i.
         low, spread = interval * 3 // 4, interval // 2
         return Step(
             replace(state, sent=state.sent + 1),
-            (SendFrame(frame), StartBackoff("beacon", low, spread)),
+            (SendFrame(self.frame(state)), StartBackoff("beacon", low, spread)),
         )
+
+    def frame(self, state: BeaconState) -> Frame:
+        body = Beacon(
+            int(state.status),
+            self.config.capabilities,
+            presence_ttl_s(self.interval_ms(state)),
+            self.config.channel_profile,
+            self.config.tlvs,
+        )
+        return Frame(DiscoveryHeader(FrameType.BEACON, 0, self.config.callsign, None), body)
 
 
 @dataclass(frozen=True, slots=True)
