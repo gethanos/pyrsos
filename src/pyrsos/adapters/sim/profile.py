@@ -2,7 +2,7 @@
 """Pyrsos-SIM link profile 0x8001 v1 parameters (spec Appendix A).
 
 The values mirror docs/registry/link-profiles.toml, and a test checks that
-they agree. Pyrsos-SIM MUST NOT be used on RF.
+they agree. Pyrsos-SIM has no waveform and exists only in simulation.
 """
 
 from typing import Final

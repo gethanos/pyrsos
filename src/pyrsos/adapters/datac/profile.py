@@ -2,8 +2,8 @@
 """Pyrsos-DATAC link profile 0x8002 v1 (docs/profiles/pyrsos-datac.md; T7.3).
 
 The values mirror docs/registry/link-profiles.toml, and tests check that they
-agree with it, with the document and with the waveform. The profile MUST NOT be
-used on RF until field testing and the regulatory review are complete.
+agree with it, with the document and with the waveform. The profile is not
+tested on RF: until field testing is complete, its use there is for testing.
 """
 
 from dataclasses import dataclass

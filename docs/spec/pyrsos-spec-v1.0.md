@@ -1226,7 +1226,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Item | Decision now | Revisited when |
 | --- | --- | --- |
-| Link profile for development | `0x8001` Pyrsos-SIM v1 (Appendix A) | Never on RF; real profiles registered after the M7 modem evaluation |
+| Link profile for development | `0x8001` Pyrsos-SIM v1 (Appendix A) | Simulation only; real profiles registered after the M7 modem evaluation |
 | MTU, link timers, rate ladder | Appendix A values | Per real profile, from measurement |
 | Anti-replay window | 64 | Per real profile |
 | Beacon airtime and interval | Formula in 6.2; simulated T\_b = 2.0 s | After measuring real beacon airtime |
@@ -1305,7 +1305,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 ## Appendix A. Link profile 0x8001 v1: Pyrsos-SIM
 
-Pyrsos-SIM is the experimental link profile that the fake adapter, the loopback adapter and the simulator implement. Every transport and Pyrsos-IM test before M7 runs on it. It MUST NOT be used on RF.
+Pyrsos-SIM is the experimental link profile that the fake adapter, the loopback adapter and the simulator implement. Every transport and Pyrsos-IM test before M7 runs on it. It has no waveform and exists only in simulation.
 
 ### A.1 Parameters
 

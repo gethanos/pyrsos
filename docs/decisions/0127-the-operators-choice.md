@@ -25,6 +25,10 @@
 7. **The protection against faults stays:** PTT that does not release, a radio that does not answer, a burst that ends
    early. Limits that protect the hardware have a default and a setting.
 
+8. **Software that is not tested on the air says so and leaves the choice to the operator.** Until
+   field testing is complete its use there is for testing, and no message should depend on it. The documents forbid
+   nothing.
+
 ## What follows
 
 This note and the specification state the rules. The code follows: the frequency and the tune in the gateway with
