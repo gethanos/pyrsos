@@ -201,4 +201,4 @@ runtime sends while a transaction runs. The lifecycle is repeated in the docstri
     shared; point 16 and these details of point 19 go to the specification revision at the end
     of M6.
 
-*Changed in 0127: a candidate that the operator names is proposed as it was named (point 8); the code follows.*
+*Changed in 0127: a candidate that the operator names is proposed as it was named (point 8).*

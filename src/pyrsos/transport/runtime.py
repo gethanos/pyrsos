@@ -1144,7 +1144,7 @@ class StationRuntime:
         if session is None:
             return
         if isinstance(action, StartQsy):
-            event: Event = MoveRequested(session.move_to, self._dial(), self._sole(session))
+            event: Event = MoveRequested(session.move_to, self._sole(session))
             self._post(("qsy", key), event)
         elif isinstance(action, ToQsy):
             if action.duplicate:

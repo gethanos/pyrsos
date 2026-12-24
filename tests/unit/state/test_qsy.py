@@ -204,7 +204,7 @@ def test_transition_ids_count_from_1_and_skip_0() -> None:
 
 
 def quiescing(now: int = 1_000) -> QsyState:
-    return INIT.step(QsyState(SID), MoveRequested((C1, C2), DISCOVERY, True), now).state
+    return INIT.step(QsyState(SID), MoveRequested((C1, C2), True), now).state
 
 
 def proposed(now: int = 2_000) -> QsyState:
@@ -239,30 +239,42 @@ def i_rendezvous(now: int = 60_000) -> QsyState:
 
 
 def test_initiator_connected_move_requested_quiesces() -> None:
-    step = INIT.step(QsyState(SID), MoveRequested((UNREACHABLE, C1, C2), DISCOVERY, True), 1_000)
+    step = INIT.step(QsyState(SID), MoveRequested((C1, C2), True), 1_000)
     assert step.state.phase is QsyPhase.QUIESCING
     assert step.state.transition_id == 1
-    assert step.state.candidates == (C1, C2)  # its own checks first
+    assert step.state.candidates == (C1, C2)
     assert one(step, Quiesce) == Quiesce(1)
     assert started(step) == {"qsy-quiesce-1": 1_000 + CFG.quiesce_limit_ms}
     assert sent(step) == []
 
 
-def test_initiator_connected_move_requested_none_pass_stays() -> None:
-    step = INIT.step(QsyState(SID), MoveRequested((UNREACHABLE,), DISCOVERY, True), 1_000)
+def test_the_operators_candidates_are_proposed_as_he_named_them() -> None:
+    # Decision 0127: his own ranges, band and channel profiles hold for what others
+    # propose. A frame carries three candidates.
+    named = (UNREACHABLE, NOT_PERMITTED, CROSS_BAND)
+    for cfg in (CFG, replace(CFG, reachable_hz=(), authorized=frozenset())):
+        init = QsyInitiator(cfg)
+        state = init.step(QsyState(SID), MoveRequested((*named, C1), True), 1_000).state
+        assert state.candidates == named
+        (proposal,) = sent(init.step(state, Quiesced(1), 2_000))
+        assert isinstance(proposal, QsyPropose) and proposal.candidates == named
+
+
+def test_initiator_connected_move_requested_without_a_candidate_stays() -> None:
+    step = INIT.step(QsyState(SID), MoveRequested((), True), 1_000)
     assert step.state == QsyState(SID)
     assert notified(step) == [("qsy_no_candidate", None)]
 
 
 def test_initiator_connected_move_requested_with_another_session_refuses() -> None:
-    step = INIT.step(QsyState(SID), MoveRequested((C1,), DISCOVERY, False), 1_000)
+    step = INIT.step(QsyState(SID), MoveRequested((C1,), False), 1_000)
     assert step.state == QsyState(SID)
     assert notified(step) == [("qsy_refused", 3)]
 
 
 def test_initiator_move_requested_during_a_transaction_is_refused() -> None:
     state = proposed()
-    step = INIT.step(state, MoveRequested((C1,), DISCOVERY, True), 3_000)
+    step = INIT.step(state, MoveRequested((C1,), True), 3_000)
     assert step.state == state and notified(step) == [("qsy_busy", None)]
 
 
@@ -509,7 +521,7 @@ def test_initiator_stale_events_are_ignored() -> None:
 
 def test_initiator_next_transaction_takes_the_next_id() -> None:
     idle = INIT.step(proposed(), from_resp(QsyReject(1, 0)), 5_000).state
-    step = INIT.step(idle, MoveRequested((C1,), DISCOVERY, True), 9_000)
+    step = INIT.step(idle, MoveRequested((C1,), True), 9_000)
     assert step.state.transition_id == 2 and one(step, Quiesce) == Quiesce(2)
 
 

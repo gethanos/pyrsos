@@ -49,10 +49,10 @@ def cfg(call: str, qsy: QsyConfig = QSY) -> RuntimeConfig:
 
 
 def pair(
-    seed: int = 1, b_qsy: QsyConfig = QSY
+    seed: int = 1, b_qsy: QsyConfig = QSY, a_qsy: QsyConfig = QSY
 ) -> tuple[Simulation, RuntimeStation, RuntimeStation, int]:
     sim = Simulation(seed)
-    a, b = runtime_station(sim, cfg(A)), runtime_station(sim, cfg(B, b_qsy))
+    a, b = runtime_station(sim, cfg(A, a_qsy)), runtime_station(sim, cfg(B, b_qsy))
     a.runtime.start()
     b.runtime.start()
     sim.run(until_ms=130_000)
@@ -122,6 +122,16 @@ def test_a_responder_that_cannot_reach_rejects_and_nothing_moves() -> None:
     assert a.runtime.dial_hz == DIAL_HZ == b.runtime.dial_hz
     assert a.runtime.sessions[key].state.phase is Phase.CONNECTED
     assert peer_session(a, b, key).state.phase is Phase.CONNECTED  # type: ignore[attr-defined]
+
+
+def test_an_operator_moves_a_session_where_his_station_would_not_go_by_itself() -> None:
+    # Decision 0127. His station states no range, so it accepts no proposal of another.
+    sim, a, b, key = pair(a_qsy=replace(QSY, reachable_hz=()))
+    a.runtime.move(key, TO_WORKING)
+    sim.run(until_ms=sim.now_ms + MOVE_MS)
+    assert a.runtime.dial_hz == WORKING == b.runtime.dial_hz
+    assert a.runtime.sessions[key].state.phase is Phase.CONNECTED
+    assert a.port.violations == [] and b.port.violations == []
 
 
 def test_a_failed_rendezvous_recovers_on_discovery_with_resume_cause_1() -> None:
