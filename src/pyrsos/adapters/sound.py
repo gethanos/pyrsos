@@ -100,6 +100,11 @@ class SoundAdapter(ABC):
         self._pending: deque[AdapterEvent] = deque()
         self._wakeup: asyncio.Event | None = None
 
+    @property
+    def busy(self) -> bool:
+        """Whether the channel was busy in the last assessment."""
+        return self._busy is True
+
     # ----------------------------------------------------------- of each modem
 
     @abstractmethod
