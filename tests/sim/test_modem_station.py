@@ -9,12 +9,15 @@ import pytest
 pytest.importorskip("numpy")
 
 from pyrsos.adapters.datac import profile as datac
+from pyrsos.codec.registry import Capability
+from pyrsos.codec.tlv import LinkProfiles
 from pyrsos.demo.modemstation import bench_of, modem_station
-from pyrsos.demo.simstation import CHANNEL_PROFILE, DIAL_HZ
+from pyrsos.demo.simstation import CHANNEL_PROFILE, DIAL_HZ, runtime_station
 from pyrsos.sim import PathModel, Simulation
+from pyrsos.state import BeaconConfig, BeaconState
 from tests.codec2 import needs_codec2
 from tests.sim.test_qsy_runtime import QSY
-from tests.sim.test_runtime_in_simulation import A, B, cfg
+from tests.sim.test_runtime_in_simulation import SIM, A, B, cfg
 from tests.sim_runtime import for_the_modem
 
 pytestmark = needs_codec2
@@ -70,3 +73,17 @@ def test_the_channel_of_the_simulator_decides_what_is_heard() -> None:
     sim.run(until_ms=sim.now_ms + 1_000)
     send()
     assert len(heard) == 2
+
+
+def test_beacons_are_reckoned_with_their_airtime_on_the_link_profile() -> None:
+    # Spec 6.2: T_b is measured on the link profile (decision 0129).
+    beacon = BeaconConfig(A, Capability.DATAGRAM, 7, (LinkProfiles((SIM,)),))
+    config = dataclasses.replace(cfg(A), beacon=beacon)
+    burst = datac.PTT_ON_MS + datac.MODES[datac.ROBUST_MODE].burst_ms
+    for station, airtime in (
+        (runtime_station(Simulation(1), config), 2_000),  # spec 16.1, and a beacon is shorter
+        (modem_station(Simulation(1), for_the_modem(config)), burst),
+    ):
+        machine = station.runtime._beacon_machine
+        assert machine is not None and machine.config.airtime_ms == airtime
+        assert machine.interval_ms(BeaconState(stations=10)) == 10 * airtime * 20  # 5 %

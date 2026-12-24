@@ -486,7 +486,7 @@ class StationRuntime:
         self._discovery_replay = DiscoveryReplay(config.anti_replay_window)
         self._discovery_sequence = rng.randrange(SEQUENCE_SPACE)  # spec 4.4: random start
         self._unknown = UnknownResumeState()
-        self._beacon_machine = BeaconScheduler(config.beacon) if config.beacon else None
+        self._beacon_machine = self._beacons(config.beacon) if config.beacon else None
         self._beacon = BeaconState()
         self._ident = Identification(
             IdentificationConfig(self.callsign, config.identification_interval_ms)
@@ -846,6 +846,13 @@ class StationRuntime:
             ),
             None,
         )
+
+    def _beacons(self, config: BeaconConfig) -> BeaconScheduler:
+        """With the airtime of this station's BEACON on its link profile (spec 6.2,
+        T_b), which the configured one only bounds from below (decision 0129)."""
+        frame = BeaconScheduler(config).frame(BeaconState())
+        airtime = self.port.on_air_ms(encode_frame(frame), True)
+        return BeaconScheduler(replace(config, airtime_ms=max(config.airtime_ms, airtime)))
 
     # ========================================================= the queue
 
