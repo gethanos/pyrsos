@@ -219,6 +219,12 @@ class LocalDisconnect(Event):
 
 
 @dataclass(frozen=True, slots=True)
+class LocalLeave(Event):
+    """The session ends here at once and the peer is told nothing, since it is not
+    where the station goes (decision 0128)."""
+
+
+@dataclass(frozen=True, slots=True)
 class QsyWanted(Event):
     """The initiator wants to move the session (spec 12): answered with ``StartQsy``
     when QSY was negotiated."""
@@ -410,6 +416,12 @@ def _close(
     )
 
 
+def _leave(state: SessionState) -> Step[SessionState]:
+    if state.phase in (Phase.IDLE, Phase.CLOSED):
+        return Step(state)
+    return _close(state, kind="left")
+
+
 # --------------------------------------------------------------- initiator
 
 
@@ -420,6 +432,8 @@ class Initiator:
         self.cfg = config
 
     def step(self, state: SessionState, event: Event, now_ms: int) -> Step[SessionState]:
+        if isinstance(event, LocalLeave):
+            return _leave(state)
         if isinstance(event, RecordsOutstanding) and state.phase is not Phase.CONNECTED:
             return Step(replace(state, outstanding=event.outstanding))
         handler = {
@@ -730,6 +744,8 @@ class Responder:
         self.cfg = config
 
     def step(self, state: SessionState, event: Event, now_ms: int) -> Step[SessionState]:
+        if isinstance(event, LocalLeave):
+            return _leave(state)
         if isinstance(event, RecordsOutstanding):
             return self._outstanding(state, event.outstanding, now_ms)
         handler = {

@@ -125,6 +125,7 @@ from pyrsos.state import (
     LinkPaused,
     LinkResumed,
     LocalDisconnect,
+    LocalLeave,
     MoveRequested,
     Notify,
     Offence,
@@ -436,6 +437,7 @@ class Session:
     qsy_machine: QsyInitiator | QsyResponder | None = None
     move_to: tuple[QsyCandidate, ...] = ()  # the operator's candidates for a move
     quiescing: int | None = None  # the transaction quiescing: no new records start
+    left: bool = False  # ended by ``leave``: it sends nothing of its own any more
 
     @property
     def peer(self) -> str:
@@ -553,6 +555,19 @@ class StationRuntime:
 
     def disconnect(self, key: int, reason: int = 1) -> None:
         self._post(("session", key), LocalDisconnect(reason))
+        self._drain()
+
+    def leave(self, key: int) -> None:
+        """Ends session ``key`` at once without sending anything, for an operator who
+        goes to another frequency, where the peer is not (decision 0128). Its records
+        that were not confirmed are reported as when a link is lost. The peer finds
+        out by its own timers."""
+        session = self.sessions.get(key)
+        if session is None or session.state.phase is Phase.CLOSED:
+            return
+        session.left = True
+        self._tx.remove_where(lambda e: e.key == key)
+        self._post(("session", key), LocalLeave())
         self._drain()
 
     def move(self, key: int, candidates: tuple[QsyCandidate, ...]) -> None:
@@ -1394,6 +1409,10 @@ class StationRuntime:
         not_after_ms: int | None = None,
     ) -> None:
         session_key = owner[1] if len(owner) > 1 else None
+        sender = None if session_key is None else self.sessions.get(session_key)
+        answer = frame.header.type is FrameType.DISCONNECT_ACK  # to a peer heard closing (8.5)
+        if sender is not None and sender.left and not answer:
+            return
         frame = self._with_credit(frame)
         if self._still_queued(frame, session_key):
             # A repeat of a frame still waiting for the channel adds nothing:
