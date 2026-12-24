@@ -461,7 +461,7 @@ def create_app(gw: Gateway) -> FastAPI:
         if result != "ok":
             raise HTTPException(409, result)
         for key in left:
-            rt.disconnect(key)
+            rt.leave(key)  # its peer is on the other frequency (decision 0128)
         works_on_hz = gw.dial().works_on_hz
         log.info("%s chose %s Hz", c.name, works_on_hz)
         return {"works_on_hz": works_on_hz, "sessions_ended": len(left)}

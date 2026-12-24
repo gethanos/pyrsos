@@ -685,4 +685,5 @@ def test_the_operator_chooses_the_frequency_and_a_session_stays_behind(api: Api)
     assert (r.status_code, r.json()["detail"]) == (409, "session_active") and len(answers) == 1
     r = api.http.post(url, headers=operator, json={"end_sessions": True})
     assert r.json()["sessions_ended"] == 1
+    assert api.station.runtime.sessions[key].left  # without a goodbye (decision 0128)
     assert api.station.runtime.sessions[key].state.phase.value == "closed"
