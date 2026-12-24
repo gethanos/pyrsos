@@ -3,8 +3,11 @@
 
 from dataclasses import replace
 
+import pytest
+
 from pyrsos.sim import PathModel, Simulation
 from pyrsos.state import Phase
+from pyrsos.transport.runtime import StationRuntime
 from tests.scenarios import (
     IM,
     SEEDS,
@@ -17,6 +20,7 @@ from tests.scenarios import (
     config,
     overlapping_transmissions,
     recovery_budget,
+    s09,
 )
 
 
@@ -99,3 +103,17 @@ def test_a_session_that_never_settles_is_a_problem_and_a_late_recovery_is_not() 
 
     assert ends_in_recovery(settles=True) == []
     assert ends_in_recovery(settles=False) == ["seed 1: SV1TEU session in Phase.LINK_RECOVERY"]
+
+
+def test_s09_compares_each_callers_own_halves() -> None:
+    """In this seed calls of both stations fail, and A and C once choose the same
+    half: allowed, since spec 4.2 counts reuse per station and peer."""
+    assert s09(1368) == []
+
+
+def test_s09_reports_a_reused_half(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(StationRuntime, "_fresh_half", lambda self, peer, initiator: 7)
+    problems = "\n".join(s09(1))
+    for call in (A, C):
+        assert f"{call} reused a half with B" in problems
+        assert f"B reused a half with {call}" in problems
