@@ -42,3 +42,5 @@
 9. **Evidence.** Five records each over 120 seeds of a channel with loss,
    duplication, reordering and jitter: every one delivered once and ACCEPTED at its
    sender.
+
+*Changed in 0124: where a burst carries fewer than four frames, the sender polls every four parts, not once a burst (point 6).*

@@ -40,7 +40,13 @@ from pyrsos.codec import (
 )
 from pyrsos.codec.callsign import compare_callsigns
 from pyrsos.codec.frames import Body, ChannelRequest, ChannelResult
-from pyrsos.codec.registry import Capability, FrameType, ResumeCause, ResumeStatus
+from pyrsos.codec.registry import (
+    Capability,
+    FrameType,
+    ResumeCause,
+    ResumeStatus,
+    SessionRejectReason,
+)
 from pyrsos.state.interface import (
     Action,
     CancelTimer,
@@ -174,6 +180,14 @@ class FrameSent(Event):
 class FrameNotSent(Event):
     """A frame handed to the radio did not go on the air: its burst failed,
     was cancelled, or was dropped for a busy channel (decision 0033)."""
+
+    frame: Frame
+
+
+@dataclass(frozen=True, slots=True)
+class FrameTooLong(Event):
+    """A discovery frame is longer than the link profile carries: it can never be
+    sent (decision 0125)."""
 
     frame: Frame
 
@@ -455,6 +469,8 @@ class Initiator:
             # matches no request; the responder's accepted-idle deadline (9.2)
             # closes its side.
             return _close(state, kind="cancelled")
+        if isinstance(event, FrameTooLong):  # decision 0125: no repeat would be shorter
+            return _close(state, kind="frame_too_long")
         if isinstance(event, TimerFired) and event.name == "request":
             if state.attempts >= self.cfg.timers.request_retries:
                 return _close(state, kind="failed")
@@ -824,6 +840,8 @@ class Responder:
     def _accepted(self, state: SessionState, event: Event, now_ms: int) -> Step[SessionState]:
         if isinstance(event, TimerFired) and event.name == "idle":
             return Step(replace(state, phase=Phase.CLOSED), (*_cancel_all(), Notify("closed")))
+        if isinstance(event, FrameTooLong):  # decision 0125: the caller is told by a short frame
+            return self._reject(state, SessionRejectReason.RESOURCE_LIMIT, 0, now_ms)
         if isinstance(event, LocalDisconnect):
             # The caller may already count itself connected: tell it, as when
             # connected (decision 0071).

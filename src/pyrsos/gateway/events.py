@@ -11,9 +11,9 @@ Types, as spec 13.2 names them:
 
 - ``station.heard``: a station first heard, or its presence or reachability changed;
 - ``session.<kind>``: every event of the session machines: ``request``,
-  ``connected``, ``rejected``, ``declined``, ``failed``, ``cancelled``, ``closed``,
-  ``link_lost``, ``resumed``, ``channel_open``, ``channel_closed``,
-  ``channel_refused``, ``peer_error``, ``qsy_not_negotiated``;
+  ``connected``, ``rejected``, ``declined``, ``failed``, ``frame_too_long``,
+  ``cancelled``, ``closed``, ``link_lost``, ``resumed``, ``channel_open``,
+  ``channel_closed``, ``channel_refused``, ``peer_error``, ``qsy_not_negotiated``;
 - ``record.<outcome>``: a sent record's final outcome, ``record.accepted``,
   ``record.rejected``, ``record.delivery_unknown`` or ``record.not_sent``;
 - ``message.queued``, ``message.sending``, ``message.delivered``,
