@@ -26,6 +26,13 @@ is the connection manager (Guide 4.1):
   readback then verifies, and a tune past the key-down limit, which the radio
   ends on its own. One with another cause, an emergency stop or a PTT read
   back keyed, needs the operator.
+- **The dial** (decision 0119), on a station with a modem. The operator owns the radio
+  and chooses the frequency Pyrsos works on (``use_frequency``), any frequency. While
+  the dial is elsewhere, or none was chosen, Pyrsos is **paused**: a state of its
+  own, no fault and no inhibit, in which the station's bursts are held back. It goes
+  on by itself once the dial is back, and never follows or moves the dial by itself.
+  Each read of the dial counts: the health reads', the controller's own before it
+  keys, and a tune's.
 - **Tunes.** ``tune`` starts the radio's own tuner on the operator's request,
   under a grant like any transmission (spec 13.2, 13.3; decision 0090): on the
   frequency the operator names, the key-down limit reserved in the duty cycle.
@@ -157,8 +164,14 @@ class StationRadio:
         first_pause_s: float = 1.0,
         max_pause_s: float = 30.0,
         lines: Lines | None = None,
+        modem: bool = False,
         **ptt_timing: float,
     ) -> None:
+        self.modem = modem
+        self.works_on_hz: int | None = None  # the frequency the operator chose
+        # hears where the station may work: that frequency, or None while paused
+        self.on_working: Callable[[int | None], None] | None = None
+        self._working_hz: int | None = None  # as last told
         self.settings = settings
         self.clock = clock
         self.policy = policy
@@ -196,8 +209,14 @@ class StationRadio:
             self.ptt = RadioPtt(client, self.settings.ptt, owned.port, **self.ptt_timing)
             scheduler = LoopScheduler(self.clock)
             self.controller = TxController(
-                self.clock, scheduler, self.ptt, self.policy, spawn=scheduler.spawn, modem=False
+                self.clock,
+                scheduler,
+                self.ptt,
+                self.policy,
+                spawn=scheduler.spawn,
+                modem=self.modem,
             )
+            self.controller.on_dial = self._dial_read
         else:
             self.ptt.client = client
             self.ptt.port = owned.port
@@ -242,6 +261,7 @@ class StationRadio:
             self._tell("radio.tune_failed", failed)
             return False
         if done:
+            self._dial_read(frequency_hz)
             assert grant.keyed_at is not None and grant.ended_at is not None
             seconds = round((grant.ended_at - grant.keyed_at) / 1000, 1)
             completed: dict[str, Any] = {"frequency_hz": frequency_hz, "seconds": seconds}
@@ -265,10 +285,49 @@ class StationRadio:
         assert self.ptt is not None
         answer = await (await self.ptt.connection()).command("get_freq")
         try:
-            self.frequency_hz = round(float(answer["Frequency"]))
+            frequency_hz = round(float(answer["Frequency"]))
         except (KeyError, ValueError):
             raise RigctldError(f"the radio's frequency cannot be read from {answer}") from None
         self.ptt.healthy = True
+        self._dial_read(frequency_hz)
+
+    # ------------------------------------------------------------- the dial
+
+    @property
+    def paused(self) -> bool:
+        """The dial is not on the frequency the operator chose, or none was chosen."""
+        return self.modem and (self.works_on_hz is None or self.frequency_hz != self.works_on_hz)
+
+    def _dial_read(self, frequency_hz: int) -> None:
+        self.frequency_hz = frequency_hz
+        self._tell_working()
+
+    def work_on(self, frequency_hz: int | None) -> None:
+        """The frequency the operator chose, now or before the gateway was started
+        again; None: none was ever chosen."""
+        self.works_on_hz = frequency_hz
+        self._tell_working()
+
+    def _tell_working(self) -> None:
+        working_hz = None if self.paused else self.works_on_hz
+        if working_hz != self._working_hz:
+            self._working_hz = working_hz
+            if self.on_working is not None:
+                self.on_working(working_hz)
+
+    async def use_frequency(self) -> str:
+        """The operator's choice: Pyrsos works where the dial is now, whatever that
+        frequency is. Returns "ok", or why the dial cannot be read."""
+        if self.controller is None or self.ptt is None or not self.ptt.healthy:
+            return "radio_unhealthy"
+        if not self.controller.idle:
+            return "radio_busy"
+        try:
+            await self._read_health()
+        except RigctldError:
+            return "radio_unhealthy"
+        self.work_on(self.frequency_hz)
+        return "ok"
 
     def _unhealthy(self, reason: str) -> None:
         self._told_held = False

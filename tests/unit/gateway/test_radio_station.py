@@ -35,7 +35,7 @@ QUICK = {"settle_s": 0.1, "confirm_s": 0.1, "poll_s": 0.05}  # line PTT: no CAT 
 
 
 def request(airtime_ms: int) -> TxRequest:
-    return TxRequest(1, 14_100_000, (300, 2800), airtime_ms)
+    return TxRequest(1, 14_074_000, (300, 2800), airtime_ms)
 
 
 def run(coro: Callable[[], Any]) -> Any:
@@ -107,8 +107,8 @@ def test_health_reads_never_run_during_a_grant_or_its_readback(tmp_path: Path) -
             await asyncio.sleep(0.3)  # health reads while idle
             assert emulated.heard.count("FA") >= 3
             grant = await controller.request(request(800))
-            start = len(emulated.heard)
             async with grant:
+                start = len(emulated.heard)  # its own look at the dial is before it keys
                 await asyncio.sleep(0.6)
             await until(lambda: controller.idle)  # the readback is done
             during = emulated.heard[start:]
@@ -490,6 +490,49 @@ def test_a_tune_past_the_key_down_limit_is_lifted_once_the_radio_ends_it(tmp_pat
             manager.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await manager
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_turned_dial_pauses_and_the_operator_chooses_any_frequency(tmp_path: Path) -> None:
+    # Decision 0119: the operator owns the radio. A dial elsewhere is a state, not a
+    # fault; Pyrsos goes on by itself when it is back, and works elsewhere only when told.
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, policy=TUNING, timing=READBACK, modem=True)
+        s.plug(emulated)
+        working: list[int | None] = []
+        s.radio.on_working = working.append
+        await s.radio.open()
+        controller = s.radio.controller
+        assert controller is not None
+        controller.adapter_ready()
+        controller.channel_assessed(False, 0)
+        manager = asyncio.create_task(s.radio.run())
+        try:
+            assert s.radio.paused and not working  # none was ever chosen
+            assert await s.radio.use_frequency() == "ok"
+            assert not s.radio.paused and working == [14_074_000]
+            emulated.frequency = "00005351500"
+            await until(lambda: s.radio.paused)
+            assert working[-1] is None and s.radio.works_on_hz == 14_074_000
+            emulated.frequency = "00014074000"
+            await until(lambda: not s.radio.paused)
+            assert working == [14_074_000, None, 14_074_000]
+            assert await (await s.radio.tune(7_100_000))  # a tune leaves the dial there
+            assert s.radio.paused and s.radio.frequency_hz == 7_100_000
+            assert await s.radio.use_frequency() == "ok" and working[-1] == 7_100_000
+            assert controller.inhibited is None and not s.events
+            await controller.emergency_stop()  # a frequency is chosen while stopped, too
+            emulated.frequency = "00005351500"
+            await until(lambda: s.radio.paused)
+            assert await s.radio.use_frequency() == "ok" and not s.radio.paused
+            assert controller.inhibited == "emergency_stop"
+            s.radio.ptt.healthy = False  # type: ignore[union-attr]
+            assert await s.radio.use_frequency() == "radio_unhealthy"
+        finally:
+            manager.cancel()
+            await asyncio.gather(manager, return_exceptions=True)
 
     with KenwoodRadio() as emulated:
         run(lambda: go(emulated))

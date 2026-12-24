@@ -147,6 +147,8 @@ class StandIn:
                             await asyncio.sleep(self.key_delay_s)
                         self.ptt = int(args[0])
                         answer = "set_ptt: " + args[0] + "\nRPRT 0\n"
+                    elif name == "get_freq":
+                        answer = "get_freq:\nFrequency: 14100000\nRPRT 0\n"
                     else:
                         answer = f"get_ptt:\nPTT: {self.ptt}\nRPRT 0\n"
                 with contextlib.suppress(ConnectionError):
@@ -433,7 +435,7 @@ def test_the_controller_on_a_real_rigctld_ends_cuts_and_inhibits() -> None:
             ctl = TxController(clock, scheduler, ptt, policy, spawn=scheduler.spawn)
             ctl.adapter_ready()
             ctl.channel_assessed(False, -1_000_000)
-            req = TxRequest(1, 14_100_000, (300, 2800), est_airtime_ms=300)
+            req = TxRequest(1, 14_074_000, (300, 2800), est_airtime_ms=300)
             async with await ctl.request(req) as grant:
                 assert radio.transmitting
                 await asyncio.sleep(0.6)  # longer than the airtime: the watchdog ends it

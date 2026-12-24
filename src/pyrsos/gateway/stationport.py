@@ -5,8 +5,10 @@ decision 0119).
 ``StationPort`` is the runtime's radio (``RadioPort``): it sends one burst at a time,
 keyed through the transmit controller, tells the runtime how it ended, and passes
 on what the modem hears and says of itself. It is the same over a simulated modem
-and a real one; what depends on the modem and the radio, such as how long a burst
-keeps the radio, its subclasses say.
+and a real one: the controller's ``spawn`` completes the work at once in the
+simulator, and runs it on the event loop on a real radio, where keying takes time.
+What depends on the modem and the radio, such as how long a burst keeps the
+radio, its subclasses say.
 """
 
 from __future__ import annotations
@@ -63,9 +65,14 @@ class StationPort:
     degraded: tuple[str, ...] = ()  # what the adapter last said is reduced (DEGRADED)
     channel_profile: int = 0  # what the operator authorized the station's bursts under
     dial_hz: int = 0  # where the radio is: the controller checks each burst there
+    # The dial is not where the station works (decision 0119): nothing is sent, and what
+    # is heard is another frequency's.
+    paused: bool = False
     # The adapter's Metrics reports, with their age in milliseconds.
     on_metrics: Callable[[Metrics, int], None] | None = None
     _left: bool = False  # the current job's burst completed on the air
+    _starting: bool = False  # inside ``transmit``, which can still refuse
+    _refused: tuple[str, int | None] | None = None
 
     def __post_init__(self) -> None:
         self.tracker = JobTracker(self.adapter.capabilities)
@@ -113,28 +120,57 @@ class StationPort:
             run_now(self.adapter.cancel(self._job))
 
     def transmit(self, frames: tuple[bytes, ...], robust: bool) -> tuple[str, int | None] | None:
+        if self.paused:
+            return "paused", None
         job = TxJob(frames, robust=robust, pollable_last=False)
         request = TxRequest(
             self.channel_profile, self.dial_hz, self.passband_hz(job), self.reserved_ms(job)
         )
         try:
             grant = run_now(self.controller.request(request))
-            run_now(grant.__aenter__())
         except TxDenied as denied:
-            at = self.controller.retry_at(request) if denied.reason == "duty_cycle" else None
-            return denied.reason, None if at is None else self.scheduler_time(at)
+            return self._refusal(request, denied)
+        self._refused, self._starting = None, True
+        self.controller.spawn(self._send(job, request, grant))
+        self._starting = False
+        return self._refused
+
+    def _refusal(self, request: TxRequest, denied: TxDenied) -> tuple[str, int | None]:
+        at = self.controller.retry_at(request) if denied.reason == "duty_cycle" else None
+        return denied.reason, None if at is None else self.scheduler_time(at)
+
+    async def _send(self, job: TxJob, request: TxRequest, grant: Grant) -> None:
+        """Keys the radio and gives the modem the job. A radio that takes time answers
+        after ``transmit`` has returned; a refusal then goes to the runtime's
+        ``not_keyed`` (decision 0122), and is the answer of ``transmit`` otherwise."""
         try:
-            job_id = run_now(self.adapter.submit(job))
+            await grant.__aenter__()
+        except TxDenied as denied:
+            self._not_keyed(*self._refusal(request, denied))
+            return
+        try:
+            job_id = await self.adapter.submit(job)
         except Exception:
             # Refused (QueueFull) or failed: no job, so no event will ever end this
             # grant. Release it now; nothing was sent (decision 0079).
-            run_now(grant.__aexit__(None, None, None))
-            return "adapter_refused", None
+            await grant.__aexit__(None, None, None)
+            if self._starting:
+                self._refused = "adapter_refused", None
+            elif self.runtime is not None:
+                # Once the radio was keyed for it, a burst the modem keeps refusing must
+                # come to an end: it counts as failed, which has a limit (decision 0035).
+                self.runtime.transmitted(False)
+            return
         self._grant, self._job, self._left = grant, job_id, False
         violation = self.tracker.submitted(job_id, self.adapter.clock.monotonic_ms())
         if violation is not None:
             self.violations.append(violation)
-        return None
+
+    def _not_keyed(self, reason: str, retry_at: int | None) -> None:
+        if self._starting:
+            self._refused = reason, retry_at
+        elif self.runtime is not None:
+            self.runtime.not_keyed(reason, retry_at)
 
     def _metrics(self, m: Metrics) -> None:
         """An adapter's Metrics report (spec 11.6; decision 0078): its quality class
@@ -174,6 +210,8 @@ class StationPort:
         elif isinstance(event, Metrics):
             self._metrics(event)
         elif isinstance(event, RxFrame):
+            if self.paused:
+                return
             if self.on_link is not None:
                 self.on_link(event.snr_db, event.mode)
             self.runtime.receive(event.data, event.snr_db, event.mode, event.at_ms)
@@ -187,8 +225,17 @@ class StationPort:
                 self._left = True  # the whole burst went on the air under the grant
             if event.state in _TERMINAL:
                 self._grant, self._job = None, None
-                run_now(grant.__aexit__(None, None, None))
-                self.runtime.transmitted(self._sent(event.state, grant))
+                sent = self._sent(event.state, grant)
+                if not sent:  # it failed or broke off: an early end like any other
+                    self.controller.cut(grant, f"job {event.state.value}")
+                # PTT first. The runtime hears of the end as soon as the radio is being
+                # unkeyed, not after its readback: its waits run from the burst's end.
+                self.controller.spawn(grant.__aexit__(None, None, None))
+                self.controller.spawn(self._report(sent))
+
+    async def _report(self, sent: bool) -> None:
+        assert self.runtime is not None
+        self.runtime.transmitted(sent)
 
     def _sent(self, state: JobState, grant: Grant) -> bool:
         """Whether a finished job's frame counts as sent (decision 0079). A burst

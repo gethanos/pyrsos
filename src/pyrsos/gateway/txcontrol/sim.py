@@ -23,6 +23,7 @@ class SimRadio:
     tune_reads: int = 0
     tuned_at: list[int] = field(default_factory=list)
     dial_hz: int = 0
+    reads_hz: int | None = None  # what its dial reads; None: the station's port has the dial
 
     async def key(self) -> None:
         self.keyed = True
@@ -41,6 +42,9 @@ class SimRadio:
             self.tune_reads -= 1
             return False
         return not self.keyed
+
+    async def where(self) -> int | None:
+        return self.reads_hz
 
     async def dial(self, dial_hz: int) -> None:
         self.dial_hz = dial_hz
