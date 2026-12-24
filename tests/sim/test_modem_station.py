@@ -15,6 +15,7 @@ from pyrsos.sim import PathModel, Simulation
 from tests.codec2 import needs_codec2
 from tests.sim.test_qsy_runtime import QSY
 from tests.sim.test_runtime_in_simulation import A, B, cfg
+from tests.sim_runtime import for_the_modem
 
 pytestmark = needs_codec2
 
@@ -24,7 +25,7 @@ def test_the_timers_are_reckoned_with_the_adapters_airtimes() -> None:
     # the first ACK wait is the link profile's.
     sim = Simulation(1)
     config = dataclasses.replace(cfg(A), qsy=QSY)
-    station = modem_station(sim, config)
+    station = modem_station(sim, for_the_modem(config))
     used = station.runtime.cfg
     assert used.ack_initial_ms == 10_000 and used.qsy is not None
     burst = datac.PTT_ON_MS + datac.MODES[datac.ROBUST_MODE].burst_ms
@@ -34,7 +35,7 @@ def test_the_timers_are_reckoned_with_the_adapters_airtimes() -> None:
 
 def test_only_the_modes_that_fit_the_stations_channel_are_used() -> None:
     sim = Simulation(1)
-    station = modem_station(sim, cfg(A))
+    station = modem_station(sim, for_the_modem(cfg(A)))
     port = station.port
     assert station.adapter.rate._permitted == frozenset(datac.MODES)  # type: ignore[attr-defined]
     low, high = datac.MODES[datac.ROBUST_MODE].audio_hz
@@ -46,7 +47,7 @@ def test_only_the_modes_that_fit_the_stations_channel_are_used() -> None:
 
 def test_the_channel_of_the_simulator_decides_what_is_heard() -> None:
     sim = Simulation(1, PathModel(loss=0.0, snr_db=8.0))
-    a, b = modem_station(sim, cfg(A)), modem_station(sim, cfg(B))
+    a, b = modem_station(sim, for_the_modem(cfg(A))), modem_station(sim, for_the_modem(cfg(B)))
     heard: list[tuple[float | None, int]] = []
     b.port.on_link = lambda snr_db, mode: heard.append((snr_db, mode))
     a.runtime.start()

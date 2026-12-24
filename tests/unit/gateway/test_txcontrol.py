@@ -146,7 +146,7 @@ def test_watchdog_ends_a_transmission_at_its_planned_airtime() -> None:
     grant = asyncio.run(ctl.request(REQ))
     asyncio.run(grant.__aenter__())
     sim.run()  # nobody exits the grant; the watchdog fires at 2 s
-    assert not radio.keyed and grant.cut_by_watchdog and grant.ended_at == 2_000
+    assert not radio.keyed and grant.cut and grant.ended_at == 2_000
     asyncio.run(grant.__aexit__(None, None, None))  # a late exit changes nothing
     assert ctl.policy.duty.used_ms(2_000) == 2_000
 
@@ -471,7 +471,7 @@ def test_the_watchdog_cuts_a_key_command_that_hangs() -> None:
         grant = await ctl.request(req)
         entering = asyncio.ensure_future(grant.__aenter__())
         await asyncio.sleep(0.3)
-        assert grant.cut_by_watchdog and not grant.keyed
+        assert grant.cut and not grant.keyed
         radio.key_gate.set()  # the hung command finally keys the radio
         with pytest.raises(TxDenied) as e:
             await entering
@@ -495,7 +495,7 @@ def test_nothing_keys_while_an_earlier_key_command_is_still_out() -> None:
         grant = await ctl.request(req)
         entering = asyncio.ensure_future(grant.__aenter__())
         await asyncio.sleep(0.3)  # the watchdog fired; its readback said released
-        assert grant.cut_by_watchdog and ctl._grant is None and not radio.keyed
+        assert grant.cut and ctl._grant is None and not radio.keyed
         assert ctl.inhibited is None
         with pytest.raises(TxDenied) as e:
             await ctl.request(req)  # the gap: before the original key returns

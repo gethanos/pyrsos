@@ -224,6 +224,7 @@ def test_the_controller_releases_cat_ptt_after_a_cancelled_key() -> None:
                 await entering
             assert ctl.inhibited == "ptt_unverified"
             await until(lambda: rig.ptt == 0 and (1, "set_ptt 0") in rig.heard)
+            await until(lambda: ctl.idle)  # its early end has read PTT back
             assert await ctl.recovered()  # read back over the new connection
         finally:
             await ptt.client.close()
@@ -436,7 +437,7 @@ def test_the_controller_on_a_real_rigctld_ends_cuts_and_inhibits() -> None:
             async with await ctl.request(req) as grant:
                 assert radio.transmitting
                 await asyncio.sleep(0.6)  # longer than the airtime: the watchdog ends it
-                assert grant.cut_by_watchdog and not radio.transmitting
+                assert grant.cut and not radio.transmitting
             await settled(ctl)
             assert ctl.inhibited is None and not ptt.keyed
             radio.stuck = True

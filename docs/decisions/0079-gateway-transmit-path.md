@@ -36,3 +36,5 @@
    before.
 
 *Changed in 0090: a built-in tuner reached through rigctld is allowed, with the bands where a tune may transmit (point 6); external tuners and tune_on_new_frequency stay refused.*
+
+*Changed in 0119: point 3 holds for every early end of a transmission, not only the watchdog's.*

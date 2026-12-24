@@ -12,6 +12,7 @@ from typing import cast
 
 from pyrsos.adapters.datac import profile
 from pyrsos.adapters.datac.adapter import DatacAdapter
+from pyrsos.gateway.link import fitted
 from pyrsos.gateway.txcontrol import DutyCycle, SimRadio, TxController, TxPolicy
 from pyrsos.link_api import TxJob
 from pyrsos.sim.audiobench import AudioBench
@@ -19,7 +20,7 @@ from pyrsos.sim.clock import StationClock
 from pyrsos.sim.station import SimAdapter
 from pyrsos.transport.halves import HalfHistory
 from pyrsos.transport.runtime import RuntimeConfig, StationRuntime
-from tests.sim_runtime import BAND_HZ, CHANNEL_PROFILE, SimPort, run_now
+from tests.sim_runtime import BAND_HZ, CHANNEL_PROFILE, SimPort, for_the_modem, run_now
 
 
 class DatacPort(SimPort):
@@ -56,7 +57,7 @@ def datac_station(
     port = DatacPort(cast(SimAdapter, adapter), controller)
     halves = HalfHistory(clock.monotonic_ms, clock.utc_s, None, first_run=True)
     runtime = StationRuntime(
-        config.for_adapter(adapter.capabilities),
+        fitted(for_the_modem(config), adapter.capabilities),
         clock,
         sim,
         port,

@@ -22,6 +22,7 @@ from functools import partial
 
 from pyrsos.adapters.sim import profile as sim_profile
 from pyrsos.codec.registry import Capability
+from pyrsos.gateway.link import fitted
 from pyrsos.gateway.txcontrol import (
     DutyCycle,
     Grant,
@@ -40,6 +41,7 @@ from pyrsos.link_api import (
     JobState,
     JobTracker,
     Metrics,
+    ProfileRef,
     RxFrame,
     TimingDecl,
     TxJob,
@@ -91,8 +93,9 @@ class SimPort:
         self.on_event(self.adapter.assessment())
 
     def _cut(self) -> None:
-        """The watchdog cut PTT: ask the adapter to stop the job as well. Its end
-        is then reported as not sent, whatever it says (decision 0079)."""
+        """The controller ended the transmission early: the modem stops as well. The
+        job's end is then reported as not sent, whatever the modem says (decisions
+        0079, 0119)."""
         if self._job is not None:
             run_now(self.adapter.cancel(self._job))
 
@@ -210,7 +213,7 @@ class SimPort:
                 self.violations.append(violation)
             grant = self._grant
             assert grant is not None
-            if event.state is JobState.TX_COMPLETED and not grant.cut_by_watchdog:
+            if event.state is JobState.TX_COMPLETED and not grant.cut:
                 self._left = True  # the whole burst went on the air under the grant
             if event.state in _TERMINAL:
                 self._grant, self._job = None, None
@@ -221,13 +224,13 @@ class SimPort:
         """Whether a finished job's frame counts as sent (decision 0079). A burst
         that completed on the air before PTT dropped was sent, even if the job
         failed after it (a link-ARQ step, say): the peer may have it, and the
-        protocol's own acknowledgements settle the rest. A burst the watchdog cut
+        protocol's own acknowledgements settle the rest. A burst the controller cut
         was not, whatever the adapter reports afterwards: the controller could no
         longer vouch for it, so it goes again and the peer's duplicate handling
         covers a copy that did arrive."""
         if self._left:
             return True
-        return state is JobState.COMPLETED and not grant.cut_by_watchdog
+        return state is JobState.COMPLETED and not grant.cut
 
 
 @dataclass
@@ -251,10 +254,12 @@ def runtime_station(
     radio: SimRadio | None = None,
     timing_uncertainty_ms: int = sim_profile.TIMING_UNCERTAINTY_MS,
     rx_late_ms: int = 0,
+    link_profiles: tuple[ProfileRef, ...] | None = None,
 ) -> RuntimeStation:
     """A simulated station running ``StationRuntime``; call ``runtime.start()``.
-    The last two set what the adapter declares about its timing and a timing
-    error it does not declare (``Simulation.add_station``)."""
+    ``timing_uncertainty_ms`` and ``rx_late_ms`` set what the adapter declares about
+    its timing and a timing error it does not declare (``Simulation.add_station``);
+    ``link_profiles``, that it has other link profiles than its own (S04)."""
     name = config.station.callsign
     adapter = sim.add_station(
         name,
@@ -265,6 +270,8 @@ def runtime_station(
         timing_uncertainty_ms=timing_uncertainty_ms,
         rx_late_ms=rx_late_ms,
     )
+    if link_profiles is not None:
+        adapter.capabilities = dataclasses.replace(adapter.capabilities, profiles=link_profiles)
     return assemble(
         sim,
         config,
@@ -288,9 +295,9 @@ def assemble(
 ) -> RuntimeStation:
     """The station around ``adapter``: its transmit controller, port and runtime."""
     name = config.station.callsign
-    # The frame and burst sizes are the link profile's, as the adapter declares them
-    # (spec 11.1, decision 0044).
-    config = config.for_adapter(adapter.capabilities)
+    # The link profile, with its frame and burst sizes, is the adapter's (spec 11.1,
+    # decisions 0044 and 0117); a station that names another does not start.
+    config = fitted(config, adapter.capabilities)
     config, qsy_off = _qsy_within_timing(config, adapter.capabilities.timing)
     policy = TxPolicy(
         frozenset({CHANNEL_PROFILE}),
