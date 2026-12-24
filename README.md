@@ -52,7 +52,8 @@ It starts the gateway in setup mode and prints an address and a setup code. Open
 a browser on the same computer, or through the SSH tunnel it shows, type the code, choose your
 radio, enter your callsign and press **Set up**. The gateway tests the radio and starts the
 station, which keeps its settings in `~/pyrsos-station.toml`; the same line starts it from then
-on. There is no modem yet, so the station controls the radio but sends no messages over the air.
+on. Setup does not offer the modem yet, so the station controls the radio but sends no messages over
+the air.
 To sign in again later, or from another browser, make a sign-in token, with a name of your
 choice:
 
@@ -156,10 +157,13 @@ on Linux. Messages do not pass through a modem yet, so nothing is sent over the 
   experimental one. In simulation, two whole gateways exchange messages through the modem over
   fading channels, each delivered once across lost links and restarts, and each direction
   chooses its speed by what arrives
-  ([decision 0117](docs/decisions/0117-the-same-tests-on-the-real-modem.md)).
-- **Not yet:** the modem on a sound card, messages over a real radio, and moving off the calling frequency on
-  the air. Those are the next milestones, in the
-  [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).
+  ([decision 0117](docs/decisions/0117-the-same-tests-on-the-real-modem.md)). The gateway can run
+  the modem on a sound card ([decision 0119](docs/decisions/0119-the-modem-on-sound-cards.md)): two
+  gateways exchange messages in real time through virtual cards and emulated radios. The operator
+  chooses the frequency, and Pyrsos pauses while the dial is elsewhere. Setup does not
+  offer it yet, and it has not run on a real card or radio.
+- **Not yet:** messages over a real radio, and moving off the calling frequency on the air. Those are
+  the next milestones, in the [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).
 
 > ⚠️ **Not on the air yet.** Pyrsos has not been tested over a radio link. Until field testing is
 > complete, use on the air is for testing, and no message should depend on it. Operators use it at

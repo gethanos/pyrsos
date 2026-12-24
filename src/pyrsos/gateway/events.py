@@ -22,6 +22,8 @@ Types, as spec 13.2 names them:
 - ``radio.fault`` and ``radio.recovered``: a persistent radio, audio or adapter fault;
 - ``radio.tune_started``, then ``radio.tune_completed`` or ``radio.tune_failed``:
   a tune of the radio's built-in tuner (decision 0090);
+- ``radio.working`` and ``radio.paused``: the dial is on the frequency the operator
+  chose, or left it (decision 0119);
 - ``link.metrics``: what the modem reports about the link.
 
 What a client sees follows its role: viewers get station, session, radio and

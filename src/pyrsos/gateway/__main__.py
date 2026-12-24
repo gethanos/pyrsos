@@ -14,17 +14,21 @@ It runs next to the radio, in this order:
 2. the connection manager, which watches the radio and recovers it;
 3. the API on the station file's address, with the web interface and events.
 
-No modem comes before M7, and a station without one is a station of its own
-(decision 0089): no runtime starts, no discovery or beacon is sent, and nothing
-is queued for a modem that does not exist. The API serves the radio, the
-station's state, setup and events; sessions and message submissions answer
-503 ``no_modem_configured``. The radio side authorizes only what the station
-file allows: with a built-in tuner, a tune the operator asks for, within the
-tuner's bands (decision 0090); nothing else keys the radio before a modem (the
-PTT test is ``ptt_test.py``).
+With a ``[modem]`` in the station file (decision 0119) the station's runtime
+and its modem on the sound card start after the radio; the card may be missing
+or in use, which leaves the modem unavailable, with the reason, until it can be
+opened. A station without a modem is a station of its own (decision 0089): no
+runtime starts, no discovery or beacon is sent, and nothing is queued for a
+modem that does not exist. The API serves the radio, the station's state, setup
+and events; sessions and message submissions answer 503
+``no_modem_configured``. The radio side authorizes only what the station file
+allows: with a built-in tuner, a tune the operator asks for (decision 0090), and
+with a modem the station's bursts, on the frequency the operator chose; while the
+dial is elsewhere the station is paused (the PTT test is ``ptt_test.py``).
 
-SIGINT or SIGTERM stops the API, then the connection manager; the radio's port
-is closed, which drops its lines, and the store is closed.
+SIGINT or SIGTERM stops the API, then whatever transmits: the modem falls silent,
+PTT is released and read back. Then the sound card, the connection manager and
+the radio's port are closed, which drops its lines, and the store is closed.
 
 Started with a station file path where no file exists, the gateway runs in
 setup mode instead (decision 0094; ``api/setup_mode.py``): it opens the store
@@ -43,17 +47,18 @@ import contextlib
 import signal
 import socket
 import sys
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pyrsos.codec.clock import Clock
-from pyrsos.gateway.api.app import Gateway, create_app
+from pyrsos.gateway.api.app import Dial, Gateway, create_app
 from pyrsos.gateway.api.setup_mode import SetupMode, announce, create_setup_app
 from pyrsos.gateway.clock import SystemClock
 from pyrsos.gateway.config import GatewayConfig, LogConfig
 from pyrsos.gateway.events import EventBus
+from pyrsos.gateway.im import ImService
 from pyrsos.gateway.logs import build_info, setup_logging
 from pyrsos.gateway.radio.discovery import Discovery, discover
 from pyrsos.gateway.radio.hamlib import Hamlib
@@ -70,7 +75,11 @@ from pyrsos.gateway.startup import Started, StartupError, start
 from pyrsos.gateway.station_setup import STORE_NAME, remove_stale_temporaries
 from pyrsos.gateway.store import Store
 
+if TYPE_CHECKING:
+    from pyrsos.gateway.modem import StationModem
+
 SETUP_PORT = 8080
+SHUTDOWN_S = 5.0  # for a transmission's early end and its readback
 
 
 @dataclass
@@ -80,6 +89,31 @@ class Running:
     started: Started
     radio: StationRadio
     gateway: Gateway
+    modem: StationModem | None = None
+
+    async def run(self) -> None:
+        """The connection manager, and the station on its modem, until cancelled. The
+        radio outlives the modem: a transmission under way is ended first, and PTT
+        read back."""
+        radio = asyncio.create_task(self.radio.run())
+        modem = None
+        if self.modem is not None:
+            self.modem.runtime.start()
+            modem = asyncio.create_task(self.modem.run())
+        try:
+            await asyncio.wait({radio})  # until cancelled, which leaves both running
+        finally:
+            controller = self.radio.controller
+            if modem is not None and controller is not None:
+                controller.shut_down()
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(SHUTDOWN_S):
+                        while not controller.idle:
+                            await asyncio.sleep(0.02)
+                modem.cancel()
+                await asyncio.gather(modem, return_exceptions=True)
+            radio.cancel()
+            await asyncio.gather(radio, return_exceptions=True)
 
     async def close(self) -> None:
         await self.radio.close()  # closing the port drops its lines
@@ -92,6 +126,7 @@ async def open_station(
     find_devices: Callable[[], Discovery] | None = None,
     clock: Clock | None = None,
     to_stderr: bool = True,
+    modem_options: Mapping[str, Any] | None = None,
     **radio_options: Any,
 ) -> Running:
     """Start-up on the real radio; raises StartupError when the gateway cannot
@@ -116,8 +151,10 @@ async def open_station(
                 f'tuner.kind is "builtin", but Hamlib cannot start the tuner of model'
                 f" {r.hamlib_model} (it offers no TUNE operation)"
             )
-        policy = station_policy(config)  # with a built-in tuner, tunes (decision 0090)
-        station = StationRadio(settings(r, caps), clock, policy, **radio_options)
+        policy = station_policy(config)
+        station = StationRadio(
+            settings(r, caps), clock, policy, modem=config.modem.kind != "none", **radio_options
+        )
         opened.append(station)
         return await station.open()
 
@@ -127,21 +164,64 @@ async def open_station(
         for station in opened:
             await station.close()
         raise
-    station = opened[0]
+    try:
+        return _assembled(started, opened[0], clock, modem_options or {})
+    except BaseException:
+        await opened[0].close()
+        started.store.close()
+        raise
+
+
+def _assembled(
+    started: Started, station: StationRadio, clock: Clock, modem_options: Mapping[str, Any]
+) -> Running:
+    """The gateway around the opened radio: its modem, its API's view and its events."""
     controller = station.controller
     assert controller is not None and station.ptt is not None
     station.faults = started.faults
     if started.inhibited is not None:
         controller.inhibit(started.inhibited)  # start-up's PTT check (spec 13.3)
     events = EventBus(clock.utc_s, monotonic_ms=clock.monotonic_ms)
-    events.attach(None, None, started.faults)
+    modem, im = None, None
+    if started.config.modem.kind != "none":
+        # Not before: the modem's audio needs NumPy, which other stations do not.
+        try:
+            from pyrsos.gateway.modem import Codec2Error, StationModem
+        except ImportError as e:
+            raise StartupError(f"the modem needs the extra 'modem': {e}") from e
+        try:
+            modem = StationModem(
+                started.config,
+                clock,
+                controller,
+                started.faults,
+                started.store,
+                **modem_options,
+            )
+        except Codec2Error as e:
+            raise StartupError(f"cannot start the modem: {e}") from e
+        im = ImService(modem.runtime, started.store, started.config.im_max_text)
+        modem.port.on_link = events.link_metrics
+        modem.port.on_metrics = events.adapter_metrics
+        started.logger.warning(
+            "the modem is experimental and not tested on a radio yet: make first tests into a dummy"
+            " load"
+        )
+    events.attach(None if modem is None else modem.runtime, im, started.faults)
+
+    async def use_frequency() -> str:
+        result = await station.use_frequency()
+        if result == "ok" and station.works_on_hz is not None:
+            started.store.set_working_frequency(station.works_on_hz)
+        return result
+
     version, commit = build_info()
     ptt = station.ptt
     gateway = Gateway(
         started.config,
-        None,
+        None if modem is None else modem.runtime,
         started.store,
-        None,
+        im,
         version,
         commit,
         inhibited=lambda: controller.inhibited,
@@ -151,6 +231,9 @@ async def open_station(
         tune=station.tune if started.config.tuner.kind == "builtin" else None,
         stop=controller.emergency_stop,
         recover=controller.recover,
+        dial=lambda: Dial(station.frequency_hz, station.works_on_hz, station.paused),
+        use_frequency=None if modem is None else use_frequency,
+        modem_unavailable=lambda: None if modem is None else modem.unavailable,
     )
     log = started.logger
 
@@ -168,7 +251,25 @@ async def open_station(
             log.warning("tune failed on %d Hz: %s%s", frequency, data["reason"], detail)
 
     station.on_tune = told
-    return Running(started, station, gateway)
+    if modem is not None:
+        port = modem.port
+
+        def working(dial_hz: int | None) -> None:
+            port.work_on(dial_hz)
+            where = {"dial_hz": station.frequency_hz, "works_on_hz": station.works_on_hz}
+            if dial_hz is None:
+                log.info("paused: the dial is at %(dial_hz)s Hz, not %(works_on_hz)s Hz", where)
+            else:
+                log.info("working on %d Hz", dial_hz)
+            events.publish("radio.paused" if dial_hz is None else "radio.working", where)
+
+        station.on_working = working
+        station.work_on(started.store.working_frequency())
+        if station.works_on_hz is None:
+            log.info("paused: the operator has not chosen a frequency yet")
+        elif station.paused:
+            log.info("paused until the dial is on %d Hz", station.works_on_hz)
+    return Running(started, station, gateway, modem)
 
 
 async def until_signal(
@@ -236,11 +337,14 @@ async def serve(running: Running) -> None:
     """The connection manager and the API, until SIGINT or SIGTERM."""
     api = running.started.config.api
     log = running.started.logger
-    manager = asyncio.create_task(running.radio.run())
+    manager = asyncio.create_task(running.run())
     log.info(
-        "serving on %s:%d; no modem configured: the radio side only (decision 0089)",
+        "serving on %s:%d; %s",
         api.listen,
         api.port,
+        "no modem configured: the radio side only (decision 0089)"
+        if running.modem is None
+        else f"modem {running.started.config.modem.kind}",
     )
     print(running_note(running.started.config, socket.gethostname()), flush=True)
     try:

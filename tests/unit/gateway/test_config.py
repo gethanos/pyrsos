@@ -9,6 +9,7 @@ import pytest
 from pyrsos.gateway.config import ConfigError, load_config
 from pyrsos.gateway.devices import Device, DeviceError, DeviceRef, resolve
 from pyrsos.gateway.radio.profiles import ProfileError, parse_profile
+from pyrsos.gateway.radio.station import STATION_CHANNEL, station_policy
 
 FULL = """
 [station]
@@ -239,6 +240,38 @@ def test_tuner_settings_the_gateway_cannot_honour_are_refused(tmp_path: Path) ->
     sim += '[tuner]\nkind = "builtin"\n'
     with pytest.raises(ConfigError, match="needs a radio reached through rigctld"):
         load_config(write(tmp_path, sim))
+
+
+def test_a_modem_transmits_nowhere_until_the_operator_chose(tmp_path: Path) -> None:
+    # Decision 0119. The file names no frequency, and nothing answers calls by itself
+    # unless the operator says so.
+    text = tuner(tmp_path, 'kind = "none"')
+    assert load_config(write(tmp_path, text)).modem.kind == "none"
+    c = load_config(write(tmp_path, text + '[modem]\nkind = "datac"\n'))
+    assert c.modem.kind == "datac" and not c.modem.accept_calls
+    policy = station_policy(c)
+    assert policy.authorized == {STATION_CHANNEL} and policy.listen_ms == 300
+    assert not policy.in_band(STATION_CHANNEL, 14_100_000, (650, 2_350))
+    c = load_config(write(tmp_path, text + '[modem]\nkind = "datac"\naccept_calls = true\n'))
+    assert c.modem.accept_calls
+
+
+def test_a_modem_the_station_file_cannot_give_is_refused(tmp_path: Path) -> None:
+    text = tuner(tmp_path, 'kind = "none"')
+    for section, why in (
+        ('kind = "ardop"', "modem.kind must be one of"),
+        ('kind = "datac"\nbands = [[1, 2]]', "unknown key modem.bands"),
+        ('kind = "datac"\nlevel = 3', "unknown key modem.level"),
+    ):
+        with pytest.raises(ConfigError, match=why):
+            load_config(write(tmp_path, text + f"[modem]\n{section}\n"))
+    short = text.replace("max_key_down_s = 20", "max_key_down_s = 4")
+    assert short != text
+    with pytest.raises(ConfigError, match="max_key_down_s must be at least 5 with a modem"):
+        load_config(write(tmp_path, short + '[modem]\nkind = "datac"\n'))
+    sim = '[station]\ncallsign = "SV1TEU"\n[radio]\nkind = "sim"\n[store]\npath = "s.db"\n'
+    with pytest.raises(ConfigError, match="rigctld.*audio.input and audio.output"):
+        load_config(write(tmp_path, sim + '[modem]\nkind = "datac"\n'))
 
 
 RIGCTLD = """

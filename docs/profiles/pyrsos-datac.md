@@ -93,8 +93,8 @@ RECORD\_ACK and a LINK\_PROBE travel together in one DATAC3 burst.
 
 | Item | Value |
 | --- | --- |
-| PTT on latency allowance | 50 ms (*provisional*, T7.8) |
-| PTT off latency allowance | 20 ms (*provisional*, T7.8) |
+| PTT on latency allowance | 50 ms (*provisional*, T7.10) |
+| PTT off latency allowance | 20 ms (*provisional*, T7.10) |
 | Turnaround guard | 300 ms (*provisional*, T7.10) |
 | Decoding | A block is delivered within 200 ms after its burst ends; mostly 50 to 70 ms, at most 101 ms, measured without a sound device |
 | Response after POLL | Within 1 s of reception, after the guard |

@@ -17,8 +17,8 @@ played on to the end, and the burst was reported to the transport as sent.
 1. **Only the link profiles of the adapter.** A station that offers, accepts or announces a link profile
    its adapter does not have is refused before it starts (`gateway/link.py`).
 2. **One rule for every early end of a transmission,** in one place in the transmit controller, whatever
-   ends it: the watchdog, an adapter fault, a radio fault, an emergency stop, a key command that fails or
-   returns too late. In one step PTT is released by the most direct path and the modem is told to stop.
+   ends it: the watchdog, an adapter fault, a job that the modem fails or breaks off, a radio fault, an
+   emergency stop, a shutdown, a key command that fails or returns too late. In one step PTT is released by the most direct path and the modem is told to stop.
    The radio is then unkeyed by the normal command and PTT is read back, and the grant holds the radio
    until that is over. The burst counts as not sent, unless it had completed on the air before (decision
    0079 point 4). The controller's written lifecycle has the rule in full.
@@ -60,6 +60,40 @@ played on to the end, and the burst was reported to the transport as sent.
     for it, and a station file that still has it starts as before, with one line in the log. A request
     has no upper limit either: the radio says what it can do, and its refusal is shown. Everything else
     about a tune stays as decision 0090 has it.
+14. **Before keying, everything is looked at again.** Reading the dial and keying take time over CAT. The
+    dial is read, then every check is made once more, the channel's included, and only then is the radio
+    keyed. A channel that was busy before the key command, and is reported so only while the command is
+    out, ends the grant at once, without sound. What is heard after the key command does not count,
+    since a radio that goes over to transmit changes it. A burst that was taken and not keyed goes back
+    into the queue (decision 0122).
+15. **The operator owns the radio** (decision 0127) and chooses the frequency Pyrsos works on, whatever it is: no list, no
+    refusal and no warning, since the operator is licensed and bands differ by country. "Use this
+    frequency" makes the dial's frequency the working one, and the store keeps the choice over a restart.
+    Bursts are authorized there, within the modem's passband above the dial, and nowhere else.
+16. **A dial elsewhere pauses the station.** That is a state of its own, neither a fault nor an inhibit, and
+    needs no recovery. Nothing is keyed, and what is heard is not taken for the station's. It goes on by
+    itself when the dial is back. A station whose operator has not chosen yet is paused as well. Pyrsos
+    never follows or moves the dial by itself, except for a tune the operator asks for. A tune leaves the
+    dial where it was made, so the station may be paused after it.
+17. **A session does not come along to another frequency.** Choosing one with a session open says so and
+    needs the operator's word that it ends. While paused, a session is kept within the limits it has.
+18. **A burst's end is reported as soon as the radio is being unkeyed,** not after the readback, since the
+    transport's waits run from there. Nothing keys before the readback is over.
+19. **A burst that the modem refuses after the radio was keyed for it counts as failed,** which has a limit,
+    rather than going back into the queue, which has none.
+20. **The gateway's modem.** `[modem] kind = "datac"` in the station file, written by hand until T7.9, on a
+    radio reached through `rigctld`. It answers calls by itself only with `modem.accept_calls = true`,
+    and sends no beacons.
+21. **A card that cannot be opened leaves the gateway running** and the modem unavailable, with the reason
+    in the log, the events and Status: missing, another one, in use and by which program, without a usable
+    format, or lost. It is tried again after 1, 2, 4 and up to 30 s. A codec2 library that is missing
+    stops the gateway at start.
+22. **At a shutdown** a transmission under way ends early by the one rule, and PTT is read back before the
+    card and the radio are closed.
+23. **A transmission may last its burst and 300 ms more** for the sound to reach the radio and its end to be
+    sure; the watchdog ends it there. Provisional until T7.10.
+24. **One port** joins the runtime, the controller and the modem in the simulator and on a real radio
+    (`gateway/stationport.py`).
 
 ## Evidence
 
@@ -78,4 +112,24 @@ played on to the end, and the burst was reported to the transport as sent.
   both ways with their times within the declared bounds, and a server that dies or freezes during a burst
   fails it within 0.6 s.
 
-No real sound card was opened, and nothing was shown on a radio: that is T7.10.
+- The controller on a radio that takes time: a channel that becomes busy while the dial is read or the key
+  command is out, a dial that moved or cannot be read, each fault meanwhile. The port: what goes back into
+  the queue, a late key that plays nothing, PTT released before the transport hears of the end.
+- Two whole gateways in real time, through virtual cards and Hamlib's real `rigctld` on emulated radios:
+  messages both ways through the REST API. A card that disappears or freezes during a transmission: PTT
+  released within a second, the burst not sent, the card opened again and the next call made. A dial turned
+  away and back, a frequency chosen and kept over a restart, a missing card, and a gateway stopped during
+  a transmission.
+- A burst of which any sound was played is reported as failed and never as not keyed, whatever ended it:
+  the watchdog, a stop, a lost radio or card, sound run dry, a shutdown.
+
+## Limits
+
+- No real sound card was opened, and nothing was shown on a radio: that is T7.10.
+- The event loop is the one place that releases PTT. If it hangs, only the operating system or the radio
+  does.
+- With PTT by CAT, a gateway that is killed leaves the radio keyed (decision 0089). With PTT on RTS or DTR
+  the line drops.
+- A dial turned during a transmission is noticed only after it: the radio is not asked anything then.
+- A session that ends because the operator chose another frequency says goodbye there, where its peer does
+  not hear it. The peer notices the loss by itself.

@@ -118,7 +118,7 @@ uv run python -m pyrsos.gateway.tokens ~/pyrsos-station.toml add me operator
 uv run python -m pyrsos.gateway ~/pyrsos-station.toml
 ```
 
-Each prints what to open and how. The gateway has no modem yet, so it sends no messages.
+Each prints what to open and how. Setup does not offer the modem yet, so the station sends no messages.
 
 **Built-in tuner.** If the radio has one, allow it in the station file:
 
@@ -261,6 +261,6 @@ Security problems go privately as [SECURITY.md](SECURITY.md) describes.
 
 ## Not yet
 
-Messages over a real radio (no modem yet), many stations on one channel, moving off the calling
+Messages over a real radio, many stations on one channel, moving off the calling
 frequency, and anything on the air. **Until field testing is complete, use on the air is for
 testing,** and no message should depend on it. Operators use it at their own responsibility.

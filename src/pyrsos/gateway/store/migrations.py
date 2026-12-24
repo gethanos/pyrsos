@@ -67,4 +67,11 @@ MIGRATIONS: dict[int, str] = {
     ) WITHOUT ROWID;
     ALTER TABLE im_outbox ADD COLUMN client INTEGER REFERENCES api_client (id)
     """,
+    4: """
+    -- The frequency the operator chose for the station (decision 0119); one row or none
+    CREATE TABLE working_frequency (
+        only        INTEGER PRIMARY KEY CHECK (only = 1),
+        dial_hz     INTEGER NOT NULL
+    )
+    """,
 }

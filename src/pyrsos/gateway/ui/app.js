@@ -152,10 +152,15 @@ async function showStatus() {
     rows.push(["Sound card", r.audio || "None yet"]);
     rows.push(["Tuner", r.tuner === "builtin" ? "The radio's built-in tuner" : "None"]);
   }
-  rows.push(["Modem", s.modem ? "Configured" : "None yet: no messages over the radio"]);
+  rows.push(["Modem", !s.modem ? "None yet: no messages over the radio"
+    : s.modem_unavailable ? "Unavailable: " + s.modem_unavailable : "Ready"]);
+  if (s.modem && r.kind !== "sim") rows.push(["Frequency", frequencyText(r)]);
   rows.push(["Transmit", r.transmit === "ok" ? "Ready" : "Inhibited: " + r.transmit]);
   rows.push(["Gateway", s.version + (s.commit ? " (" + s.commit + ")" : "")]);
   $("statusactions").hidden = r.kind === "sim" || r.transmit === "ok" || s.you.role !== "operator";
+  $("useactions").hidden = !r.paused || r.dial_hz === null || s.you.role !== "operator";
+  $("usebutton").textContent = "Use this frequency";
+  $("usebutton").dataset.end = "";
   $("statuslist").replaceChildren(
     ...rows.flatMap(([term, text]) => {
       const dt = document.createElement("dt");
@@ -166,6 +171,43 @@ async function showStatus() {
     }),
   );
   if (!$("status").open) $("status").showModal();
+}
+
+function khz(hz) {
+  return (hz / 1000).toFixed(3).replace(/0{1,2}$/, "") + " kHz";
+}
+
+// The operator owns the radio: a dial elsewhere is no fault, and Pyrsos waits
+// (decision 0119).
+function frequencyText(r) {
+  if (!r.paused) return "Pyrsos works on " + khz(r.works_on_hz);
+  const dial = r.dial_hz === null ? "The dial was not read yet." : "The dial is at " + khz(r.dial_hz) + ".";
+  return "Paused. " + dial + (r.works_on_hz === null ? " No frequency was chosen yet."
+    : " Pyrsos works on " + khz(r.works_on_hz) + " and goes on when the dial is back.");
+}
+
+// Pyrsos works where the dial is from now on. A session stays behind on the old
+// frequency: the first answer says so, and the second press ends it.
+async function useFrequency() {
+  const button = $("usebutton");
+  button.disabled = true;
+  try {
+    const body = { end_sessions: button.dataset.end === "yes" };
+    const result = await api("POST", "/api/v1/radio/use-frequency", body).catch(() => null);
+    if (result && result.status === 409 && result.data.detail === "session_active") {
+      button.dataset.end = "yes";
+      button.textContent = "End the session and use it";
+      $("statusresult").textContent = "A session is open on the other frequency. Using this one ends it.";
+      return;
+    }
+    $("statusresult").textContent =
+      result && result.status === 200 ? "Pyrsos works on " + khz(result.data.works_on_hz) + " now."
+      : !result ? "The gateway did not answer."
+      : RECOVERY_REFUSED[result.data.detail] || detail(result);
+    await Promise.all([reloadAll(), showStatus()]);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 const RECOVERY_REFUSED = {
@@ -222,8 +264,9 @@ async function reloadAll(status) {
   $("stopbutton").hidden = s.radio !== "rigctld" || state.role === "viewer";
   const transmit = $("transmit");
   transmit.hidden = false;
-  transmit.textContent = s.transmit === "ok" ? "Transmit ready" : "Transmit inhibited: " + s.transmit;
-  transmit.className = "pill " + (s.transmit === "ok" ? "ok" : "bad");
+  transmit.textContent = s.transmit !== "ok" ? "Transmit inhibited: " + s.transmit
+    : s.paused ? "Paused: see Status" : "Transmit ready";
+  transmit.className = "pill " + (s.transmit !== "ok" ? "bad" : s.paused ? "" : "ok");
   $("connectform").hidden = state.role !== "operator" || !s.modem;
   await Promise.all([loadStations(), loadSessions(), loadMessages()]);
 }
@@ -1216,6 +1259,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("stopbutton").addEventListener("click", stopTransmitting);
   $("recoverbutton").addEventListener("click", recoverTransmit);
+  $("usebutton").addEventListener("click", useFrequency);
   $("statusclose").addEventListener("click", () => $("status").close());
   $("helpclose").addEventListener("click", () => $("help").close());
   $("peerconnect").addEventListener("click", () => {

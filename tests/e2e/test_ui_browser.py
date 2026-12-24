@@ -114,7 +114,7 @@ def test_two_operators_talk_through_the_interface(demo) -> None:  # type: ignore
         a.click("#statusbutton")
         a.locator("#status[open]").wait_for(timeout=10_000)  # filled from the gateway first
         assert "Simulated: nothing is transmitted" in a.inner_text("#statuslist")
-        assert "Modem\nConfigured" in a.inner_text("#statuslist")
+        assert "Modem\nReady" in a.inner_text("#statuslist")
         a.click("#statusclose")
         # Station information (decision 0068): heard, not yet reached, measured.
         a.locator("#stations li", has_text="DEMO2").wait_for(timeout=60_000)
@@ -260,6 +260,49 @@ class NoBrowser:
         @staticmethod
         def launch(channel: str | None) -> Any:
             raise sync_api.Error("BrowserType.launch: Executable doesn't exist at /x\nrun it")
+
+
+def test_the_operator_sees_the_pause_and_chooses_the_frequency(demo) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0119, with the answers of a gateway on a real radio in place of the demo's.
+    port, (token, _) = demo
+    radio = {"kind": "rigctld", "dial_hz": 5_351_500, "works_on_hz": 14_100_000, "paused": True}
+    posted: list[Any] = []
+
+    def changed(route: Any) -> None:
+        answer = route.fetch()
+        real = {"radio": "rigctld"} if route.request.url.endswith("/status") else radio
+        route.fulfill(json={**answer.json(), "paused": radio["paused"], **real})
+
+    def use(route: Any) -> None:
+        posted.append(route.request.post_data_json)
+        if not posted[-1]["end_sessions"]:
+            route.fulfill(status=409, json={"detail": "session_active"})
+            return
+        radio.update(works_on_hz=5_351_500, paused=False)
+        route.fulfill(json={"works_on_hz": 5_351_500, "sessions_ended": 1})
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page()
+        errors: list[str] = []
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        for path in ("status", "radio"):
+            a.route(f"**/api/v1/{path}", changed)
+        a.route("**/api/v1/radio/use-frequency", use)
+        sign_in(a, port, token)
+        assert a.inner_text("#transmit") == "Paused: see Status"
+        a.click("#statusbutton")
+        a.locator("#status[open]").wait_for(timeout=10_000)
+        shown = a.inner_text("#statuslist")
+        assert "The dial is at 5351.5 kHz. Pyrsos works on 14100.0 kHz" in shown
+        assert "Transmit\nReady" in shown and a.is_hidden("#recoverbutton")  # no fault
+        a.click("#usebutton")  # a session is open: the page asks first
+        a.locator("#usebutton", has_text="End the session and use it").wait_for(timeout=10_000)
+        a.click("#usebutton")
+        a.locator("#statuslist", has_text="Pyrsos works on 5351.5 kHz").wait_for(timeout=10_000)
+        assert a.is_hidden("#usebutton") and a.inner_text("#transmit") == "Transmit ready"
+        assert posted == [{"end_sessions": False}, {"end_sessions": True}] and not errors
+        browser.close()
 
 
 def test_a_browser_that_cannot_launch_skips_unless_one_is_required(

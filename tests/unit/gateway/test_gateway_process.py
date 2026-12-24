@@ -121,6 +121,32 @@ def test_start_up_interrupted_after_the_radio_opened_closes_it(tmp_path: Path) -
 
 
 @needs_hamlib
+def test_a_modem_that_cannot_start_closes_the_radio_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Its codec2 library is missing (decision 0119): start-up fails with the radio open.
+    pytest.importorskip("numpy")
+    monkeypatch.setenv("PYRSOS_CODEC2", str(tmp_path / "missing.so"))
+    card = '{ id = "alsa:null" }'
+    extra = f'[audio]\ninput = {card}\noutput = {card}\n[modem]\nkind = "datac"\n'
+
+    async def go(radio: KenwoodRadio) -> None:
+        before = held_here(radio.path)
+        with pytest.raises(StartupError, match="cannot start the modem"):
+            await open_station(
+                station_file(tmp_path, radio.path, extra=extra),
+                find_devices=nothing_found,
+                to_stderr=False,
+                lines=RecordedLines(),
+                **QUICK,
+            )
+        assert held_here(radio.path) == before and not children("rigctld")
+
+    with KenwoodRadio() as radio:
+        run(go(radio))
+
+
+@needs_hamlib
 def test_start_up_on_the_real_radio_and_the_api_without_a_modem(tmp_path: Path) -> None:
     async def go(radio: KenwoodRadio) -> None:
         running = await open_station(

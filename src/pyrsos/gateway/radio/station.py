@@ -83,6 +83,8 @@ FAULT = "radio"
 # once the radio answers again and PTT reads back released.
 # A tune past the key-down limit is lifted the same way: the radio ends it.
 HEALTH_INHIBITS = frozenset({"radio_fault", "radio_check", "ptt_unverified", "tune_overrun"})
+STATION_CHANNEL = 1  # the channel profile the station's own bursts are authorized under
+LISTEN_MS = 300  # a channel this long quiet before the station keys (spec 13.3)
 TUNE_CARRIER = -2  # the channel profile a tune is authorized under (the PTT test's is -1)
 # A tune's carrier, around the dial: its exact place is the radio's.
 TUNE_PASSBAND_HZ = (-3_000, 3_000)
@@ -97,13 +99,18 @@ def authorizes_nothing() -> TxPolicy:
 def station_policy(config: GatewayConfig) -> TxPolicy:
     """The gateway's policy from its station file: the key-down limit and duty
     cycle of ``[limits]``; with a built-in tuner, a tune on any frequency, since the
-    operator names it (decisions 0090, 0119). Nothing else is authorized before a
-    modem (decision 0089)."""
+    operator names it (decisions 0090, 0119); with a modem, the station's bursts, on
+    no frequency until the operator has chosen one (decision 0119). Nothing else is
+    authorized."""
     limits = config.limits
     duty = DutyCycle(limits.max_key_down_s * 1000, limits.duty_fraction)
-    if config.tuner.kind != "builtin":
-        return TxPolicy(frozenset(), {}, duty)
-    return TxPolicy(frozenset({TUNE_CARRIER}), {TUNE_CARRIER: None}, duty)
+    bands: dict[int, tuple[tuple[int, int], ...] | None] = {}
+    if config.tuner.kind == "builtin":
+        bands[TUNE_CARRIER] = None
+    if config.modem.kind != "none":
+        bands[STATION_CHANNEL] = ()
+    listen_ms = 0 if config.modem.kind == "none" else LISTEN_MS
+    return TxPolicy(frozenset(bands), bands, duty, listen_ms)
 
 
 def settings(radio: RadioConfig, caps: SerialCaps) -> RadioSettings:
@@ -399,6 +406,7 @@ class StationRadio:
 __all__ = [
     "FAULT",
     "HEALTH_INHIBITS",
+    "STATION_CHANNEL",
     "StationRadio",
     "TUNE_CARRIER",
     "TUNE_PASSBAND_HZ",

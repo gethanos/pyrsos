@@ -24,6 +24,10 @@ store, and every problem is reported at once, not only the first.
     kind = "none"                          # none, builtin, external
     tune_on_new_frequency = false
 
+    [modem]
+    kind = "datac"                         # none, datac
+    accept_calls = false                   # answer every call without asking
+
     [limits]
     duty_fraction = 0.5
     max_key_down_s = 30
@@ -59,6 +63,11 @@ duty-cycle fraction is the profile's unless ``[limits]`` sets one.
 own tuner (spec 13.2), on a radio reached through ``rigctld``, on the frequency the
 operator names. ``tuner.bands``, which older files have, no longer has an effect.
 External tuners and ``tune_on_new_frequency`` are refused (decision 0090).
+
+``modem.kind = "datac"`` runs the Pyrsos-DATAC modem on the sound card of
+``[audio]`` (decision 0119), on a radio reached through ``rigctld``. The station
+works on the frequency the operator chooses while the gateway runs, and transmits
+nowhere else. Setup does not write this section yet.
 
 Relative paths are taken from the directory of the station file. On Windows, a path
 that starts with / but names no drive is taken on the station file's drive, as
@@ -121,6 +130,12 @@ class TunerConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class ModemConfig:
+    kind: str = "none"
+    accept_calls: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class LimitsConfig:
     duty_fraction: float = 0.5
     max_key_down_s: int = 30
@@ -157,6 +172,7 @@ class GatewayConfig:
     api: ApiConfig = field(default_factory=ApiConfig)
     source: Path | None = None
     notes: tuple[str, ...] = ()  # settings that no longer do anything, for the log
+    modem: ModemConfig = field(default_factory=ModemConfig)
 
 
 # section -> allowed keys; every other section or key is an error
@@ -173,6 +189,7 @@ _KEYS: dict[str, set[str]] = {
     },
     "audio": {"input", "output"},
     "tuner": {"kind", "tune_on_new_frequency", "bands"},
+    "modem": {"kind", "accept_calls"},
     "limits": {"duty_fraction", "max_key_down_s"},
     "store": {"path"},
     "log": {"path", "json", "max_bytes", "backups"},
@@ -181,6 +198,7 @@ _KEYS: dict[str, set[str]] = {
 }
 _REQUIRED = {"station", "radio", "store"}
 PTT = set(PTT_METHODS)
+MODEM_KEY_DOWN_S = 5  # holds the longest burst and what the sound card needs around it
 
 
 class _Reader:
@@ -282,6 +300,7 @@ def load_config(
     if "duty_fraction" not in r.section("limits") and radio.profile is not None:
         duty = radio.profile.duty_fraction  # spec 13.3: the fraction per radio profile
     limits = LimitsConfig(duty, r.number("limits", "max_key_down_s", int, 1, 600, 30))
+    modem = _modem(r, radio, audio, limits)
     store_path = r.path("store", "path", required=True)
     log = LogConfig(
         r.path("log", "path"),
@@ -318,7 +337,27 @@ def load_config(
         api,
         source,
         tuple(r.notes),
+        modem,
     )
+
+
+def _modem(r: _Reader, radio: RadioConfig, audio: AudioConfig, limits: LimitsConfig) -> ModemConfig:
+    """The [modem] section (decision 0119)."""
+    kind = r.choice("modem", "kind", {"none", "datac"}, "none")
+    accept = r.get("modem", "accept_calls", bool, False)
+    if kind != "none":
+        if radio.kind != "rigctld":
+            r.problems.append(f'modem.kind "{kind}" needs a radio reached through rigctld')
+        if audio.input is None or audio.output is None:
+            r.problems.append(
+                f'modem.kind "{kind}" needs the radio\'s sound card: audio.input and audio.output'
+            )
+        if limits.max_key_down_s < MODEM_KEY_DOWN_S:
+            r.problems.append(
+                f"limits.max_key_down_s must be at least {MODEM_KEY_DOWN_S} with a modem: its"
+                " longest burst would never be sent"
+            )
+    return ModemConfig(kind, accept)
 
 
 def _tuner(r: _Reader, radio: RadioConfig) -> TunerConfig:
