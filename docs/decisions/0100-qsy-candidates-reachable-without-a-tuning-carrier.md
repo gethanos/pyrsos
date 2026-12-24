@@ -53,4 +53,4 @@ only the operator can say where the station transmits acceptably without a tunin
    follows 0099 point 5, so a station that was on the frequency when an arrival began senses it
    until it retunes. The note carries a correction marker.
 
-*Changed in 0127: a candidate that the operator names for the own station needs no declared range (points 3 and 4); the code follows.*
+*Changed in 0127: a candidate that the operator names for the own station needs no declared range (points 3 and 4).*

@@ -10,7 +10,7 @@ from pyrsos.codec import DecodeContext, DiscoveryHeader, ProfileRef, SessionHead
 from pyrsos.codec.registry import Capability, FrameType
 from pyrsos.codec.tlv import LinkProfiles
 from pyrsos.sim import Simulation
-from pyrsos.state import AppSupport, BeaconConfig, Phase, StationConfig
+from pyrsos.state import AppSupport, BeaconConfig, Outcome, Phase, StationConfig
 from pyrsos.transport.runtime import CLOSED_LINGER_MS, RuntimeConfig
 from tests.sim_runtime import RuntimeStation, on_the_modem, runtime_station
 
@@ -686,6 +686,67 @@ def test_close_works_in_every_phase() -> None:
             break
     a.runtime.disconnect(key)
     assert a.runtime.sessions[key].state.phase is Phase.CLOSED
+
+
+def test_leaving_a_session_sends_nothing_and_reports_its_records() -> None:
+    # Decision 0128. Where the station goes, a DISCONNECT or a last identification
+    # reaches nobody.
+    for leaver in (A, B):
+        sim, a, b = pair()
+        sim.run(until_ms=130_000)
+        connected(sim, a, b)
+        station = {A: a, B: b}[leaver]
+        (session,) = station.runtime.sessions.values()
+        while not station.runtime.channels_to(session.peer, IM.app):
+            sim.run(until_ms=sim.now_ms + 1_000)
+        assert station.runtime.send_record(session.key, 1, b"x" * 900) is not None
+        while not station.controller.radio.keyed:
+            sim.run(until_ms=sim.now_ms + 100)
+        assert station.runtime.send_record(session.key, 1, b"y") is not None
+        station.runtime.leave(session.key)
+        assert session.state.phase is Phase.CLOSED and "left" in kinds(station)
+        outcomes = [r.outcome for _, _, r in station.runtime.record_results]  # type: ignore[union-attr]
+        assert outcomes[0] is Outcome.DELIVERY_UNKNOWN and len(outcomes) == 2  # both reported
+        station.runtime.leave(session.key)  # again: nothing more happens
+        while station.controller.radio.keyed:  # the burst on the air goes on
+            sim.run(until_ms=sim.now_ms + 10)
+        left_at = sim.now_ms
+        other = {A: b, B: a}[leaver]
+        while other.runtime.sessions and any(
+            s.state.phase is not Phase.CLOSED for s in other.runtime.sessions.values()
+        ):
+            sim.run(until_ms=sim.now_ms + 5_000)
+            assert sim.now_ms < left_at + 1_200_000  # the peer closes by its own timers
+        # Nothing of the session; a RESUME that is heard is answered, as for any closed one.
+        assert set(sent_types(sim, leaver, left_at)) <= {FrameType.RESUME_ACK}
+
+
+def test_leaving_withdraws_a_call_and_an_incoming_one() -> None:
+    sim, a, b = pair(b_auto=False)
+    sim.run(until_ms=130_000)
+    key = a.runtime.connect(B, (IM.app,))
+    sim.run(until_ms=sim.now_ms + 10_000)
+    (pending,) = b.runtime.sessions.values()
+    assert pending.state.phase is Phase.REQUEST_RECEIVED
+    a.runtime.leave(key)
+    b.runtime.leave(pending.key)
+    now = sim.now_ms
+    assert a.runtime.sessions[key].state.phase is pending.state.phase is Phase.CLOSED
+    sim.run(until_ms=now + 120_000)
+    assert sent_types(sim, A, now) == sent_types(sim, B, now) == []
+
+
+def test_a_peer_heard_closing_a_session_that_was_left_is_answered() -> None:
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    (peer,) = b.runtime.sessions.values()
+    a.runtime.leave(key)
+    now = sim.now_ms
+    b.runtime.disconnect(peer.key)
+    sim.run(until_ms=now + 20_000)
+    assert sent_types(sim, A, now) == [FrameType.DISCONNECT_ACK]
+    assert peer.state.phase is Phase.CLOSED
 
 
 def test_a_closed_session_answers_resume_at_once() -> None:

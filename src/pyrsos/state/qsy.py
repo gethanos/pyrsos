@@ -192,7 +192,7 @@ class QsyConfig:
     discovery_hz: int
     passband_hz: Range  # the link profile's widest mode, relative to the dial
     credit: int  # carried in LINK_PROBE_REPLY, as the session machine does
-    reachable_hz: tuple[Range, ...] = ()  # decision 0100: empty means no QSY
+    reachable_hz: tuple[Range, ...] = ()  # decision 0100: empty accepts no proposal
     authorized: frozenset[int] = frozenset()  # channel profiles the operator permits
     # channel profile -> where it may occupy, absolute Hz (as the transmit controller)
     bands_hz: Mapping[int, tuple[Range, ...]] = field(default_factory=lambda: MappingProxyType({}))
@@ -230,7 +230,8 @@ class QsyConfig:
 def check_candidate(
     cfg: QsyConfig, candidate: QsyCandidate, dial_hz: int
 ) -> QsyRejectReason | None:
-    """Decision 0101 point 8: reachable (else 3), then permitted (else 1); None passes.
+    """Decision 0101 point 8, for a candidate that another station proposes: reachable
+    (else 3), then permitted (else 1); None passes.
 
     Permitted means an authorized channel profile whose ranges hold the whole
     passband. Without cross-band permission the same range must also hold the
@@ -281,11 +282,10 @@ def _older(tid: int, than: int) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class MoveRequested(Event):
-    """The operator asks to move the session (initiator). ``dial_hz`` is where the
-    station is now; ``sole_session`` whether this is its only session (point 16)."""
+    """The operator asks to move the session to one of ``candidates`` (initiator).
+    ``sole_session``: whether this is the station's only session (point 16)."""
 
     candidates: tuple[QsyCandidate, ...]
-    dial_hz: int
     sole_session: bool
 
 
@@ -518,13 +518,11 @@ class QsyInitiator(_Machine):
             return Step(
                 state, (Notify("qsy_refused", int(QsyRejectReason.LOCAL_RADIO_LIMITATION)),)
             )
-        passing = tuple(
-            c for c in event.candidates if check_candidate(self.cfg, c, event.dial_hz) is None
-        )[:QSY_MAX_CANDIDATES]
-        if not passing:
+        named = event.candidates[:QSY_MAX_CANDIDATES]  # not checked: the operator's choice (0127)
+        if not named:
             return Step(state, (Notify("qsy_no_candidate"),))
         tid = next_transition_id(state.transition_id)
-        new = replace(state, phase=QsyPhase.QUIESCING, transition_id=tid, candidates=passing)
+        new = replace(state, phase=QsyPhase.QUIESCING, transition_id=tid, candidates=named)
         limit = StartTimer(_timer("quiesce", tid), now_ms + self.cfg.quiesce_limit_ms)
         return Step(new, (Quiesce(tid), limit))
 

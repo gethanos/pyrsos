@@ -31,9 +31,8 @@
 
 ## What follows
 
-This note and the specification state the rules. The gateway follows them for the frequency and the tune
-(decision 0119). The tune during a session comes next, and the operator's own candidates in a QSY after that. Until
-then the gateway refuses a tune during a session (decision 0090), and a station proposes only candidates inside
-its own ranges (decision 0101 point 8).
+This note and the specification state the rules. The code follows them for the frequency and the tune in the
+gateway (decision 0119) and for the operator's own candidates in a QSY. The tune during a session comes next.
+Until then the gateway refuses a tune during a session (decision 0090).
 
 Unchanged: QSY is used on the air only after the review of M8.
