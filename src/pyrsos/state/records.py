@@ -72,13 +72,14 @@ ACK_INITIAL_MS, ACK_MIN_MS, ACK_MAX_MS, ACK_MAX_BACKOFF = 6_000, 3_000, 60_000, 
 LOSS_STEP = 0.25  # decision 0107: each observation moves the loss estimate this far
 SUSTAINED = 0.4  # decision 0107: loss this high (two timeouts in a row from none) is sustained
 STRETCH = 3  # decision 0107: on a shared channel an ACK wait grows by up to STRETCH x L of itself
-FRAMES_PER_POLL = 8  # POLL at least every 8 frames: the most a Pyrsos-SIM burst carries (A.1)
+FRAMES_PER_BURST = 8  # the most a Pyrsos-SIM burst carries (A.1)
+FRAMES_PER_POLL = 4  # decision 0124: parts between two POLLs where a burst carries fewer
 
 
-def _polled(n: int, count: int, burst: int) -> bool:
-    """POLL on the last frame of every burst of a retransmission and on its last
-    frame (decisions 0039, 0044)."""
-    return n == count - 1 or n % burst == burst - 1
+def _polled(n: int, count: int, every: int) -> bool:
+    """POLL on every ``every``-th frame of a retransmission and on its last one
+    (decisions 0039, 0044, 0124)."""
+    return n == count - 1 or n % every == every - 1
 
 
 class Outcome(enum.Enum):
@@ -96,9 +97,15 @@ class SenderConfig:
     peer_max_record: int  # the peer's declared maximum record size (spec 6.3, 6.4)
     initial_credit: int  # the peer's credit from session setup
     retries: int = FRAGMENT_RETRIES
-    frames_per_burst: int = FRAMES_PER_POLL  # the link profile's, as the adapter declares it
+    frames_per_burst: int = FRAMES_PER_BURST  # the link profile's, as the adapter declares it
     local_failures: int = LOCAL_FAILURES
     ack_initial_ms: int = ACK_INITIAL_MS  # before a round trip was measured: the link profile's
+
+    @property
+    def poll_every(self) -> int:
+        """The most parts between two POLLs: those of a burst, but where a burst
+        carries few, as many as are worth an answer (decision 0124)."""
+        return max(self.frames_per_burst, FRAMES_PER_POLL)
 
 
 @dataclass(frozen=True, slots=True)
@@ -463,11 +470,11 @@ class RecordSender:
         POLL on the last frame sent."""
         frames: list[tuple[OutRecord, int]] = []
         credit = state.credit
-        # Hand the runtime at most one burst of new parts at a time: a short
+        # Hand the runtime only the new parts up to a POLL at a time: a short
         # queue lets retransmissions and ACKs go out without waiting behind new
         # data (decision 0040). More follow as these go on the air.
-        burst = self.config.frames_per_burst
-        room = burst - sum(len(r.queued) for r in state.records.values())
+        every = self.config.poll_every
+        room = every - sum(len(r.queued) for r in state.records.values())
         window_room = state.room()  # decision 0107 point 3
         allowed = room if window_room is None else window_room
         for key in sorted(state.records, key=lambda k: (k[0], k[1])):
@@ -485,8 +492,8 @@ class RecordSender:
                 return Step(replace(state, credit_polls=1), (first,))
             return Step(state)
         new = replace(state, credit=credit, credit_polls=0)
-        # POLL on every 8th new part, and on the last one while nothing more is
-        # ready to follow it (decision 0040).
+        # POLL on the last new part while nothing more is ready to follow it
+        # (decision 0040).
         more_waiting = any(
             len(r.started)
             + sum(
@@ -507,11 +514,11 @@ class RecordSender:
             new = self._with(new, current)
             since += 1
             last = n == len(frames) - 1
-            # POLL every burst, at the end of each record, and on the last part
+            # POLL every so many parts, at the end of each record, and on the last part
             # when nothing more follows: a short record is answered at once,
             # not after a long train of bulk data (decision 0044).
             record_end = index == len(current.parts) - 1
-            poll = since >= burst or record_end or (last and not more_waiting)
+            poll = since >= every or record_end or (last and not more_waiting)
             if poll:
                 since = 0
             actions.append(self._frame(current, index, poll=poll))
@@ -586,9 +593,7 @@ class RecordSender:
         )
         frames = [
             Resend(
-                self._frame(
-                    record, i, poll=_polled(n, len(indexes), self.config.frames_per_burst)
-                ).frame,
+                self._frame(record, i, poll=_polled(n, len(indexes), self.config.poll_every)).frame,
                 robust=False,
                 not_after_ms=record.expires_at_ms,
             )

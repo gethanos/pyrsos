@@ -105,6 +105,27 @@ def test_fragments_poll_only_the_last_frame() -> None:
     assert all(f.body.count == 3 for f in fs)  # type: ignore[union-attr]
 
 
+@pytest.mark.parametrize(
+    "burst, polled", [(1, [3, 7, 9]), (3, [3, 7, 9]), (4, [3, 7, 9]), (8, [7, 9])]
+)
+def test_a_modem_with_few_frames_in_a_burst_is_not_polled_for_each(
+    burst: int, polled: list[int]
+) -> None:
+    # Decision 0124: new parts, and the same ten sent again after an ACK timeout.
+    tx = RecordSender(replace(CFG, frames_per_burst=burst))
+    step = tx.step(tx.initial(), SendRecord(1, b"z" * (10 * PART)), 0)
+    state, sent, waiting = step.state, [], frames(step)
+    while waiting:
+        assert len(waiting) <= max(burst, 4)
+        f = waiting.pop(0)
+        sent.append(f)
+        step = tx.step(state, FrameSent(f), 0)
+        state, waiting = step.state, waiting + frames(step)
+    assert [f.body.index for f in sent if f.header.poll] == polled  # type: ignore[union-attr]
+    again = frames(tx.step(state, TimerFired("ack:1:0", 6_000), 6_000))
+    assert [f.body.index for f in again if f.header.poll] == polled  # type: ignore[union-attr]
+
+
 def test_records_that_cannot_start_are_refused_locally() -> None:
     assert send(b"").actions == (RecordRefused(1, "size"),)
     assert send(b"x" * 4097).actions == (RecordRefused(1, "size"),)
