@@ -63,8 +63,14 @@ def entering(
     return asyncio.run(go())
 
 
-def busy(ctl: TxController, before_ms: int = 0) -> None:
-    ctl.channel_assessed(True, ctl.clock.monotonic_ms() - before_ms)
+def busy(ctl: TxController, after_ms: int | None = None) -> None:
+    """The channel is reported busy: now, or as it was ``after_ms`` after the key command
+    went out."""
+    at_ms = ctl.clock.monotonic_ms()
+    if after_ms is not None:
+        assert ctl._grant is not None and ctl._grant.keyed_at is not None
+        at_ms = ctl._grant.keyed_at + after_ms
+    ctl.channel_assessed(True, at_ms)
 
 
 def test_nothing_happened_meanwhile_and_the_radio_is_keyed() -> None:
@@ -79,14 +85,14 @@ def test_a_channel_that_became_busy_is_not_keyed_on() -> None:
 
 
 def test_a_channel_busy_before_the_key_command_ends_the_grant_without_sound() -> None:
-    radio, ctl, reason = entering(lambda radio, ctl: busy(ctl, before_ms=60), sent=True)
+    radio, ctl, reason = entering(lambda radio, ctl: busy(ctl, after_ms=0), sent=True)
     assert reason == "channel_busy" and radio.keyed_count == 1 and not radio.keyed
     assert ctl.inhibited is None and any("cut channel busy" in w for _, w in ctl.log)
 
 
 def test_what_is_heard_after_the_key_command_does_not_count() -> None:
     # A radio that goes over to transmit changes what is heard.
-    radio, _, reason = entering(lambda radio, ctl: busy(ctl), sent=True)
+    radio, _, reason = entering(lambda radio, ctl: busy(ctl, after_ms=1), sent=True)
     assert reason is None and radio.keyed_count == 1
 
 

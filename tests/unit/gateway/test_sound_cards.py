@@ -2,12 +2,17 @@
 """The station's sound card is found by its identity, or not at all (T7.8; decision
 0119)."""
 
+import sys
 from pathlib import Path
 
 import pytest
 
 from pyrsos.gateway.devices import DeviceRef
 from pyrsos.gateway.sound.cards import CardError, held_by, held_message, pcm_name
+
+pytestmark = pytest.mark.skipif(
+    sys.platform != "linux", reason="cards are found in Linux sysfs, whose names hold colons"
+)
 
 HERE = DeviceRef("usb-1-2.2", "Device")
 
