@@ -116,6 +116,7 @@ from pyrsos.state import (
     FrameNotSent,
     FrameReceived,
     FrameSent,
+    FrameTooLong,
     Identification,
     IdentificationConfig,
     IdentificationState,
@@ -1412,6 +1413,14 @@ class StationRuntime:
         stamped = Frame(header, frame.body)
         lane, flow = self._lane(stamped, session_key)
         data = encode_frame(stamped)
+        longest = self.cfg.context.discovery_max
+        if isinstance(header, DiscoveryHeader) and len(data) > longest:
+            # No modem of this link profile sends it: nothing is keyed for it.
+            what = FrameType(header.type).name
+            self.log.append((self.now(), f"{what} of {len(data)} bytes, at most {longest}"))
+            if session_key is not None:
+                self._post(("session", session_key), FrameTooLong(stamped))
+            return
         self._tx.push(Queued(stamped, data, session_key, lane, flow, robust, not_after_ms, resend))
 
     def _lane(self, frame: Frame, key: int | None) -> tuple[Lane, Flow]:
