@@ -11,7 +11,7 @@
    asks for, the protocol does not refuse. Pyrsos provides the means to communicate.
 2. **The operator chooses the frequency** and may change it at any time. A band may have a default calling frequency as
    a meeting point. It restricts nobody. No band plan is compared with the operator's choice, for traffic or for a tune:
-   bands differ between countries and change.
+   bands differ between countries and change. A channel profile (spec 5.8) is a set of settings and restricts nobody.
 3. **What nobody at the station asked for stays careful.** Pyrsos's own defaults lie inside the bands. A
    candidate of a QSY that another station proposes is accepted only inside the ranges the station's operator
    stated (decision 0100). A candidate that the operator names is proposed as it was named, and the other station checks

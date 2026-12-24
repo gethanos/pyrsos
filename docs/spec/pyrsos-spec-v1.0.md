@@ -326,7 +326,7 @@ Link profiles and application profiles are each named by a 16-bit ID plus an 8-b
 | `0x0100`-`0x7FFF` | Registered | Registered |
 | `0x8000`-`0xFFFF` | Experimental, no interoperability claim | Experimental |
 
-Channel profile IDs (16 bits) name locally configured regional operating profiles: region, band, dial frequency, permitted bandwidth, link profile and authorization requirements. A channel profile is never permission to transmit.
+Channel profile IDs (16 bits) name locally configured sets of operating settings, such as dial frequency, bandwidth and link profile. They describe a way to operate and restrict nobody. An ID received from another station is no authorization to transmit: only the station's own operator gives that (13.3).
 
 ### 5.9 Error codes
 
@@ -919,7 +919,7 @@ Transition IDs are chosen by the initiator, nonzero, incremented per new transac
 ### 12.3 Procedure
 
 1. **Propose.** The initiator quiesces new record data, waits a bounded time for outstanding ACKs, and sends QSY\_PROPOSE on the current channel.
-2. **Accept or reject.** The responder evaluates candidates within the evaluation window using its own measurements and channel profiles.
+2. **Accept or reject.** The responder evaluates candidates within the evaluation window using its own measurements and the ranges its operator stated.
 3. **Commit.** The initiator sends QSY\_COMMIT. The transition instant is the end of that frame plus the remaining delay. Retransmitted COMMITs carry the remaining delay to the same instant.
 4. **Commit ACK.** The responder fixes its transition instant from the first valid COMMIT and answers QSY\_COMMIT\_ACK.
 5. **Retune.** At its own transition instant each station retunes and settles. The responder only listens. Neither station keys a tuning carrier (13.3) during the rendezvous.
@@ -1020,7 +1020,7 @@ SQLite is the initial store. Persisted: station observations (each with the dial
 
 ### 13.5 Regulatory review
 
-A formal review is required before RF behaviour is frozen, covering Greek amateur regulations, the ITU Radio Regulations, IARU Region 1 band plans and guidance, beaconing, identification, permitted digital segments and bandwidths, automatic frequency changes, tuning carriers and automatic tuning, unattended and automatic operation, gateways and third-party traffic. A channel profile or automatic selection is never permission to transmit.
+A formal review is required before RF behaviour is frozen, covering Greek amateur regulations, the ITU Radio Regulations, IARU Region 1 band plans and guidance, beaconing, identification, permitted digital segments and bandwidths, automatic frequency changes, tuning carriers and automatic tuning, unattended and automatic operation, gateways and third-party traffic. The review informs the defaults and the documents of Pyrsos; it adds no restriction to what an operator chooses (13.3).
 
 ### 13.6 Security features of applications
 
@@ -1232,7 +1232,7 @@ Nothing is open for development: every item below is a decided default that meas
 | Beacon airtime and interval | Formula in 6.2; simulated T\_b = 2.0 s | After measuring real beacon airtime |
 | Session, recovery and record timers | Section 9.4 | After RF trials (M8) |
 | Pyrsos-IM duplicate retention / message expiry | 30 days / 24 h | After field use |
-| Authentication | None in v1, not planned | Only via an enhancement proposal after a regulatory check |
+| Authentication | None in v1, not planned | Only via an enhancement proposal |
 | Licensing and governance | Section 15.3 | Fixed |
 | Regulatory review | A task before RF trials (M8); every RF behaviour is configurable, so code structure does not depend on its outcome | Before M8 |
 | Antenna tuning during QSY | A tuning carrier is never keyed in a rendezvous (12.3); a station uses only candidates its operator has declared reachable without one (12.1). A tuner that restores a remembered setting without a carrier is not counted | After measuring tuner memory on hardware |
@@ -1289,7 +1289,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Revision | Date | Changes |
 | --- | --- | --- |
-| 1.0 rev 13 | draft | 7.6, 7.7 and A.4: on a shared channel the record sender stretches its delivery ACK waits and limits new parts in flight by a congestion window, from its own loss estimate; nothing changes on a channel the station shares with no one (decision 0107). 12.1: which candidates a station can reach without a tuning carrier (decision 0100); 12.7: how sessions share the station's radio during and after a QSY (decision 0101); 16.1 row on antenna tuning during QSY. 6.2, 12.1 and 13.3: the operator chooses the frequency of the station, for traffic and for a tune, and no band plan is compared with that choice; a tune may be asked for during a session. 13.1 and 13.6: the transport defines no encryption and does not restrict an application's data (decision 0127). No byte on the air changed |
+| 1.0 rev 13 | draft | 7.6, 7.7 and A.4: on a shared channel the record sender stretches its delivery ACK waits and limits new parts in flight by a congestion window, from its own loss estimate; nothing changes on a channel the station shares with no one (decision 0107). 12.1: which candidates a station can reach without a tuning carrier (decision 0100); 12.7: how sessions share the station's radio during and after a QSY (decision 0101); 16.1 row on antenna tuning during QSY. 6.2, 12.1 and 13.3: the operator chooses the frequency of the station, for traffic and for a tune, and no band plan is compared with that choice; a tune may be asked for during a session. 5.8: a channel profile restricts nobody. 13.1 and 13.6: the transport defines no encryption and does not restrict an application's data (decision 0127). No byte on the air changed |
 | 1.0 rev 12 | 2026-12-05 | 3.5 defines `degraded`: valid bursts still, named reduced capabilities, `failed` otherwise; 13.3 says what each adapter health state does to transmission and keeps adapter and radio recovery apart (decision 0071). 13.2 states what is normative: the safety and security rules for a gateway that offers an API; the reference implementation's resource and event names are informative, and an implementation need not offer this API. 6.3: a Request ID stays reserved toward its peer while its session lives and 240 s after it closes (decision 0075). 7.1 says what a channel close does to undecided and accepted records at each end, and 7.3 why an expired incomplete record is 0x84; 8.3 stops the record delivery timers during recovery (decision 0072). 8.3: CALLSIGN_ID never ends recovery, and DISCONNECT during recovery closes (decision 0073). 7.1: a closed channel sends nothing more and its number starts afresh; refusals are cached for duplicates; an OPEN in the quarantine is refused (decision 0074). 7.9: a retransmission stays in its channel's class, ahead of new data there (decision 0077). 11.6: what very poor lets through, and lost starting recovery (decision 0077). 3.5: how long a channel assessment holds; 13.3: the energy threshold is the busy detector's, and the controller keys only on a quiet assessment (decision 0078). No byte on the air changed |
 | 1.0 rev 11 | 2026-11-28 | Pyrsos-IM: a message whose record ended REJECTED 0x03 (channel closed) is Pending retry, not Failed (10.4, decision 0064). 13.2 lists the gateway event `message.received` with its payload (decision 0056). Editorial: enhancement proposals named in full (15.3, 16); the AGPL row states the source obligation exactly (15.3); M7 candidates (15.2); non-goals (1). No byte on the air changed |
 | 1.0 rev 10 | 2026-11-27 | Public interoperability freeze (decision 0047, section 1); clarifications from building and testing the reference implementation, no byte on the air changed (decision 0048): adapter channel assessment (3.5); Session ID halves kept across restarts (4.2); channel access cannot prevent collisions (6.2); refused channels carry no parameters (6.4, 7.1); ERROR 0x0003 only for otherwise valid record frames, datagrams on channel 0 or 255 discarded, channel numbers quarantined (7.1); record-ID window for records arriving out of order (7.2); incomplete-record slots and admission (7.3); when a change counts as reported, and what a LINK\_PROBE is answered with (7.4); retry limits per fragment, local failures counted apart, the ACK wait, cancel (7.6); credit as a snapshot, its computation and its scope (7.7); datagram loss (7.8); local cancel of an unanswered request (9.1); the delay assumption of invariant 1 (14.3); S07 outcome (14.4); a lost RATE\_CONFIRM (A.5) |
