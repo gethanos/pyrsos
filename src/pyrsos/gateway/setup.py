@@ -16,9 +16,7 @@ written here, on the station, before the gateway runs. The wizard:
    hardware, and the operator decides;
 4. asks for the PTT method, the CAT rate and the sound card, each defaulting to
    the profile's or to what discovery found; the modem runs on that sound card and is
-   not a question (decision 0132); and, for a model whose Hamlib caps
-   offer TUNE, whether to use the radio's built-in tuner (decision 0090; off by
-   default);
+   not a question (decision 0132);
 5. warns that opening the serial port can key some interfaces briefly, and,
    for a model with hardware handshake whose USB identity does not name the radio,
    that an interface keying on RTS would transmit while the port is open; the
@@ -64,7 +62,6 @@ from pyrsos.gateway.radio.profiles import (
 from pyrsos.gateway.radio.rigctld import ConnectionReport, RadioSettings
 from pyrsos.gateway.station_setup import (
     STORE_NAME,
-    TUNER_NOTE,
     Choices,
     InvalidChoice,
     SetupError,
@@ -90,10 +87,8 @@ from pyrsos.gateway.station_setup import (
     set_ptt,
     set_rate,
     set_sound_card,
-    set_tuner,
     station_toml,
     suggested_profiles,
-    tuner_offered,
 )
 
 __all__ = [
@@ -196,7 +191,6 @@ class Wizard:
         self._port(c, candidate, args)
         self._model(c, candidate, models, args)
         self._ptt_and_rate(c, args)
-        self._tuner(c)
         self._audio(c, candidate, found)
         c.callsign = self._callsign(args)
         self._test(c, args)
@@ -363,15 +357,6 @@ class Wizard:
                 return
             except InvalidChoice as e:
                 ui.say(f"  {e}")
-
-    def _tuner(self, c: Choices) -> None:
-        """The built-in tuner, for a model whose Hamlib caps offer TUNE; off by
-        default, so a scripted install never enables it."""
-        ui = self.ui
-        if not tuner_offered(c):
-            return
-        ui.say(f"  {TUNER_NOTE}")
-        set_tuner(c, yes_no(ui, "Use the radio's built-in tuner through Pyrsos", False))
 
     def _audio(self, c: Choices, candidate: RadioCandidate | None, found: Discovery) -> None:
         """The card paired with the radio, or another one: an interface's card is on a

@@ -21,7 +21,7 @@ store, and every problem is reported at once, not only the first.
     output = { id = "usb-1-2.2", name = "CODEC" }
 
     [tuner]
-    kind = "none"                          # none, builtin, external
+    kind = "auto"                          # auto, none, builtin, external
     tune_on_new_frequency = false
 
     [modem]
@@ -60,9 +60,11 @@ USB identity does not name the radio is not opened without it (decision 0085).
 Hamlib's default for the model. The
 duty-cycle fraction is the profile's unless ``[limits]`` sets one.
 
-``tuner.kind = "builtin"`` lets an operator ask the gateway to start the radio's
-own tuner (spec 13.2), on a radio reached through ``rigctld``, on the frequency the
-operator names. ``tuner.bands``, which older files have, no longer has an effect.
+An operator may ask the gateway to start the radio's own tuner (spec 13.2), on a radio
+reached through ``rigctld`` whose tuner Hamlib can start, on the frequency he names.
+``tuner.kind = "none"`` refuses it, and with ``"builtin"`` the gateway does not start on a
+radio without such a tuner (decision 0134). ``tuner.bands``, which older files have, no
+longer has an effect.
 External tuners and ``tune_on_new_frequency`` are refused (decision 0090).
 
 ``modem.kind = "datac"`` runs the Pyrsos-DATAC modem on the sound card of
@@ -135,7 +137,7 @@ class AudioConfig:
 
 @dataclass(frozen=True, slots=True)
 class TunerConfig:
-    kind: str = "none"
+    kind: str = "auto"
     tune_on_new_frequency: bool = False
 
 
@@ -399,10 +401,10 @@ def _is_range(value: Any) -> bool:
 
 
 def _tuner(r: _Reader, radio: RadioConfig) -> TunerConfig:
-    """The [tuner] section. A built-in tuner is started over the radio's CAT link
+    """The [tuner] section. The radio's own tuner is started over the radio's CAT link
     (decision 0090); what the gateway cannot do is refused rather than ignored, so
     that no setting looks active and does nothing (decision 0079)."""
-    kind = r.choice("tuner", "kind", {"none", "builtin", "external"}, "none")
+    kind = r.choice("tuner", "kind", {"auto", "none", "builtin", "external"}, "auto")
     automatic = r.get("tuner", "tune_on_new_frequency", bool, False)
     if "bands" in r.section("tuner"):
         r.notes.append(
@@ -410,7 +412,7 @@ def _tuner(r: _Reader, radio: RadioConfig) -> TunerConfig:
             " asks for (decision 0119)"
         )
     if kind == "external":
-        r.problems.append('tuner.kind "external" is not supported yet: use "none" or "builtin"')
+        r.problems.append('tuner.kind "external" is not supported yet: use "auto" or "none"')
     if automatic:
         r.problems.append(
             "tuner.tune_on_new_frequency is not supported: a tune starts only on the"

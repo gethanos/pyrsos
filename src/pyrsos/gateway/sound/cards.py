@@ -43,6 +43,13 @@ def _card(ref: DeviceRef, root: Path) -> SoundCard:
     return found[0]
 
 
+def card_title(ref: DeviceRef, root: Path = Path("/")) -> str:
+    """The card's name for the operator: its USB device's, since ALSA's own is often only
+    "Device". ALSA's, or the station file's, while the card is not there."""
+    names = [c.usb.product_name for c in sound_cards(root) if c.id == ref.id]
+    return next(filter(None, names), None) or ref.name or ref.id
+
+
 def _plain(name: str) -> str:
     return _REPEATED.sub("", name)
 
@@ -89,4 +96,4 @@ def held_message(ref: DeviceRef, name: str, direction: str, root: Path = Path("/
     )
 
 
-__all__ = ["ALSA", "CardError", "held_by", "held_message", "pcm_name"]
+__all__ = ["ALSA", "CardError", "card_title", "held_by", "held_message", "pcm_name"]

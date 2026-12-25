@@ -29,7 +29,6 @@ from pyrsos.gateway.station_setup import (
     set_ptt,
     set_rate,
     set_sound_card,
-    set_tuner,
     station_toml,
 )
 
@@ -44,17 +43,6 @@ def models(*numbers: int) -> ModelList:
         line = f"{n:6d}  {mfg:<23}{model:<24}{'20230101.1':<16}{'Stable':<12}RIG_MODEL_X"
         found.append(parse_model_line(line))
     return ModelList(tuple(m for m in found if m is not None), ())
-
-
-def test_a_tuner_only_where_hamlib_can_start_it() -> None:
-    c = Choices(caps=SerialCaps(True))
-    with pytest.raises(InvalidChoice, match="no TUNE"):
-        set_tuner(c, True)
-    set_tuner(c, False)
-    assert not c.tuner
-    c.caps = SerialCaps(True, tune=True)
-    set_tuner(c, True)
-    assert c.tuner
 
 
 def test_a_profile_the_installed_hamlib_does_not_know_stops_setup() -> None:
@@ -115,10 +103,9 @@ def test_the_same_choices_write_the_same_file_and_it_reads_back(tmp_path: Path) 
     def choices() -> Choices:
         c = Choices(callsign="SV1TEU", device="/dev/serial/by-id/usb-x", device_name="x")
         set_model(c, models(3073), None, PROFILES["icom-ic7300"])
-        c.caps = SerialCaps(True, 4800, 115200, tune=True)
+        c.caps = SerialCaps(True, 4800, 115200)
         set_ptt(c, "rts")
         set_rate(c, 115200)
-        set_tuner(c, True)
         return c
 
     text = station_toml(choices(), "gateway.sqlite3")
@@ -126,7 +113,7 @@ def test_the_same_choices_write_the_same_file_and_it_reads_back(tmp_path: Path) 
     path = tmp_path / "station.toml"
     path.write_text(text, encoding="utf-8")
     config = load_config(path)
-    assert config.tuner.kind == "builtin"
+    assert config.tuner.kind == "auto"  # the Tune button is the permission (0134)
     assert config.notes == ()
     assert config.radio.serial_speed == 115200 and config.radio.ptt == "rts"
 

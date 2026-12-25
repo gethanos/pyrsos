@@ -23,6 +23,7 @@ conservative defaults until measured with a modem, verified or not.
     serial_speed = 19200                   # optional; Hamlib's default when left out
     turnaround_ms = 300
     duty_fraction = 0.5
+    tune_w = 10                            # optional; the power of its tuner's carrier
     verified_by = []
     checklist = ["SET > Connectors > DATA MOD: USB"]
 
@@ -64,6 +65,7 @@ _TOP = {
     "serial_speed",
     "turnaround_ms",
     "duty_fraction",
+    "tune_w",
     "verified_by",
     "checklist",
     "usb",
@@ -121,6 +123,7 @@ class RadioProfile:
     usb: UsbMatch | None = None
     audio_name: str | None = None  # what the radio's sound card reports, a hint only
     serial_speed: int | None = None  # the CAT rate to set on the radio; None: Hamlib's default
+    tune_w: int | None = None  # what its tuner's carrier is sent with; None: not known
 
     @property
     def verified(self) -> bool:
@@ -197,6 +200,10 @@ def parse_profile(profile_id: str, data: Mapping[str, Any]) -> RadioProfile:
             if not problems:
                 usb = UsbMatch(str(vendor), str(product), prefix)
 
+    tune_w = data.get("tune_w")
+    if tune_w is not None and not _integer(tune_w, 1, 100):
+        bad("tune_w must be a whole number from 1 to 100")
+
     audio_name = None
     table = data.get("audio")
     if table is not None:
@@ -223,6 +230,7 @@ def parse_profile(profile_id: str, data: Mapping[str, Any]) -> RadioProfile:
         usb,
         audio_name,
         speed,
+        tune_w,
     )
 
 

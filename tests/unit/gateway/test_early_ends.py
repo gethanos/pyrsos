@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 import pytest
 
-from pyrsos.gateway.txcontrol import SimRadio, TxController, TxDenied, TxRequest
+from pyrsos.gateway.txcontrol import Grant, SimRadio, TxController, TxDenied, TxRequest
 from tests.unit.gateway.test_txcontrol import REQ, SlowRadio, loop_controller, setup
 
 SHORT = TxRequest(1, REQ.dial_hz, REQ.occupied_hz, est_airtime_ms=100)
@@ -141,3 +141,49 @@ def test_a_late_key_is_released_and_read_back(still_reading: bool, fails: bool) 
         assert ctl.inhibited == "ptt_unverified"  # until recovery
 
     asyncio.run(go())
+
+
+def test_each_transmissions_end_is_told_once_after_ptt_was_released() -> None:
+    # Decision 0134: a line in the log for each, and none for what was never keyed.
+    causes = {**EARLY, "own end": (lambda ctl: None, None)}
+    for cause, (end, inhibit) in causes.items():
+        radio = Readbacks()
+        sim, _, ctl = setup(radio=radio)
+        told: list[tuple[int, str | None, bool]] = []
+
+        def ended(
+            grant: Grant,
+            why: str | None,
+            told: list[tuple[int, str | None, bool]] = told,
+            radio: SimRadio = radio,
+        ) -> None:
+            assert grant.keyed_at is not None and grant.ended_at is not None
+            told.append((grant.ended_at - grant.keyed_at, why, radio.keyed))
+            raise RuntimeError("the disk is full")  # which changes nothing
+
+        ctl.on_ended = ended
+        grant = asyncio.run(ctl.request(REQ))
+        asyncio.run(grant.__aenter__())
+        assert ctl.transmitting and not told
+        sim.run(until_ms=sim.now_ms + 70)
+        end(ctl)
+        asyncio.run(grant.__aexit__(None, None, None))
+        why = {"own end": None, "adapter fault": "adapter failed"}.get(cause, inhibit or cause)
+        assert told == [(70, why, False)] and not ctl.transmitting
+        assert ctl.inhibited == inhibit and ctl.idle
+        ctl.radio_fault()
+        assert len(told) == 1
+
+
+def test_an_unkey_command_that_fails_is_told_as_an_early_end() -> None:
+    class FailingUnkey(SimRadio):
+        async def unkey(self) -> None:
+            raise OSError("set_ptt: timeout")
+
+    _, _, ctl = setup(radio=FailingUnkey())
+    told: list[str | None] = []
+    ctl.on_ended = lambda grant, why: told.append(why)
+    grant = asyncio.run(ctl.request(REQ))
+    asyncio.run(grant.__aenter__())
+    asyncio.run(grant.__aexit__(None, None, None))
+    assert told == ["ptt_unverified"]

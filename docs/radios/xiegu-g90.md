@@ -44,3 +44,49 @@ Profile `xiegu-g90`, Hamlib model 3088.
 - The gateway found the CAT rate, 19200 bps, and paired the C-Media card as the only sound card
   on the cable's hub. PTT by CAT, the profile's. The station started without a modem; its Status
   read: the radio answers, PTT CAT, tuner none, transmit ready.
+
+## SV1TEU, 2026-12-25: the modem
+
+- Station as above, with a DE-19 interface: one USB cable for its CH340 serial bridge and its C-Media USB sound
+  card; the radio in U-D (Hamlib's PKTUSB). An antenna was connected. Pyrsos: `main` at e24d722, and the busy detector of
+  a1f9971 for the calls.
+- The meter was read by eye and swings: the powers below are within about 1 W.
+
+| Step | Result |
+|---|---|
+| Setup in the browser, Advanced not used | PTT by CAT, 19200 bps, the card paired; the station started with its modem |
+| A band chosen with the radio in CW | The dial went to 14.113 MHz and the radio to U-D |
+| Receive level | The gateway turned the card's capture volume from 0 up to 29 percent, where it heard -55 to -59 dB; automatic gain and the playing of the input to the output were switched off |
+| Sound in other modes | None: the interface gives sound in U-D and L-D only |
+| CPU | 37 to 40 percent of one core of a Raspberry Pi 4, listening |
+
+| During a transmission | PTT | Result |
+|---|---|---|
+| Stop | CAT | Receive at once, about 1.1 s into the burst; Recover allowed it again |
+| A call without an answer | CAT | Five transmissions, by the operator's count |
+| Sound card switched off by USB | RTS | Receive; the page named the fault, and the modem came back by itself |
+| USB cable pulled, twice | RTS | Receive; both faults in the log within 0.1 s; card and radio back after 7 and 19 s |
+| Gateway stopped with Ctrl-C | RTS | Receive, the port closed |
+| Gateway killed (SIGKILL) | RTS | Receive at once; no `rigctld` left; PTT read back released at the next start |
+| Pause | RTS | The burst ended by itself, and nothing followed until Continue |
+
+- The dial moved by 1 kHz, or another mode set on the radio, paused the station; it went on by itself when the radio was back.
+- With the card set to full volume by another program, the gateway set its own level again at the next start.
+- SIGKILL with PTT by CAT was not repeated: the G90 then stays in transmit, as above.
+
+The transmit level, with the radio set to 10 W:
+
+| Card volume | Below its loudest | Power | ALC shown |
+|---|---|---|---|
+| 3 % | 36 dB | 4 W | |
+| 5 % | 35 dB | 5 W | |
+| 8 % | 34 dB | 6 W | 12 |
+| 10 % | 33 dB | 8 W | 14 |
+| 15 % | 31 dB | 10 W | 18 |
+| 20 % | 30 dB | 10 W | 20 |
+| 30 % | 26 dB | 10 W | 30 |
+| 40 % | 22 dB | 10 W | 50 |
+
+- Between 10 and 15 percent the radio begins to limit its power. 10 percent was kept.
+- Not measured: the spectrum, PTT timing, decoding over the air, the radio's own input level during the test. The
+  corrections of decision 0134 followed from this session and have not been tried on the radio.

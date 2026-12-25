@@ -685,38 +685,13 @@ def hamlib_with_tune(number: str) -> Hamlib:
     return Hamlib(answer)
 
 
-def test_the_built_in_tuner_is_asked_for_a_model_that_can_tune(tmp_path: Path) -> None:
-    # Decision 0094, point 5: a choice only where Hamlib offers TUNE, and no
-    # list of ranges is asked for (decision 0119).
-    op = Operator(["1", "1", "", "", "y", "", "SV1TEU", "y", "n"])
+def test_setup_does_not_ask_about_the_tuner(tmp_path: Path) -> None:
+    # Decision 0134: the Tune button is the permission.
+    op = Operator(["1", "1", "", "", "", "SV1TEU", "y", "n"])
     path = tmp_path / "station.toml"
     wizard(op, ham=hamlib_with_tune("3073")).run(path, args())
-    config = load_config(path)
-    assert config.tuner.kind == "builtin"
-    assert "bands" not in path.read_text(encoding="utf-8")
-    assert any("built-in tuner that Hamlib can start" in line for line in op.said)
-
-
-def test_the_built_in_tuner_is_off_unless_chosen(tmp_path: Path) -> None:
-    op = Operator(["1", "1", "", "", "", "", "SV1TEU", "y", "n"])
-    path = tmp_path / "station.toml"
-    wizard(op, ham=hamlib_with_tune("3073")).run(path, args())
-    assert load_config(path).tuner.kind == "none"
-    assert "[tuner]" not in path.read_text(encoding="utf-8")
-    # A model whose Hamlib caps offer no TUNE is not asked at all.
-    plain = Operator(["1", "1", "", "", "", "SV1TEU", "y", "n"])
-    wizard(plain).run(tmp_path / "plain.toml", args())
-    assert not any("tuner" in q for q in plain.asked)
-
-
-def test_a_scripted_install_never_enables_the_tuner(tmp_path: Path) -> None:
-    path = tmp_path / "station.toml"
-    argv = [str(path), "--yes", "--load-connected", "--serial", "/dev/ttyUSB0"]
-    argv += ["--model", "icom-ic7300", "--callsign", "SV1TEU"]
-    ui = Terminal(yes=True)
-    ham = hamlib_with_tune("3073")
-    assert main(argv, ui, Wizard(ui, ham, load_profiles(), found, Tester())) == 0
-    assert load_config(path).tuner.kind == "none"
+    assert not any("tuner" in line for line in (*op.asked, *op.said))
+    assert load_config(path).tuner.kind == "auto"
 
 
 def test_the_load_statement_before_the_port_opens_is_not_the_ptt_tests(tmp_path: Path) -> None:

@@ -8,6 +8,7 @@ ptt = "cat"
 serial_speed = 19200
 turnaround_ms = 300
 duty_fraction = 0.3
+tune_w = 5  # whatever its power setting
 verified_by = ["SV1TEU"]
 checklist = [
     "CAT runs at 19200 bps over the COMM port, through the Xiegu cable or an interface (DE-19, Digirig)",

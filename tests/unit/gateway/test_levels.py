@@ -1,19 +1,20 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The levels of the station's sound card (T7.9; decision 0132)."""
+"""The levels of the station's sound card (T7.9; decisions 0132 and 0134)."""
 
 import asyncio
+import ctypes
 import errno
 import logging
 from collections.abc import Coroutine
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from pyrsos.gateway.levels import (
     LASTING,
-    START,
     Heard,
     Levels,
+    Loudness,
     Mixers,
     NoCard,
     TransmitCheck,
@@ -22,9 +23,16 @@ from pyrsos.gateway.levels import (
     gain,
 )
 from pyrsos.gateway.sound.alsa import AlsaError
+from pyrsos.gateway.sound.volume import _Control
+
+# A card with 38 steps of 1 dB, as the one on the G90 has.
+STEPS = Loudness([-37.0 + round(37 * p / 100) for p in range(101)])
+START = Loudness().start  # of a card that does not say how loud it plays
 
 
 class FakeMixer:
+    plays_at: tuple[float, ...] | None = None
+
     def __init__(self, transmit: int | None = 80, receive: int | None = 60) -> None:
         self.plays, self.hears = transmit, receive
         self.broken = False
@@ -36,6 +44,9 @@ class FakeMixer:
     def transmit(self) -> int | None:
         self._check()
         return self.plays
+
+    def loudness(self) -> tuple[float, ...] | None:
+        return self.plays_at
 
     def receive(self) -> int | None:
         self._check()
@@ -79,23 +90,58 @@ def levels(kept: Kept | None = None) -> Levels:
     async def sent() -> bool:
         return True
 
-    return Levels(kept or Kept(), logging.getLogger("test.levels"), sent)
+    held = Levels(kept or Kept(), logging.getLogger("test.levels"), sent)
+    held.work(True)
+    return held
 
 
 def run(test: Coroutine[Any, Any, None]) -> None:
     asyncio.run(test)
 
 
-def test_a_card_is_turned_down_until_its_levels_were_set() -> None:
+def test_a_card_starts_low_until_its_transmit_level_was_set() -> None:
+    # Decision 0134: 36 dB below its loudest, however its percent are spread.
     async def go() -> None:
-        loud, quiet = FakeMixer(transmit=100), FakeMixer(transmit=10)
-        for mixer, plays in ((loud, START), (quiet, 10)):
-            held = levels()
-            await held.opened(Card(), Mixers(mixer, mixer))
-            assert mixer.plays == plays and mixer.hears == 60  # what it hears stays as found
-            assert (held.transmit, held.receive, held.transmit_checked) == (plays, 60, False)
+        for plays_at, start in ((None, 9), (STEPS.db, 2)):
+            for before in (100, 1, 0):
+                mixer, held = FakeMixer(transmit=before), levels()
+                mixer.plays_at = plays_at
+                await held.opened(Card(), Mixers(mixer, mixer))
+                assert mixer.plays == start and mixer.hears == 60  # what it hears stays as found
+                assert (held.transmit, held.receive, held.transmit_checked) == (start, 60, False)
 
     run(go())
+
+
+def test_what_alsa_says_of_a_cards_volume() -> None:
+    class Library:
+        says = True
+
+        def snd_mixer_selem_get_playback_volume_range(self, _: int, low: Any, high: Any) -> int:
+            low._obj.value, high._obj.value = 0, 37
+            return 0
+
+        def snd_mixer_selem_ask_playback_vol_dB(self, _: int, value: int, db: Any) -> int:
+            db._obj.value = 100 * (value - 37)
+            return 0 if self.says else -errno.EINVAL
+
+    lib = Library()
+    speaker = _Control(cast(ctypes.CDLL, lib), 1, "Speaker")
+    assert speaker.decibels("playback") == STEPS.db
+    lib.says = False
+    assert speaker.decibels("playback") is None
+
+
+def test_how_loud_a_card_plays() -> None:
+    assert STEPS.db[STEPS.start] == -36 and STEPS.lowest == STEPS.start
+    assert STEPS.db[STEPS.louder(STEPS.start, 3)] == -33
+    assert STEPS.db[STEPS.quieter(50, 3)] == STEPS.db[50] - 3
+    assert STEPS.louder(99, 3) == 100 and STEPS.quieter(4, 12) == STEPS.lowest
+    small = Loudness([-9999.0, *(-20.0 + p / 5 for p in range(1, 101))])  # silent at 0
+    assert small.start == small.lowest == 1
+    coarse = Loudness([-40.0 + 10 * round(4 * p / 100) for p in range(101)])
+    assert [coarse.db[coarse.louder(p, 3)] for p in (20, 40, 65)] == [-20, -10, 0]
+    assert Loudness([0.0] * 101).start == 100  # nothing to choose between
 
 
 def test_the_operators_levels_are_kept_and_set_again() -> None:
@@ -187,6 +233,56 @@ def test_a_test_burst_carries_the_callsign_and_no_two_are_alike() -> None:
     a, b = burst_for_test("SV1TEU", 124), burst_for_test("SV1TEU", 124)
     assert len(a) == 124 and b"SV1TEU" in a and a != b
     assert len(burst_for_test("SV1TEU", 4)) == 4
+
+
+def test_the_receive_level_is_judged_only_where_the_station_works() -> None:
+    # Decision 0134: a radio may give no sound in another mode, which is no fault of the
+    # card or its cable.
+    async def go() -> None:
+        for mixers in (Mixers(None, FakeMixer()), Mixers()):
+            card, held = Card(), levels()
+            await held.opened(card, mixers)
+            held.work(False)
+            card.heard = QUIET
+            for _ in range(3):
+                await held.look()
+            assert held.receive_state == "waiting" and held.receive in (60, None)
+            card.anew = 0
+            held.work(True)
+            assert card.anew == 1 and held.receive_state in ("finding", "radio")
+        card, mixer, held = Card(), FakeMixer(), levels()
+        await held.opened(card, Mixers(mixer, mixer))
+        card.heard = GOOD
+        await held.look()
+        held.work(False)
+        card.heard = LOUD
+        for _ in range(2 * LASTING):
+            await held.look()
+        assert (held.receive_state, mixer.hears) == ("good", 60)
+
+    run(go())
+
+
+def test_the_receive_level_is_turned_up_with_a_margin() -> None:
+    # Decision 0134: -59 dB is not too quiet, but one step more of noise would be.
+    async def go() -> None:
+        card, mixer, held = Card(), FakeMixer(receive=30), levels()
+        await held.opened(card, Mixers(mixer, mixer))
+        for rms, hears, state in (
+            (-59.1, 40, "finding"),
+            (-52.0, 50, "finding"),
+            (-48.0, 50, "good"),
+        ):
+            card.heard = Heard(-30.0, rms)
+            await held.look()
+            assert (mixer.hears, held.receive_state) == (hears, state)
+        mixer.hears = 100
+        await held.opened(card, Mixers(mixer, mixer))
+        card.heard = Heard(-30.0, -59.1)
+        await held.look()
+        assert held.receive_state == "good"  # it goes no further, and will do
+
+    run(go())
 
 
 LOUD, GOOD, QUIET = Heard(-5.0, -15.0), Heard(-20.0, -40.0), Heard(-60.0, -80.0)
@@ -306,28 +402,44 @@ def test_a_level_is_tried_for_one_burst_alone() -> None:
 
 
 @pytest.mark.parametrize(
-    ("limit", "silent_below", "state", "level"),
+    ("limit_db", "silent_below_db", "state", "level_db"),
     [
         # the radio limits its power from this level on; below that one it shows none
-        (65, 0, "done", 60),
-        (200, 0, "done", 100),
-        (30, 0, "done", 25),  # too loud from the start: again from far below
-        (5, 0, "too_loud", None),
-        (90, 55, "done", 80),
-        (200, 200, "no_power", None),
+        (-31, -99, "done", -33),  # the G90's, measured
+        (-20, -99, "done", -21),
+        (99, -99, "done", 0),
+        (-36, -99, "too_loud", None),
+        (-3, -10, "done", -6),
+        (-10, -10, "done", -9),  # where it shows power it is limited already: below that
+        (99, 99, "no_power", None),
     ],
 )
 def test_the_check_ends_below_the_radios_limit(
-    limit: int, silent_below: int, state: str, level: int | None
+    limit_db: int, silent_below_db: int, state: str, level_db: int | None
 ) -> None:
-    # Decision 0132: whatever the meter's scale, the answer is only whether it rose.
-    check, before, bursts = TransmitCheck(), 0, 0
+    # Decisions 0132 and 0134: whatever the meter's scale, the answer is only whether it rose.
+    check, before, bursts = TransmitCheck(STEPS), -99.0, 0
     while check.state == "asking":
         bursts += 1
-        power = 0 if check.level < silent_below else min(check.level, limit)
-        if check.first:
-            before = 0
-        check.answer("none" if power == 0 else "rose" if power > before else "same")
+        db = STEPS.db[check.level]
+        silent = db < silent_below_db
+        power = min(db, limit_db)
+        rose = check.first or power > before
+        check.answer("none" if silent else "rose" if rose else "same")
         before = power
-    assert check.state == state and (level is None or check.level == level)
-    assert bursts <= 9
+    assert check.state == state and bursts <= 14
+    assert level_db is None or STEPS.db[check.level] == level_db
+
+
+def test_a_check_that_starts_at_the_limit_starts_again_from_below() -> None:
+    card = Loudness([-60.0 + 0.6 * p for p in range(101)])
+    check = TransmitCheck(card)
+    first = check.level
+    check.answer("rose")
+    check.answer("same")
+    assert check.state == "asking" and check.first
+    assert round(card.db[check.level] - card.db[first]) == -12
+    check.answer("none")
+    check.answer("rose")
+    check.answer("same")  # the burst before it showed no power: the limit is between
+    assert check.state == "done" and card.db[check.level] < card.db[first] - 6

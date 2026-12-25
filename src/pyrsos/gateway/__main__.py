@@ -22,8 +22,8 @@ runtime starts, no discovery or beacon is sent, and nothing is queued for a
 modem that does not exist. The API serves the radio, the station's state, setup
 and events; sessions and message submissions answer 503
 ``no_modem_configured``. The radio side authorizes only what the station file
-allows: with a built-in tuner, a tune the operator asks for (decision 0090), and
-with a modem the station's bursts, on the frequency the operator chose; while the
+allows: on a radio whose tuner Hamlib can start, a tune the operator asks for (decision
+0090), and with a modem the station's bursts, on the frequency the operator chose; while the
 dial is elsewhere the station is paused (the PTT test is ``ptt_test.py``).
 
 SIGINT or SIGTERM stops the API, then whatever transmits: the modem falls silent,
@@ -77,7 +77,7 @@ from pyrsos.gateway.reach import reach, token_command
 from pyrsos.gateway.startup import Started, StartupError, start
 from pyrsos.gateway.station_setup import STORE_NAME, remove_stale_temporaries
 from pyrsos.gateway.store import Store
-from pyrsos.gateway.txcontrol import TxDenied
+from pyrsos.gateway.txcontrol import Grant, TxDenied
 
 if TYPE_CHECKING:
     from pyrsos.gateway.modem import StationModem
@@ -155,7 +155,7 @@ async def open_station(
                 f'tuner.kind is "builtin", but Hamlib cannot start the tuner of model'
                 f" {r.hamlib_model} (it offers no TUNE operation)"
             )
-        policy = station_policy(config)
+        policy = station_policy(config, caps.tune)
         station = StationRadio(
             settings(r, caps),
             clock,
@@ -216,9 +216,9 @@ def _assembled(
         station.transaction = lambda: modem.runtime.moving
         if modem.qsy_off is not None:
             log.warning("%s", modem.qsy_off)
+        modem.on_ready = lambda: events.publish("radio.modem_ready", {})
         started.logger.warning(
-            "the modem is experimental and not tested on a radio yet: make first tests into a dummy"
-            " load"
+            "the modem is experimental: it was tried on one radio and never decoded over the air"
         )
     events.attach(None if modem is None else modem.runtime, im, started.faults)
 
@@ -278,7 +278,7 @@ def _assembled(
         events=events,
         clock=clock,
         radio_answers=lambda: ptt.healthy,
-        tune=station.tune if started.config.tuner.kind == "builtin" else None,
+        tune=station.tune if station.can_tune else None,
         stop=controller.emergency_stop,
         recover=controller.recover,
         dial=lambda: Dial(
@@ -294,6 +294,7 @@ def _assembled(
         ),
         pause=None if modem is None else pause,
         channel_busy=lambda: modem is not None and controller.channel[0] is True,
+        transmitting=lambda: controller.transmitting,
         send_anyway=None if modem is None else send_anyway,
         move=None if modem is None else move,
         can_move=(lambda key: False) if modem is None else modem.can_move,
@@ -317,11 +318,22 @@ def _assembled(
             log.warning("tune failed on %d Hz: %s%s", frequency, data["reason"], detail)
 
     station.on_tune = told
+
+    def ended(grant: Grant, why: str | None) -> None:
+        assert grant.keyed_at is not None and grant.ended_at is not None
+        frequency, seconds = grant.request.dial_hz, (grant.ended_at - grant.keyed_at) / 1000
+        if why is None:
+            log.info("transmitted on %d Hz for %.1f s", frequency, seconds)
+        else:
+            log.warning("transmission on %d Hz cut after %.1f s: %s", frequency, seconds, why)
+
+    controller.on_ended = ended
     if modem is not None:
-        port = modem.port
+        port, levels = modem.port, modem.levels
 
         def working(dial_hz: int | None) -> None:
             port.work_on(dial_hz)
+            levels.work(dial_hz is not None)
             if dial_hz is not None and station.session_hz in (None, station.works_on_hz):
                 modem.runtime.calls_on(dial_hz)
             where = {"dial_hz": station.frequency_hz, "works_on_hz": station.place_hz}
@@ -333,7 +345,11 @@ def _assembled(
                 log.info("working on %d Hz", dial_hz)
             events.publish("radio.paused" if dial_hz is None else "radio.working", where)
 
-        station.on_working = working
+        def elsewhere() -> None:
+            where = {"dial_hz": station.frequency_hz, "works_on_hz": station.place_hz}
+            events.publish("radio.paused", where)
+
+        station.on_working, station.on_elsewhere = working, elsewhere
         port.keep_robust(started.store.robust_only())
         if started.store.paused():
             controller.holds.add("pause")

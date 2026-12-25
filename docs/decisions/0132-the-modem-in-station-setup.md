@@ -75,3 +75,5 @@ transmit level needs the modem's own sound (decision 0088).
 - A radio that reports a data mode as USB, or cannot report its mode, is taken at its word.
 - A change of mode less than two seconds before a burst is not seen before it.
 - A level that was set stays set in the card for other programs too.
+
+*Changed in 0134: the transmit level starts 36 dB below the card's loudest and the check climbs in decibels, into an antenna or a dummy load (points 11 to 13). The receive level is judged only where the station works, and is turned up with a margin (point 10).*

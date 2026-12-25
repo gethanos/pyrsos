@@ -504,7 +504,9 @@ def test_a_turned_dial_pauses_and_the_operator_chooses_any_frequency(tmp_path: P
         s = Station(tmp_path, policy=TUNING, timing=READBACK, modem=True)
         s.plug(emulated)
         working: list[int | None] = []
+        elsewhere: list[int | None] = []
         s.radio.on_working = working.append
+        s.radio.on_elsewhere = lambda: elsewhere.append(s.radio.frequency_hz)
         await s.radio.open()
         controller = s.radio.controller
         assert controller is not None
@@ -518,6 +520,11 @@ def test_a_turned_dial_pauses_and_the_operator_chooses_any_frequency(tmp_path: P
             emulated.frequency = "00005351500"
             await until(lambda: s.radio.paused)
             assert working[-1] is None and s.radio.works_on_hz == 14_074_000
+            elsewhere.clear()
+            emulated.frequency = "00005352500"  # he turns it further: told once (0134)
+            await until(lambda: bool(elsewhere))
+            await asyncio.sleep(0.2)
+            assert elsewhere == [5_352_500] and working[-1] is None
             emulated.frequency = "00014074000"
             await until(lambda: not s.radio.paused)
             assert working == [14_074_000, None, 14_074_000]

@@ -120,26 +120,23 @@ uv run python -m pyrsos.gateway ~/pyrsos-station.toml
 
 Each prints what to open and how.
 
-**Modem.** It is experimental and not tested on a radio yet: use it only into a dummy load, at low power.
+**Modem.** It is experimental. It has keyed one radio, the Xiegu G90
+([results](docs/radios/xiegu-g90.md)), and has not yet carried a message between two radios.
 Setup turns it on when the radio's sound card is connected and the codec2 library is installed
-(`sudo apt install libcodec2-1.2` on Debian 13 and Ubuntu 24.04). The gateway finds the receive
-level itself. On the page, choose a **band**: the radio goes to its calling frequency, in the data mode.
-**Status**, then **Check the transmit level**, finds the level for your radio, cable and sound card with a
-few test bursts into the dummy load; until then the level is low. Without a browser, with the gateway
-stopped:
+(`sudo apt install libcodec2-1.2` on Debian 13 and Ubuntu 24.04). On the page, choose a **band**: the
+radio goes to its calling frequency, in the data mode, and the gateway finds the receive level.
+The transmit level starts very low. **Status**, then **Check the transmit level**, finds the right one
+for your radio, cable and sound card with some short bursts, into an antenna or a dummy load. Listen
+first, since the bursts do not wait for a clear channel. The level belongs to the power the radio is set
+to: with another power, check it again. Without a browser, with the gateway stopped:
 
 ```bash
 uv run python -m pyrsos.gateway.set_levels ~/pyrsos-station.toml
 ```
 
-**Built-in tuner.** If the radio has one, allow it in the station file:
-
-```toml
-[tuner]
-kind = "builtin"
-```
-
-Then, with the gateway running and a dummy load connected:
+**Built-in tuner.** If Hamlib can start the radio's own tuner, the page has a **Tune** button beside the
+band. `kind = "none"` under `[tuner]` in the station file takes it away. Without a browser, with the gateway
+running and an antenna or a dummy load connected:
 
 ```bash
 curl -s -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" \
@@ -240,14 +237,7 @@ for i in $(seq 1 20); do sleep 1; echo "$i $(curl -s -H "$H" $U/radio)"; done
 Expected: `"answers":true`, then `"answers":false` with `radio_fault`, then answering again and
 `"transmit":"ok"` once PTT reads back released. Record the gateway's log.
 
-**6. The tuner, if the radio has one.** Allow it in the station file:
-
-```toml
-[tuner]
-kind = "builtin"
-```
-
-Start the gateway and ask for a tune, with the radio on another band:
+**6. The tuner, if the radio has one.** Start the gateway and ask for a tune, with the radio on another band:
 
 ```bash
 tune() { curl -s -H "$H" -H 'Content-Type: application/json' -X POST $U/radio/tune -d "{\"frequency_hz\": $1}"; echo; }

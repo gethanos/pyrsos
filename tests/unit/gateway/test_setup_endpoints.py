@@ -28,7 +28,6 @@ from tests.unit.gateway.test_setup import (
     Tester,
     found,
     hamlib,
-    hamlib_with_tune,
 )
 
 TOKEN = "pyr_operator-token"
@@ -184,7 +183,7 @@ def test_the_browser_and_the_terminal_write_the_same_file(store: Store, tmp_path
     assert view["file"] == path.read_text(encoding="utf-8")
     assert view["checklist"][0] == "SET > Connectors > DATA MOD: USB"
     assert [x["key"] for x in view["confirmations"]] == ["load_connected"]
-    assert view["ptt_testable"] and not view["tuner_offered"]
+    assert view["ptt_testable"]
 
 
 def test_a_radio_through_an_interface_with_its_notes(store: Store) -> None:
@@ -227,21 +226,11 @@ def test_a_hardware_handshake_model_through_an_interface_needs_the_rts_statement
         ({"audio": "usb-9-9"}, "no sound card"),
         ({"usb_path": "9-9"}, "no radio or interface"),
         ({"device": DIGIRIG_PORT.id}, "is not a serial port of the radio"),
-        ({"tuner": True}, "no TUNE"),
     ],
 )
 def test_choices_setup_cannot_take(store: Store, change: dict[str, Any], says: str) -> None:
     r = post(http(setup_mode(store)), "check", {**IC7300_CHOICES, **change})
     assert r.status_code == 422 and says in r.json()["detail"]
-
-
-def test_the_built_in_tuner_from_the_browser(store: Store) -> None:
-    c = http(setup_mode(store, hamlib=hamlib_with_tune("3073")))
-    body = {**IC7300_CHOICES, "tuner": True}
-    view = post(c, "check", body).json()
-    assert view["tuner_offered"] and "decision 0090" in view["tuner_note"]
-    assert 'kind = "builtin"' in view["file"] and "bands" not in view["file"]
-    assert post(c, "check", {**body, "tuner_bands": [[1, 2]]}).status_code == 422
 
 
 def test_bodies_must_be_json_and_nothing_else(store: Store) -> None:

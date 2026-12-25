@@ -73,6 +73,7 @@ from pyrsos.gateway.radio.discovery import (
     discover,
 )
 from pyrsos.gateway.radio.profiles import RadioProfile, load_profiles
+from pyrsos.gateway.sound.cards import card_title
 from pyrsos.gateway.store import Store, StoreFailed
 from pyrsos.gateway.txcontrol import TxDenied
 from pyrsos.transport.runtime import SessionsUnavailable, StationRuntime
@@ -141,8 +142,10 @@ class Gateway:
     # for that burst alone. None without a modem on a real radio.
     levels: Levels | None = None
     test_levels: Callable[[int | None], Awaitable[bool]] | None = None
-    # Whether the busy detector hears something on the channel now.
+    # Whether the busy detector hears something on the channel now, and whether the
+    # station transmits, when what it hears says nothing.
     channel_busy: Callable[[], bool] = lambda: False
+    transmitting: Callable[[], bool] = lambda: False
     # Sends a call the operator started although the channel is busy (decision 0130);
     # returns "ok" or why not. None without a modem on a real radio.
     send_anyway: Callable[[int], str] | None = None
@@ -188,10 +191,10 @@ class LevelsIn(BaseModel):
 
 
 class LevelTestIn(BaseModel):
-    """``dummy_load``: the operator states that one is connected."""
+    """``load_connected``: the operator states that an antenna or a dummy load is."""
 
     model_config = ConfigDict(extra="forbid")
-    dummy_load: bool = Field(strict=True)
+    load_connected: bool = Field(strict=True)
 
 
 class LevelCheckIn(LevelTestIn):
@@ -439,7 +442,8 @@ def create_app(gw: Gateway) -> FastAPI:
             "modem_unavailable": None if rt is None else gw.modem_unavailable(),
             "paused": gw.dial().paused or gw.dial().paused_by_operator,
             "paused_by_operator": gw.dial().paused_by_operator,
-            "channel_busy": gw.channel_busy(),
+            "channel_busy": gw.channel_busy() and not gw.transmitting(),
+            "transmitting": gw.transmitting(),
             "radio": gw.config.radio.kind,  # "sim" in the demo, "rigctld" on a real radio
             "sessions": len(open_sessions),
             "you": {"name": c.name, "role": c.role},
@@ -461,10 +465,11 @@ def create_app(gw: Gateway) -> FastAPI:
             "port": None if r.serial is None else (r.serial.name or r.serial.id),
             "serial_speed": r.serial_speed,
             "ptt": r.ptt,
-            "audio": None if audio.input is None else (audio.input.name or audio.input.id),
+            "audio": None if audio.input is None else card_title(audio.input),
             "answers": gw.radio_answers(),
             "transmit": gw.inhibited() or "ok",
-            "tuner": gw.config.tuner.kind,
+            "tuner": "none" if gw.tune is None else "builtin",
+            "tune_w": None if r.profile is None else r.profile.tune_w,
             **gw.dial()._asdict(),
         }
 
@@ -562,16 +567,15 @@ def create_app(gw: Gateway) -> FastAPI:
 
     @app.post("/api/v1/levels/test")
     async def test_levels(body: LevelTestIn, c: Operator) -> dict[str, Any]:
-        """One burst of the modem into a dummy load, at the level set or at the one given;
-        the answer comes when it is over."""
+        """One burst of the modem at the level set; the answer comes when it is over."""
         return {"sent": await test_burst(body, c, None)}
 
     async def test_burst(body: LevelTestIn, c: Client, transmit: int | None) -> bool:
         levels()
         if gw.test_levels is None:
             raise HTTPException(409, "no_radio")
-        if not body.dummy_load:
-            raise HTTPException(422, "dummy_load")
+        if not body.load_connected:
+            raise HTTPException(422, "load_connected")
         log.info("%s sends a test burst for the levels", c.name)
         try:
             return await gw.test_levels(transmit)
@@ -586,7 +590,7 @@ def create_app(gw: Gateway) -> FastAPI:
         the next burst, until the level is found and kept (decision 0132)."""
         held = levels()
         if body.answer is None:
-            held.check = TransmitCheck()
+            held.check = TransmitCheck(held.loudness)
         elif held.check is None:
             raise HTTPException(409, "no_check")
         elif body.answer != "again":

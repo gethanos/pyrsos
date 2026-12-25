@@ -139,6 +139,7 @@ def test_state_endpoints(api: Api) -> None:
         "answers": None,  # a simulated station: no radio is watched
         "transmit": "ptt_stuck",
         "tuner": "none",
+        "tune_w": None,
         "dial_hz": None,  # the radio's dial and where Pyrsos works (decision 0119)
         "works_on_hz": None,
         "paused": False,
@@ -538,6 +539,10 @@ def test_the_operator_sends_a_waiting_call_anyway(api: Api) -> None:
     api.gw.send_anyway = lambda asked: answers.pop(asked, "not_calling")
     api.gw.channel_busy = lambda: True
     assert api.http.get("/api/v1/status", headers=user).json()["channel_busy"] is True
+    api.gw.transmitting = lambda: True  # what it hears is the station's own (0134)
+    now = api.http.get("/api/v1/status", headers=user).json()
+    assert (now["channel_busy"], now["transmitting"]) == (False, True)
+    api.gw.transmitting = lambda: False
     assert api.http.post(url, headers=user).status_code == 403
     r = api.http.post(url, headers=operator)
     assert (r.status_code, r.json()) == (202, {"id": key, "state": "sending"})
@@ -611,6 +616,7 @@ def test_the_operator_sets_and_tests_the_levels(api: Api) -> None:
     r = api.http.post(url, headers=operator, json={"transmit": 40})
     assert (r.status_code, r.json()) == (409, {"detail": "no_sound_card"})
     asyncio.run(held.opened(Card(), Mixers()))
+    held.work(True)
     r = api.http.get(url, headers=user).json()
     assert r["heard"] == {"peak_dbfs": -20.0, "rms_dbfs": -41.3, "advice": "good"}
     assert r["receive_state"] == "radio" and not r["transmit_checked"]
@@ -621,14 +627,14 @@ def test_the_operator_sets_and_tests_the_levels(api: Api) -> None:
     r = api.http.post(url, headers=operator, json={"transmit": 40})
     assert r.json()["transmit"] == 40 and kept.row == (40, None)
     test = url + "/test"
-    assert api.http.post(test, headers=user, json={"dummy_load": True}).status_code == 403
-    assert api.http.post(test, headers=operator, json={"dummy_load": False}).status_code == 422
+    assert api.http.post(test, headers=user, json={"load_connected": True}).status_code == 403
+    assert api.http.post(test, headers=operator, json={"load_connected": False}).status_code == 422
     assert len(outcomes) == 4
     for answer in ((200, {"sent": True}), (200, {"sent": False})):
-        r = api.http.post(test, headers=operator, json={"dummy_load": True})
+        r = api.http.post(test, headers=operator, json={"load_connected": True})
         assert (r.status_code, r.json()) == answer
     for detail in ("paused", "no_sound_card"):
-        r = api.http.post(test, headers=operator, json={"dummy_load": True})
+        r = api.http.post(test, headers=operator, json={"load_connected": True})
         assert (r.status_code, r.json()) == (409, {"detail": detail})
 
     # The check: one question after each burst, and the level kept at its end.
@@ -641,19 +647,19 @@ def test_the_operator_sets_and_tests_the_levels(api: Api) -> None:
     api.gw.test_levels = tried_at
 
     def step(answer: str | None = None, load: bool = True) -> Any:
-        body = {"dummy_load": load, **({"answer": answer} if answer else {})}
+        body = {"load_connected": load, **({"answer": answer} if answer else {})}
         return api.http.post(check, headers=operator, json=body)
 
     assert step("rose").json() == {"detail": "no_check"}
     assert step(load=False).status_code == 422 and not tried
     outcomes += [True, TxDenied("duty_cycle"), False, True, True]
-    assert step().json() == {"state": "asking", "first": True, "sent": True, "level": 30}
+    assert step().json() == {"state": "asking", "first": True, "sent": True, "level": 9}
     assert step("rose").json() == {"detail": "duty_cycle"}  # the answer counted all the same
     assert step("again").json()["sent"] is False
-    assert step("again").json() == {"state": "asking", "first": False, "sent": True, "level": 40}
-    assert step("rose").json()["level"] == 50
-    assert step("same").json() == {"state": "done", "first": False, "sent": None, "level": 30}
-    assert tried == [30, 40, 40, 40, 50] and kept.row == (30, None)
+    assert step("again").json() == {"state": "asking", "first": False, "sent": True, "level": 16}
+    assert step("rose").json()["level"] == 23
+    assert step("same").json() == {"state": "done", "first": False, "sent": None, "level": 9}
+    assert tried == [9, 16, 16, 16, 23] and kept.row == (9, None)
     assert step("again").status_code == 409  # it is over
 
 

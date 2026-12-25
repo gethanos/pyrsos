@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from pyrsos.gateway.devices import DeviceRef
-from pyrsos.gateway.sound.cards import CardError, held_by, held_message, pcm_name
+from pyrsos.gateway.sound.cards import CardError, card_title, held_by, held_message, pcm_name
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "linux", reason="cards are found in Linux sysfs, whose names hold colons"
@@ -51,6 +51,16 @@ def test_the_card_is_found_by_its_place_whatever_its_number(usb: Usb, number: in
     usb.plug(7, "1-3", "Headset")
     assert pcm_name(HERE, "playback", usb.root) == f"hw:{number},0"
     assert pcm_name(HERE, "capture", usb.root) == f"hw:{number},0"
+
+
+def test_the_operator_reads_the_name_of_the_cards_usb_device(usb: Usb) -> None:
+    ref = DeviceRef("usb-1-2.2", "Device")
+    assert card_title(ref, usb.root) == "Device"  # it is not there
+    usb.plug(3, "1-2.2")
+    assert card_title(ref, usb.root) == "Device"  # it has no other name
+    (usb.root / "sys/devices/usb1/1-2.2/product").write_text("USB Audio Device\n")
+    assert card_title(ref, usb.root) == "USB Audio Device"
+    assert card_title(DeviceRef("alsa:null", None), usb.root) == "alsa:null"
 
 
 def test_no_other_card_takes_the_place_of_a_missing_one(usb: Usb) -> None:

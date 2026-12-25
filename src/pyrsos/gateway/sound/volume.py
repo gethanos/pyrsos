@@ -30,6 +30,7 @@ _BY_WAY: tuple[tuple[str, list[object]], ...] = (
     ("has_{}_switch", [_VOID]),
     ("get_{}_volume_range", [_VOID, ctypes.POINTER(_LONG), ctypes.POINTER(_LONG)]),
     ("get_{}_volume", [_VOID, _INT, ctypes.POINTER(_LONG)]),
+    ("ask_{}_vol_dB", [_VOID, _LONG, ctypes.POINTER(_LONG)]),
     ("set_{}_volume_all", [_VOID, _LONG]),
     ("set_{}_switch_all", [_VOID, _INT]),
 )
@@ -55,6 +56,9 @@ class Mixer(Protocol):
     """The volumes of one card; None or False where the card has no such control."""
 
     def transmit(self) -> int | None: ...
+    def loudness(self) -> tuple[float, ...] | None:
+        """In dB, how loud it plays at each percent from 0 to 100; None: it does not say."""
+
     def receive(self) -> int | None: ...
     def set_transmit(self, percent: int) -> bool: ...
     def set_receive(self, percent: int) -> bool: ...
@@ -70,6 +74,10 @@ def _library() -> ctypes.CDLL:
         function = getattr(lib, name)
         function.restype, function.argtypes = result, arguments
     return lib
+
+
+def _value(low: int, high: int, percent: int) -> int:
+    return low + round((high - low) * percent / 100)
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,9 +103,19 @@ class _Control:
             return None
         return round(100 * (value.value - low) / (high - low))
 
+    def decibels(self, way: str) -> tuple[float, ...] | None:
+        low, high = self._range(way)
+        ask = getattr(self.lib, f"snd_mixer_selem_ask_{way}_vol_dB")
+        found, hundredths = [], _LONG()
+        for percent in range(101):
+            if ask(self.element, _value(low, high, percent), ctypes.byref(hundredths)) < 0:
+                return None
+            found.append(hundredths.value / 100)
+        return tuple(found) if found[-1] > found[0] else None
+
     def set_volume(self, way: str, percent: int) -> bool:
         low, high = self._range(way)
-        value = low + round((high - low) * percent / 100)
+        value = _value(low, high, percent)
         write = getattr(self.lib, f"snd_mixer_selem_set_{way}_volume_all")
         return high > low and write(self.element, value) >= 0
 
@@ -141,6 +159,10 @@ class AlsaMixer:
     def transmit(self) -> int | None:
         with self._controls() as controls:
             return next((c.volume("playback") for c in controls if _is_output(c)), None)
+
+    def loudness(self) -> tuple[float, ...] | None:
+        with self._controls() as controls:
+            return next((c.decibels("playback") for c in controls if _is_output(c)), None)
 
     def receive(self) -> int | None:
         with self._controls() as controls:

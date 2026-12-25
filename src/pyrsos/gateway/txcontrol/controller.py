@@ -65,6 +65,11 @@ no readback begun before a release decides. What inhibits transmission is up to
 the cause: the watchdog and an adapter fault do not by themselves, the faults
 below do.
 
+**Told** (decision 0134). ``on_ended`` hears once of each transmission whose key command
+went out, when its key-down time is over: with None after its own end, or with what ended
+it early. It hears of it after PTT was released and the modem stopped, never before. A
+tune is told of by the radio side.
+
 **A late key.** A key command that returns after its grant was cut may have keyed
 the radio after the release. It is an early end once more, from ``ENDED`` too:
 PTT is released and read back again, transmission is inhibited as
@@ -241,6 +246,7 @@ class Grant:
     read_again: bool = False  # PTT was released again while it was read back
     was_busy: bool = False  # the channel, before the key command went out
     tuning: bool = False  # a tune: the radio, not the controller, ends it
+    told: bool = False  # ``on_ended`` heard of its end
 
     async def __aenter__(self) -> Grant:
         await self.controller._key(self)
@@ -286,6 +292,8 @@ class TxController:
         self.channel: tuple[bool | None, int | None] = (None, None)
         # A transmission ended early: the modem has to stop at once (decision 0119).
         self.on_cut: Callable[[], None] | None = None
+        # Hears of each transmission's end, and why it came early; None: it did not.
+        self.on_ended: Callable[[Grant, str | None], None] | None = None
         # Hears each reading of the dial before a transmission.
         self.on_dial: Callable[[int], None] | None = None
         self.inhibited: str | None = None  # reason, until recovered()
@@ -347,6 +355,10 @@ class TxController:
     def idle(self) -> bool:
         """No grant holds the radio and no radio operation is in flight."""
         return self._grant is None and not self._in_flight
+
+    @property
+    def transmitting(self) -> bool:
+        return self._grant is not None and self._grant.keyed
 
     async def emergency_stop(self) -> None:
         self._drop("emergency_stop")
@@ -565,6 +577,7 @@ class TxController:
                 self.on_cut()
             except Exception as e:  # PTT is released and is read back all the same
                 self.log.append((self._now(), f"stopping the modem failed: {e}"))
+        self._tell_ended(grant, why)
         if reading:
             grant.read_again = True
         else:
@@ -595,6 +608,15 @@ class TxController:
             grant.ended_at = self._now()
             self.policy.duty.record(grant.keyed_at, grant.ended_at)
 
+    def _tell_ended(self, grant: Grant, why: str | None) -> None:
+        if grant.told or grant.tuning or grant.ended_at is None or self.on_ended is None:
+            return
+        grant.told = True
+        try:
+            self.on_ended(grant, why)
+        except Exception as e:  # whoever listens has no part in the transmission
+            self.log.append((self._now(), f"telling of the end failed: {e}"))
+
     def _release(self) -> None:
         try:
             self.radio.release()
@@ -614,6 +636,7 @@ class TxController:
             return  # a fault ended it while the command was out
         self._count_key_down(grant)
         self.log.append((self._now(), "unkeyed end"))
+        self._tell_ended(grant, None)
         grant.phase = Phase.VERIFYING  # still holding the radio
         try:
             released = await self._radio_op("PTT read-back", self.radio.released)
@@ -657,6 +680,8 @@ class TxController:
             self._count_key_down(grant)
             grant.phase = Phase.ENDED
         self._release()
+        if grant is not None:
+            self._tell_ended(grant, reason)
 
     async def recovered(self) -> bool:
         """Re-enables transmission only when the radio is healthy and reads back

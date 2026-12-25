@@ -146,14 +146,18 @@ def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
                 # One button: the radio tested, the file written, the station
                 # started; then the same page is the station's.
                 page.click("#setupbutton")
-                page.locator("#app").wait_for(timeout=120_000)
+                page.locator("#goon").wait_for(timeout=120_000)
+                # What setup did stays readable until the operator goes on.
+                assert "Station running" in page.inner_text("#progress")
+                assert page.is_hidden("#app") and page.is_hidden("#setupbutton")
+                page.click("#goon")
+                page.locator("#app").wait_for(timeout=10_000)
                 page.locator("#call", has_text="SV1TEU").wait_for(timeout=10_000)
                 page.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
                 assert page.inner_text("#brandname") == "Pyrsos gateway"
                 assert page.title() == "Pyrsos gateway · SV1TEU"
                 assert page.locator("#helpdemo").is_hidden()
-                # What setup did stays readable: the station's Status opens once,
-                # from the gateway, and again from the header.
+                page.click("#statusbutton")
                 page.locator("#status[open]").wait_for(timeout=10_000)
                 status = page.inner_text("#statuslist")
                 for line in (
@@ -281,7 +285,7 @@ def test_one_radio_found_is_chosen_and_set_up_with_one_button(tmp_path: Path) ->
         assert page.locator("#progress li").all_inner_texts()[:4] == [
             "Radio answers on CAT (115200 bps)",
             "PTT method selected (RTS)",
-            "Matching USB audio device found (CODEC)",
+            "Matching USB audio device found (USB Audio CODEC)",
             f"Station saved ({tmp_path / 'station.toml'})",
         ]
         assert page.is_hidden("#setupbutton")  # the checklist in its place
@@ -336,7 +340,8 @@ def test_found_radios_and_an_adapter_are_set_up_with_one_button(tmp_path: Path) 
         assert steps.all_inner_texts()[:4] == [
             "Radio answers on CAT (19200 bps)",
             "PTT method selected (CAT)",
-            "Sound card Device shares a USB hub with the radio: check it under Advanced",
+            "Sound card USB PnP Sound Device shares a USB hub with the radio: check it under"
+            " Advanced",
             f"Station saved ({tmp_path / 'station.toml'})",
         ]
         assert [steps.nth(i).get_attribute("class") for i in range(4)] == [
@@ -391,23 +396,20 @@ def test_a_radio_that_does_not_answer_stops_with_one_hint(tmp_path: Path) -> Non
     assert not (tmp_path / "station.toml").exists()
 
 
-@pytest.mark.parametrize("quiet", [False, True])
-def test_the_checklist_ends_with_the_modem_as_it_is(tmp_path: Path, quiet: bool) -> None:
-    # Decision 0132: each line is said once it is true, and the operator does nothing.
-    # The running station's answers stand in for it.
+def test_the_checklist_ends_with_the_modem_as_it_is(tmp_path: Path) -> None:
+    # Decisions 0132 and 0134: each line is said once it is true, and the operator does
+    # nothing. The levels need the band he has not chosen. The running station's answers
+    # stand in for it.
     from tests.unit.gateway.test_setup import found
 
     levels: dict[str, Any] = {"open": False, "receive": None, "heard": None}
-    levels.update(receive_state="finding", transmit=30, transmit_checked=False)
-    heard = {"peak_dbfs": -20.0, "rms_dbfs": -40.0, "advice": "good"}
+    levels.update(receive_state="finding", transmit=9, transmit_checked=False)
     asked: list[dict[str, Any]] = []
 
     def answer(route: Any) -> None:
         asked.append(dict(levels))
         if len(asked) == 2:
-            levels.update(open=True, receive=60, heard=heard)
-        if len(asked) == 3:
-            levels.update(receive=70, receive_state="too_quiet" if quiet else "good")
+            levels.update(open=True, receive=60, receive_state="waiting")
         route.fulfill(json=asked[-1])
 
     with served(tmp_path, found) as page:
@@ -419,13 +421,14 @@ def test_the_checklist_ends_with_the_modem_as_it_is(tmp_path: Path, quiet: bool)
         page.fill("#callsign", "sv1teu")
         page.locator("#statements input[data-key=load_connected]").check(timeout=10_000)
         page.click("#setupbutton")
-        page.locator("#progress li.ok", has_text="Listening").wait_for(timeout=20_000)
+        page.locator("#progress li.ok", has_text="Modem ready").wait_for(timeout=20_000)
+        page.locator("#goon").wait_for(timeout=10_000)
         assert page.locator("#progress li").all_inner_texts()[-4:] == [
             "Station running",
             "Modem ready",
-            "Receive level: Too quiet: check the audio cable and raise the level of the"
-            " radio's data output"
-            if quiet
-            else "Receive level set",
-            "Listening",
+            "The receive level is set once you choose a band",
+            "The transmit level starts low: check it under Status",
         ]
+        assert page.is_visible("#progress")
+        page.click("#goon")
+        page.locator("#progress").wait_for(state="hidden", timeout=10_000)

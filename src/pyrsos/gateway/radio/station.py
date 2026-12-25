@@ -124,16 +124,16 @@ def authorizes_nothing() -> TxPolicy:
     return TxPolicy(frozenset(), {}, DutyCycle(1, 1.0))
 
 
-def station_policy(config: GatewayConfig) -> TxPolicy:
+def station_policy(config: GatewayConfig, can_tune: bool = False) -> TxPolicy:
     """The gateway's policy from its station file: the key-down limit and duty
-    cycle of ``[limits]``; with a built-in tuner, a tune on any frequency, since the
-    operator names it (decisions 0090, 0119); with a modem, the station's bursts, on
-    no frequency until the operator has chosen one (decision 0119). Nothing else is
-    authorized."""
+    cycle of ``[limits]``; with ``can_tune``, a radio whose tuner Hamlib can start, a tune
+    on any frequency, since the operator names it (decisions 0090, 0119, 0134);
+    with a modem, the station's bursts, on no frequency until the operator has chosen one
+    (decision 0119). Nothing else is authorized."""
     limits = config.limits
     duty = DutyCycle(limits.max_key_down_s * 1000, limits.duty_fraction)
     bands: dict[int, tuple[tuple[int, int], ...] | None] = {}
-    if config.tuner.kind == "builtin":
+    if can_tune and config.tuner.kind != "none":
         bands[TUNE_CARRIER] = None
     if config.modem.kind != "none":
         bands[STATION_CHANNEL] = ()
@@ -220,6 +220,9 @@ class StationRadio:
         # hears where the station may work: that frequency, or None while paused
         self.on_working: Callable[[int | None], None] | None = None
         self._working_hz: int | None = None  # as last told
+        # hears, while the station is paused, that the dial or the mode changed again
+        self.on_elsewhere: Callable[[], None] | None = None
+        self._elsewhere: tuple[int | None, str | None] | None = None  # as last seen
         self.session_hz: int | None = None  # where a session has moved the station
         self._on_the_way = False  # a move is setting the dial
         self._left_at: int | None = None  # where a move that failed left the dial
@@ -289,6 +292,10 @@ class StationRadio:
             await owned.stop()  # closing the port lowers its lines (HUPCL)
 
     # ----------------------------------------------------------------- tune
+
+    @property
+    def can_tune(self) -> bool:
+        return TUNE_CARRIER in self.policy.authorized
 
     async def tune(self, frequency_hz: int, anyway: bool = False) -> asyncio.Task[bool]:
         """Starts the radio's tuner on ``frequency_hz`` (spec 13.2), after the burst
@@ -482,10 +489,14 @@ class StationRadio:
         if self._on_the_way:
             return
         working_hz = None if self.paused else self.place_hz
+        was = self._elsewhere
+        self._elsewhere = (self.frequency_hz, self.mode) if self.paused else None
         if working_hz != self._working_hz or (again and working_hz is not None):
             self._working_hz = working_hz
             if self.on_working is not None:
                 self.on_working(working_hz)
+        elif self._elsewhere not in (was, None) and self.on_elsewhere is not None:
+            self.on_elsewhere()
 
     async def use_frequency(self, dial_hz: int | None = None) -> str:
         """The operator's choice: Pyrsos works on ``dial_hz``, to which the radio's dial
