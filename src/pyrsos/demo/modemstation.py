@@ -36,6 +36,7 @@ from pyrsos.link_api import (
 from pyrsos.sim.audio import Multipath
 from pyrsos.sim.audiobench import ScenarioBench
 from pyrsos.sim.clock import StationClock
+from pyrsos.sim.modemmodel import ModelAdapter, ModelBench, ModemFigures
 from pyrsos.sim.runner import Simulation
 from pyrsos.sim.station import PTT_OFF_MS, SimAdapter
 from pyrsos.transport.halves import HalfStore
@@ -84,7 +85,7 @@ DATAC = Modem(
 class ModemPort(SimPort):
     """The port of the simulated station, for the modem's modes and dial."""
 
-    bench: ScenarioBench
+    bench: ScenarioBench | ModelBench
     bands_hz: Mapping[int, tuple[int, int]]
     rx_late_ms: int = 0  # an undeclared timing error on received frames (Q04)
     frames: tuple[bytes, ...] = ()  # of the job under way, for the capture
@@ -183,6 +184,15 @@ def bench_of(
     return cast(ScenarioBench, bench)
 
 
+def model_of(sim: Simulation, figures: ModemFigures) -> ModelBench:
+    """The same for the model of the modem."""
+    bench = getattr(sim, "modem_bench", None)
+    if bench is None:
+        bench = ModelBench(sim, figures)
+        sim.modem_bench = bench  # type: ignore[attr-defined]
+    return cast(ModelBench, bench)
+
+
 def modem_station(
     sim: Simulation,
     config: RuntimeConfig,
@@ -198,17 +208,29 @@ def modem_station(
     multipath: Multipath | None = None,
     link_profiles: tuple[ProfileRef, ...] | None = None,
     modem: Modem = DATAC,
+    figures: ModemFigures | None = None,
 ) -> RuntimeStation:
     """As ``simstation.runtime_station``, with a real modem. ``multipath``: how every
-    path of the simulation fades, as its first station has it."""
+    path of the simulation fades, as its first station has it. ``figures``: with the model
+    of Pyrsos-DATAC that has them, in place of the sound."""
     name = config.station.callsign
-    bench = bench_of(sim, multipath, modem.tail_ms)
     clock = StationClock(sim, offset_ms, drift_ppm, utc_base_s)
     sim.channel.attach(name)
-    device = bench.device(name, clock)
-    adapter = modem.adapter(clock, device, lambda call: sim.schedule(sim.now_ms, call))
-    device.listener = adapter
-    adapter.sim = sim  # type: ignore[attr-defined]  # where the port reads the time
+    bench: ScenarioBench | ModelBench
+    adapter: SoundModem
+
+    def soon(call: Callable[[], None]) -> None:
+        sim.schedule(sim.now_ms, call)
+
+    if figures is None:
+        bench = bench_of(sim, multipath, modem.tail_ms)
+        device = bench.device(name, clock)
+        adapter = device.listener = modem.adapter(clock, device, soon)
+    else:
+        bench = model_of(sim, figures)
+        model = bench.device(name, clock)
+        adapter = model.listener = ModelAdapter(clock, model, soon)
+    adapter.sim = sim  # type: ignore[union-attr]  # where the port reads the time
     if timing_uncertainty_ms is not None:  # a device that knows its times less well
         t = timing_uncertainty_ms
         timing = replace(

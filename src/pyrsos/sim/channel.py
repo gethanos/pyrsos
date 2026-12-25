@@ -238,7 +238,7 @@ class Channel:
         arrival survives the arrivals on its frequency from other transmissions
         that overlap it, interiors only, only if its signal-to-noise ratio beats
         each of theirs by the capture margin (decisions 0097 to 0099)."""
-        if not self._stayed_on(delivery.dst, delivery.dial_hz, delivery.start_ms, delivery.end_ms):
+        if not self.stayed_on(delivery.dst, delivery.dial_hz, delivery.start_ms, delivery.end_ms):
             return Reception(Fate.OFF_FREQUENCY)
         for start, end in self._tx[delivery.dst]:
             if start <= delivery.end_ms and end >= delivery.start_ms:
@@ -264,7 +264,7 @@ class Channel:
         for station, arrivals in self._arrivals.items():
             self._arrivals[station] = [d for d in arrivals if d.end_ms >= t_ms]
 
-    def _stayed_on(self, station: str, dial_hz: int, start_ms: int, end_ms: int) -> bool:
+    def stayed_on(self, station: str, dial_hz: int, start_ms: int, end_ms: int) -> bool:
         """On ``dial_hz``, settled, from ``start_ms`` to ``end_ms``, no retune between."""
         if self.dial_at(station, start_ms) != dial_hz:
             return False

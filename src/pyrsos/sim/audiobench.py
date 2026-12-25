@@ -136,7 +136,8 @@ class ScenarioBench(AudioBench):
 
     def carry(self, name: str, start_ms: int, audio: bytes) -> None:
         end_ms = start_ms + len(audio) // 2 // _PER_MS
-        self.sent_until[name] = last = end_ms
+        self.sent_until[name] = end_ms
+        until = {name: end_ms}  # only those the burst reaches have anything to hear
         for delivery in self.sim.channel.transmit(name, b"", start_ms, end_ms):
             here = self.sim.channel.dial_at(delivery.dst, delivery.start_ms) == delivery.dial_hz
             if delivery.copy or not here:
@@ -145,8 +146,8 @@ class ScenarioBench(AudioBench):
                 delivery.snr_db, self.multipath, latency_ms=delivery.start_ms - start_ms
             )
             self.channel.send_to(name, delivery.dst, start_ms * _PER_MS, audio, path)
-            last = max(last, delivery.end_ms)
-        for station in self.devices:
+            until[delivery.dst] = delivery.end_ms
+        for station, last in until.items():
             self.listen_for(station, last + self.tail_ms - self.sim.now_ms)
 
     def retuned(self, name: str) -> None:

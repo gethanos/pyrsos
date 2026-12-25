@@ -36,10 +36,9 @@ from pyrsos.codec import (
 from pyrsos.codec.frames import ChannelResult
 from pyrsos.codec.registry import Capability, FrameType
 from pyrsos.sim import PathModel, Simulation
-from pyrsos.sim.station import PTT_ON_MS
 from pyrsos.state import AppSupport, Phase, StationConfig
 from pyrsos.transport.runtime import REQUEST_ID_REUSE_MS, RuntimeConfig
-from tests.sim_runtime import RuntimeStation, runtime_station
+from tests.sim_runtime import RuntimeStation, keyed_to_air_ms, on_the_modem, runtime_station
 
 SEEDS = int(os.environ.get("PYRSOS_SCENARIO_SEEDS", "20"))
 SIM = ProfileRef(0x8001, 1)
@@ -74,8 +73,12 @@ def config(
 
 
 def channel(seed: int) -> PathModel:
-    """The seed's channel: delay and jitter that reorder nothing by themselves."""
+    """The seed's channel: delay and jitter that reorder nothing by themselves. On the
+    simulated modem they also stand for the time a modem takes to notice a burst; the
+    real one brings its own, and only the path's few milliseconds are left (0123)."""
     rng = random.Random(f"channel:{seed}")
+    if on_the_modem():
+        return PathModel(delay_ms=rng.randint(1, 20))
     return PathModel(delay_ms=rng.randint(0, 800), jitter_ms=rng.randint(0, 300))
 
 
@@ -195,12 +198,12 @@ def check_invariants(w: World) -> None:
         for closed_at, _, sid in rt.closed:
             if sid is None:
                 continue
-            # The capture times a burst from when it is on the air, PTT_ON_MS after
-            # the radio was keyed: a burst keyed before the close, which nothing can
-            # recall, may start up to then (decision 0105).
+            # The capture times a burst from when it is on the air: one keyed before
+            # the close, which nothing can recall, may start this much later
+            # (decision 0105).
             late = [
                 f.header.type
-                for t, f in w.sent(call, after=closed_at + PTT_ON_MS + 1)
+                for t, f in w.sent(call, after=closed_at + keyed_to_air_ms() + 1)
                 if isinstance(f.header, SessionHeader) and f.header.session_id == sid
             ]
             w.expect(set(late) <= AFTER_CLOSE_OK, f"{call} sent {late} after closing {sid:08X}")

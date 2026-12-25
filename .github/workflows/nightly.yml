@@ -96,6 +96,15 @@ jobs:
           uv run pytest tests/sim/test_many_stations.py -p no:cacheprovider
           --timeout=10800
 
+      - name: "M7: twelve stations with a real modem's times, 500 seeds each"
+        if: always()
+        env:
+          PYRSOS_REQUIRE_CODEC2: "1"
+          PYRSOS_MODEL_SEEDS: "500"
+        run: >-
+          uv run pytest tests/sim/test_modem_model.py -p no:cacheprovider
+          --timeout=7200
+
       - name: "M4: record scenario, 2,000 seeds"
         if: always()
         env:
