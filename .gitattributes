@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# codec2's files are kept as they were released.
+native/modem/codec2/** -text linguist-vendored
+native/modem/codec2.patch -text
+*.so binary

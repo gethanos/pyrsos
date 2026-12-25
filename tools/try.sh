@@ -37,10 +37,6 @@ then run this again."
     *) say "your user is not in the dialout (or uucp) group, which serial ports usually need:" \
         "sudo usermod -aG dialout $(id -un), then log out and in again." ;;
     esac
-    PATH="$PATH:/sbin:/usr/sbin" ldconfig -p 2>/dev/null | grep -q libcodec2 ||
-        say "for messages over the radio, install the codec2 library, 1.2.0 or later:" \
-            "sudo apt install libcodec2-1.2 (Debian 13, Ubuntu 24.04), sudo dnf install codec2 (Fedora)" \
-            "or sudo pacman -S codec2 (Arch)."
 }
 
 main() {

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The DATAC modes over the audio channel (T7.2; decision 0111): PYRSOS_BENCH_BURSTS
+"""The modes over the audio channel (T7.2; decisions 0111, 0135): PYRSOS_BENCH_BURSTS
 bursts for each figure, 30 in CI, 1,000 at night."""
 
 import math
@@ -19,7 +19,7 @@ BURSTS = int(os.environ.get("PYRSOS_BENCH_BURSTS", "30"))
 MEASURED = {DatacMode.DATAC4: 0.825, DatacMode.DATAC3: 0.731, DatacMode.DATAC1: 0.825}
 
 
-@pytest.mark.parametrize("mode", DatacMode)
+@pytest.mark.parametrize("mode", MEASURED)
 def test_the_published_channel_gives_the_measured_share(mode: DatacMode) -> None:
     share = MEASURED[mode]
     got = received(mode, AudioPath(PUBLISHED[mode][0], PUBLISHED_CHANNEL), BURSTS) / BURSTS

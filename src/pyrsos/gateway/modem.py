@@ -249,7 +249,7 @@ class StationModem:
         find_mixers: Callable[[DeviceRef, DeviceRef], Mixers] = card_mixers,
         first_pause_s: float = FIRST_PAUSE_S,
     ) -> None:
-        """Raises Codec2Error when the codec2 library cannot be used."""
+        """Raises Codec2Error when the modem library cannot be used."""
         Codec2()  # a library that is missing does not come back by itself
         audio = config.audio
         if audio.output is None or audio.input is None:

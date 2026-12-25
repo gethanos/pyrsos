@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The binding to the codec2 library and the waveform it makes (T7.2, 0110, 0111)."""
+"""The modem library and the waveforms it makes (T7.2; decisions 0111, 0135)."""
 
 import ctypes
 import json
@@ -58,9 +58,8 @@ def test_receivers_of_several_modes_take_only_their_own() -> None:
 @needs_codec2
 @pytest.mark.parametrize("mode", DatacMode)
 def test_the_waveform_is_the_one_that_was_evaluated(mode: DatacMode) -> None:
-    """Decision 0111: the profile depends on the waveform, not on a version of the
-    library. Every 97th sample of a known burst, within the rounding a compiler
-    or a processor may change."""
+    """Every 97th sample of a known burst, within the rounding a compiler or a
+    processor may change (decisions 0111, 0135)."""
     known = json.loads(WAVEFORM.read_text())[mode.name]
     samples = array("h", Codec2().modem(mode).modulate(payload(mode)))
     assert len(samples) == known["samples"]
@@ -73,40 +72,42 @@ def test_a_payload_of_another_size_is_refused() -> None:
         Codec2().modem(DatacMode.DATAC3).modulate(b"short")
 
 
-def test_a_missing_or_foreign_library_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("PYRSOS_CODEC2", "/nowhere/libcodec2.so")
-    assert library_path() == "/nowhere/libcodec2.so"
-    with pytest.raises(Codec2Error, match="nowhere"):
+def test_the_library_is_the_one_that_came_for_this_platform(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("PYRSOS_CODEC2", raising=False)
+    monkeypatch.setattr(binding, "SHIPPED", tmp_path)
+    monkeypatch.setattr(binding.sys, "platform", "linux")
+    monkeypatch.setattr(binding.platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(binding, "_64_BIT", True)
+    assert library_path() is None
+    with pytest.raises(Codec2Error, match="no modem library for linux on aarch64"):
         Codec2()
-    monkeypatch.delenv("PYRSOS_CODEC2")
-    monkeypatch.setattr(binding.ctypes.util, "find_library", lambda name: None)
-    with pytest.raises(Codec2Error, match="not installed"):
+    shipped = tmp_path / "pyrsos-modem-linux-aarch64.so"
+    shipped.touch()
+    assert library_path() == str(shipped)
+    monkeypatch.setattr(binding, "_64_BIT", False)  # a 32-bit system on a 64-bit kernel
+    assert library_path() is None
+
+
+def test_a_library_of_the_operators_own_comes_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PYRSOS_CODEC2", "/nowhere/pyrsos-modem.so")
+    assert library_path() == "/nowhere/pyrsos-modem.so"
+    with pytest.raises(Codec2Error, match="/nowhere/pyrsos-modem.so is no modem library"):
         Codec2()
 
 
 class FakeLibrary:
-    """What the binding asks of the library before it opens a modem."""
+    """What the binding asks of the library before it has a modem."""
 
-    def __init__(self, version: int, bits: int = 0, opens: bool = True) -> None:
-        for name in (
-            "freedv_get_n_tx_preamble_modem_samples",
-            "freedv_get_n_tx_modem_samples",
-            "freedv_get_n_tx_postamble_modem_samples",
-            "freedv_rawdatapreambletx",
-            "freedv_rawdatatx",
-            "freedv_rawdatapostambletx",
-            "freedv_nin",
-            "freedv_rawdatarx",
-            "freedv_get_rx_status",
-            "freedv_get_modem_stats",
-            "freedv_gen_crc16",
-            "freedv_set_frames_per_burst",
-        ):
-            setattr(self, name, _Function(0))
-        self.freedv_get_version = _Function(version)
-        self.freedv_get_bits_per_modem_frame = _Function(bits)
-        self.freedv_open = _Function(1 if opens else None)
-        self.freedv_close = _Function(None)
+    def __init__(self, interface: int, payload_bytes: int = 0, opens: bool = True) -> None:
+        for name in ("burst_samples", "modulate", "samples_needed", "receive", "in_burst"):
+            setattr(self, f"pyrsos_modem_{name}", _Function(0))
+        self.pyrsos_modem_snr_db = _Function(0.0)
+        self.pyrsos_modem_interface = _Function(interface)
+        self.pyrsos_modem_payload_bytes = _Function(payload_bytes)
+        self.pyrsos_modem_open = _Function(1 if opens else None)
+        self.pyrsos_modem_close = _Function(None)
 
 
 class _Function:
@@ -118,25 +119,25 @@ class _Function:
         return self.result
 
 
-def test_an_old_library_and_one_with_other_modes_are_refused(
+def test_another_library_and_one_with_other_modes_are_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def library(fake: FakeLibrary) -> Codec2:
         monkeypatch.setattr(ctypes, "CDLL", lambda path: fake)
         return Codec2("fake")
 
-    with pytest.raises(Codec2Error, match="interface 14, needs 15"):
-        library(FakeLibrary(14))
+    with pytest.raises(Codec2Error, match="interface 2, needs 1"):
+        library(FakeLibrary(2))
     with pytest.raises(Codec2Error, match="has no DATAC4"):
-        library(FakeLibrary(15, opens=False)).modem(DatacMode.DATAC4)
-    other = FakeLibrary(15, bits=800)
+        library(FakeLibrary(1, opens=False)).modem(DatacMode.DATAC4)
+    other = FakeLibrary(1, payload_bytes=98)
     with pytest.raises(Codec2Error, match="DATAC3 carries 98 bytes"):
         library(other).modem(DatacMode.DATAC3)
-    assert other.freedv_close.calls == 1
-    without_modes = FakeLibrary(15)
-    del without_modes.freedv_rawdatatx
-    with pytest.raises(Codec2Error, match="no codec2 library with data modes"):
-        library(without_modes)
+    assert other.pyrsos_modem_close.calls == 1
+    codec2 = FakeLibrary(1)  # as a distribution's codec2, which has none of these functions
+    del codec2.pyrsos_modem_open
+    with pytest.raises(Codec2Error, match="fake is no modem library of Pyrsos"):
+        library(codec2)
 
 
 def test_audio_lengths() -> None:

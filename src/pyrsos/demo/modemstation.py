@@ -7,7 +7,7 @@ over the simulator's own channel (``ScenarioBench``), in virtual time. So whatev
 runs on simulated stations runs on this one too, and nothing above the adapter knows
 the difference (K05).
 
-It needs the modem's library, codec2, and NumPy (the ``modem`` extra).
+It needs the modem library and NumPy (the ``modem`` extra).
 """
 
 from __future__ import annotations

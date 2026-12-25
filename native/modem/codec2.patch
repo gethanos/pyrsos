@@ -1,0 +1,227 @@
+Pyrsos' changes to codec2 1.3.0, 2026-12-25 (decision 0135). LGPL-2.1, as the
+files they change. They do two things:
+
+1. The search for the start of a burst works by fast Fourier transform. What a
+   receiver finds is the same, for a fraction of the processor time.
+2. The setting preamble_seed gives a mode a preamble and a postamble of its own.
+   At 0 nothing that is transmitted changes.
+
+diff --git a/ofdm.c b/ofdm.c
+index 5697a8b..b845f52 100644
+--- a/ofdm.c
++++ b/ofdm.c
+@@ -39,6 +39,7 @@
+ #include "comp.h"
+ #include "debug_alloc.h"
+ #include "filter.h"
++#include "kiss_fft.h"
+ #include "machdep.h"
+ #include "ofdm_internal.h"
+ #include "wval.h"
+@@ -159,6 +160,8 @@ void qam16_demod(complex float symbol, int *bits) {
+  * and the NC setting to 0. This will fill the structure with
+  * default values of the original OFDM modem.
+  */
++static void burst_search_free(struct OFDM *ofdm);
++
+ struct OFDM *ofdm_create(const struct OFDM_CONFIG *config) {
+   struct OFDM *ofdm;
+   float tval;
+@@ -532,10 +535,12 @@ struct OFDM *ofdm_create(const struct OFDM_CONFIG *config) {
+   if (strlen(ofdm->data_mode)) {
+     ofdm->tx_preamble = (COMP *)malloc(sizeof(COMP) * ofdm->samplesperframe);
+     assert(ofdm->tx_preamble != NULL);
+-    ofdm_generate_preamble(ofdm, ofdm->tx_preamble, 2);
++    int seed =
++        config != NULL && config->preamble_seed ? config->preamble_seed : 2;
++    ofdm_generate_preamble(ofdm, ofdm->tx_preamble, seed);
+     ofdm->tx_postamble = (COMP *)malloc(sizeof(COMP) * ofdm->samplesperframe);
+     assert(ofdm->tx_postamble != NULL);
+-    ofdm_generate_preamble(ofdm, ofdm->tx_postamble, 3);
++    ofdm_generate_preamble(ofdm, ofdm->tx_postamble, seed + 1);
+   }
+   ofdm->postambledetectoren = !strcmp(ofdm->data_mode, "burst");
+ 
+@@ -615,6 +620,7 @@ void ofdm_destroy(struct OFDM *ofdm) {
+   if (ofdm->rx_bpf) {
+     deallocate_rx_bpf(ofdm);
+   }
++  burst_search_free(ofdm);
+ 
+   FREE(ofdm->pilot_samples);
+   FREE(ofdm->rxbuf);
+@@ -1248,6 +1254,127 @@ int ofdm_sync_search_shorts(struct OFDM *ofdm, short *rxbuf_in, float gain) {
+   return ofdm_sync_search_core(ofdm);
+ }
+ 
++/* The coarse search for a burst by fast Fourier transform.
++
++   For each frequency offset w the search correlates the received samples with
++   the known ones, shifted by w. The shift turns the known samples' spectrum by a
++   whole number of bins, so one spectrum serves every offset, and a correlation
++   is a product and an inverse transform. Only every tstep-th result is
++   wanted, so the product is folded and the inverse transform is tstep times
++   shorter. The result is that of the direct search below it, but for rounding. */
++
++struct BURST_SEARCH {
++  int n;     /* length of the transform of the received samples */
++  int short_n; /* n / tstep, of the inverse transform */
++  kiss_fft_cfg forward, inverse;
++  kiss_fft_cpx *in, *rx, *folded, *corr;
++  const complex float *known[2]; /* preamble and postamble */
++  kiss_fft_cpx *known_spectrum[2]; /* conjugate, and twice over */
++};
++
++static void burst_search_free(struct OFDM *ofdm) {
++  struct BURST_SEARCH *s = ofdm->burst_search;
++  if (s == NULL) return;
++  KISS_FFT_FREE(s->forward);
++  KISS_FFT_FREE(s->inverse);
++  FREE(s->in);
++  FREE(s->rx);
++  FREE(s->folded);
++  FREE(s->corr);
++  FREE(s->known_spectrum[0]);
++  FREE(s->known_spectrum[1]);
++  FREE(s);
++  ofdm->burst_search = NULL;
++}
++
++/* The transforms for this search, or NULL where fstep is no whole number of
++   bins or the search is too small to gain by it. */
++static struct BURST_SEARCH *burst_search(struct OFDM *ofdm, int nrx, int tstep,
++                                         float fstep) {
++  if (tstep == 1) return NULL; /* the fine search */
++  struct BURST_SEARCH *s = ofdm->burst_search;
++  if (s != NULL) return s;
++  int unit = (int)lrintf(ofdm->fs / fstep);
++  if (unit % tstep != 0 || fabsf(unit * fstep - ofdm->fs) > 1E-3) return NULL;
++  int n = unit * ((nrx + unit - 1) / unit);
++
++  s = (struct BURST_SEARCH *)CALLOC(1, sizeof(*s));
++  assert(s != NULL);
++  s->n = n;
++  s->short_n = n / tstep;
++  s->forward = kiss_fft_alloc(n, 0, NULL, NULL);
++  s->inverse = kiss_fft_alloc(s->short_n, 1, NULL, NULL);
++  s->in = (kiss_fft_cpx *)MALLOC(n * sizeof(kiss_fft_cpx));
++  s->rx = (kiss_fft_cpx *)MALLOC(n * sizeof(kiss_fft_cpx));
++  s->folded = (kiss_fft_cpx *)MALLOC(s->short_n * sizeof(kiss_fft_cpx));
++  s->corr = (kiss_fft_cpx *)MALLOC(s->short_n * sizeof(kiss_fft_cpx));
++  assert(s->forward && s->inverse && s->in && s->rx && s->folded && s->corr);
++  ofdm->burst_search = s;
++  return s;
++}
++
++static void burst_search_spectrum(struct BURST_SEARCH *s, const complex float *x,
++                                  int nx, kiss_fft_cpx *out) {
++  for (int i = 0; i < s->n; i++) {
++    s->in[i].r = i < nx ? crealf(x[i]) : 0;
++    s->in[i].i = i < nx ? cimagf(x[i]) : 0;
++  }
++  kiss_fft(s->forward, s->in, out);
++}
++
++/* The spectrum of a known sequence, made once. */
++static const kiss_fft_cpx *burst_search_known(struct BURST_SEARCH *s,
++                                              const complex float *known,
++                                              int nknown) {
++  int i = s->known[0] == NULL || s->known[0] == known ? 0 : 1;
++  if (s->known[i] != known) {
++    assert(s->known[i] == NULL);
++    kiss_fft_cpx *k = (kiss_fft_cpx *)MALLOC(2 * s->n * sizeof(kiss_fft_cpx));
++    assert(k != NULL);
++    burst_search_spectrum(s, known, nknown, k);
++    for (int j = 0; j < s->n; j++) {
++      k[j].i = -k[j].i;
++      k[j + s->n] = k[j];
++    }
++    s->known[i] = known;
++    s->known_spectrum[i] = k;
++  }
++  return s->known_spectrum[i];
++}
++
++static float burst_search_run(struct OFDM *ofdm, struct BURST_SEARCH *s,
++                              int *t_est, float *foff_est,
++                              const complex float *rx, int nrx,
++                              const complex float *known, int nknown, int tstep,
++                              float fmin, float fmax, float fstep) {
++  const kiss_fft_cpx *spectrum = burst_search_known(s, known, nknown);
++  int nt = (nrx - nknown + tstep) / tstep;
++  float best = 0;
++  burst_search_spectrum(s, rx, nrx, s->rx);
++  for (float f = fmin; f <= fmax; f += fstep) {
++    int shift = (int)lrintf(f * s->n / ofdm->fs);
++    const kiss_fft_cpx *k = spectrum + (shift > 0 ? s->n - shift : -shift);
++    memset(s->folded, 0, s->short_n * sizeof(kiss_fft_cpx));
++    for (int from = 0; from < s->n; from += s->short_n)
++      for (int j = 0; j < s->short_n; j++) {
++        kiss_fft_cpx a = s->rx[from + j], b = k[from + j];
++        s->folded[j].r += a.r * b.r - a.i * b.i;
++        s->folded[j].i += a.r * b.i + a.i * b.r;
++      }
++    kiss_fft(s->inverse, s->folded, s->corr);
++    for (int t = 0; t < nt; t++) {
++      float power =
++          s->corr[t].r * s->corr[t].r + s->corr[t].i * s->corr[t].i;
++      if (power > best) {
++        best = power;
++        *t_est = t * tstep;
++        *foff_est = f;
++      }
++    }
++  }
++  return sqrtf(best) / s->n;
++}
++
+ /* Joint estimation of timing and freq used for burst data acquisition */
+ 
+ static float est_timing_and_freq(struct OFDM *ofdm, int *t_est, float *foff_est,
+@@ -1259,7 +1386,12 @@ static float est_timing_and_freq(struct OFDM *ofdm, int *t_est, float *foff_est,
+   float max_corr = 0;
+   *t_est = 0;
+   *foff_est = 0.0;
+-  for (float afcoarse = fmin; afcoarse <= fmax; afcoarse += fstep) {
++  struct BURST_SEARCH *search = burst_search(ofdm, Nrx, tstep, fstep);
++  if (search != NULL)
++    max_corr = burst_search_run(ofdm, search, t_est, foff_est, rx, Nrx,
++                                known_samples, Npsam, tstep, fmin, fmax, fstep);
++  else
++    for (float afcoarse = fmin; afcoarse <= fmax; afcoarse += fstep) {
+     float w = TAU * afcoarse / ofdm->fs;
+     complex float mvec[Npsam];
+     for (int i = 0; i < Npsam; i++) {
+diff --git a/ofdm_internal.h b/ofdm_internal.h
+index 3cb9130..26d84df 100644
+--- a/ofdm_internal.h
++++ b/ofdm_internal.h
+@@ -110,6 +110,7 @@ struct OFDM_CONFIG {
+   char *data_mode;
+   float fmin;
+   float fmax;
++  int preamble_seed; /* of the preamble; the postamble's is one more. 0: 2 */
+ };
+ 
+ struct OFDM {
+@@ -253,6 +254,8 @@ struct OFDM {
+ 
+   char *codename;
+   char *state_machine;
++
++  struct BURST_SEARCH *burst_search; /* transforms of the burst search, or NULL */
+ };
+ 
+ /* Prototypes */
+diff --git a/ofdm_mode.c b/ofdm_mode.c
+index b6c8c36..d5a8b0c 100644
+--- a/ofdm_mode.c
++++ b/ofdm_mode.c
+@@ -52,6 +52,7 @@ void ofdm_init_mode(char mode[], struct OFDM_CONFIG *config) {
+   config->amp_scale = 245E3;
+   config->foff_limiter = false;
+   memset(config->tx_uw, 0, MAX_UW_BITS);
++  config->preamble_seed = 0;
+ 
+   if (strcmp(mode, "700D") == 0) {
+   } else if (strcmp(mode, "700E") == 0) {

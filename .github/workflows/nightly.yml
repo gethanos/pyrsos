@@ -32,8 +32,6 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: "3.12"
-      - name: The codec2 library, for the modem bench (decision 0111)
-        run: sudo apt-get update && sudo apt-get install -y libcodec2-1.2
       - run: uv sync
       # The nightly tests run for many minutes each by design; CI's 120 s limit per
       # test (decision 0058) is lifted to 2 hours here, which still names a test
@@ -62,6 +60,10 @@ jobs:
         run: |
           cargo build --locked --release --example decode_lines --manifest-path rust/pyrsos-codec/Cargo.toml
           uv run python tools/codec_diff.py --cases 500000 --seed "$GITHUB_RUN_NUMBER"
+
+      - name: "The modem library's source is codec2's release (decision 0135)"
+        if: always()
+        run: sh native/modem/build.sh --upstream
 
       - name: "M7: the DATAC modes on the audio channel, 1,000 bursts each"
         if: always()
@@ -125,8 +127,6 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: "3.12"
-      - name: The codec2 library (decision 0111)
-        run: sudo apt-get update && sudo apt-get install -y libcodec2-1.2
       - run: uv sync
       - name: "Messages between two gateways over fading channels, 20 seeds"
         env:
