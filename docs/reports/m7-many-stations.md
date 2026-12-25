@@ -4,6 +4,8 @@
 - Task: T7.7
 - Code measured: `main` 5597e41 with the changes of decision 0123
 - Link profile: Pyrsos-DATAC (0x8002), by the model of decision 0123; nothing here is measured on hardware
+- Repeated with the short bursts of decision 0136: [the last section](#with-the-short-bursts-decision-0136). The sections before it
+  are from before them
 
 ## Summary
 
@@ -104,3 +106,42 @@ accepted and four moves on that seed. One run shows that nothing is badly wrong;
   same 300 seeds, 97.1% are accepted with QSY on steady paths and 94.2% on fading ones, against 97.2% and 95.8% with the
   delays used here; without QSY 80.5% and 67.0%, against 80.8% and 69.7%.*
 - The diagnostic scripts behind these tables are not in the repository.
+
+## With the short bursts (decision 0136)
+
+The runs were repeated with C54 and C30 in the profile, on seeds 1 to 500, and once more without them on the same
+code and seeds, both with the busy detector as it is since the change of decision 0113. So this table's "before" differs a little
+from the results above.
+
+| | Steady, without QSY | Steady, QSY | Steady, asked again | Fading, without QSY | Fading, QSY | Fading, asked again |
+| --- | --: | --: | --: | --: | --: | --: |
+| Runs with a correctness violation | 0 | 0 | 0 | 0 | 0 | 0 |
+| **Delivery ratio** | **91.2%** | **99.8%** | **99.9%** | **83.7%** | **99.4%** | **99.8%** |
+| Delivery ratio before | 79.5% | 97.1% | 98.0% | 66.6% | 94.4% | 97.8% |
+| Runs with every record accepted | 19.8% | 96.0% | 98.0% | 7.8% | 92.8% | 95.8% |
+| Runs with every pair connected within 10 min | 95.0% | 98.6% | 99.6% | 93.4% | 98.2% | 99.6% |
+| Pairs connected within 10 min | 99.1% | 99.8% | 99.9% | 98.8% | 99.7% | 99.9% |
+| Records accepted within 5 min | 81.9% | 99.1% | 99.3% | 69.7% | 98.1% | 98.8% |
+| Latency, 50th / 90th / 99th percentile | 39 / 304 / 767 s | 14 / 46 / 251 s | 13 / 44 / 234 s | 66 / 423 / 861 s | 14 / 71 / 334 s | 14 / 64 / 301 s |
+| Airtime per accepted record | 19.9 s | 13.0 s | 12.9 s | 24.2 s | 13.7 s | 13.4 s |
+| Airtime per accepted record before | 32.3 s | 21.5 s | 21.5 s | 41.9 s | 24.3 s | 23.0 s |
+| Bursts on the calling frequency | 201,662 | 66,232 | 56,138 | 222,367 | 77,080 | 61,933 |
+| Beacon airtime as a station hears it, mean / 90th percentile | 3.8 / 4.5% | 1.1 / 2.2% | 0.6 / 0.8% | 3.8 / 4.6% | 1.3 / 2.5% | 0.6 / 0.9% |
+
+| QSY, as its initiator sees it | Steady, QSY | Fading, QSY |
+| --- | --: | --: |
+| Moved | 2,726 | 2,619 |
+| No answer to the proposal, session stayed | 75 | 112 |
+| Rendezvous failed, session went into recovery | 12 | 29 |
+| Interruption of a successful move, 50th / 90th percentile | 77 / 102 s | 78 / 111 s |
+
+**Against decision 0106:**
+
+1. **Correctness:** met.
+2. **Reliability:** with QSY, at least 99% of all records are accepted, on both paths. The rest of the criterion is not met: it asks
+   the same of 99% of the single runs (96.0 and 92.8% here), every pair connected within 10 minutes in 99% of the runs
+   (98.6 and 98.2%), and all of it without QSY too. The targets stay.
+3. **QSY effectiveness:** met. No seed is worse with QSY on steady paths, and 4 of 500 are on fading ones (at worst 10 records
+   fewer).
+
+**Beacon occupancy** is within its target on average in every configuration. Without QSY 2 to 3% of the stations hear more than 5%.

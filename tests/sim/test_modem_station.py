@@ -40,7 +40,7 @@ def test_only_the_modes_that_fit_the_stations_channel_are_used() -> None:
     sim = Simulation(1)
     station = modem_station(sim, for_the_modem(cfg(A)))
     port = station.port
-    assert station.adapter.rate._permitted == frozenset(datac.MODES)  # type: ignore[attr-defined]
+    assert station.adapter.rate._permitted == frozenset(datac.LADDER)  # type: ignore[attr-defined]
     low, high = datac.MODES[datac.ROBUST_MODE].audio_hz
     narrow = {CHANNEL_PROFILE: ((DIAL_HZ + low, DIAL_HZ + high),)}
     port.controller.policy = dataclasses.replace(port.controller.policy, bands_hz=narrow)
@@ -93,7 +93,7 @@ def test_beacons_are_reckoned_with_their_airtime_on_the_link_profile() -> None:
     # Spec 6.2: T_b is measured on the link profile (decision 0129).
     beacon = BeaconConfig(A, Capability.DATAGRAM, 7, (LinkProfiles((SIM,)),))
     config = dataclasses.replace(cfg(A), beacon=beacon)
-    burst = datac.PTT_ON_MS + datac.MODES[datac.ROBUST_MODE].burst_ms
+    burst = datac.PTT_ON_MS + datac.MODES[4].burst_ms  # which this beacon fits (decision 0136)
     for station, airtime in (
         (runtime_station(Simulation(1), config), 2_000),  # spec 16.1, and a beacon is shorter
         (modem_station(Simulation(1), for_the_modem(config)), burst),

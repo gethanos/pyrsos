@@ -40,7 +40,8 @@ every path had 5 dB or more, so DATAC4's reach counted for nothing.
    range. It gets an interoperable ID when T7.11 registers it.
 2. **DATAC3 is the robust mode.** On a shared calling frequency the time control traffic takes
    decides how many stations fit. The cost is reach: on a poor channel little arrives below 0 dB,
-   where DATAC4 works about 4 dB lower.
+   where DATAC4 works about 4 dB lower. *Changed in 0136: two shorter bursts on its carriers stand for it where
+   they hold what is sent.*
 3. **DATAC1 is the faster mode,** for record and datagram frames, on channels that permit its
    bandwidth. Sessions start in DATAC3 and move up when the receiver asks. On the same bench 38%
    of its bursts arrive at 3 dB, 82% at 5 dB and 99% at 8 dB, which gives the first rate criteria. *Corrected in 0113: these are true

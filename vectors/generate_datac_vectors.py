@@ -11,7 +11,7 @@ import json
 import pathlib
 
 HERE = pathlib.Path(__file__).parent
-SIZE = {0: 126, 1: 510}
+SIZE = {0: 126, 1: 510, 4: 54, 5: 30}
 SESSION = bytes.fromhex("3A7C51E2")
 
 core = json.loads((HERE / "pyrsos-v1-vectors.json").read_text(encoding="utf-8"))
@@ -108,6 +108,23 @@ valid = [
         b"\x51\x90\x7b" + b"\xaa" * 123,
         [],
     ),
+    ("D-BEACON-4", "The same beacon in mode 4", 4, block(4, frame(BEACON)), [f(BEACON)]),
+    ("D-FULL-4", "52 bytes fill mode 4", 4, block(4, frame(FULL[0][:52])), [f(FULL[0][:52])]),
+    ("D-FULL-5", "28 bytes fill mode 5", 5, block(5, frame(FULL[0][:28])), [f(FULL[0][:28])]),
+    (
+        "D-TWO-FRAMES-5",
+        "Two short frames in mode 5",
+        5,
+        block(5, frame(FULL[0][:10]), frame(FULL[1][:12])),
+        [f(FULL[0][:10]), f(FULL[1][:12])],
+    ),
+    (
+        "D-RATE-4",
+        "A frame with a confirmation and a request in mode 4",
+        4,
+        block(4, frame(FULL[0][:30]), rate(0x82, 3, 0, 1), rate(0x81, 4, 1, 0)),
+        [f(FULL[0][:30]), r("CONFIRM", 3, 0, 1), r("REQUEST", 4, 1, 0)],
+    ),
 ]
 
 flipped = bytearray(block(0, frame(BEACON)))
@@ -153,6 +170,11 @@ invalid = [
         0,
         block(0, frame(BEACON), rate(0x81, 1, 0, 2)),
     ),
+    ("DX-RATE-SHORT-MODE", "Mode 4 is not in the ladder", 0, block(0, rate(0x81, 1, 0, 4))),
+    ("DX-RATE-FROM-SHORT", "Mode 5 is not in the ladder", 4, block(4, rate(0x82, 1, 5, 1))),
+    ("DX-SIZE-4", "A block of mode 5 in mode 4", 4, block(5, frame(FULL[0][:28]))),
+    ("DX-SIZE-5", "A block of mode 4 in mode 5", 5, block(4, frame(BEACON))),
+    ("DX-FRAME-CUT-5", "29 bytes do not fit mode 5", 5, b"\x51\x1d" + b"\x01" * 28),
 ]
 
 doc = {

@@ -52,9 +52,9 @@ def test_a_measurement_can_be_repeated() -> None:
 
 @pytest.mark.parametrize("figures", [STEADY, FADING], ids=["steady", "fading"])
 def test_what_the_figures_say(figures: ModemFigures) -> None:
-    # A strong burst alone arrives, a hopeless one does not; the faster mode needs more.
+    # A strong burst alone arrives, a hopeless one hardly ever; the faster mode needs more.
     for mode in profile.MODES:
-        assert figures.alone(mode, 20.0) == 1.0 and figures.alone(mode, -6.0) == 0.0
+        assert figures.alone(mode, 20.0) == 1.0 and figures.alone(mode, -6.0) < 0.05
     assert figures.alone(ROBUST, 1.0) > figures.alone(FAST, 1.0)
     # Of two that overlap the much stronger one arrives, and the much weaker one never.
     for modes in figures.against:
@@ -73,6 +73,13 @@ def test_a_weak_burst_is_noticed_later(figures: ModemFigures) -> None:
 
     for mode in profile.MODES:
         assert average(mode, 25.0) < 150 < average(mode, 2.0)
+
+
+@pytest.mark.parametrize("figures", [STEADY, FADING], ids=["steady", "fading"])
+def test_a_short_burst_is_at_least_as_reliable_as_the_robust_mode(figures: ModemFigures) -> None:
+    # What spec 11.2 asks of an equivalent of the robust mode (decision 0136).
+    for mode in profile.ROBUST_BURSTS:
+        assert sum(figures.received[mode]) >= sum(figures.received[ROBUST]), mode
 
 
 def heard(sound: bool) -> tuple[list[tuple[int, bool]], list[tuple[int, bytes]]]:
