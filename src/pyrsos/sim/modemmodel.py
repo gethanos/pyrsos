@@ -32,7 +32,7 @@ from pyrsos.sim.channel import Delivery
 from pyrsos.sim.runner import Simulation
 
 FIRST_ASSESSMENT_MS = 1_200  # the detector's first second, and its average
-SENSED_MS = (30, 100)  # a burst is reported as busy this long after its start
+NEVER = 9_999
 CLEAR_MS = 650  # and the channel as clear this long after its end
 CLEAR_AFTER_OWN_MS = 250  # or after the station's own burst, unless another is there
 DECODED_MS = 55  # a block is reported this long after its burst
@@ -75,22 +75,30 @@ class ModemFigures:
     stronger_db: tuple[float, ...]
     starts_ms: dict[tuple[int, int], tuple[int, ...]]
     against: dict[tuple[int, int], tuple[tuple[float, ...], ...]]
+    # When the busy detector noticed each burst of a mode, in ms after its start, by the
+    # burst's ratio; NEVER: not before its end.
+    sensed_ms: dict[int, dict[int, tuple[int, ...]]]
 
     @classmethod
     def of_counts(cls, counts: Mapping[str, Sequence[Any]], fading: bool) -> ModemFigures:
         """The figures from the counts of ``tools/modem_figures.py``: [bursts,
-        received, mean estimate, its spread] under "alone FADING MODE RATIO", and
-        [pairs, first received, second received] under "overlapped FADING FIRST SECOND
-        STRONGER LATER", the second burst's ratio and start less the first's."""
+        received, mean estimate, its spread] under "alone FADING MODE RATIO", [pairs,
+        first received, second received] under "overlapped FADING FIRST SECOND
+        STRONGER LATER", the second burst's ratio and start less the first's, and the
+        delays of ``sensed_ms`` under "sensed FADING MODE RATIO"."""
         alone: dict[int, dict[int, Sequence[Any]]] = {}
+        sensed: dict[int, dict[int, tuple[int, ...]]] = {}
         pairs: dict[tuple[int, int], dict[int, dict[int, list[int]]]] = {}
         for name, count in counts.items():
             kind, fades, *key = name.split()
             if int(fades) != fading:
                 continue
-            if kind == "alone":
+            if kind != "overlapped":
                 mode, ratio = map(int, key)
-                alone.setdefault(mode, {})[ratio] = count
+                if kind == "alone":
+                    alone.setdefault(mode, {})[ratio] = count
+                else:
+                    sensed.setdefault(mode, {})[ratio] = tuple(count)
                 continue
             first, second, stronger, later = map(int, key)
             for modes, start, more, heard in (
@@ -117,6 +125,7 @@ class ModemFigures:
                 )
                 for modes, by_start in pairs.items()
             },
+            sensed,
         )
 
     def alone(self, mode: int, snr_db: float) -> float:
@@ -125,6 +134,12 @@ class ModemFigures:
     def overlapped(self, modes: tuple[int, int], later_ms: int, stronger_db: float) -> float:
         rows = [_between(stronger_db, self.stronger_db, row) for row in self.against[modes]]
         return _between(later_ms, self.starts_ms[modes], rows)
+
+    def sensed(self, mode: int, snr_db: float, rng: random.Random) -> int:
+        """When a detector notices a burst: one of the measured delays, at the nearest
+        ratio."""
+        measured = self.sensed_ms[mode]
+        return rng.choice(measured[min(measured, key=lambda ratio: abs(ratio - snr_db))])
 
 
 def _power_sum_db(ratios_db: Sequence[float]) -> float:
@@ -137,6 +152,7 @@ class _Arrival:
     mode: int
     block: bytes
     end_ms: int  # earlier than the delivery's when it was cut short
+    noticed_ms: int = 0  # when the busy detector notices it
 
 
 class _Modulator:
@@ -211,8 +227,11 @@ class ModelDevice:
         longest = max(m.burst_ms for m in profile.MODES.values())
         self.arrivals = [a for a in self.arrivals if a.end_ms > now - 2 * longest]
         self.arrivals.append(arrival)
-        self._look(self.bench.rng(arrival.delivery, "sensed").randint(*SENSED_MS))
-        self.bench.sim.schedule(arrival.delivery.end_ms, lambda: self._ends(arrival))
+        d = arrival.delivery
+        after = self.bench.figures.sensed(arrival.mode, d.snr_db, self.bench.rng(d, "sensed"))
+        arrival.noticed_ms = now + after
+        self._look(after)
+        self.bench.sim.schedule(d.end_ms, lambda: self._ends(arrival))
 
     def _look(self, after_ms: int) -> None:
         """The detector is asked then: a change of the channel shows by that time."""
@@ -224,6 +243,7 @@ class ModelDevice:
         if listener is None or self._burst is not None or not listener.listening:
             return
         there = [a for a in self.arrivals if a.delivery.start_ms <= now and self._tuned(a)]
+        there = [a for a in there if a.noticed_ms <= now or a.end_ms <= now]
         if any(now < a.end_ms for a in there):
             listener.sensed(True)
             return

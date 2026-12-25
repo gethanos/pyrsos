@@ -4,6 +4,7 @@
 
 import json
 import os
+import random
 
 import pytest
 
@@ -18,7 +19,7 @@ from tests.datac_figures import FADING, FILE, STEADY
 from tests.scenarios_many import run
 from tests.sim.test_runtime_in_simulation import A, B, cfg
 from tests.sim_runtime import runtime_station, the_modem
-from tools.modem_figures import cells, measure
+from tools.modem_figures import SENSED_TRIALS, cells, measure
 
 SEEDS = int(os.environ.get("PYRSOS_MODEL_SEEDS", "2"))
 ROBUST, FAST = 0, 1
@@ -27,7 +28,11 @@ ROBUST, FAST = 0, 1
 def test_the_file_has_every_measurement() -> None:
     found = json.loads(FILE.read_text())
     assert list(found) and set(found) == {name for name, _ in cells()}
-    assert all(0 <= heard <= count[0] for count in found.values() for heard in count[1:2])
+    for name, count in found.items():
+        if name.startswith("sensed"):
+            assert len(count) == SENSED_TRIALS[name[7] == "1"] and min(count) >= 0
+        else:
+            assert 0 <= count[1] <= count[0]
 
 
 @needs_codec2
@@ -36,7 +41,12 @@ def test_a_measurement_can_be_repeated() -> None:
     from pyrsos.adapters.datac.codec2 import Codec2
 
     found, jobs, library = json.loads(FILE.read_text()), dict(cells()), Codec2()
-    for name in ("alone 0 0 -4", "overlapped 0 0 1 3 1600", "overlapped 0 0 0 6 200"):
+    for name in (
+        "alone 0 0 -4",
+        "overlapped 0 0 1 3 1600",
+        "overlapped 0 0 0 6 200",
+        "sensed 0 0 12",
+    ):
         assert measure(library, name, jobs[name]) == found[name], name
 
 
@@ -52,6 +62,17 @@ def test_what_the_figures_say(figures: ModemFigures) -> None:
         assert figures.overlapped(modes, 0, -12.0) == 0.0
     # Except a burst that starts just after another of its mode: hardly any of those do.
     assert figures.overlapped((ROBUST, ROBUST), 200, 12.0) < 0.1
+
+
+@pytest.mark.parametrize("figures", [STEADY, FADING], ids=["steady", "fading"])
+def test_a_weak_burst_is_noticed_later(figures: ModemFigures) -> None:
+    # The detector of decision 0113 waits for a strong signal; below it the receivers notice.
+    def average(mode: int, ratio_db: float) -> float:
+        rng = random.Random(1)
+        return sum(figures.sensed(mode, ratio_db, rng) for _ in range(200)) / 200
+
+    for mode in profile.MODES:
+        assert average(mode, 25.0) < 150 < average(mode, 2.0)
 
 
 def heard(sound: bool) -> tuple[list[tuple[int, bool]], list[tuple[int, bytes]]]:
