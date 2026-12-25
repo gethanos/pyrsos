@@ -104,3 +104,5 @@ A tune on an antenna with a poor match lasts longer than into a dummy load; that
       the readback that found PTT released.
 
 *Changed in 0127: the operator's choice of frequency is not compared with a band list, and a tune does not end or need the end of a session. In the gateway a tune goes to any frequency, and `tuner.bands` is gone (0119). A session no longer refuses a tune: it waits and goes on after it (0130).*
+
+*Changed in 0134: the page has a Tune button, setup no longer asks about the tuner, and `tuner.kind` is `"auto"` unless the station file says otherwise.*
