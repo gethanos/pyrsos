@@ -42,8 +42,8 @@ point 7, with the library of `native/modem` as their implementation. The stored 
   before a radio as 1140 to 1860 Hz for DATAC3, 660 to 2340 Hz for DATAC1 and 1319 to 1618 Hz for DATAC4, and
   rounded outward to 50 Hz. The modes' nominal bandwidths are 500, 1700 and 250 Hz.
 - **Modes 4 and 5 stand for the robust mode,** as 11.2 permits: they are at least as reliable. On the bench,
-  over two paths 2 ms apart with a spread of 0.7 Hz, 300 bursts for each figure, 36, 54 and 53% of the
-  bursts of modes 0, 4 and 5 arrive at -2 dB, 73, 79 and 75% at 0 dB and 92, 92 and 93% at 2 dB. A sender uses the
+  over two paths 2 ms apart with a spread of 0.7 Hz, 300 bursts for each figure and
+  without the filter and limiter of decision 0138, 36, 54 and 53% of the bursts of modes 0, 4 and 5 arrive at -2 dB, 73, 79 and 75% at 0 dB and 92, 92 and 93% at 2 dB. A sender uses the
   shortest of the three whose block holds what it sends.
 - A channel profile that permits less than 1700 Hz permits modes 0, 4 and 5 only.
 - **On a narrow channel modes 2 and 3 take the place of all the others.** A channel is narrow when its channel profile permits
@@ -123,7 +123,7 @@ share a block: a RECORD\_ACK and a LINK\_PROBE travel together in one burst.
 | PTT on latency allowance | 50 ms (*provisional*, T7.10) |
 | PTT off latency allowance | 20 ms (*provisional*, T7.10) |
 | Turnaround guard | 300 ms (*provisional*, T7.10) |
-| Decoding | A block is delivered within 200 ms after its burst ends; mostly 50 to 70 ms, at most 101 ms, measured without a sound device |
+| Decoding | A block is delivered within 200 ms after its burst ends; mostly 70 to 115 ms, at most 119 ms in 144 bursts, measured without a sound device |
 | Response after POLL | Within 1 s of reception, after the guard |
 | Airtime in the QSY transition delay (12.3) | The longest robust burst with PTT on, 3.5 s; on a narrow channel 5.4 s |
 | Initial record ACK timeout | 10 s, then adapted from measured round trips as in A.4 (decision 0123) |

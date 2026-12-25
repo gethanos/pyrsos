@@ -41,4 +41,5 @@ computing. That is enough to check something, and too slow for hundreds of runs.
    session by itself. Reporting it changed nothing in the runs.
 
 The results are in the [report](../reports/m7-many-stations.md). *Changed in 0136: the model draws the busy detector's
-delays from measured ones, and has the figures of four modes.*
+delays from measured ones, and has the figures of four modes. Changed in 0138: they are measured with a band filter and a limiter
+before the receivers.*

@@ -52,9 +52,11 @@ def test_a_measurement_can_be_repeated() -> None:
 
 @pytest.mark.parametrize("figures", [STEADY, FADING], ids=["steady", "fading"])
 def test_what_the_figures_say(figures: ModemFigures) -> None:
-    # A strong burst alone arrives, a hopeless one hardly ever; the faster mode needs more.
+    # A strong burst alone arrives. Far below the noise the short ones sometimes do, the
+    # longer ones hardly ever; the faster mode needs more.
     for mode in MODES:
-        assert figures.alone(mode, 20.0) == 1.0 and figures.alone(mode, -6.0) < 0.05
+        assert figures.alone(mode, 20.0) == 1.0 and figures.alone(mode, -6.0) < 0.5
+    assert figures.alone(ROBUST, -6.0) < 0.05 and figures.alone(FAST, -6.0) < 0.05
     assert figures.alone(ROBUST, 1.0) > figures.alone(FAST, 1.0)
     # Of two that overlap the much stronger one arrives, and the much weaker one never.
     for modes in figures.against:

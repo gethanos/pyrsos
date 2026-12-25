@@ -145,3 +145,7 @@ from the results above.
    fewer).
 
 **Beacon occupancy** is within its target on average in every configuration. Without QSY 2 to 3% of the stations hear more than 5%.
+
+*Added with decision 0138: with the band filter and the limiter before the receivers, and the model's figures measured with
+them, 91.6 and 99.89% of the records are accepted on steady paths without and with QSY, and 84.6 and 99.4% on fading ones, on seeds 1 to
+300; without the two steps, on the same seeds, 92.0, 99.95, 85.1 and 99.6%. The model has no static and no signals of others.*

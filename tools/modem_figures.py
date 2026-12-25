@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Measures the figures of the modem's model on the audio bench (T7.7; decision 0123).
 
-Bursts of both Pyrsos-DATAC modes go through the audio channel to the modem's receivers:
-one at a time over a range of signal-to-noise ratios, and two that overlap, over
-their order, their distance in time and the difference of their strength. The adapter of
-a station that hears a burst says when its busy detector notices it. Each is
-measured on a steady path and on one that fades (two paths 2 ms apart, 0.7 Hz). The
-figures go to a file that ``pyrsos.sim.modemmodel`` reads.
+Bursts of the Pyrsos-DATAC modes go through the audio channel, the band filter and the
+limiter to the modem's receivers: one at a time over a range of signal-to-noise ratios,
+and two that overlap, over their order, their distance in time and the difference of
+their strength. The adapter of a station that hears a burst says when its busy detector
+notices it. Each is measured on a steady path and on one that fades (two paths 2 ms
+apart, 0.7 Hz). The figures go to a file that ``pyrsos.sim.modemmodel`` reads.
 
     uv run python tools/modem_figures.py tests/data/datac-figures.json
 
-It takes about two hours; ``--part I N`` does every N-th cell from the I-th.
+It takes about three hours on two cores; ``--part I N`` does every N-th cell from the I-th.
 ``--check N`` measures N cells of the file again, chosen by ``--seed``, and fails if one
 has other counts: the bench gives the same for the same seed.
 """
@@ -29,6 +29,7 @@ from typing import Any
 from pyrsos.adapters.datac import profile
 from pyrsos.adapters.datac.adapter import DatacAdapter
 from pyrsos.adapters.datac.codec2 import SAMPLE_RATE, Codec2
+from pyrsos.adapters.datac.frontend import FrontEnd
 from pyrsos.adapters.datac.receiver import ModeReceiver
 from pyrsos.gateway.txcontrol import run_now
 from pyrsos.link_api import AdapterEvent, Health, HealthEvent
@@ -59,6 +60,7 @@ def alone(library: Codec2, fading: bool, mode: int, ratio_db: int) -> list[Any]:
     channel = AudioChannel(ratio_db * 7 + mode + 100 * fading + 1_000)
     channel.set_path("X", "R", AudioPath(ratio_db, FADES if fading else None))
     modem, receiver = library.modem(waveform), ModeReceiver(library, waveform)
+    front = FrontEnd(waveform.bandwidth_hz)
     at, estimates = 0, []
     for trial in range(trials):
         block = random.Random(trial).randbytes(waveform.payload_bytes)
@@ -66,7 +68,7 @@ def alone(library: Codec2, fading: bool, mode: int, ratio_db: int) -> list[Any]:
         channel.send("X", start, modem.modulate(block))
         end = start + modem.burst_samples + 6_000
         while at < end:
-            for got in receiver.receive(channel.listen("R", at, BLOCK)):
+            for got in receiver.receive(front.hear(channel.listen("R", at, BLOCK))):
                 if got.payload == block:
                     estimates.append(got.snr_db)
             at += BLOCK
@@ -99,13 +101,15 @@ def overlapped(
             channel.send(name, start, modem.modulate(block))
             sent.append((block, start + modem.burst_samples))
             modem.close()
-        receivers = [ModeReceiver(library, profile.MODES[m].waveform) for m in {first, second}]
+        waveforms = [profile.MODES[m].waveform for m in {first, second}]
+        receivers = [(FrontEnd(w.bandwidth_hz), ModeReceiver(library, w)) for w in waveforms]
         heard: set[bytes] = set()
         for at in range(0, max(end for _, end in sent) + QUIET, BLOCK):
             sound = channel.listen("R", at, BLOCK)
-            for receiver in receivers:
-                heard.update(got.payload for got in receiver.receive(sound) if got.payload)
-        for receiver in receivers:
+            for front, receiver in receivers:
+                found = receiver.receive(front.hear(sound))
+                heard.update(got.payload for got in found if got.payload)
+        for _, receiver in receivers:
             receiver.close()
         for i, (block, _) in enumerate(sent):
             counts[i + 1] += block in heard
