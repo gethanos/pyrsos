@@ -533,7 +533,8 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
         a.locator("#bandresult", has_text="did not go to that frequency").wait_for(timeout=10_000)
         a.select_option("#band", "20 m")
         a.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
-        assert a.input_value("#band") == "20 m" and a.is_hidden("#stepband")
+        a.locator("#stepband").wait_for(state="hidden", timeout=10_000)
+        assert a.input_value("#band") == "20 m"
         assert posted[-1] == {
             "frequency_hz": 14_113_000,
             "robust_only": False,
@@ -552,7 +553,7 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
 
         # The check: one question after each burst, and no percentage.
         a.click("#checkbutton")
-        assert a.is_disabled("#checkstart")  # until the dummy load is stated
+        assert a.is_disabled("#checkstart")  # until an antenna or a dummy load is stated
         a.check("#checkload")
         a.click("#checkstart")
         a.locator("#checktext", has_text="Did the meter show power?").wait_for(timeout=10_000)
@@ -561,7 +562,7 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
         a.locator("#checktext", has_text="broke off").wait_for(timeout=10_000)
         assert a.is_hidden("#powerrose")
         a.click("#checkstart")
-        a.locator("#checktext", has_text="Did the power rise?").wait_for(timeout=10_000)
+        a.locator("#checktext", has_text="Was the highest power more").wait_for(timeout=10_000)
         a.click("#powersame")
         a.locator("#checktext", has_text="Done. The level is set").wait_for(timeout=10_000)
         assert checks == [None, "rose", "again", "same"] and "%" not in a.inner_text("#check")

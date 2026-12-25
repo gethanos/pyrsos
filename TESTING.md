@@ -120,13 +120,15 @@ uv run python -m pyrsos.gateway ~/pyrsos-station.toml
 
 Each prints what to open and how.
 
-**Modem.** It is experimental and not tested on a radio yet: use it only into a dummy load, at low power.
+**Modem.** It is experimental. It has keyed one radio, the Xiegu G90
+([results](docs/radios/xiegu-g90.md)), and has not yet carried a message between two radios.
 Setup turns it on when the radio's sound card is connected and the codec2 library is installed
-(`sudo apt install libcodec2-1.2` on Debian 13 and Ubuntu 24.04). The gateway finds the receive
-level itself. On the page, choose a **band**: the radio goes to its calling frequency, in the data mode.
-**Status**, then **Check the transmit level**, finds the level for your radio, cable and sound card with a
-few test bursts into the dummy load; until then the level is low. Without a browser, with the gateway
-stopped:
+(`sudo apt install libcodec2-1.2` on Debian 13 and Ubuntu 24.04). On the page, choose a **band**: the
+radio goes to its calling frequency, in the data mode, and the gateway finds the receive level.
+The transmit level starts very low. **Status**, then **Check the transmit level**, finds the right one
+for your radio, cable and sound card with some short bursts, into an antenna or a dummy load. Listen
+first, since the bursts do not wait for a clear channel. The level belongs to the power the radio is set
+to: with another power, check it again. Without a browser, with the gateway stopped:
 
 ```bash
 uv run python -m pyrsos.gateway.set_levels ~/pyrsos-station.toml

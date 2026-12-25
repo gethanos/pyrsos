@@ -188,10 +188,10 @@ class LevelsIn(BaseModel):
 
 
 class LevelTestIn(BaseModel):
-    """``dummy_load``: the operator states that one is connected."""
+    """``load_connected``: the operator states that an antenna or a dummy load is."""
 
     model_config = ConfigDict(extra="forbid")
-    dummy_load: bool = Field(strict=True)
+    load_connected: bool = Field(strict=True)
 
 
 class LevelCheckIn(LevelTestIn):
@@ -562,16 +562,15 @@ def create_app(gw: Gateway) -> FastAPI:
 
     @app.post("/api/v1/levels/test")
     async def test_levels(body: LevelTestIn, c: Operator) -> dict[str, Any]:
-        """One burst of the modem into a dummy load, at the level set or at the one given;
-        the answer comes when it is over."""
+        """One burst of the modem at the level set; the answer comes when it is over."""
         return {"sent": await test_burst(body, c, None)}
 
     async def test_burst(body: LevelTestIn, c: Client, transmit: int | None) -> bool:
         levels()
         if gw.test_levels is None:
             raise HTTPException(409, "no_radio")
-        if not body.dummy_load:
-            raise HTTPException(422, "dummy_load")
+        if not body.load_connected:
+            raise HTTPException(422, "load_connected")
         log.info("%s sends a test burst for the levels", c.name)
         try:
             return await gw.test_levels(transmit)
@@ -586,7 +585,7 @@ def create_app(gw: Gateway) -> FastAPI:
         the next burst, until the level is found and kept (decision 0132)."""
         held = levels()
         if body.answer is None:
-            held.check = TransmitCheck()
+            held.check = TransmitCheck(held.loudness)
         elif held.check is None:
             raise HTTPException(409, "no_check")
         elif body.answer != "again":

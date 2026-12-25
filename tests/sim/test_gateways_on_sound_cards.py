@@ -22,7 +22,7 @@ from pyrsos.gateway.__main__ import Running, open_station
 from pyrsos.gateway.api.app import Dial, create_app
 from pyrsos.gateway.api.auth import new_token, token_hash
 from pyrsos.gateway.clock import SystemClock
-from pyrsos.gateway.levels import Mixers
+from pyrsos.gateway.levels import Loudness, Mixers
 from pyrsos.gateway.modem import ModemPort
 from pyrsos.gateway.radio.discovery import Discovery
 from pyrsos.gateway.set_levels import main
@@ -613,9 +613,11 @@ def test_the_levels_are_tested_with_the_modems_own_burst(
         levels = a.modem.levels
         await levels.opened(cast(Any, a.modem.device), Mixers(mixer, mixer))
         view = (await a.http.get("/api/v1/levels")).json()
-        assert (view["transmit"], view["receive"]) == (30, 100)
+        plays_at = mixer.loudness()
+        start = Loudness().start if plays_at is None else Loudness(plays_at).start
+        assert (view["transmit"], view["receive"]) == (start, 100)
         assert not view["transmit_checked"]
-        assert mixer.transmit() == 30 and view["heard"] is not None
+        assert mixer.transmit() == start and view["heard"] is not None
         answer = await a.http.post("/api/v1/levels", json={"transmit": 42, "receive": 70})
         assert answer.is_success and (mixer.transmit(), mixer.receive()) == (42, 70)
         assert a.running.started.store.levels() == (42, 70)
@@ -623,7 +625,7 @@ def test_the_levels_are_tested_with_the_modems_own_burst(
         assert (await a.http.post("/api/v1/radio/pause")).is_success
         outcomes: list[bool] = []
         a.modem.runtime.transmitted = outcomes.append  # type: ignore[method-assign]
-        url, load = "/api/v1/levels/test", {"dummy_load": True}
+        url, load = "/api/v1/levels/test", {"load_connected": True}
         answer = await a.http.post(url, json=load)
         assert answer.json() == {"sent": True}, answer.text
         assert a.radio.heard.count("TX") == 1 and not a.radio.transmitting
@@ -642,7 +644,7 @@ def test_the_levels_are_tested_with_the_modems_own_burst(
 def test_no_test_burst_before_a_frequency_was_chosen(server: SoundServer, tmp_path: Path) -> None:
     async def test(a: Gateway) -> None:
         await until(lambda: a.controller.channel[0] is False, 20, "a quiet channel")
-        answer = await a.http.post("/api/v1/levels/test", json={"dummy_load": True})
+        answer = await a.http.post("/api/v1/levels/test", json={"load_connected": True})
         assert (answer.status_code, answer.json()) == (409, {"detail": "paused"})
         assert "TX" not in a.radio.heard
 
@@ -678,7 +680,7 @@ def test_the_levels_are_set_in_a_terminal(server: SoundServer, tmp_path: Path) -
     answers = [
         "y",  # work where the dial is
         "n",  # do not listen again
-        "y",  # a dummy load is connected
+        "y",  # an antenna or a dummy load is connected
         "y",  # the first burst showed power
         "y",  # and so did the second,
         "y",  # more of it
@@ -709,7 +711,7 @@ def test_the_levels_are_set_in_a_terminal(server: SoundServer, tmp_path: Path) -
         assert status == 0 and not answers, text
         assert radio.mode == "2" and radio.heard.count("TX") == 3, text
         assert not radio.transmitting
-    assert text.count("  Sent.") == 3 and "The level is set." in text, text
+    assert text.count("  Sent.") == 3 and "The level is set, for the power" in text, text
     with Store(tmp_path / "a/gateway.sqlite3") as store:
-        assert store.levels() == (30, None)
+        assert store.levels() == (Loudness().start, None)
         assert store.working_frequency() == (14_074_000, "USB") and not store.paused()

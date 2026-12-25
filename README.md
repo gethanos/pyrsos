@@ -53,9 +53,9 @@ a browser on the same computer, or through the SSH tunnel it shows, type the cod
 radio, enter your callsign and press **Set up**. The gateway tests the radio and starts the
 station, which keeps its settings in `~/pyrsos-station.toml`; the same line starts it from then
 on. With the radio's sound card connected and the codec2 library installed
-(`sudo apt install libcodec2-1.2` on Debian 13 and Ubuntu 24.04), setup turns the modem on too and
-finds the receive level. Then choose a band. The modem has not been tested on a radio yet: make first
-tests into a dummy load.
+(`sudo apt install libcodec2-1.2` on Debian 13 and Ubuntu 24.04), setup turns the modem on too. Then
+choose a band, and check the transmit level under **Status**: it starts very low. The modem has keyed one
+radio and has not yet carried a message between two.
 To sign in again later, or from another browser, make a sign-in token, with a name of your
 choice:
 
@@ -168,13 +168,13 @@ below.
   chooses the frequency, and Pyrsos pauses while the dial is elsewhere. A station can be paused, or its
   antenna tuned, during a session, which then goes on
   ([decision 0130](docs/decisions/0130-tune-pause-and-send-anyway.md)). Station setup turns the
-  modem on and finds the receive level; the operator chooses a band, and the gateway sets the radio's
-  frequency and data mode
-  ([decision 0132](docs/decisions/0132-the-modem-in-station-setup.md)). Two stations in a session can
+  modem on; the operator chooses a band, and the gateway sets the radio's frequency and data mode and
+  finds the receive level ([decision 0132](docs/decisions/0132-the-modem-in-station-setup.md)). Two stations in a session can
   move to another frequency together, and their radios return by themselves
   ([decision 0133](docs/decisions/0133-a-session-moves-a-real-radio.md)); this is off unless the
-  operator turns it on. It has not run on a real card
-  or radio yet.
+  operator turns it on. On a real station, a
+  Xiegu G90 with a USB sound card, the modem listened, transmitted, and stopped in every fault that was
+  tried ([results](docs/radios/xiegu-g90.md)). Nothing was decoded over the air yet.
 - **Not yet:** messages over a real radio, and moving off the calling frequency on the air. Those are
   the next milestones, in the [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).
 

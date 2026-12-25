@@ -217,8 +217,7 @@ def _assembled(
         if modem.qsy_off is not None:
             log.warning("%s", modem.qsy_off)
         started.logger.warning(
-            "the modem is experimental and not tested on a radio yet: make first tests into a dummy"
-            " load"
+            "the modem is experimental: it was tried on one radio and never decoded over the air"
         )
     events.attach(None if modem is None else modem.runtime, im, started.faults)
 
@@ -318,10 +317,11 @@ def _assembled(
 
     station.on_tune = told
     if modem is not None:
-        port = modem.port
+        port, levels = modem.port, modem.levels
 
         def working(dial_hz: int | None) -> None:
             port.work_on(dial_hz)
+            levels.work(dial_hz is not None)
             if dial_hz is not None and station.session_hz in (None, station.works_on_hz):
                 modem.runtime.calls_on(dial_hz)
             where = {"dial_hz": station.frequency_hz, "works_on_hz": station.place_hz}

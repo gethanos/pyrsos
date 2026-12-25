@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The sound levels, set in a terminal (T7.9; decision 0132).
+"""The sound levels, set in a terminal (T7.9; decisions 0132 and 0134).
 
     python -m pyrsos.gateway.set_levels STATION_FILE
 
@@ -11,7 +11,7 @@ its API and paused, so that nothing but the test bursts is sent:
 1. the frequency: the operator has Pyrsos work where the dial is, and the radio is set
    to its data mode;
 2. what the card hears: the station finds the level, and the operator may set another;
-3. what the radio gets: a dummy load is stated, for which there is no default, then
+3. what the radio gets: an antenna or a dummy load is stated, for which there is no default, then
    test bursts get louder and the operator says whether the radio's power rose.
 
 Each level is kept as it is set, and the gateway sets it again when it starts.
@@ -30,7 +30,7 @@ from pyrsos.gateway.__main__ import Running, open_station
 from pyrsos.gateway.levels import CHECK_ENDS, LOOK_S, Levels, NoCard, TransmitCheck
 from pyrsos.gateway.setup import SetupError, Terminal, Ui, yes_no
 from pyrsos.gateway.startup import StartupError
-from pyrsos.gateway.station_setup import DUMMY_LOAD_CONFIRMATION
+from pyrsos.gateway.station_setup import LOAD_CONFIRMATION
 from pyrsos.gateway.txcontrol import TxDenied
 
 CARD_WAIT_S = 10.0  # for the sound card to open and the modem to hear the channel
@@ -131,12 +131,14 @@ async def _asked(running: Running, levels: Levels, ui: _InThread) -> None:
 
     ui.say("")
     ui.say("2. What the radio gets")
-    ui.say("  Set the radio to the power you will use, and watch its power meter.")
-    if not await ui.yes(DUMMY_LOAD_CONFIRMATION.question, None):
-        ui.say("  No test bursts without a dummy load. The level stays low.")
+    ui.say("  Set the radio to the power you will use: the level belongs to it. Watch its power")
+    ui.say("  meter, and go by the highest value of each burst. The bursts do not wait for a")
+    ui.say("  clear channel.")
+    if not await ui.yes(LOAD_CONFIRMATION.question, None):
+        ui.say("  No test bursts without a load. The level stays low.")
         return
     assert gateway.test_levels is not None
-    check = TransmitCheck()
+    check = TransmitCheck(levels.loudness)
     while check.state == "asking":
         ui.say("  Test burst: watch the power...")
         try:
@@ -157,7 +159,7 @@ async def _asked(running: Running, levels: Levels, ui: _InThread) -> None:
             check.answer("same")
     if check.state == "done":
         await levels.change(transmit=check.level)
-        ui.say("  The level is set.")
+        ui.say("  The level is set, for the power the radio is set to now.")
     else:
         ui.say(f"  {CHECK_ENDS[check.state]}")
 

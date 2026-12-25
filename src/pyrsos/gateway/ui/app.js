@@ -147,7 +147,8 @@ async function start() {
 
 // ------------------------------------------------ the levels (decision 0132)
 //
-// The gateway's own: it finds the receive level, and the transmit level starts low.
+// The gateway's own: it finds the receive level where the station works, and the
+// transmit level starts low (decision 0134).
 // The check asks one thing, whether the radio's power rose; the gateway decides.
 const LEVELS_REFUSED = {
   no_sound_card: "The sound card is not open: see the modem under Status.",
@@ -155,19 +156,20 @@ const LEVELS_REFUSED = {
   channel_unknown: "The modem has not heard the channel yet. Try again in a moment.",
   duty_cycle: "The radio has transmitted for long enough. Wait a minute, then send it again.",
   busy: "The radio is busy. Try again.",
-  dummy_load: "Connect a dummy load and say so first.",
+  load_connected: "Connect an antenna or a dummy load and say so first.",
 };
 const ADVICE = { good: "good", too_loud: "too loud", too_quiet: "too quiet" };
 const RECEIVE = {
   finding: "The gateway is setting it",
+  waiting: "Set by the gateway once the radio is on the band you choose",
   good: "Set",
   operator: "Set by the operator",
   too_loud: "Too loud: lower the level of the radio's data output",
   too_quiet: "Too quiet: check the audio cable and raise the level of the radio's data output",
 };
 const CHECK_ENDS = {
-  done: "Done. The level is set for this station.",
-  too_loud: "Even a low level is too loud for the radio. Lower the level of its data input, in the radio's menu, and check again.",
+  done: "Done. The level is set, for the power the radio is set to now. With other power, check it again.",
+  too_loud: "Even the lowest level is too loud for the radio. Lower the level of its data input, in the radio's menu, and check again.",
   no_power: "The radio shows no power. Check the audio cable, the radio's data mode and the level of its data input, then check again.",
 };
 
@@ -235,7 +237,7 @@ function openCheck() {
 function askPower(first) {
   for (const id of ["powerrose", "powersame", "powernone"]) $(id).hidden = first === null;
   if (first) $("powersame").hidden = true; // nothing to compare the first with
-  $("powerrose").textContent = first ? "Yes" : "Yes, it rose";
+  $("powerrose").textContent = first ? "Yes" : "Yes, more";
   $("checkstart").hidden = first !== null;
   $("checkstart").disabled = !$("checkload").checked;
 }
@@ -243,12 +245,12 @@ function askPower(first) {
 async function checkStep(answer) {
   askPower(null);
   $("checkstart").disabled = true;
-  $("checktext").textContent = "Sending: watch the radio's power.";
-  const body = { dummy_load: $("checkload").checked, ...(answer ? { answer } : {}) };
+  $("checktext").textContent = "Sending: watch for the highest power.";
+  const body = { load_connected: $("checkload").checked, ...(answer ? { answer } : {}) };
   const result = await api("POST", "/api/v1/levels/check", body).catch(() => null);
   const ok = result && result.status === 200;
   if (ok && result.data.state === "asking" && result.data.sent) {
-    $("checktext").textContent = result.data.first ? "Did the meter show power?" : "Did the power rise?";
+    $("checktext").textContent = result.data.first ? "Did the meter show power?" : "Was the highest power more than the last time?";
     askPower(result.data.first);
     return;
   }
@@ -1453,38 +1455,41 @@ async function saveAndStart() {
   state.mode = "station";
   const modem = !!(setup.view && setup.view.modem);
   if (modem) await modemLines();
+  await read();
   hideAll();
   await start();
-  if (!modem) showStatus(); // what setup did, on the station's own page
   return true;
 }
 
-// The modem as the running station has it. Each line is said once it is true; after
-// ``SETTLE_MS`` the station goes on by itself, and Status shows the rest.
+// The checklist stays until the operator goes on to the station.
+async function read() {
+  const goOn = $("goon");
+  goOn.hidden = false;
+  goOn.focus();
+  await new Promise((resolve) => goOn.addEventListener("click", resolve, { once: true }));
+  goOn.hidden = true;
+}
+
+// The modem as the running station has it, once the sound card is open or
+// ``SETTLE_MS`` are over. Its levels follow: the receive level is found where the
+// station works, and it has no band yet (decision 0134).
 const SETTLE_MS = 40000;
 async function modemLines() {
   const until = Date.now() + SETTLE_MS;
   const modem = step("Starting the modem...");
-  let level = null, levels = null;
   while (Date.now() < until) {
-    levels = await readLevels();
-    if (levels && levels.open && !level) {
+    const levels = await readLevels();
+    if (levels && levels.open) {
       done(modem, "Modem ready", "ok");
-      level = step("Setting the receive level...");
+      step("The receive level is set once you choose a band").className = "ok";
+      if (!levels.transmit_checked) step("The transmit level starts low: check it under Status").className = "ok";
+      return;
     }
-    if (level && levels && levels.heard && levels.receive_state !== "finding") break;
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
-  if (!level) {
-    const status = await api("GET", "/api/v1/status").catch(() => null);
-    const why = status && status.data && status.data.modem_unavailable;
-    done(modem, "Modem not ready" + (why ? ": " + why : ""), "warn");
-    return;
-  }
-  const good = levels && (levels.receive_state === "good" || (levels.receive_state === "radio" && levels.heard && levels.heard.advice === "good"));
-  done(level, good ? "Receive level set" : levels ? "Receive level: " + receiveText(levels) : "The gateway did not answer", good ? "ok" : "warn");
-  if (levels && levels.heard) step("Listening").className = "ok";
-  await new Promise((resolve) => setTimeout(resolve, 2000)); // to be read
+  const status = await api("GET", "/api/v1/status").catch(() => null);
+  const why = status && status.data && status.data.modem_unavailable;
+  done(modem, "Modem not ready" + (why ? ": " + why : ""), "warn");
 }
 
 async function saveAnyway() {

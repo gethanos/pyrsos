@@ -83,6 +83,7 @@
           <div id="statements"></div>
           <button class="btn primary" id="setupbutton" type="submit">Set up</button>
           <ul class="steps" id="progress"></ul>
+          <button class="btn primary" id="goon" type="button" hidden>Go to the station</button>
           <p class="error" id="setuperror" role="alert"></p>
         </div>
       </div>
@@ -213,7 +214,7 @@
   </p>
   <p class="statusactions" id="checkactions" hidden>
     <button class="btn ghost small" id="checkbutton" type="button">Check the transmit level</button>
-    <span class="muted small">With a dummy load, in a minute or two.</span>
+    <span class="muted small">In a minute or two, for the power your radio is set to.</span>
   </p>
   <p class="small" id="statusresult" role="status"></p>
   <details id="leveladvanced" hidden>
@@ -228,8 +229,9 @@
 </dialog>
 <dialog class="help" id="check" aria-labelledby="checktitle">
   <header><h2 id="checktitle">Transmit level</h2><button class="link" id="checkclose" type="button">Close</button></header>
-  <p>Connect a dummy load and set the radio to the power you will use. The radio sends a few short bursts, each a little stronger. Watch its power meter.</p>
-  <label class="check" id="loadrow"><input type="checkbox" id="checkload"> <span>Dummy load connected</span></label>
+  <p>Set the radio to the power you will use: the level belongs to it. The radio sends some short bursts on its frequency, each a little stronger. Watch its power meter, and go by the highest value of each burst.</p>
+  <p class="muted small">The bursts do not wait for a clear channel: listen first.</p>
+  <label class="check" id="loadrow"><input type="checkbox" id="checkload"> <span>Antenna or dummy load connected</span></label>
   <p id="checktext" role="status"></p>
   <p class="statusactions">
     <button class="btn primary small" id="checkstart" type="button" disabled>Start</button>
@@ -262,7 +264,7 @@
     <h3>Another frequency for a session</h3>
     <p><i>Change frequency</i>, in an open conversation, asks the other station to go to another frequency with you, so that the calling frequency stays free. It takes a minute or two. If the two stations don't find each other there, both come back by themselves. When the session ends, your radio returns to the calling frequency. The station that opened the session can ask, and both stations need this turned on in their station files.</p>
     <h3>Levels</h3>
-    <p>The gateway sets how loud it hears the radio. What it sends to the radio starts low. <i>Check the transmit level</i>, under <i>Status</i>, finds the right level with a dummy load.</p>
+    <p>The gateway sets how loud it hears the radio. What it sends to the radio starts low. <i>Check the transmit level</i>, under <i>Status</i>, finds the right level for the power your radio is set to.</p>
   </div>
   <h3>Pause and Stop</h3>
   <p><i>Pause</i> lets the transmission under way finish and then sends nothing until you press <i>Continue</i>, for example while you change the antenna. Sessions and messages wait. <i>Stop</i> ends a transmission at once, and an operator has to recover the station under <i>Status</i>.</p>
