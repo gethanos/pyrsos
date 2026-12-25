@@ -4,24 +4,33 @@
 ``Levels`` holds two levels in percent: what the sound card plays towards the radio,
 and what it captures from it. They are the card's own volumes (``sound/volume.py``);
 where the card has no volume for what it plays, the modem's sound itself is made
-quieter. The operator sets them while the gateway runs, the store keeps them, and
-they are set again each time the card is opened, whatever another program did to the
-card meanwhile.
+quieter. A level the operator set is kept in the store, and is set again each time the
+card is opened, whatever another program did to the card meanwhile. The levels belong
+to the station and not to the radio's model: the card, the cable and the radio's own
+settings all count.
 
-**Until the levels were set,** a card that plays louder than ``START`` percent is
-turned down to it, so that the first transmission does not overdrive the radio.
+**The receive level** the gateway finds by itself while it listens (``follow``): it
+turns a card that is too quiet up, and one that is too loud down. Once the level is
+good it is only turned down again, and only for sound that stays too loud: the
+silence of a band, or of a radio switched off, says nothing about the card.
 
-**The test burst** is a burst of the modem itself, sent as every other one is: under a
-grant of the transmit controller, on the frequency the operator chose, through the
-same card. It is the operator's own act, so it passes a pause and a busy channel, and
-it goes into a dummy load. The radio's meters say whether the level is right; the
-gateway does not read them, since a command to the radio during a transmission could
-delay the release of PTT by CAT (decision 0089).
+**The transmit level** starts low: until it was checked, a card that plays louder than
+``START`` percent is turned down to it. Nobody can know from here whether that is right
+for a radio, so the station works with it and says that it was not checked.
+
+**The test burst** checks it. It is a burst of the modem itself, sent as every other
+one is: under a grant of the transmit controller, on the frequency the operator chose,
+through the same card, at the level kept or at one tried for that burst alone. It is
+the operator's own act, so it passes a pause and a busy channel, and it goes into a
+dummy load. The operator reads the radio's power meter (``TransmitCheck``); the gateway
+does not, since a command to the radio during a transmission could delay the release of
+PTT by CAT (decision 0089).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import math
 import secrets
@@ -38,15 +47,20 @@ LOUD_PEAK_DBFS = -1.0  # at or above it the sound was clipped, or nearly
 LOUD_DBFS = -20.0  # above it little room is left for a signal over the noise
 QUIET_DBFS = -60.0  # below it a weak station is lost in the steps of 16-bit sound
 
-HOW_TO_RECEIVE = (
-    "With only noise on the frequency, the level heard should read between -60 and -20 dB, and"
-    " the loudest signals should stay below 0."
-)
-HOW_TO_TRANSMIT = (
-    "Set the radio's power low and connect a dummy load. Send a test burst and watch the radio's"
-    " meters: raise the level until the power no longer rises or the ALC begins to act, then"
-    " lower it until the ALC does nothing."
-)
+LOOK_S = 2.5  # longer than what a level is measured over
+STEP = 10  # percent at a time, until the level is good
+LASTING = 12  # looks in a row that find it too loud, before a good level is given up
+
+CHECK_ENDS = {  # how a check of the transmit level ends without one
+    "too_loud": (
+        "Even a low level is too loud for the radio: lower the level of its data input, in the"
+        " radio's menu, and check again."
+    ),
+    "no_power": (
+        "The radio shows no power: check the audio cable, the radio's data mode and the level of"
+        " its data input, then check again."
+    ),
+}
 
 
 class Settings(NamedTuple):
@@ -67,19 +81,62 @@ class Heard(NamedTuple):
         return "too_quiet" if self.rms_dbfs < QUIET_DBFS else "good"
 
 
+class TransmitCheck:
+    """Finds the transmit level from what the operator sees on the radio's power meter.
+
+    The bursts get louder step by step. Once the power no longer rises, the radio limits
+    the sound, which would spoil the signal, so the level is the last one from which the
+    power still rose. Every radio shows its power; what an ALC meter shows, and which way
+    it moves, differs between them. A start that is too loud already is tried again from
+    far below, in smaller steps."""
+
+    def __init__(self) -> None:
+        self.level = START
+        self.state = "asking"  # "done", "too_loud", "no_power"
+        self._step = STEP
+        self._powered: list[int] = []  # the levels that rose the power, in order
+
+    @property
+    def first(self) -> bool:
+        """No power was seen yet, so there is nothing to compare the next burst with."""
+        return not self._powered
+
+    def answer(self, power: str) -> None:
+        """What the power did at the last burst: "rose", "same", or "none" at all."""
+        if self.state != "asking":
+            return
+        if power == "same" and self._powered:
+            self._limited()
+            return
+        if power != "none":
+            self._powered.append(self.level)
+        if self.level == 100:
+            self.state = "done" if self._powered else "no_power"
+        self.level = min(100, self.level + self._step)
+
+    def _limited(self) -> None:
+        if len(self._powered) > 1:
+            self.level, self.state = self._powered[-2], "done"
+        elif self._step == STEP:
+            self.level, self._step, self._powered = self._powered[0] // 3, STEP // 2, []
+        else:
+            self.state = "too_loud"
+
+
 class Card(Protocol):
     """What the levels need of the open sound card."""
 
     gain: float
 
     def heard_level(self) -> Heard | None: ...
+    def hear_anew(self) -> None: ...
 
 
 class Kept(Protocol):
     """The store, as far as the levels need it."""
 
-    def levels(self) -> tuple[int, int | None] | None: ...
-    def set_levels(self, transmit: int, receive: int | None) -> None: ...
+    def levels(self) -> tuple[int | None, int | None]: ...
+    def set_levels(self, transmit: int | None, receive: int | None) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,15 +168,32 @@ class Levels:
         self.log = log
         self.send_test = send_test  # raises TxDenied; True: the burst went out whole
         self.card: Card | None = None
+        self.check: TransmitCheck | None = None  # the one under way
         self.transmit = START
         self.receive: int | None = None
         self._mixers = Mixers()
         self._own_volume = False  # the card's, not the modem's own level
         self._busy = asyncio.Lock()
+        self._state = "finding"  # of the receive level, while the gateway sets it
+        self._lowered = False  # it was turned down, so it is not turned up again
+        self._loud_for = 0  # looks in a row
 
     @property
-    def stored(self) -> bool:
-        return self.store.levels() is not None
+    def transmit_checked(self) -> bool:
+        return self.store.levels()[0] is not None
+
+    @property
+    def receive_state(self) -> str:
+        """Who sets the level the card hears at, and how that goes: "operator"; "radio" for
+        a card without such a volume; or by the gateway, "finding", "good", and "too_loud"
+        or "too_quiet" for a card that can be turned no further."""
+        if self.card is None:
+            return "finding"
+        if self.receive is None:
+            return "radio"
+        if self.store.levels()[1] is not None:
+            return "operator"
+        return self._state
 
     async def opened(self, card: Card, mixers: Mixers) -> None:
         """The card was opened: the stored levels are set again."""
@@ -129,19 +203,18 @@ class Levels:
             plays = await self._ask(mixers.output, "transmit")
             hears = await self._ask(mixers.input, "receive")
             self._own_volume = plays is not None
-            if kept is not None:
-                wanted = Settings(kept[0], None if hears is None else kept[1])
-            elif plays is None or plays <= START:
-                wanted = Settings(START if plays is None else plays, None)
-            else:
-                self.log.info("sound card turned down from %d to %d percent", plays, START)
-                wanted = Settings(START, None)
+            self._state, self._lowered, self._loud_for = "finding", False, 0
+            transmit = kept[0]
+            if transmit is None:
+                transmit = START if plays is None else min(plays, START)
+                if plays is not None and plays > START:
+                    self.log.info("sound card turned down from %d to %d percent", plays, START)
+            receive = hears if hears is None or kept[1] is None else kept[1]
             try:
-                await self._set(wanted)
+                await self._set(Settings(transmit, receive))
             except AlsaError as e:  # it plays as loud as it was left; the operator is told
+                self.receive = hears
                 self.log.error("the sound card's levels were not set: %s", e)
-            if self.receive is None:
-                self.receive = hears  # as the card was found
 
     def closed(self) -> None:
         self.card, self.receive = None, None
@@ -166,40 +239,108 @@ class Levels:
             self.card.gain = gain(wanted.transmit)
         if wanted.receive is not None and input_ is not None:
             await asyncio.to_thread(input_.set_receive, wanted.receive)
+        if self.receive is not None and wanted.receive != self.receive:
+            self.card.hear_anew()
         self.transmit, self.receive = wanted
 
-    async def change(self, transmit: int | None = None, receive: int | None = None) -> None:
-        """The operator's levels; None leaves one as it is. Raises NoCard, and
-        ValueError for a level the card does not have."""
+    async def change(self, transmit: int | None = None, receive: int | str | None = None) -> None:
+        """The operator's levels; None leaves one as it is, and with "auto" the gateway
+        finds the one the card hears at. Raises NoCard, and ValueError for a level the card
+        does not have."""
         async with self._busy:
             if self.card is None:
                 raise NoCard
             if receive is not None and self.receive is None:
                 raise ValueError("no_receive_level")
-            wanted = Settings(
-                self.transmit if transmit is None else transmit,
-                self.receive if receive is None else receive,
+            by_hand = receive if isinstance(receive, int) else None
+            await self._try(
+                Settings(
+                    self.transmit if transmit is None else transmit,
+                    self.receive if by_hand is None else by_hand,
+                )
             )
-            try:
-                await self._set(wanted)
-            except AlsaError as e:
-                self.log.error("the levels were not set: %s", e)
-                raise NoCard from e
-            self.store.set_levels(*wanted)
+            kept = self.store.levels()
+            self.store.set_levels(
+                kept[0] if transmit is None else transmit,
+                kept[1] if receive is None else by_hand,
+            )
+            if receive is not None:
+                self._state, self._lowered, self._loud_for = "finding", False, 0
 
-    async def test(self) -> bool:
-        """One burst of the modem into the dummy load. Raises NoCard and TxDenied."""
+    async def _try(self, wanted: Settings) -> None:
+        try:
+            await self._set(wanted)
+        except AlsaError as e:
+            self.log.error("the levels were not set: %s", e)
+            raise NoCard from e
+
+    async def test(self, transmit: int | None = None) -> bool:
+        """One burst of the modem into the dummy load, at the level set or at
+        ``transmit``, which holds for that burst alone. Raises NoCard and TxDenied."""
         if self.card is None:
             raise NoCard
-        return await self.send_test()
+        if transmit is None:
+            return await self.send_test()
+        async with self._busy:
+            before = self.transmit
+            await self._try(Settings(transmit, self.receive))
+            try:
+                return await self.send_test()
+            finally:
+                if self.card is not None:
+                    await self._try(Settings(before, self.receive))
+
+    # ------------------------------------------------------ the receive level
+
+    async def follow(self) -> None:
+        """Finds the receive level while the card is open, until cancelled."""
+        failed = False
+        while True:
+            await asyncio.sleep(LOOK_S)
+            try:
+                await self.look()
+            except Exception as e:  # such as a store that fails: said once, and tried again
+                if not failed:
+                    self.log.error("the receive level is not looked after now: %r", e)
+                failed = True
+            else:
+                failed = False
+
+    async def look(self) -> None:
+        """One look at what the card hears, and one step if it needs one."""
+        if self.card is None or self.receive is None or self.store.levels()[1] is not None:
+            return
+        heard = self.card.heard_level()
+        if heard is None:
+            return
+        self._loud_for = self._loud_for + 1 if heard.advice == "too_loud" else 0
+        if self._state == "good" and self._loud_for < LASTING:
+            return
+        if heard.advice == "good":
+            self._state = "good"
+            self.log.info("receive level found: %d percent, %.0f dB", self.receive, heard.rms_dbfs)
+            return
+        step = -STEP if heard.advice == "too_loud" else 0 if self._lowered else STEP
+        receive = min(100, max(0, self.receive + step))
+        if receive == self.receive:
+            self._state = heard.advice  # it goes no further
+            return
+        self._state = "finding"
+        self._lowered = self._lowered or step < 0
+        async with self._busy:
+            if self.card is None or self.store.levels()[1] is not None:
+                return  # the operator set it, or the card was closed, meanwhile
+            with contextlib.suppress(NoCard):  # said in the log; tried again at the next look
+                await self._try(Settings(self.transmit, receive))
 
     def view(self) -> dict[str, Any]:
         heard = None if self.card is None else self.card.heard_level()
         return {
             "open": self.card is not None,
-            "stored": self.stored,
             "transmit": self.transmit,
+            "transmit_checked": self.transmit_checked,
             "receive": self.receive,
+            "receive_state": self.receive_state,
             "heard": None
             if heard is None
             else {
@@ -224,8 +365,8 @@ def burst_for_test(callsign: str, size: int) -> bytes:
 
 
 __all__ = [
-    "HOW_TO_RECEIVE",
-    "HOW_TO_TRANSMIT",
+    "CHECK_ENDS",
+    "LOOK_S",
     "START",
     "Heard",
     "Kept",
@@ -233,6 +374,7 @@ __all__ = [
     "Mixers",
     "NoCard",
     "Settings",
+    "TransmitCheck",
     "dbfs",
     "gain",
     "burst_for_test",

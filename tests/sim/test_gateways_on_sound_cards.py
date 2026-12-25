@@ -17,6 +17,7 @@ import pytest
 
 pytest.importorskip("numpy")
 
+from pyrsos.adapters.datac.rate import ROBUST_MODE
 from pyrsos.gateway.__main__ import Running, open_station
 from pyrsos.gateway.api.app import Dial, create_app
 from pyrsos.gateway.api.auth import new_token, token_hash
@@ -272,6 +273,7 @@ def test_a_moved_dial_is_never_transmitted_on_and_pauses(
             "works_on_hz": 5_351_500,
             "mode": "USB",
             "mode_fits": True,
+            "robust_only": False,
             "sessions_ended": 1,
         }
         await calling(a)  # there, on a frequency of no list
@@ -482,7 +484,8 @@ def test_the_levels_are_tested_with_the_modems_own_burst(
         levels = a.modem.levels
         await levels.opened(cast(Any, a.modem.device), Mixers(mixer, mixer))
         view = (await a.http.get("/api/v1/levels")).json()
-        assert (view["transmit"], view["receive"], view["stored"]) == (30, 100, False)
+        assert (view["transmit"], view["receive"]) == (30, 100)
+        assert not view["transmit_checked"]
         assert mixer.transmit() == 30 and view["heard"] is not None
         answer = await a.http.post("/api/v1/levels", json={"transmit": 42, "receive": 70})
         assert answer.is_success and (mixer.transmit(), mixer.receive()) == (42, 70)
@@ -517,17 +520,41 @@ def test_no_test_burst_before_a_frequency_was_chosen(server: SoundServer, tmp_pa
     with_one(tmp_path, test, choose=False)
 
 
+def test_a_band_of_pyrsos_im_is_kept_with_its_narrow_signal(
+    server: SoundServer, tmp_path: Path
+) -> None:
+    # Decision 0132: on 30 m the modem keeps to its robust mode, also after a restart.
+    async def go(radio: KenwoodRadio) -> None:
+        path = station_file(tmp_path, "a", radio)
+        async with gateway(path, radio, choose=False) as a:
+            bands = (await a.http.get("/api/v1/im/frequencies")).json()
+            [band] = [b for b in bands if b["band"] == "30 m"]
+            body = {"frequency_hz": band["frequency_hz"], "robust_only": band["robust_only"]}
+            answer = (await a.http.post("/api/v1/radio/use-frequency", json=body)).json()
+            assert answer["works_on_hz"] == 10_129_500 and answer["robust_only"], answer
+            assert radio.frequency == "00010129500"
+            assert a.modem.adapter.rate._permitted == {ROBUST_MODE}
+        async with gateway(path, radio, choose=False) as a:
+            assert not a.running.radio.paused
+            assert a.modem.adapter.rate._permitted == {ROBUST_MODE}
+            assert (await a.http.post("/api/v1/radio/use-frequency", json={})).is_success
+            assert a.modem.adapter.rate._permitted > {ROBUST_MODE}  # the dial's: any mode
+
+    with KenwoodRadio() as radio:
+        asyncio.run(go(radio))
+
+
 def test_the_levels_are_set_in_a_terminal(server: SoundServer, tmp_path: Path) -> None:
     # Decision 0132: the virtual cards have no volume of their own here.
     answers = [
         "y",  # work where the dial is
         "n",  # do not listen again
         "y",  # a dummy load is connected
-        "",  # test the level it starts with
-        "150",
-        "35",
-        "",  # keep it
-        "n",  # and do not test it again
+        "y",  # the first burst showed power
+        "y",  # and so did the second,
+        "y",  # more of it
+        "y",  # the third showed power,
+        "n",  # but no more than the second
     ]
     said: list[str] = []
 
@@ -551,9 +578,9 @@ def test_the_levels_are_set_in_a_terminal(server: SoundServer, tmp_path: Path) -
         )
         text = "\n".join(said)
         assert status == 0 and not answers, text
-        assert radio.mode == "2" and radio.heard.count("TX") == 2, text
+        assert radio.mode == "2" and radio.heard.count("TX") == 3, text
         assert not radio.transmitting
-    assert text.count("  Sent.") == 2 and "Kept: 35 percent" in text, text
+    assert text.count("  Sent.") == 3 and "The level is set." in text, text
     with Store(tmp_path / "a/gateway.sqlite3") as store:
-        assert store.levels() == (35, None)
+        assert store.levels() == (30, None)
         assert store.working_frequency() == (14_074_000, "USB") and not store.paused()

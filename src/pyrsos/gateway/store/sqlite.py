@@ -371,10 +371,19 @@ class Store:
         return (None, None) if row is None else (int(row[0]), row[1])
 
     @_serialized
-    def set_working_frequency(self, dial_hz: int, mode: str | None) -> None:
+    def robust_only(self) -> bool:
+        """The modem keeps to its robust mode on that frequency (decision 0132)."""
+        row = self.db.execute("SELECT robust_only FROM working_frequency").fetchone()
+        return row is not None and bool(row[0])
+
+    @_serialized
+    def set_working_frequency(
+        self, dial_hz: int, mode: str | None, robust_only: bool = False
+    ) -> None:
         self.db.execute(
-            "INSERT OR REPLACE INTO working_frequency (only, dial_hz, mode) VALUES (1, ?, ?)",
-            (dial_hz, mode),
+            "INSERT OR REPLACE INTO working_frequency (only, dial_hz, mode, robust_only)"
+            " VALUES (1, ?, ?, ?)",
+            (dial_hz, mode, int(robust_only)),
         )
 
     @_serialized
@@ -390,14 +399,14 @@ class Store:
             self.db.execute("DELETE FROM paused")
 
     @_serialized
-    def levels(self) -> tuple[int, int | None] | None:
+    def levels(self) -> tuple[int | None, int | None]:
         """The sound card's transmit and receive levels in percent (decision 0132);
-        None: they were never set."""
+        None: the operator never set it."""
         row = self.db.execute("SELECT transmit, receive FROM levels").fetchone()
-        return None if row is None else (int(row[0]), row[1])
+        return (None, None) if row is None else (row[0], row[1])
 
     @_serialized
-    def set_levels(self, transmit: int, receive: int | None) -> None:
+    def set_levels(self, transmit: int | None, receive: int | None) -> None:
         self.db.execute(
             "INSERT OR REPLACE INTO levels (only, transmit, receive) VALUES (1, ?, ?)",
             (transmit, receive),

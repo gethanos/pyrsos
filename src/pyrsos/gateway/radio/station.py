@@ -27,8 +27,9 @@ is the connection manager (Guide 4.1):
   ends on its own. One with another cause, an emergency stop or a PTT read
   back keyed, needs the operator.
 - **The dial** (decision 0119), on a station with a modem. The operator owns the radio
-  and chooses the frequency Pyrsos works on (``use_frequency``), any frequency. While
-  the dial is elsewhere, or none was chosen, Pyrsos is **paused**: a state of its
+  and chooses the frequency Pyrsos works on (``use_frequency``), any frequency: where he
+  turned the dial, or one he picked, to which the dial is then set. While the dial is
+  elsewhere, or none was chosen, Pyrsos is **paused**: a state of its
   own, no fault and no inhibit, in which the station's bursts are held back. It goes
   on by itself once the dial is back, and never follows or moves the dial by itself.
   Each read of the dial counts: the health reads', the controller's own before it
@@ -98,7 +99,10 @@ TUNE_CARRIER = -2  # the channel profile a tune is authorized under (the PTT tes
 # A tune's carrier, around the dial: its exact place is the radio's.
 TUNE_PASSBAND_HZ = (-3_000, 3_000)
 DATA_MODE = "PKTUSB"  # Hamlib's name for upper sideband with sound from the data input
-MODE_READS, MODE_READ_S = 6, 0.25  # a radio's backend may answer from its cache for a while
+MODE_READS, MODE_READ_S = (
+    6,
+    0.25,
+)  # for a mode or a frequency: a radio's backend may answer from its cache for a while
 ASSESS_WAIT_MS = 3_000  # the modem listens for a second after a change of frequency
 TUNE_WAIT_MS = 10_000  # for a busy channel to become quiet, such as after the peer's burst
 WAITS_FOR = frozenset({"channel_busy", "listen", "channel_unknown"})
@@ -452,19 +456,27 @@ class StationRadio:
             if self.on_working is not None:
                 self.on_working(working_hz)
 
-    async def use_frequency(self) -> str:
-        """The operator's choice: Pyrsos works where the dial is now, whatever that
-        frequency is. The radio's mode for the modem is set first, and what it reads back
-        is the mode Pyrsos works in: a radio that does not take the mode is left in its
-        own, which the operator is told. Returns "ok", or why the dial cannot be read."""
+    async def use_frequency(self, dial_hz: int | None = None) -> str:
+        """The operator's choice: Pyrsos works on ``dial_hz``, to which the radio's dial
+        is set, or without it where the dial is now, whatever that frequency is. The
+        radio's mode for the modem is set as well, and what it reads back is the mode
+        Pyrsos works in: a radio that does not take the mode is left in its own, which
+        the operator is told. Returns "ok", or why not: a radio that did not take the
+        frequency stays where its dial reads, and Pyrsos where it worked."""
         if self.controller is None or self.ptt is None or not self.ptt.healthy:
             return "radio_unhealthy"
         if not self.controller.idle:
             return "radio_busy"
         self.controller.holds.add("mode")  # nothing is keyed while the mode changes
         try:
-            await self._set_mode(await self.ptt.connection())
+            client = await self.ptt.connection()
+            if dial_hz is not None and not await self._set_dial(client, dial_hz):
+                return "frequency_refused"
+            await self._set_mode(client)
             await self._read_health()  # after it: a mode can bring its own dial offset
+            moved = dial_hz is not None and self.frequency_hz != dial_hz
+            if dial_hz is not None and moved and not await self._set_dial(client, dial_hz):
+                return "frequency_refused"
         except RigctldError:
             return "radio_unhealthy"
         finally:
@@ -472,26 +484,43 @@ class StationRadio:
         self.work_on(self.frequency_hz, self.mode)
         return "ok"
 
+    async def _set_dial(self, client: RigctldClient, dial_hz: int) -> bool:
+        """Sets the dial; True when it reads back there. What the radio answers to the
+        command does not count: some refuse it and take the frequency (decision 0090)."""
+        try:
+            await client.command("set_freq", str(dial_hz))
+        except RigctldError as e:
+            if e.code is None:
+                raise
+        for wait_s in (*(MODE_READ_S,) * MODE_READS, 0):
+            await self._read_health()
+            if self.frequency_hz == dial_hz:
+                return True
+            await asyncio.sleep(wait_s)
+        return False
+
     async def _set_mode(self, client: RigctldClient) -> None:
         """The first mode for the modem that the radio takes and reads back. One that
         reads back as another mode for the modem was taken as well: some radios report
-        their data mode as USB, and setting USB then would end it."""
+        their data mode as USB, and setting USB then would end it. As for the dial, what
+        reads back counts and not the answer to the command."""
         if not self.data_modes or await self._read_mode(client) == self.data_modes[0]:
             return
         for mode in self.data_modes:
             try:
+                refused = False
                 await client.command("set_mode", mode, "0")  # 0: the mode's usual filter
             except RigctldError as e:
                 if e.code is None:
                     raise
-                continue  # refused: the next one
+                refused = True
             read = await self._read_mode(client)
             for _ in range(MODE_READS):
                 if read in (mode, None):
                     break
                 await asyncio.sleep(MODE_READ_S)
                 read = await self._read_mode(client)
-            if read is None or read in self.data_modes:
+            if read in self.data_modes or (read is None and not refused):
                 return
 
     @property

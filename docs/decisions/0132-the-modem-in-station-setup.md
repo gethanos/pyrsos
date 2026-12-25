@@ -17,37 +17,61 @@ transmit level needs the modem's own sound (decision 0088).
    `[modem] kind = "datac"`. It leaves the modem out, and says why, when there is no card, the card does not both play and
    capture, PTT is by VOX, or the computer lacks what the modem needs, which it names with the command that
    installs it. In the terminal another sound card than the paired one can be chosen, as in the browser.
-2. **The radio's mode is set with the frequency.** "Use this frequency" sets the radio's mode for the
-   modem, reads it back, and then reads the dial. The mode is the data mode on upper sideband (Hamlib's
-   PKTUSB), or USB for a model without one. `modem.radio_mode` names another, `"USB"`, or leaves the mode alone,
-   `"keep"`. A radio that takes the data mode and reports it as USB is left in it.
-3. **A radio that does not take the mode** is left in its own, and the operator is told which. Pyrsos works there
-   all the same: the operator chose to (decision 0127).
-4. **Another mode pauses the station** as another frequency does, and it goes on by itself when the radio is
+2. **The page has two areas.** The page is the gateway's: the station, its transmitter, its levels and its
+   status. Pyrsos-IM is an application with an area of its own on it, with the band, the stations and the
+   conversations. What concerns the station is not asked in the application's area, and the other way round.
+3. **The operator names the radio and gives the callsign; the gateway chooses the rest.** Setup's checklist goes on
+   with the running station, each line once it is true: the modem ready, the receive level set, listening. What an
+   operator may want to change is under Advanced, which is closed.
+4. **The band is the one choice left.** Pyrsos-IM proposes a calling frequency for each band from 160 to 10 m
+   (`apps/im/calling.py`), and choosing one is choosing where to work. The gateway then sets the radio's dial and its
+   mode and reads both back. They are proposals (decision 0127): "Use the dial's frequency" works anywhere, and
+   another application proposes its own.
+5. **On 30 m the modem keeps to its robust mode,** whose signal is narrower, for as long as the station works there by
+   the choice of that band. The dial's frequency brings no such limit.
+6. **The mode** is the data mode on upper sideband (Hamlib's PKTUSB), or USB for a model without one.
+   `modem.radio_mode` names another, `"USB"`, or leaves the mode alone, `"keep"`. A radio that takes the data mode and
+   reports it as USB is left in it.
+7. **What reads back counts,** for the dial and the mode, and not the radio's answer to the command, since some radios
+   answer with an error and obey (decision 0090). A radio that does not go to the frequency leaves Pyrsos where
+   it worked. One that does not take the mode is left in its own, and the operator is told which: Pyrsos works there
+   all the same.
+8. **Another mode pauses the station** as another frequency does, and it goes on by itself when the radio is
    back in the mode. The mode is kept with the frequency. It is read every two seconds with the radio's health, and
    not before each burst.
-5. **Levels.** There are two, in percent: what the card plays to the radio and what it captures. They are the card's own
+9. **Levels.** There are two: what the card plays to the radio and what it captures. They are the card's own
    volumes, set through ALSA's mixer. A card without a playback volume gets a quieter modem instead, and one
-   without a capture volume is set at the radio.
-6. **Whenever a level is set, the card's automatic capture volume and the playing of its input to its output are
-   switched off:** both would spoil the modem's sound.
-7. **The levels are kept in the store** beside the station file, and set again each time the card is opened,
-   whatever another program did to the card. Until they were set, a card that plays louder than 30 percent is turned down to that.
-8. **Calibration runs in the station itself,** with the modem, the card and the transmit controller that every
-   transmission uses: on the gateway's page, and with the gateway stopped in `set_levels.py`. The level captured is
-   shown with advice. For the level transmitted, the operator sends test bursts and watches the radio's power and ALC.
-9. **A test burst** is one burst of the modem in its robust mode. It needs the statement that a dummy load is
-   connected, passes a pause and a busy channel as the operator's own act (decision 0130), and is ended by Stop
-   and the watchdog like any other. It carries the callsign and is no frame of the protocol. The transport
-   does not hear of it.
-10. **The gateway does not read the radio's ALC.** A command to the radio during a transmission could delay the
-    release of PTT by CAT (decision 0089).
-11. **The page leads a new station to its first call:** the frequency, then the levels, until both are done.
+   without a capture volume is set at the radio. The card's automatic capture volume and the playing of its input to
+   its output are switched off, since both would spoil the modem's sound.
+10. **The gateway finds the receive level** from what it hears: 10 percent of the volume at a time, up while the sound is
+    too quiet and down while it is too loud. Once it is good it is not raised again, and lowered only for sound that
+    stays too loud for half a minute, so that neither a silent band nor a strong station moves it. If the card can be
+    turned no further, the operator is told what to change on the radio.
+11. **The transmit level starts low,** at 30 percent, and nothing is asked: the station works, and Status says that the level
+    was not checked. It is kept with the station and never in the radio's profile, because the card, the cable and the
+    radio's own settings all count, and two radios of one model need not agree.
+12. **The check of the transmit level** is offered in Status and takes a minute or two. The modem sends bursts into a dummy load, each
+    louder than the last, and after each the operator says whether the radio's power rose. When it no longer does, the
+    radio limits the sound, and the level is the last one from which the power still rose. The question is about the
+    power because every radio shows it, while ALC meters differ in their scale and in the way they move. If the first
+    bursts are at the limit already, the check starts again from far below, in smaller steps.
+13. **A test burst** is one burst of the modem in its robust mode, sent by the station itself under a grant of the
+    transmit controller. It needs the statement that a dummy load is connected, passes a pause and a busy channel as
+    the operator's own act (decision 0130), and is ended by Stop and the watchdog like any other. A level
+    that is tried holds for its burst alone. The burst carries the callsign and is no frame of the protocol, and the
+    transport does not hear of it.
+14. **The gateway does not read the radio's meters.** A command to the radio during a transmission could delay the
+    release of PTT by CAT (decision 0089). Where a radio's readings and their delay are known from hardware, the check
+    can do without the question.
+15. **In a terminal,** with the gateway stopped, `set_levels.py` does the same as the page.
 
 ## Limits
 
 - Nothing here was shown on a real card or radio: that is T7.10. The start of 30 percent, and the limits of
-  "too loud" and "too quiet", are provisional until then.
+  "too loud" and "too quiet", are provisional until then. On some stations 30 percent may be too loud, or give little
+  power: only the check tells.
+- One transmit level serves every band. A radio that needs another on some band is set for the most sensitive one.
+- The calling frequencies have not been tried on the air.
 - A radio that reports a data mode as USB, or cannot report its mode, is taken at its word.
 - A change of mode less than two seconds before a burst is not seen before it.
 - A level that was set stays set in the card for other programs too.

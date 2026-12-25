@@ -395,8 +395,9 @@ def test_a_pause_is_kept(tmp_path: Path) -> None:
 def test_the_sound_levels_are_kept(tmp_path: Path) -> None:
     # Decision 0132.
     with Store(tmp_path / "s.sqlite3") as store:
-        assert store.levels() is None
-        store.set_levels(40, None)
+        assert store.levels() == (None, None)
+        store.set_levels(None, 50)
+        assert store.levels() == (None, 50)
         store.set_levels(35, 60)
     with Store(tmp_path / "s.sqlite3") as store:
         assert store.levels() == (35, 60)

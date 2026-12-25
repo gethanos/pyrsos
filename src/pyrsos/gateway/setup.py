@@ -35,8 +35,8 @@ The connection test sends no PTT command. Opening the serial port can still key
 some interfaces briefly, as step 5 says. Once the file is written and the
 connection test passed, the wizard offers the PTT test (``ptt_test.py``), which
 keys the radio into a dummy load through the transmit controller; its default
-is no. With a modem it names the next step, choosing the frequency and setting the
-sound levels, on the gateway's page or with ``set_levels.py`` (decision 0132).
+is no. With a modem it names the next step, choosing the frequency and checking the
+transmit level, on the gateway's page or with ``set_levels.py`` (decision 0132).
 
 What setup decides lives in ``station_setup.py``, shared with setting up in the
 browser (decision 0094); this module is the terminal's front end on it.
@@ -216,8 +216,9 @@ class Wizard:
         self._ptt_test(c, config, path, args)
         if c.modem:
             ui.say("")
-            ui.say("Before the first call, choose the frequency and set the sound levels: on the")
-            ui.say("gateway's page once it runs, or here, with the gateway stopped:")
+            ui.say("Before the first call, choose a band on the gateway's page once it runs. The")
+            ui.say("transmit level starts low: check it on the page, or here, with the gateway")
+            ui.say("stopped:")
             ui.say(f"  python -m pyrsos.gateway.set_levels {path}")
         return c
 

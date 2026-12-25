@@ -10,9 +10,9 @@ its API and paused, so that nothing but the test bursts is sent:
 
 1. the frequency: the operator has Pyrsos work where the dial is, and the radio is set
    to its data mode;
-2. what the card hears: its loudness is shown, and the operator sets the level;
+2. what the card hears: the station finds the level, and the operator may set another;
 3. what the radio gets: a dummy load is stated, for which there is no default, then
-   test bursts are sent at the levels the operator tries.
+   test bursts get louder and the operator says whether the radio's power rose.
 
 Each level is kept as it is set, and the gateway sets it again when it starts.
 """
@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from pyrsos.gateway.__main__ import Running, open_station
-from pyrsos.gateway.levels import HOW_TO_RECEIVE, HOW_TO_TRANSMIT, Levels, NoCard
+from pyrsos.gateway.levels import CHECK_ENDS, LOOK_S, Levels, NoCard, TransmitCheck
 from pyrsos.gateway.setup import SetupError, Terminal, Ui, yes_no
 from pyrsos.gateway.startup import StartupError
 from pyrsos.gateway.station_setup import DUMMY_LOAD_CONFIRMATION
@@ -95,7 +95,7 @@ async def _asked(running: Running, levels: Levels, ui: _InThread) -> None:
         question = f"The dial is at {radio.frequency_hz / 1000:.3f} kHz. Work there, in data mode"
         if not await ui.yes(question, True):
             raise SetupError("turn the dial to the frequency you want, then start again")
-        result = await gateway.use_frequency()
+        result = await gateway.use_frequency(None, False)
         if result != "ok":
             raise SetupError(f"the frequency was not taken: {result}")
         ui.say(f"  The radio is in {radio.mode or 'a mode it cannot say'}.")
@@ -104,7 +104,9 @@ async def _asked(running: Running, levels: Levels, ui: _InThread) -> None:
 
     ui.say("")
     ui.say("1. What the card hears")
-    ui.say(f"  {HOW_TO_RECEIVE}")
+    while levels.receive_state == "finding":
+        ui.say("  Finding the level...")
+        await asyncio.sleep(LOOK_S)
     while True:
         heard = levels.view()["heard"]
         if heard is not None:
@@ -117,40 +119,47 @@ async def _asked(running: Running, levels: Levels, ui: _InThread) -> None:
             if not await ui.yes("Listen again", False):
                 break
         else:
-            answer = await ui.ask("Level in percent, or Enter to go on", str(levels.receive))
+            answer = await ui.ask("Another level in percent, or Enter to go on", "")
+            if not answer:
+                break
             percent = _percent(answer)
             if percent is None:
                 ui.say("  A number from 0 to 100.")
                 continue
-            if percent == levels.receive:
-                break
             await levels.change(receive=percent)
-        await asyncio.sleep(2.5)  # what was heard before it is forgotten
+        await asyncio.sleep(LOOK_S)
 
     ui.say("")
     ui.say("2. What the radio gets")
-    ui.say(f"  {HOW_TO_TRANSMIT}")
+    ui.say("  Set the radio to the power you will use, and watch its power meter.")
     if not await ui.yes(DUMMY_LOAD_CONFIRMATION.question, None):
-        ui.say("  No test bursts without a dummy load.")
+        ui.say("  No test bursts without a dummy load. The level stays low.")
         return
-    while True:
-        answer = await ui.ask("Level in percent to test, or Enter to keep it", str(levels.transmit))
-        percent = _percent(answer)
-        if percent is None:
-            ui.say("  A number from 0 to 100.")
-            continue
-        if percent == levels.transmit and levels.stored and not await ui.yes("Test it", False):
-            break
-        await levels.change(transmit=percent)
-        ui.say("  Test burst: watch the radio's power and ALC...")
+    assert gateway.test_levels is not None
+    check = TransmitCheck()
+    while check.state == "asking":
+        ui.say("  Test burst: watch the power...")
         try:
-            assert gateway.test_levels is not None
-            whole = await gateway.test_levels()
+            whole = await gateway.test_levels(check.level)
         except TxDenied as e:
             ui.say(f"  Not sent: {REFUSED.get(e.reason, e.reason)}.")
+            whole = False
         else:
             ui.say("  Sent." if whole else "  It broke off before its end.")
-    ui.say(f"  Kept: {levels.transmit} percent.")
+        if not whole:
+            if not await ui.yes("Send it again", True):
+                return
+        elif not await ui.yes("Did the radio show any power", None):
+            check.answer("none")
+        elif check.first or await ui.yes("Was it more than at the burst before", None):
+            check.answer("rose")
+        else:
+            check.answer("same")
+    if check.state == "done":
+        await levels.change(transmit=check.level)
+        ui.say("  The level is set.")
+    else:
+        ui.say(f"  {CHECK_ENDS[check.state]}")
 
 
 def _percent(answer: str) -> int | None:

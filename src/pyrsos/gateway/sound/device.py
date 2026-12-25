@@ -241,6 +241,10 @@ class SoundDevice:
         power = sum(p for _, p in pieces) / len(pieces)
         return Heard(dbfs(max(peak for peak, _ in pieces)), dbfs(power**0.5))
 
+    def hear_anew(self) -> None:
+        """What was heard so far no longer counts: the card's volume was changed."""
+        self._loudness.clear()
+
     def stop(self) -> int:
         burst, self._burst = self._burst, None
         if burst is None:

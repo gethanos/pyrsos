@@ -53,9 +53,9 @@ a browser on the same computer, or through the SSH tunnel it shows, type the cod
 radio, enter your callsign and press **Set up**. The gateway tests the radio and starts the
 station, which keeps its settings in `~/pyrsos-station.toml`; the same line starts it from then
 on. With the radio's sound card connected and the codec2 library installed
-(`sudo apt install libcodec2-1.2` on Debian 13 and Ubuntu 24.04), setup turns the modem on too, and the
-page leads you to the frequency and the sound levels. The modem has not been tested on a radio yet: make
-first tests into a dummy load.
+(`sudo apt install libcodec2-1.2` on Debian 13 and Ubuntu 24.04), setup turns the modem on too and
+finds the receive level. Then choose a band. The modem has not been tested on a radio yet: make first
+tests into a dummy load.
 To sign in again later, or from another browser, make a sign-in token, with a name of your
 choice:
 
@@ -166,7 +166,8 @@ below.
   chooses the frequency, and Pyrsos pauses while the dial is elsewhere. A station can be paused, or its
   antenna tuned, during a session, which then goes on
   ([decision 0130](docs/decisions/0130-tune-pause-and-send-anyway.md)). Station setup turns the
-  modem on, sets the radio's data mode and guides the operator through the sound levels
+  modem on and finds the receive level; the operator chooses a band, and the gateway sets the radio's
+  frequency and data mode
   ([decision 0132](docs/decisions/0132-the-modem-in-station-setup.md)). It has not run on a real card
   or radio yet.
 - **Not yet:** messages over a real radio, and moving off the calling frequency on the air. Those are

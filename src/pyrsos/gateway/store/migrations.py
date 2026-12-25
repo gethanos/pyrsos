@@ -79,15 +79,17 @@ MIGRATIONS: dict[int, str] = {
     CREATE TABLE paused (only INTEGER PRIMARY KEY CHECK (only = 1))
     """,
     6: """
-    -- The radio's mode on that frequency, by Hamlib's name; NULL: not known (decision 0132)
-    ALTER TABLE working_frequency ADD COLUMN mode TEXT
+    -- The radio's mode on that frequency, by Hamlib's name; NULL: not known; and whether the
+    -- modem keeps to its robust mode there (decision 0132)
+    ALTER TABLE working_frequency ADD COLUMN mode TEXT;
+    ALTER TABLE working_frequency ADD COLUMN robust_only INTEGER NOT NULL DEFAULT 0
     """,
     7: """
-    -- The sound card's levels in percent (decision 0132); one row once they were set
+    -- The sound card's levels in percent (decision 0132); NULL: never set by the operator
     CREATE TABLE levels (
         only        INTEGER PRIMARY KEY CHECK (only = 1),
-        transmit    INTEGER NOT NULL,
-        receive     INTEGER  -- NULL: the card has no volume for what it captures
+        transmit    INTEGER,
+        receive     INTEGER
     )
     """,
 }

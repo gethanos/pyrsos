@@ -290,17 +290,23 @@ def test_the_operator_sees_the_pause_and_chooses_the_frequency(demo) -> None:  #
             a.route(f"**/api/v1/{path}", changed)
         a.route("**/api/v1/radio/use-frequency", use)
         sign_in(a, port, token)
-        assert a.inner_text("#transmit") == "Paused: see Status"
+        assert a.inner_text("#transmit") == "Paused"
+        assert "The dial is at 5351.5 kHz. Pyrsos works on 14100.0 kHz" in a.inner_text(
+            "#bandresult"
+        )
+        assert a.is_hidden("#endbutton")
+        a.click("#usebutton")  # a session is open: the page asks first
+        a.locator("#endbutton").wait_for(timeout=10_000)
+        assert "A session is open here" in a.inner_text("#bandresult")
+        a.click("#endbutton")
+        a.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
+        a.locator("#band option", has_text="Other: 5351.5 kHz").wait_for(state="attached")
+        assert a.is_hidden("#usebutton") and a.is_hidden("#endbutton")
         a.click("#statusbutton")
         a.locator("#status[open]").wait_for(timeout=10_000)
         shown = a.inner_text("#statuslist")
-        assert "The dial is at 5351.5 kHz. Pyrsos works on 14100.0 kHz" in shown
-        assert "Transmit\nReady" in shown and a.is_hidden("#recoverbutton")  # no fault
-        a.click("#usebutton")  # a session is open: the page asks first
-        a.locator("#usebutton", has_text="End the session and use it").wait_for(timeout=10_000)
-        a.click("#usebutton")
-        a.locator("#statuslist", has_text="Pyrsos works on 5351.5 kHz").wait_for(timeout=10_000)
-        assert a.is_hidden("#usebutton") and a.inner_text("#transmit") == "Transmit ready"
+        assert "Pyrsos works on 5351.5 kHz" in shown and "Transmit\nReady" in shown
+        assert a.is_hidden("#recoverbutton")  # no fault
         assert posted == [{"end_sessions": False}, {"end_sessions": True}] and not errors
         browser.close()
 
@@ -378,73 +384,128 @@ def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-unty
         browser.close()
 
 
-def test_a_new_station_is_led_to_its_first_call(demo) -> None:  # type: ignore[no-untyped-def]
-    # Decision 0132, with the answers of a gateway on a real radio in place of the demo's:
-    # the frequency first, then the levels, and the steps go once both are done.
+def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0132, with the answers of a gateway on a real radio in place of the demo's.
+    # The page is the gateway's, and Pyrsos-IM an area of its own on it; nothing about
+    # levels is asked, and the sliders are under Advanced in the gateway's Status.
     port, (token, _) = demo
-    steps = ["frequency", "levels"]
+    radio: dict[str, Any] = {
+        "kind": "rigctld",
+        "name": "Xiegu G90",
+        "ptt": "cat",
+        "dial_hz": 7_000_000,
+        "works_on_hz": None,
+        "paused": True,
+        "mode": "CW",
+        "works_in": None,
+        "mode_fits": False,
+        "robust_only": False,
+    }
     levels: dict[str, Any] = {
         "open": True,
-        "stored": False,
         "transmit": 30,
+        "transmit_checked": False,
         "receive": 60,
+        "receive_state": "good",
         "heard": {"peak_dbfs": -18.0, "rms_dbfs": -41.0, "advice": "good"},
-        "how_to_receive": "Listen.",
-        "how_to_transmit": "Send.",
     }
-    tests: list[Any] = []
+    posted: list[Any] = []
+    checks: list[Any] = []
+    answers = [
+        {"state": "asking", "first": True, "sent": True, "level": 30},
+        {"state": "asking", "first": False, "sent": False, "level": 40},
+        {"state": "asking", "first": False, "sent": True, "level": 40},
+        {"state": "done", "first": False, "sent": None, "level": 30},
+    ]
+
+    def status(route: Any) -> None:
+        now = {"radio": "rigctld", "paused": radio["paused"]}
+        route.fulfill(json={**route.fetch().json(), **now})
 
     def use(route: Any) -> None:
-        steps.remove("frequency")
-        route.fulfill(
-            json={"works_on_hz": 14_106_000, "mode": "USB", "mode_fits": True, "sessions_ended": 0}
-        )
+        posted.append(route.request.post_data_json)
+        hz = posted[-1]["frequency_hz"]
+        if hz == 1_846_000:
+            route.fulfill(status=409, json={"detail": "frequency_refused"})
+            return
+        radio.update(dial_hz=hz, works_on_hz=hz, paused=False, mode="PKTUSB", mode_fits=True)
+        route.fulfill(json={"works_on_hz": hz, "mode": "PKTUSB", "mode_fits": True})
 
     def level(route: Any) -> None:
         if route.request.method == "POST":
-            levels.update(route.request.post_data_json, stored=True)
-            if "levels" in steps:
-                steps.remove("levels")
+            posted.append(route.request.post_data_json)
+            levels.update(receive=70, receive_state="operator")
         route.fulfill(json=levels)
+
+    def check(route: Any) -> None:
+        checks.append(route.request.post_data_json.get("answer"))
+        if len(checks) == 4:
+            levels["transmit_checked"] = True
+        route.fulfill(json=answers[len(checks) - 1])
 
     with sync_api.sync_playwright() as p:
         browser = launch(p)
         a = browser.new_page(viewport={"width": 400, "height": 800})
         errors: list[str] = []
         a.on("pageerror", lambda e: errors.append(str(e)))
+        a.route("**/api/v1/status", status)
         a.route(
-            "**/api/v1/status",
-            lambda route: route.fulfill(
-                json={**route.fetch().json(), "radio": "rigctld", "first_steps": steps}
-            ),
+            "**/api/v1/radio",
+            lambda route: route.fulfill(json={**route.fetch().json(), **radio}),
         )
         a.route("**/api/v1/radio/use-frequency", use)
         a.route("**/api/v1/levels", level)
-        a.route("**/api/v1/levels/test", tests.append)
+        a.route("**/api/v1/levels/check", check)
         sign_in(a, port, token)
-        a.locator("#firststeps").wait_for(timeout=10_000)
-        assert a.is_disabled("#firstlevels")
-        a.click("#firstfrequency")
-        a.locator("#firstresult", has_text="14106.0 kHz now, with the radio in USB").wait_for(
-            timeout=10_000
+        a.locator("#band option", has_text="20 m, 14113.0 kHz").wait_for(
+            state="attached", timeout=10_000
         )
-        a.locator("#stepfrequency").wait_for(state="hidden", timeout=10_000)
-        a.click("#firstlevels")
-        a.locator("#levels[open]").wait_for(timeout=10_000)
-        assert a.inner_text("#heardtext") == "-41 dB, at most -18 dB: good"
-        assert a.is_disabled("#testburst")  # until the dummy load is stated
-        a.check("#levelload")
-        a.fill("#transmitlevel", "35")  # the slider moved
-        a.locator("#transmittext", has_text="35 %").wait_for(timeout=10_000)
-        a.click("#testburst")
-        a.locator("#levelresult", has_text="Sending").wait_for(timeout=10_000)
-        assert levels["transmit"] == 35 and a.is_enabled("#levelstop")
-        assert tests[0].request.post_data_json == {"dummy_load": True}
-        tests[0].fulfill(json={"sent": True})
-        a.locator("#levelresult", has_text="Sent.").wait_for(timeout=10_000)
+        assert a.inner_text("#brandname") == "Pyrsos gateway"
+        assert a.inner_text("#appbar h2") == "Pyrsos-IM"
+        assert a.inner_text("#band option:checked") == "Choose a band"
+        assert a.is_visible("#stepband")
+        for control in a.locator("input[type=range]").all():
+            assert not control.is_visible()
+        a.select_option("#band", "160 m")
+        a.locator("#bandresult", has_text="did not go to that frequency").wait_for(timeout=10_000)
+        a.select_option("#band", "20 m")
+        a.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
+        assert a.input_value("#band") == "20 m" and a.is_hidden("#stepband")
+        assert posted[-1] == {
+            "frequency_hz": 14_113_000,
+            "robust_only": False,
+            "end_sessions": False,
+        }
+
+        a.click("#statusbutton")
+        a.locator("#status[open]").wait_for(timeout=10_000)
+        assert "Transmit level\nLow, not checked yet" in a.inner_text("#statuslist")
+        assert "Receive level\nSet" in a.inner_text("#statuslist")
+        assert not a.is_visible("#transmitlevel")  # Advanced is closed
+        a.click("#leveladvanced summary")
+        a.fill("#receive", "70")
+        a.locator("#receiveauto:not(:checked)").wait_for(timeout=10_000)
+        assert posted[-1] == {"receive": 70}
+
+        # The check: one question after each burst, and no percentage.
+        a.click("#checkbutton")
+        assert a.is_disabled("#checkstart")  # until the dummy load is stated
+        a.check("#checkload")
+        a.click("#checkstart")
+        a.locator("#checktext", has_text="Did the meter show power?").wait_for(timeout=10_000)
+        assert a.is_hidden("#powersame") and a.is_enabled("#checkstop")
+        a.click("#powerrose")
+        a.locator("#checktext", has_text="broke off").wait_for(timeout=10_000)
+        assert a.is_hidden("#powerrose")
+        a.click("#checkstart")
+        a.locator("#checktext", has_text="Did the power rise?").wait_for(timeout=10_000)
+        a.click("#powersame")
+        a.locator("#checktext", has_text="Done. The level is set").wait_for(timeout=10_000)
+        assert checks == [None, "rose", "again", "same"] and "%" not in a.inner_text("#check")
         assert a.evaluate("document.documentElement.scrollWidth") <= 400
-        a.click("#levelsclose")
-        a.locator("#firststeps").wait_for(state="hidden", timeout=10_000)
+        a.click("#checkclose")
+        a.click("#statusbutton")
+        a.locator("#statuslist", has_text="Set for this station").wait_for(timeout=10_000)
         assert not errors
         browser.close()
 

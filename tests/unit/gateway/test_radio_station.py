@@ -21,7 +21,7 @@ import pytest
 from pyrsos.gateway.clock import SystemClock
 from pyrsos.gateway.logs import FaultLog
 from pyrsos.gateway.radio.hamlib import SerialCaps
-from pyrsos.gateway.radio.rigctld import RadioSettings
+from pyrsos.gateway.radio.rigctld import RadioSettings, RigctldError
 from pyrsos.gateway.radio.station import FAULT, TUNE_CARRIER, StationRadio, data_modes
 from pyrsos.gateway.txcontrol import DutyCycle, TxDenied, TxPolicy, TxRequest
 from tests.hamlib import needs_hamlib
@@ -674,6 +674,71 @@ def test_the_choice_of_a_frequency_sets_the_radios_mode_and_reads_it_back(tmp_pa
             assert radio.other_mode and radio.works_in == "USB"
             emulated.mode = "2"
             await until(lambda: not radio.paused)
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_band_sets_the_radios_dial_and_reads_it_back(tmp_path: Path) -> None:
+    # Decision 0132, with Hamlib's own rigctld.
+    async def go(emulated: KenwoodRadio) -> None:
+        emulated.mode = "3"
+        async with for_a_modem(tmp_path, emulated, ("USB",)) as radio:
+            assert await radio.use_frequency(14_113_000) == "ok"
+            assert emulated.frequency == "00014113000" and emulated.mode == "2"
+            assert radio.works_on_hz == radio.frequency_hz == 14_113_000 and not radio.paused
+            emulated.fixed = True  # a dial that is locked on the radio
+            assert await radio.use_frequency(7_116_000) == "frequency_refused"
+            assert radio.works_on_hz == 14_113_000 and not radio.paused
+            assert radio.controller is not None and not radio.controller.holds
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+@pytest.mark.parametrize("moved_by_mode", [0, 1_500])
+def test_a_refused_frequency_or_mode_counts_when_it_reads_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moved_by_mode: int
+) -> None:
+    # The G90 answers a frequency with an error and takes it (decision 0090). Another
+    # radio moves its dial with the mode, so the frequency is set once more.
+    monkeypatch.setattr("pyrsos.gateway.radio.station.MODE_READ_S", 0)
+
+    class Client:
+        def __init__(self) -> None:
+            self.hz, self.mode, self.sent = 7_000_000, "CW", list[str]()
+
+        async def command(self, name: str, *args: str) -> dict[str, str]:
+            self.sent.append(name)
+            if name == "set_freq":
+                self.hz = int(args[0])
+                raise RigctldError("rigctld set_freq was refused (Hamlib error -9)", -9)
+            if name == "set_mode":
+                self.mode = args[0]
+                self.hz += moved_by_mode
+                raise RigctldError("rigctld set_mode was refused (Hamlib error -9)", -9)
+            return {"Frequency": str(self.hz)} if name == "get_freq" else {"Mode": self.mode}
+
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, policy=BOTH, timing=READBACK, modem=True, data_modes=("PKTUSB",))
+        s.plug(emulated)
+        await s.radio.open()
+        client = Client()
+
+        async def connection() -> Client:
+            return client
+
+        assert s.radio.ptt is not None
+        real = s.radio.ptt.connection
+        s.radio.ptt.connection = connection  # type: ignore[method-assign, assignment]
+        try:
+            assert await s.radio.use_frequency(14_113_000) == "ok"
+            assert (s.radio.works_on_hz, s.radio.works_in) == (14_113_000, "PKTUSB")
+            assert client.sent.count("set_freq") == (2 if moved_by_mode else 1)
+            assert client.sent.count("set_mode") == 1
+        finally:
+            s.radio.ptt.connection = real  # type: ignore[method-assign]
+            await s.radio.close()
 
     with KenwoodRadio() as emulated:
         run(lambda: go(emulated))

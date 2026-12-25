@@ -216,10 +216,12 @@ def _assembled(
         )
     events.attach(None if modem is None else modem.runtime, im, started.faults)
 
-    async def use_frequency() -> str:
-        result = await station.use_frequency()
+    async def use_frequency(dial_hz: int | None, robust_only: bool) -> str:
+        assert modem is not None
+        result = await station.use_frequency(dial_hz)
         if result == "ok" and station.works_on_hz is not None:
-            started.store.set_working_frequency(station.works_on_hz, station.works_in)
+            modem.port.keep_robust(robust_only)
+            started.store.set_working_frequency(station.works_on_hz, station.works_in, robust_only)
             log.info("the radio is in %s for the modem", station.mode or "a mode it cannot say")
         return result
 
@@ -237,12 +239,12 @@ def _assembled(
         if station.paused_by_operator == wanted:  # not ended while it waited
             events.publish("radio.paused_by_operator" if wanted else "radio.continued", {})
 
-    async def test_levels() -> bool:
+    async def test_levels(transmit: int | None) -> bool:
         assert modem is not None
         if station.paused:
             raise TxDenied("paused")
         async with station.quiet("levels"):
-            return await modem.levels.test()
+            return await modem.levels.test(transmit)
 
     def send_anyway(key: int) -> str:
         assert modem is not None
@@ -274,6 +276,7 @@ def _assembled(
             station.mode,
             station.works_in,
             station.mode_fits,
+            modem is not None and modem.port.robust_only,
         ),
         pause=None if modem is None else pause,
         channel_busy=lambda: modem is not None and controller.channel[0] is True,
@@ -313,6 +316,7 @@ def _assembled(
             events.publish("radio.paused" if dial_hz is None else "radio.working", where)
 
         station.on_working = working
+        port.keep_robust(started.store.robust_only())
         if started.store.paused():
             controller.holds.add("pause")
             log.warning("paused: the operator paused the station before it was started again")

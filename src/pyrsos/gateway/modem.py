@@ -17,7 +17,8 @@ the modem has assessed the channel again.
 operator chose, within the modem's passband above the dial, and nowhere else. While
 the dial is elsewhere, or none was chosen, the station is paused.
 
-**The levels** of the card (``levels.py``) are set each time it is opened. The burst
+**The levels** of the card (``levels.py``) are set each time it is opened, and the one
+it hears at is found while it is open. The burst
 that tests them is sent here, through the port, and the runtime knows nothing of it.
 """
 
@@ -96,11 +97,17 @@ class ModemPort(StationPort):
 
     adapter: DatacAdapter
     paused: bool = True  # until the operator has chosen a frequency
+    robust_only: bool = False
     _test: tuple[int, asyncio.Future[bool]] | None = None  # the test burst's job and end
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.adapter.permit(frozenset(profile.MODES))
+        self.keep_robust(False)
+
+    def keep_robust(self, robust_only: bool) -> None:
+        """Whether the modem keeps to its robust, narrower mode where the station works."""
+        self.robust_only = robust_only
+        self.adapter.permit(frozenset() if robust_only else frozenset(profile.MODES))
 
     def passband_hz(self, job: TxJob) -> tuple[int, int]:
         return self.adapter.audio_hz(job)
@@ -310,7 +317,11 @@ class StationModem:
                     self._fault(f"the modem does not start: {e!r}")
                 else:
                     opened = self.clock.monotonic_ms()
-                    await self._lost.wait()
+                    following = asyncio.create_task(self.levels.follow())
+                    try:
+                        await self._lost.wait()
+                    finally:
+                        following.cancel()
                     await self._close_card()
                     if self.clock.monotonic_ms() - opened > MAX_PAUSE_S * 1_000:
                         pause = self.first_pause_s  # it worked: the pauses start over

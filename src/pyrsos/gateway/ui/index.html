@@ -129,6 +129,14 @@
   </section>
 
   <div class="app" id="app" hidden>
+    <header class="appbar" id="appbar" hidden>
+      <h2>Pyrsos-IM</h2>
+      <label for="band">Band</label>
+      <select id="band"></select>
+      <button class="btn ghost small" id="endbutton" type="button" hidden>End the session and change</button>
+      <span class="small" id="bandresult" role="status"></span>
+      <button class="link small" id="usebutton" type="button" hidden>Use the dial's frequency</button>
+    </header>
     <aside class="side">
       <section class="panel">
         <header class="panelhead">
@@ -164,17 +172,10 @@
         <button class="btn ghost small" id="sendanyway" type="button" hidden title="Send this call once although something is heard on the channel">Send anyway</button>
       </header>
       <p class="nomodem" id="nomodem" hidden>No modem yet. This station controls the radio; messages go over the air once a modem is configured. Messages stored earlier stay readable.</p>
-      <div class="start" id="firststeps" hidden>
-        <h3>Before the first call</h3>
-        <ol>
-          <li id="stepfrequency"><b>Choose the frequency.</b> Turn the radio's dial to it, then use it here. The radio is set to its data mode. <button class="btn ghost small" id="firstfrequency" type="button">Use this frequency</button></li>
-          <li id="steplevels"><b>Set the levels.</b> How loud the sound card plays to the radio and hears it, with a dummy load connected. <button class="btn ghost small" id="firstlevels" type="button">Set the levels</button></li>
-        </ol>
-        <p class="small" id="firstresult" role="status"></p>
-      </div>
       <div class="start" id="start" hidden>
         <h3>Getting started</h3>
         <ol>
+          <li id="stepband" hidden><b>Choose a band.</b> The radio goes to its calling frequency, in the mode for data.</li>
           <li><b>Wait for stations.</b> Stations appear under <i>Stations</i> when this station hears them.</li>
           <li><b>Connect.</b> Press <i>Connect</i> next to a station, or type a callsign under <i>Call a station</i>. Its conversation opens.</li>
           <li><b>Write.</b> Your message shows <i>Queued</i>, then <i>Sending</i>, then <i>Delivered</i> once the other station has stored it.</li>
@@ -202,28 +203,33 @@
     <button class="btn ghost small" id="recoverbutton" type="button">Recover</button>
     <span class="muted small">Check the radio first. Transmitting is allowed again once PTT reads back released.</span>
   </p>
-  <p class="statusactions" id="useactions" hidden>
-    <button class="btn ghost small" id="usebutton" type="button">Use this frequency</button>
-    <span class="muted small">Pyrsos calls and answers where the dial is now, whatever the frequency. The radio is set to its data mode.</span>
-  </p>
-  <p class="statusactions" id="levelactions" hidden>
-    <button class="btn ghost small" id="levelsbutton" type="button">Levels</button>
-    <span class="muted small">How loud the sound card plays to the radio and hears it.</span>
+  <p class="statusactions" id="checkactions" hidden>
+    <button class="btn ghost small" id="checkbutton" type="button">Check the transmit level</button>
+    <span class="muted small">With a dummy load, in a minute or two.</span>
   </p>
   <p class="small" id="statusresult" role="status"></p>
+  <details id="leveladvanced" hidden>
+    <summary>Advanced</summary>
+    <p class="muted small">The gateway sets the receive level itself. Change these only if your station differs.</p>
+    <p class="level"><meter id="heard" min="-90" max="0" low="-60" high="-10" optimum="-30" value="-90" aria-label="Level heard"></meter> <span class="small" id="heardtext"></span></p>
+    <p class="level" id="receiverow"><label for="receive">Receive</label> <input id="receive" type="range" min="0" max="100"> <output id="receivetext" for="receive"></output></p>
+    <label class="check" id="autorow"><input type="checkbox" id="receiveauto"> <span>The gateway sets the receive level</span></label>
+    <p class="level"><label for="transmitlevel">Transmit</label> <input id="transmitlevel" type="range" min="0" max="100"> <output id="transmittext" for="transmitlevel"></output></p>
+    <p class="small" id="levelresult" role="status"></p>
+  </details>
 </dialog>
-<dialog class="help" id="levels" aria-labelledby="levelstitle">
-  <header><h2 id="levelstitle">Levels</h2><button class="link" id="levelsclose" type="button">Close</button></header>
-  <h3>What the card hears</h3>
-  <p class="small" id="howtoreceive"></p>
-  <p class="level"><meter id="heard" min="-90" max="0" low="-60" high="-10" optimum="-30" value="-90" aria-label="Level heard"></meter> <span id="heardtext"></span></p>
-  <p class="level" id="receiverow"><label for="receive">Receive</label> <input id="receive" type="range" min="0" max="100"> <output id="receivetext" for="receive"></output></p>
-  <p class="muted small" id="noreceive" hidden>This card has no volume for its input: set the level on the radio.</p>
-  <h3>What the radio gets</h3>
-  <p class="small" id="howtotransmit"></p>
-  <p class="level"><label for="transmitlevel">Transmit</label> <input id="transmitlevel" type="range" min="0" max="100"> <output id="transmittext" for="transmitlevel"></output></p>
-  <label class="check"><input type="checkbox" id="levelload"> <span>Dummy load connected, radio power set low</span></label>
-  <p class="statusactions"><button class="btn primary small" id="testburst" type="button" disabled>Send a test burst</button> <button class="btn stop small" id="levelstop" type="button">Stop</button> <span class="small" id="levelresult" role="status"></span></p>
+<dialog class="help" id="check" aria-labelledby="checktitle">
+  <header><h2 id="checktitle">Transmit level</h2><button class="link" id="checkclose" type="button">Close</button></header>
+  <p>Connect a dummy load and set the radio to the power you will use. The radio sends a few short bursts, each a little stronger. Watch its power meter.</p>
+  <label class="check" id="loadrow"><input type="checkbox" id="checkload"> <span>Dummy load connected</span></label>
+  <p id="checktext" role="status"></p>
+  <p class="statusactions">
+    <button class="btn primary small" id="checkstart" type="button" disabled>Start</button>
+    <button class="btn primary small" id="powerrose" type="button" hidden></button>
+    <button class="btn ghost small" id="powersame" type="button" hidden>No, the same</button>
+    <button class="btn ghost small" id="powernone" type="button" hidden>No power at all</button>
+    <button class="btn stop small" id="checkstop" type="button">Stop</button>
+  </p>
 </dialog>
 <dialog class="help" id="help" aria-labelledby="helptitle">
   <header><h2 id="helptitle">How this works</h2><button class="link" id="helpclose" type="button">Close</button></header>
@@ -242,6 +248,12 @@
     <dt>Delivered</dt><dd>The other station has stored it. That is all a station can confirm; it does not mean someone has read it yet.</dd>
     <dt>Not delivered</dt><dd>The other station refused it, it was longer than that station accepts, or it waited longer than a day. The reason is shown with it.</dd>
   </dl>
+  <div id="helpradio" hidden>
+    <h3>Band</h3>
+    <p>Each band has a calling frequency where Pyrsos-IM stations meet. Choosing one sets the radio's dial and its mode for data. To work elsewhere, turn the dial there and press <i>Use the dial's frequency</i>. If the dial is moved, the station pauses until it is back.</p>
+    <h3>Levels</h3>
+    <p>The gateway sets how loud it hears the radio. What it sends to the radio starts low. <i>Check the transmit level</i>, under <i>Status</i>, finds the right level with a dummy load.</p>
+  </div>
   <h3>Pause and Stop</h3>
   <p><i>Pause</i> lets the transmission under way finish and then sends nothing until you press <i>Continue</i>, for example while you change the antenna. Sessions and messages wait. <i>Stop</i> ends a transmission at once, and an operator has to recover the station under <i>Status</i>.</p>
   <h3>A busy channel</h3>

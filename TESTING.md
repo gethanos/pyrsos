@@ -122,9 +122,11 @@ Each prints what to open and how.
 
 **Modem.** It is experimental and not tested on a radio yet: use it only into a dummy load, at low power.
 Setup turns it on when the radio's sound card is connected and the codec2 library is installed
-(`sudo apt install libcodec2-1.2` on Debian 13 and Ubuntu 24.04). With the gateway running, the page
-leads you through two steps: **Use this frequency**, which also sets the radio's data mode, and **Set
-the levels**. Without a browser, with the gateway stopped:
+(`sudo apt install libcodec2-1.2` on Debian 13 and Ubuntu 24.04). The gateway finds the receive
+level itself. On the page, choose a **band**: the radio goes to its calling frequency, in the data mode.
+**Status**, then **Check the transmit level**, finds the level for your radio, cable and sound card with a
+few test bursts into the dummy load; until then the level is low. Without a browser, with the gateway
+stopped:
 
 ```bash
 uv run python -m pyrsos.gateway.set_levels ~/pyrsos-station.toml
