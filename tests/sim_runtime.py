@@ -23,6 +23,7 @@ from pyrsos.demo.simstation import (
 from pyrsos.demo.simstation import runtime_station as simulated_station
 from pyrsos.gateway.txcontrol import run_now
 from pyrsos.sim import Simulation
+from pyrsos.sim.station import PTT_ON_MS
 from pyrsos.transport.runtime import RuntimeConfig
 
 
@@ -92,6 +93,16 @@ def for_the_modem(config: RuntimeConfig, profile: ProfileRef = DATAC) -> Runtime
     return dataclasses.replace(config, station=station, beacon=beacon)
 
 
+def keyed_to_air_ms() -> int:
+    """From keying the radio to the start of the burst."""
+    if _modem is None:
+        return PTT_ON_MS
+    from pyrsos.adapters.datac import profile
+    from pyrsos.sim.audiobench import OUTPUT_LATENCY_MS
+
+    return profile.PTT_ON_MS + OUTPUT_LATENCY_MS
+
+
 def runtime_station(sim: Simulation, config: RuntimeConfig, **kw: Any) -> RuntimeStation:
     if _modem is None:
         return simulated_station(sim, config, **kw)
@@ -111,6 +122,7 @@ __all__ = [
     "SIM",
     "SimPort",
     "for_the_modem",
+    "keyed_to_air_ms",
     "on_the_modem",
     "run_now",
     "runtime_station",

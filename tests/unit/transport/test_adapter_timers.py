@@ -21,6 +21,7 @@ def test_the_timers_are_reckoned_with_the_adapters_airtimes() -> None:
     used = config.for_adapter(slower)
     assert used.ack_initial_ms == 10_000 and used.qsy is not None
     assert used.qsy.commit_airtime_ms == 3_460
+    assert (simulated.poll_floor_ms, used.poll_floor_ms) == (4_000, 4_960)  # A.4
     each = QSY.response_wait_ms + 3_460
     assert used.qsy.delay_ms >= QSY.commit_retries * each + 3_460 + QSY.retune_margin_ms
     assert config.for_adapter(slower).context.mtu == slower.mtu

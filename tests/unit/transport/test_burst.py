@@ -7,7 +7,6 @@ from pyrsos.codec import CallsignId, DecodeContext, Frame, LinkProbe, SessionHea
 from pyrsos.codec.registry import FrameType
 from pyrsos.sim import Simulation
 from pyrsos.transport.runtime import (
-    POLL_FLOOR_MS,
     SHARED_BURST_FRAMES,
     Answer,
     Priority,
@@ -105,9 +104,9 @@ def test_nothing_starts_before_the_whole_burst_is_dealt_with() -> None:
     rt._in_flight, rt._transmitting = (first, last), True
     before = len(bursts(sim, A))
     rt.transmitted(True)
-    assert rt._floor_until == rt.now() + POLL_FLOOR_MS
+    assert rt._floor_until == rt.now() + rt.cfg.poll_floor_ms
     assert not rt._transmitting and waiting in [e.frame for e in rt._tx]
-    sim.run(until_ms=sim.now_ms + POLL_FLOOR_MS - 1)
+    sim.run(until_ms=sim.now_ms + rt.cfg.poll_floor_ms - 1)
     assert len(bursts(sim, A)) == before
 
 

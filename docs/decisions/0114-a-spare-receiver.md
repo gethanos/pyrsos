@@ -45,4 +45,5 @@ server. Memory and processor use on a Raspberry Pi are not measured (T7.10).
   burst that starts within those 0.4 s is mostly lost; DATAC1 is better off than DATAC3.
 - The earlier, weaker burst is lost as before, and so are both of two about equally strong.
 - The many-station simulator does not know this behaviour yet. T7.7 brings it in, and compares the
-  stations with and without the spare.
+  stations with and without the spare. *Corrected in 0123: it is brought in with the spare; without it nothing was
+  measured.*
