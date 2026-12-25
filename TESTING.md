@@ -122,9 +122,10 @@ Each prints what to open and how.
 
 **Modem.** It is experimental. It has keyed one radio, the Xiegu G90
 ([results](docs/radios/xiegu-g90.md)), and has not yet carried a message between two radios.
-Setup turns it on when the radio's sound card is connected and the codec2 library is installed
-(`sudo apt install libcodec2-1.2` on Debian 13 and Ubuntu 24.04). On the page, choose a **band**: the
-radio goes to its calling frequency, in the data mode, and the gateway finds the receive level.
+Setup turns it on when the radio's sound card is connected. The modem library comes with Pyrsos for 64-bit
+Linux, on x86-64 and ARM; on another computer, build it as [native/modem](native/modem/README.md) says. On
+the page, choose a **band**: the radio goes to its calling frequency, in the data mode, and the gateway
+finds the receive level.
 The transmit level starts very low. **Status**, then **Check the transmit level**, finds the right one
 for your radio, cable and sound card with some short bursts, into an antenna or a dummy load. Listen
 first, since the bursts do not wait for a clear channel. The level belongs to the power the radio is set

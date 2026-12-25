@@ -54,11 +54,10 @@ radio, enter your callsign and press **Set up**. The gateway tests the radio and
 station, which keeps its settings in `~/pyrsos-station.toml`; the same line starts it from then
 on.
 
-**The modem** is part of setup when the radio's sound card is connected and the codec2 library
-is installed (`sudo apt install libcodec2-1.2` on Debian 13 and Ubuntu 24.04). Choose a band,
-and the gateway sets the radio's frequency and data mode and finds the receive level. The
-transmit level starts very low: check it under **Status**. The modem is experimental: make your
-first tests at low power into a dummy load.
+**The modem** is part of setup when the radio's sound card is connected. It comes with Pyrsos for
+64-bit Linux, on PCs and on the Raspberry Pi. Choose a band, and the gateway sets the radio's
+frequency and data mode and finds the receive level. The transmit level starts very low: check it
+under **Status**. The modem is experimental: make your first tests at low power into a dummy load.
 
 To sign in again later, or from another browser, make a sign-in token, with a name of your
 choice:
@@ -178,6 +177,7 @@ change before it is merged.
 | | |
 | --- | --- |
 | Reference implementation | [GNU AGPL-3.0-or-later](LICENSE): whoever distributes Pyrsos, or runs a modified version as a network service, must offer the complete source under the same licence to the people who receive it or use it |
+| The modem library, `native/modem` | [codec2](https://github.com/drowe67/codec2) by David Rowe and its contributors, under the [GNU LGPL 2.1](native/modem/codec2/COPYING), with changes for Pyrsos |
 | Specification, registries, vectors | [CC BY-SA 4.0](LICENSE-SPEC): derived specifications stay open under the same terms |
 | The protocol | [Open Protocol Pledge](PROTOCOL-PLEDGE.md): anyone may implement Pyrsos, in software or hardware, without fee or permission |
 
