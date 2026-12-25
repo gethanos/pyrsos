@@ -106,9 +106,9 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: ${{ matrix.python }}
-      - name: Hamlib, codec2 and a sound server, for the rigctld, modem and sound tests (decisions 0085, 0111, 0119)
+      - name: Hamlib and a sound server, for the rigctld and sound tests (decisions 0085, 0119)
         run: >-
-          sudo apt-get update && sudo apt-get install -y libhamlib-utils libcodec2-1.2
+          sudo apt-get update && sudo apt-get install -y libhamlib-utils
           pulseaudio pulseaudio-utils libasound2-plugins
       - run: uv sync
       - name: "5 pytest"
@@ -284,8 +284,6 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: "3.12"
-      - name: The codec2 library (decision 0111)
-        run: sudo apt-get update && sudo apt-get install -y libcodec2-1.2
       - run: uv sync
       - name: The tests, one seed each
         env:
@@ -294,10 +292,43 @@ jobs:
           PYRSOS_SCENARIO_SEEDS: "1"
         run: uv run pytest ${{ matrix.tests }} -p no:cacheprovider --timeout=1200
 
+  # The library in the package is what its source makes, and works on both processors (decision 0135).
+  modem-library:
+    name: "14 The modem library on ${{ matrix.os }}"
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    env:
+      PYRSOS_REQUIRE_CODEC2: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+      - name: The shipped libraries, built again, are the same bytes
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          sh native/modem/build.sh --shipped "$RUNNER_TEMP/lib"
+          for library in src/pyrsos/adapters/datac/lib/*.so; do
+            cmp "$library" "$RUNNER_TEMP/lib/$(basename "$library")"
+          done
+      - run: uv sync
+      - name: The shipped library
+        run: uv run pytest tests/unit/adapters tests/sim/test_datac_bench.py tests/sim/test_datac_adapter.py -p no:cacheprovider
+      - name: A library built with this computer's own compiler
+        run: |
+          sh native/modem/build.sh "$RUNNER_TEMP/own.so"
+          PYRSOS_CODEC2="$RUNNER_TEMP/own.so" uv run pytest tests/unit/adapters/test_datac_codec2.py -p no:cacheprovider
+
   gates:
     name: CI gates
     if: always()
-    needs: [lint, types, imports, vectors, tests, dco, rust, gateway-extra, demo, browser, modem]
+    needs: [lint, types, imports, vectors, tests, dco, rust, gateway-extra, demo, browser, modem, modem-library]
     runs-on: ubuntu-24.04
     steps:
       - name: All gates green

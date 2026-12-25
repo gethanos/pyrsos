@@ -229,8 +229,8 @@ def modem_missing() -> str | None:
         Codec2()
     except Codec2Error:
         return (
-            "The modem needs the codec2 library, 1.2.0 or later: sudo apt install libcodec2-1.2"
-            " (Debian, Ubuntu, Raspberry Pi OS), or codec2 from your distribution"
+            "Pyrsos has no modem library for this computer yet. With a C compiler, build it with "
+            "sh native/modem/build.sh ~/pyrsos-modem.so and set PYRSOS_CODEC2 to that file"
         )
     return None
 
