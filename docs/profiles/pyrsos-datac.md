@@ -99,7 +99,7 @@ RECORD\_ACK and a LINK\_PROBE travel together in one DATAC3 burst.
 | Decoding | A block is delivered within 200 ms after its burst ends; mostly 50 to 70 ms, at most 101 ms, measured without a sound device |
 | Response after POLL | Within 1 s of reception, after the guard |
 | Airtime in the QSY transition delay (12.3) | A robust burst with PTT on, 3.5 s |
-| Initial record ACK timeout | 10 s, then adapted from measured round trips as in A.4 (*provisional*, T7.7) |
+| Initial record ACK timeout | 10 s, then adapted from measured round trips as in A.4 (decision 0123) |
 
 Timing events are the end of the burst's audio for transmission and the delivery of its block for
 reception. The adapter declares their uncertainty (3.6) from measurement (T7.4, T7.8). An adapter
@@ -109,7 +109,7 @@ that has not declared it does not offer QSY.
 
 Each direction of a session has its own mode, and the station that receives it decides which. It
 says so with rate items in the mode 0 blocks it sends the peer anyway, such as its acknowledgements.
-A change of mode therefore takes no burst of its own. All numbers here are *provisional* (T7.7).
+A change of mode therefore takes no burst of its own. The numbers are first values, checked with many stations in simulation (decision 0123).
 
 - **A rate item belongs to the session it names,** and is sent only in a block that also carries a
   frame of that session. A station ignores an item without such a frame of one of its open sessions.
@@ -148,8 +148,8 @@ asks (0.8 dB above the figure in 3 kHz), decode successes, the mode and its band
 goodput. A burst that was sensed and not decoded counts as a failure when the adapter can tell
 that it was one of this profile's.
 
-Quality classes (*provisional* and not reported yet, T7.7), by the ratio in 3 kHz: Good at or above 5 dB, Fair 1 to 5 dB,
-Poor -1 to 1 dB, Very poor below -1 dB, Lost after link loss.
+No quality class is reported: it would be one for the whole station, while each session has a link of its own
+(decision 0123).
 
 ## 8. Test data
 

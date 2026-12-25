@@ -66,7 +66,8 @@ delay of a busy detector, so the transport cannot allow for it.
 
 **One test is left out of the nightly run:** `test_what_was_heard_on_the_old_frequency_does_not_count_after_a_retune`
 in `tests/sim/test_shared_channel.py`. It waits for the busy detector's delay in the adapter contract (T7.7,
-decision 0123).
+decision 0123). *Changed in 0123: the delay does not go into the contract, since the transport cannot make up for
+it, and the test stays out.*
 
 ## Limits
 

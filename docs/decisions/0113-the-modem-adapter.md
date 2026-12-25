@@ -68,4 +68,4 @@ separately. *Corrected in 0114: it is added, and better figures are given there.
 - A radio's AGC and filters change the level of the noise with the signal. The thresholds and the two
   minutes are checked on a radio in T7.10.
 - The quality class is left out of the adapter's reports until T7.5, which sets the rate criteria.
-  *Corrected in 0116: until T7.7.*
+  *Corrected in 0116: until T7.7.* *Changed in 0123: it is not reported.*

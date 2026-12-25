@@ -863,7 +863,7 @@ radio, in this order, before M6:
 
 M6 builds the multi-station scenarios (10 or more stations, hidden terminals, capture) and publishes a performance report. It also builds QSY (spec 12) on Pyrsos-SIM; the scenarios run with and without QSY, the report states the difference, and the catalogue claims the `qsy` extension when the gate closes (decision 0011). QSY stays off on air until the M8 review clears it. The simulator is built first, then QSY on it, then the measurements; T6.2 and T6.5 exercise the existing adapter timing contract (spec 3.6) for retuning and QSY, without changing it.
 
-M6 is closed with two parts of its gate not met, by decision 0109: the reliability targets of decision 0106, and beacon occupancy within its target at every station (spec 15.2). The targets stay, and the open issues of the [performance report](../reports/m6-performance.md) are inputs to M7.
+M6 is closed with two parts of its gate not met, by decision 0109: the reliability targets of decision 0106, and beacon occupancy within its target at every station (spec 15.2). The targets stay, and the open issues of the [performance report](../reports/m6-performance.md) are inputs to M7. T7.7 measured them again with a real modem's times: [report](../reports/m7-many-stations.md).
 
 | ID | Task | Done when |
 | --- | --- | --- |
