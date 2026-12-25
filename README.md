@@ -153,7 +153,9 @@ below.
   records submitted are accepted, below the target of 99%; the
   [performance report](docs/reports/m6-performance.md) says where the rest are lost and what
   is still open. Senders pace themselves when they hear other stations, so heavy contention
-  slows delivery instead of flooding the channel.
+  slows delivery instead of flooding the channel. With the times and collisions of the first modem,
+  97.4% are accepted on steady paths and 95.4% on fading ones
+  ([report](docs/reports/m7-many-stations.md)).
 - **In progress, the first modem:** two open waveforms are chosen and measured on a simulated radio
   channel ([decision 0111](docs/decisions/0111-the-audio-channel-bench.md)), and the
   [link profile](docs/profiles/pyrsos-datac.md) that carries Pyrsos over them is written, as an
