@@ -73,6 +73,7 @@ from pyrsos.gateway.radio.discovery import (
     discover,
 )
 from pyrsos.gateway.radio.profiles import RadioProfile, load_profiles
+from pyrsos.gateway.sound.cards import card_title
 from pyrsos.gateway.store import Store, StoreFailed
 from pyrsos.gateway.txcontrol import TxDenied
 from pyrsos.transport.runtime import SessionsUnavailable, StationRuntime
@@ -141,8 +142,10 @@ class Gateway:
     # for that burst alone. None without a modem on a real radio.
     levels: Levels | None = None
     test_levels: Callable[[int | None], Awaitable[bool]] | None = None
-    # Whether the busy detector hears something on the channel now.
+    # Whether the busy detector hears something on the channel now, and whether the
+    # station transmits, when what it hears says nothing.
     channel_busy: Callable[[], bool] = lambda: False
+    transmitting: Callable[[], bool] = lambda: False
     # Sends a call the operator started although the channel is busy (decision 0130);
     # returns "ok" or why not. None without a modem on a real radio.
     send_anyway: Callable[[int], str] | None = None
@@ -439,7 +442,8 @@ def create_app(gw: Gateway) -> FastAPI:
             "modem_unavailable": None if rt is None else gw.modem_unavailable(),
             "paused": gw.dial().paused or gw.dial().paused_by_operator,
             "paused_by_operator": gw.dial().paused_by_operator,
-            "channel_busy": gw.channel_busy(),
+            "channel_busy": gw.channel_busy() and not gw.transmitting(),
+            "transmitting": gw.transmitting(),
             "radio": gw.config.radio.kind,  # "sim" in the demo, "rigctld" on a real radio
             "sessions": len(open_sessions),
             "you": {"name": c.name, "role": c.role},
@@ -461,7 +465,7 @@ def create_app(gw: Gateway) -> FastAPI:
             "port": None if r.serial is None else (r.serial.name or r.serial.id),
             "serial_speed": r.serial_speed,
             "ptt": r.ptt,
-            "audio": None if audio.input is None else (audio.input.name or audio.input.id),
+            "audio": None if audio.input is None else card_title(audio.input),
             "answers": gw.radio_answers(),
             "transmit": gw.inhibited() or "ok",
             "tuner": gw.config.tuner.kind,

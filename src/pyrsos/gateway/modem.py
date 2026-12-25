@@ -296,6 +296,7 @@ class StationModem:
         self.levels = Levels(store, faults.logger, self._send_test)
         self._callsign = config.callsign
         self.device: SoundDevice | None = None
+        self.on_ready: Callable[[], object] | None = None  # hears that the card is open
         self._lost: asyncio.Event = asyncio.Event()
 
     async def _send_test(self) -> bool:
@@ -339,6 +340,8 @@ class StationModem:
             raise CardError(f"the sound card does not start: {e}") from e
         self.unavailable = None
         self.faults.clear(FAULT)
+        if self.on_ready is not None:
+            self.on_ready()
 
     def _card_lost(self, reason: str) -> None:
         self._fault(reason)

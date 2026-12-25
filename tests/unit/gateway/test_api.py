@@ -538,6 +538,10 @@ def test_the_operator_sends_a_waiting_call_anyway(api: Api) -> None:
     api.gw.send_anyway = lambda asked: answers.pop(asked, "not_calling")
     api.gw.channel_busy = lambda: True
     assert api.http.get("/api/v1/status", headers=user).json()["channel_busy"] is True
+    api.gw.transmitting = lambda: True  # what it hears is the station's own (0134)
+    now = api.http.get("/api/v1/status", headers=user).json()
+    assert (now["channel_busy"], now["transmitting"]) == (False, True)
+    api.gw.transmitting = lambda: False
     assert api.http.post(url, headers=user).status_code == 403
     r = api.http.post(url, headers=operator)
     assert (r.status_code, r.json()) == (202, {"id": key, "state": "sending"})

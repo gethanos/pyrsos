@@ -220,6 +220,9 @@ class StationRadio:
         # hears where the station may work: that frequency, or None while paused
         self.on_working: Callable[[int | None], None] | None = None
         self._working_hz: int | None = None  # as last told
+        # hears, while the station is paused, that the dial or the mode changed again
+        self.on_elsewhere: Callable[[], None] | None = None
+        self._elsewhere: tuple[int | None, str | None] | None = None  # as last seen
         self.session_hz: int | None = None  # where a session has moved the station
         self._on_the_way = False  # a move is setting the dial
         self._left_at: int | None = None  # where a move that failed left the dial
@@ -482,10 +485,14 @@ class StationRadio:
         if self._on_the_way:
             return
         working_hz = None if self.paused else self.place_hz
+        was = self._elsewhere
+        self._elsewhere = (self.frequency_hz, self.mode) if self.paused else None
         if working_hz != self._working_hz or (again and working_hz is not None):
             self._working_hz = working_hz
             if self.on_working is not None:
                 self.on_working(working_hz)
+        elif self._elsewhere not in (was, None) and self.on_elsewhere is not None:
+            self.on_elsewhere()
 
     async def use_frequency(self, dial_hz: int | None = None) -> str:
         """The operator's choice: Pyrsos works on ``dial_hz``, to which the radio's dial

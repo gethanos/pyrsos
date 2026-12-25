@@ -292,7 +292,7 @@ def test_the_operator_sees_the_pause_and_chooses_the_frequency(demo) -> None:  #
         a.route("**/api/v1/radio/use-frequency", use)
         sign_in(a, port, token)
         assert a.inner_text("#transmit") == "Paused"
-        assert "The dial is at 5351.5 kHz. Pyrsos works on 14100.0 kHz" in a.inner_text(
+        assert "the dial is at 5351.5 kHz. Set it back to 14100.0 kHz" in a.inner_text(
             "#bandresult"
         )
         assert a.is_hidden("#endbutton")
@@ -350,10 +350,73 @@ def test_the_operator_pauses_and_the_page_waits_for_the_burst(demo) -> None:  # 
         browser.close()
 
 
+def test_ready_means_the_gateway_the_radio_and_the_modem(demo) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0134: "Transmit ready" is not said while one of them is missing.
+    port, (token, _) = demo
+    now: dict[str, Any] = {"radio": "rigctld", "modem_unavailable": "the sound card is missing"}
+    radio: dict[str, Any] = {"kind": "rigctld", "name": "Xiegu G90", "ptt": "cat"}
+    radio.update(works_on_hz=14_113_000, dial_hz=14_113_000, mode="CW", works_in="PKTUSB")
+    radio.update(paused=True, mode_fits=False, robust_only=False)
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page()
+        errors: list[str] = []
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        a.route(
+            "**/api/v1/status", lambda route: route.fulfill(json={**route.fetch().json(), **now})
+        )
+        a.route(
+            "**/api/v1/radio", lambda route: route.fulfill(json={**route.fetch().json(), **radio})
+        )
+        sockets: list[Any] = []
+        silent = [False]
+
+        def events(ws: Any) -> None:
+            sockets.append(ws)
+            hello = json.dumps({"type": "hello", "run": "r", "seq": 0})
+            ws.on_message(lambda _: None if silent[0] else ws.send(hello))
+
+        a.route_web_socket("**/api/v1/events", events)
+        sign_in(a, port, token)
+        a.locator("#transmit", has_text="Modem unavailable").wait_for(timeout=10_000)
+        a.click("#statusbutton")
+        a.locator("#status[open]").wait_for(timeout=10_000)
+        assert "Transmit\nNot ready: the modem is unavailable" in a.inner_text("#statuslist")
+        a.click("#statusclose")
+
+        def event(kind: str) -> None:
+            told = {"seq": 1, "type": f"radio.{kind}", "time": None, "data": {}}
+            sockets[-1].send(json.dumps(told))
+
+        now.update(modem_unavailable=None, paused=True)
+        event("modem_ready")
+        a.locator("#transmit", has_text="Paused").wait_for(timeout=10_000)
+        a.locator(
+            "#bandresult",
+            has_text="Paused: the radio is in CW. Set it back to its USB data mode to go on.",
+        ).wait_for(timeout=10_000)
+        radio.update(mode="AM")
+        event("paused")
+        a.locator("#bandresult", has_text="the radio is in AM.").wait_for(timeout=10_000)
+        now.update(paused=False)
+        radio.update(mode="PKTUSB", paused=False, mode_fits=True)
+        event("working")
+        a.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
+        silent[0] = True
+        sockets[-1].close()
+        a.locator("#stream", has_text="Reconnecting").wait_for(timeout=10_000)
+        assert a.is_hidden("#transmit")
+        silent[0] = False
+        a.evaluate("state.socket.close()")
+        a.locator("#transmit", has_text="Transmit ready").wait_for(timeout=20_000)
+        assert not errors
+        browser.close()
+
+
 def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-untyped-def]
     # Decision 0130: offered only while a call waits on a busy channel.
     port, (token, _) = demo
-    channel = {"channel_busy": False}
+    channel = {"channel_busy": False, "transmitting": False}
     posted: list[str] = []
 
     def anyway(route: Any) -> None:
@@ -376,7 +439,10 @@ def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-unty
         a.click("#connectform button")
         a.locator("#peerstate", has_text="Calling").wait_for(timeout=10_000)
         assert a.is_hidden("#sendanyway")
-        channel["channel_busy"] = True
+        channel["transmitting"] = True
+        a.locator("#peerstate", has_text="Transmitting").wait_for(timeout=10_000)
+        assert a.is_hidden("#sendanyway")
+        channel.update(channel_busy=True, transmitting=False)
         a.locator("#sendanyway").wait_for(timeout=10_000)
         assert "The channel is busy" in a.inner_text("#peerstate")
         a.click("#sendanyway")

@@ -51,6 +51,8 @@ const state = {
   settingRadio: false, // until the gateway answers, the band's area keeps what it says
   asked: null, // the frequency that waits for the word that a session ends
   channelBusy: false, // as last asked, while a call waits
+  transmitting: false, // the same
+  reconnecting: false, // no event stream: what the page showed may be old
   channelTimer: null,
   moves: new Map(), // session -> what became of its last change of frequency
   pausedByOperator: false,
@@ -134,6 +136,7 @@ async function start() {
     if (result) signOut("The gateway did not accept this token.");
     return;
   }
+  state.reconnecting = false;
   $("login").hidden = true;
   $("app").hidden = false;
   $("signout").hidden = false;
@@ -289,7 +292,8 @@ async function showStatus() {
     rows.push(["Transmit level", levels.transmit_checked ? "Set for this station" : "Low, not checked yet"]);
   }
   if (r.paused_by_operator) rows.push(["Paused", "By the operator: nothing is sent by itself until Continue is pressed"]);
-  rows.push(["Transmit", r.transmit === "ok" ? "Ready" : "Inhibited: " + r.transmit]);
+  rows.push(["Transmit", r.transmit !== "ok" ? "Inhibited: " + r.transmit
+    : s.modem_unavailable ? "Not ready: the modem is unavailable" : s.paused ? "Paused" : "Ready"]);
   rows.push(["Gateway", s.version + (s.commit ? " (" + s.commit + ")" : "")]);
   $("statusactions").hidden = r.kind === "sim" || r.transmit === "ok" || s.you.role !== "operator";
   $("checkactions").hidden = $("leveladvanced").hidden = !levels || s.you.role !== "operator";
@@ -322,11 +326,12 @@ function frequencyText(r) {
   if (!r.paused) return "Pyrsos works on " + khz(place) + (r.session_hz === null ? "" : " for this session") + (r.mode ? ", " + modeName(r.mode) : "")
     + (r.robust_only ? ", with the narrow signal only" : "");
   if (r.dial_hz !== null && r.dial_hz === place) {
-    return "Paused. The radio is in " + modeName(r.mode) + ". Pyrsos works in " + modeName(r.works_in) + " and goes on when the radio is in it again.";
+    const back = r.works_in === "PKTUSB" ? "its " + modeName(r.works_in) : modeName(r.works_in);
+    return "Paused: the radio is in " + modeName(r.mode) + ". Set it back to " + back + " to go on.";
   }
-  const dial = r.dial_hz === null ? "The dial was not read yet." : "The dial is at " + khz(r.dial_hz) + ".";
-  return "Paused. " + dial + (r.works_on_hz === null ? " No frequency was chosen yet."
-    : " Pyrsos works on " + khz(place) + " and goes on when the dial is back.");
+  const dial = r.dial_hz === null ? "the dial was not read yet." : "the dial is at " + khz(r.dial_hz) + ".";
+  return "Paused: " + dial + (r.works_on_hz === null ? " No frequency was chosen yet."
+    : " Set it back to " + khz(place) + " to go on.");
 }
 
 // The band is Pyrsos-IM's choice of a calling frequency; the gateway sets the radio.
@@ -460,12 +465,13 @@ async function reloadAll(status) {
   state.pausedByOperator = s.paused_by_operator;
   $("pausebutton").hidden = s.radio !== "rigctld" || !s.modem || state.role !== "operator";
   $("pausebutton").textContent = s.paused_by_operator && !state.pausing ? "Continue" : "Pause";
+  // Ready means all of it: the gateway, the radio and the modem (decision 0134). A radio
+  // that does not answer inhibits transmitting.
   const transmit = $("transmit");
-  transmit.hidden = false;
-  transmit.textContent = s.transmit !== "ok" ? "Transmit inhibited: " + s.transmit
-    : state.pausing ? "Pausing..."
-    : s.paused_by_operator ? "Paused" : s.paused ? "Paused" : "Transmit ready";
-  transmit.className = "pill " + (s.transmit !== "ok" ? "bad" : s.paused ? "" : "ok");
+  const missing = s.transmit !== "ok" ? "Transmit inhibited: " + s.transmit : s.modem_unavailable ? "Modem unavailable" : "";
+  transmit.hidden = state.reconnecting;
+  transmit.textContent = missing || (state.pausing ? "Pausing..." : s.paused ? "Paused" : "Transmit ready");
+  transmit.className = "pill " + (missing ? "bad" : s.paused ? "" : "ok");
   $("connectform").hidden = state.role !== "operator" || !s.modem;
   // The page is the gateway's, and Pyrsos-IM an area on it; the demo is Pyrsos-IM alone.
   $("appbar").hidden = s.radio !== "rigctld" || !s.modem;
@@ -595,6 +601,10 @@ function openStream() {
       if (!resumed || state.seq === null) state.seq = event.seq;
       state.retryMs = 1000;
       setStream("Live", "ok");
+      if (state.reconnecting) {
+        state.reconnecting = false;
+        reloadAll();
+      }
       return;
     }
     if (event.type === "resync") {
@@ -617,6 +627,7 @@ function openStream() {
       return;
     }
     setStream("Reconnecting", "bad");
+    state.reconnecting = $("transmit").hidden = true;
     setTimeout(() => {
       if (state.socket === socket) openStream();
     }, state.retryMs);
@@ -792,7 +803,8 @@ function renderPeerState() {
     $("peerstate").textContent = "Connected";
   } else if (session) {
     const waits = calling(session) && state.channelBusy;
-    $("peerstate").textContent = sessionLabel(session) + "…" + (waits ? " The channel is busy." : "");
+    const now = calling(session) && state.transmitting ? " Transmitting." : waits ? " The channel is busy." : "";
+    $("peerstate").textContent = sessionLabel(session) + "…" + now;
     $("sendanyway").hidden = !waits || state.role !== "operator";
   } else if (!state.modem) {
     $("peerstate").textContent = "No modem: no session can open";
@@ -889,6 +901,7 @@ function watchChannel() {
     const result = await api("GET", "/api/v1/status").catch(() => null);
     if (result && result.status !== 200) return; // signed out
     state.channelBusy = !!result && result.data.channel_busy;
+    state.transmitting = !!result && result.data.transmitting;
     renderPeerState();
     watchChannel();
   }, 1000);
@@ -1150,7 +1163,7 @@ async function loadRadios() {
   const result = await api("GET", "/api/v1/setup/radios").catch(() => null);
   setup.radios = result && result.status === 200 ? result.data.radios : [];
   setup.cards = result && result.status === 200 ? result.data.cards : [];
-  options($("card"), [["", "None for now"], ...setup.cards.map((c) => [c.id, c.name + " (" + c.id + ")"])], "");
+  options($("card"), [["", "None for now"], ...setup.cards.map((c) => [c.id, cardName(c) + " (" + c.id + ")"])], "");
   renderRadios();
 }
 
@@ -1409,6 +1422,11 @@ async function setUp(event) {
   if (!(await saveAndStart())) $("setupbutton").hidden = false;
 }
 
+// ALSA's name for a USB card is often only "Device".
+function cardName(card) {
+  return card.product || card.name;
+}
+
 // The PTT method and the sound card as they will be saved: what the profile
 // gives and discovery paired, or what was set under Advanced. A card paired
 // through a shared USB hub is a match only where it is the one the radio's
@@ -1421,9 +1439,9 @@ function chosenLines(body) {
   const card = setup.cards.find((c) => c.id === body.audio);
   const named = !!(card && profile && profile.audio_name && card.product === profile.audio_name);
   if (!card) step("No matching USB audio device found: choose one under Advanced").className = "warn";
-  else if (!radio || radio.audio !== card.id) step("Sound card selected (" + card.name + ", set under Advanced)").className = "ok";
-  else if (radio.audio_note && !named) step("Sound card " + card.name + " shares a USB hub with the radio: check it under Advanced").className = "warn";
-  else step("Matching USB audio device found (" + card.name + ")").className = "ok";
+  else if (!radio || radio.audio !== card.id) step("Sound card selected (" + cardName(card) + ", set under Advanced)").className = "ok";
+  else if (radio.audio_note && !named) step("Sound card " + cardName(card) + " shares a USB hub with the radio: check it under Advanced").className = "warn";
+  else step("Matching USB audio device found (" + cardName(card) + ")").className = "ok";
   if (card && setup.view && !setup.view.modem) step("No modem yet: see the notes under Advanced").className = "warn";
 }
 

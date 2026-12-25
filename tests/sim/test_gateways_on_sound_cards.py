@@ -420,7 +420,8 @@ def test_a_dial_turned_away_and_back_is_noticed_between_transmissions(
         assert not a.running.started.faults.active and a.controller.inhibited is None
         a.radio.frequency = "00014074000"
         await until(lambda: not a.running.radio.paused, 10, "going on by itself")
-        kept = [e for e in a.running.gateway.events.kept if e.type.startswith("radio.")]
+        told = ("radio.working", "radio.paused")
+        kept = [e for e in a.running.gateway.events.kept if e.type in told]
         assert [e.type for e in kept] == ["radio.working", "radio.paused", "radio.working"]
         assert kept[1].data == {"dial_hz": 14_200_000, "works_on_hz": 14_074_000}
         await calling(a)
@@ -651,6 +652,10 @@ def test_no_test_burst_before_a_frequency_was_chosen(server: SoundServer, tmp_pa
         answer = await a.http.post("/api/v1/levels/test", json={"load_connected": True})
         assert (answer.status_code, answer.json()) == (409, {"detail": "paused"})
         assert "TX" not in a.radio.heard
+        # The page learns that the modem runs, and judges no level before it works (0134).
+        events = [e.type for e in a.running.gateway.events.kept]
+        assert "radio.modem_ready" in events
+        assert (await a.http.get("/api/v1/levels")).json()["receive_state"] == "waiting"
 
     with_one(tmp_path, test, choose=False)
 

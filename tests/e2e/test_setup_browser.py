@@ -285,7 +285,7 @@ def test_one_radio_found_is_chosen_and_set_up_with_one_button(tmp_path: Path) ->
         assert page.locator("#progress li").all_inner_texts()[:4] == [
             "Radio answers on CAT (115200 bps)",
             "PTT method selected (RTS)",
-            "Matching USB audio device found (CODEC)",
+            "Matching USB audio device found (USB Audio CODEC)",
             f"Station saved ({tmp_path / 'station.toml'})",
         ]
         assert page.is_hidden("#setupbutton")  # the checklist in its place
@@ -340,7 +340,8 @@ def test_found_radios_and_an_adapter_are_set_up_with_one_button(tmp_path: Path) 
         assert steps.all_inner_texts()[:4] == [
             "Radio answers on CAT (19200 bps)",
             "PTT method selected (CAT)",
-            "Sound card Device shares a USB hub with the radio: check it under Advanced",
+            "Sound card USB PnP Sound Device shares a USB hub with the radio: check it under"
+            " Advanced",
             f"Station saved ({tmp_path / 'station.toml'})",
         ]
         assert [steps.nth(i).get_attribute("class") for i in range(4)] == [

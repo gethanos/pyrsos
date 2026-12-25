@@ -20,10 +20,12 @@ Types, as spec 13.2 names them:
   ``message.failed``, ``message.pending_retry``: an outbox message changing state;
   ``message.received``: a new message stored in the inbox;
 - ``radio.fault`` and ``radio.recovered``: a persistent radio, audio or adapter fault;
+- ``radio.modem_ready``: the modem has its sound card, at the start or again;
 - ``radio.tune_started``, then ``radio.tune_completed`` or ``radio.tune_failed``:
   a tune of the radio's built-in tuner (decision 0090);
 - ``radio.working`` and ``radio.paused``: the dial is on the frequency the operator
-  chose, or left it (decision 0119); ``radio.working`` also after a tune there;
+  chose, or left it (decision 0119); ``radio.working`` also after a tune there, and
+  ``radio.paused`` again at each further change of the dial or the mode (decision 0134);
 - ``radio.pausing``, then ``radio.paused_by_operator``, and ``radio.continued``: the
   operator pauses the station and lets it go on (decision 0130);
 - ``link.metrics``: what the modem reports about the link.

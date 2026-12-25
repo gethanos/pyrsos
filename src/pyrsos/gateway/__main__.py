@@ -216,6 +216,7 @@ def _assembled(
         station.transaction = lambda: modem.runtime.moving
         if modem.qsy_off is not None:
             log.warning("%s", modem.qsy_off)
+        modem.on_ready = lambda: events.publish("radio.modem_ready", {})
         started.logger.warning(
             "the modem is experimental: it was tried on one radio and never decoded over the air"
         )
@@ -293,6 +294,7 @@ def _assembled(
         ),
         pause=None if modem is None else pause,
         channel_busy=lambda: modem is not None and controller.channel[0] is True,
+        transmitting=lambda: controller.transmitting,
         send_anyway=None if modem is None else send_anyway,
         move=None if modem is None else move,
         can_move=(lambda key: False) if modem is None else modem.can_move,
@@ -343,7 +345,11 @@ def _assembled(
                 log.info("working on %d Hz", dial_hz)
             events.publish("radio.paused" if dial_hz is None else "radio.working", where)
 
-        station.on_working = working
+        def elsewhere() -> None:
+            where = {"dial_hz": station.frequency_hz, "works_on_hz": station.place_hz}
+            events.publish("radio.paused", where)
+
+        station.on_working, station.on_elsewhere = working, elsewhere
         port.keep_robust(started.store.robust_only())
         if started.store.paused():
             controller.holds.add("pause")
