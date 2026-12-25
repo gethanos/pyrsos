@@ -12,6 +12,7 @@ cannot be launched (installed with Playwright but never downloaded):
 With PYRSOS_BROWSER_CHANNEL=chrome they use an installed Chrome instead.
 """
 
+import json
 import os
 import socket
 import subprocess
@@ -381,6 +382,68 @@ def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-unty
         a.click("#sendanyway")
         a.locator("#sendanyway").wait_for(state="hidden", timeout=10_000)
         assert len(posted) == 1 and not errors
+        browser.close()
+
+
+def test_the_operator_moves_a_session_and_is_told_what_happened(demo) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0133, with the answers and events of a gateway on a real radio.
+    port, (token, _) = demo
+    asked: list[Any] = []
+    session = {"id": 7, "peer": "QD1ABC", "state": "connected", "responder": False}
+
+    def move(route: Any) -> None:
+        asked.append(route.request.post_data_json)
+        route.fulfill(status=202, json={"id": 7, "state": "moving"})
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page(viewport={"width": 400, "height": 800})
+        errors: list[str] = []
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        a.route("**/api/v1/sessions", lambda r: r.fulfill(json=[{**session, "can_move": True}]))
+        a.route("**/api/v1/sessions/7/move", move)
+        sockets: list[Any] = []
+
+        def events(ws: Any) -> None:
+            sockets.append(ws)
+            ws.on_message(lambda _: ws.send(json.dumps({"type": "hello", "run": "r", "seq": 0})))
+
+        a.route_web_socket("**/api/v1/events", events)
+        sign_in(a, port, token)
+
+        def event(kind: str) -> None:
+            data = {"id": 7, "peer": "QD1ABC"}
+            told = {"seq": 1, "type": f"session.{kind}", "time": None, "data": data}
+            sockets[-1].send(json.dumps(told))
+
+        def says(text: str) -> None:
+            a.locator("#movestate", has_text=text).wait_for(timeout=10_000)
+
+        a.evaluate("openPeer('QD1ABC')")
+        assert a.is_hidden("#moveform") and a.is_hidden("#movestate")
+        a.click("#movebutton")
+        a.fill("#movekhz", "14116.5")
+        a.click("#moveform button[type=submit]")
+        says("Asking QD1ABC to go to 14116.5 kHz")
+        assert asked == [{"frequencies_hz": [14_116_500]}]
+        assert a.is_hidden("#movebutton") and a.is_hidden("#moveform")
+        event("qsy_rendezvous_failed")
+        says("The move to 14116.5 kHz didn't work. Going back")
+        assert a.is_hidden("#movebutton")
+        event("link_lost")
+        event("resumed")
+        says("didn't work. You are both back.")
+        a.click("#movestate button")  # Try again
+        says("Asking QD1ABC")
+        assert len(asked) == 2 and asked[0] == asked[1]
+        event("qsy_moved")
+        says("You are both on 14116.5 kHz now.")
+        a.locator("#movebutton").wait_for(timeout=10_000)
+        assert a.locator("#movestate button").count() == 0
+        assert a.evaluate("document.documentElement.scrollWidth") <= 400
+        event("qsy_rejected")
+        says("QD1ABC cannot go to 14116.5 kHz")
+        assert not errors
         browser.close()
 
 

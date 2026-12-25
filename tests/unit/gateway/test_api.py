@@ -45,6 +45,7 @@ ROUTES = [
     ("POST", "/api/v1/sessions"),
     ("DELETE", "/api/v1/sessions/1"),
     ("POST", "/api/v1/sessions/1/send-anyway"),
+    ("POST", "/api/v1/sessions/1/move"),
     ("GET", "/api/v1/messages"),
     ("POST", "/api/v1/messages"),
     ("POST", "/api/v1/radio/tune"),
@@ -146,6 +147,7 @@ def test_state_endpoints(api: Api) -> None:
         "works_in": None,
         "mode_fits": True,
         "robust_only": False,
+        "session_hz": None,
     }
     assert api.http.get("/api/v1/stations", headers=viewer).json() == []
     key = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).json()["id"]
@@ -542,6 +544,34 @@ def test_the_operator_sends_a_waiting_call_anyway(api: Api) -> None:
     r = api.http.post(url, headers=operator)
     assert (r.status_code, r.json()) == (409, {"detail": "not_calling"})
     assert api.http.post("/api/v1/sessions/99/send-anyway", headers=operator).status_code == 404
+
+
+def test_the_operator_moves_a_session_to_another_frequency(api: Api) -> None:
+    # Decision 0133.
+    user, operator = api.h("user"), api.h("operator")
+    key = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).json()["id"]
+    assert api.http.get("/api/v1/sessions", headers=user).json()[0]["can_move"] is False
+    url, body = f"/api/v1/sessions/{key}/move", {"frequencies_hz": [7_120_000, 7_125_000]}
+    assert api.http.post(url, headers=operator, json=body).json() == {"detail": "no_radio"}
+    asked: list[Any] = []
+
+    def move(session: int, frequencies_hz: tuple[int, ...]) -> str:
+        asked.append((session, frequencies_hz))
+        return "ok" if len(asked) == 1 else "moving"
+
+    api.gw.move, api.gw.can_move = move, lambda session: session == key
+    assert api.http.get("/api/v1/sessions", headers=user).json()[0]["can_move"] is True
+    assert api.http.post(url, headers=user, json=body).status_code == 403
+    r = api.http.post(url, headers=operator, json=body)
+    assert (r.status_code, r.json()) == (202, {"id": key, "state": "moving"})
+    assert asked == [(key, (7_120_000, 7_125_000))]
+    r = api.http.post(url, headers=operator, json=body)
+    assert (r.status_code, r.json()) == (409, {"detail": "moving"})
+    for wrong in ([], [1, 2, 3, 4], [0], [2**32], ["7120000"]):
+        r = api.http.post(url, headers=operator, json={"frequencies_hz": wrong})
+        assert r.status_code == 422
+    url = "/api/v1/sessions/99/move"
+    assert api.http.post(url, headers=operator, json=body).status_code == 404
 
 
 def test_the_operator_sets_and_tests_the_levels(api: Api) -> None:

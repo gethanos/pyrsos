@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from pyrsos.codec.clock import Clock
+from pyrsos.codec.frames import QsyCandidate
 from pyrsos.gateway.api.app import Dial, Gateway, create_app
 from pyrsos.gateway.api.setup_mode import SetupMode, announce, create_setup_app
 from pyrsos.gateway.clock import SystemClock
@@ -65,6 +66,7 @@ from pyrsos.gateway.radio.hamlib import Hamlib
 from pyrsos.gateway.radio.profiles import load_profiles
 from pyrsos.gateway.radio.ptt import RadioPtt
 from pyrsos.gateway.radio.station import (
+    STATION_CHANNEL,
     StationRadio,
     data_modes,
     opening_refused,
@@ -210,6 +212,10 @@ def _assembled(
         im = ImService(modem.runtime, started.store, started.config.im_max_text)
         modem.port.on_link = events.link_metrics
         modem.port.on_metrics = events.adapter_metrics
+        modem.port.move = station.move
+        station.transaction = lambda: modem.runtime.moving
+        if modem.qsy_off is not None:
+            log.warning("%s", modem.qsy_off)
         started.logger.warning(
             "the modem is experimental and not tested on a radio yet: make first tests into a dummy"
             " load"
@@ -246,6 +252,13 @@ def _assembled(
         async with station.quiet("levels"):
             return await modem.levels.test(transmit)
 
+    def move(key: int, frequencies_hz: tuple[int, ...]) -> str:
+        assert modem is not None
+        if station.paused or station.paused_by_operator:
+            return "paused"
+        candidates = tuple(QsyCandidate(hz, STATION_CHANNEL) for hz in frequencies_hz)
+        return modem.move(key, candidates)
+
     def send_anyway(key: int) -> str:
         assert modem is not None
         if station.paused or station.paused_by_operator:
@@ -277,10 +290,13 @@ def _assembled(
             station.works_in,
             station.mode_fits,
             modem is not None and modem.port.robust_only,
+            station.session_hz,
         ),
         pause=None if modem is None else pause,
         channel_busy=lambda: modem is not None and controller.channel[0] is True,
         send_anyway=None if modem is None else send_anyway,
+        move=None if modem is None else move,
+        can_move=(lambda key: False) if modem is None else modem.can_move,
         levels=None if modem is None else modem.levels,
         test_levels=None if modem is None else test_levels,
         use_frequency=None if modem is None else use_frequency,
@@ -306,8 +322,10 @@ def _assembled(
 
         def working(dial_hz: int | None) -> None:
             port.work_on(dial_hz)
-            where = {"dial_hz": station.frequency_hz, "works_on_hz": station.works_on_hz}
-            if dial_hz is None and station.frequency_hz == station.works_on_hz:
+            if dial_hz is not None and station.session_hz in (None, station.works_on_hz):
+                modem.runtime.calls_on(dial_hz)
+            where = {"dial_hz": station.frequency_hz, "works_on_hz": station.place_hz}
+            if dial_hz is None and station.frequency_hz == station.place_hz:
                 log.info("paused: the radio is in %s, not %s", station.mode, station.works_in)
             elif dial_hz is None:
                 log.info("paused: the dial is at %(dial_hz)s Hz, not %(works_on_hz)s Hz", where)

@@ -23,10 +23,12 @@ from pyrsos.gateway.api.app import Dial, create_app
 from pyrsos.gateway.api.auth import new_token, token_hash
 from pyrsos.gateway.clock import SystemClock
 from pyrsos.gateway.levels import Mixers
+from pyrsos.gateway.modem import ModemPort
 from pyrsos.gateway.radio.discovery import Discovery
 from pyrsos.gateway.set_levels import main
 from pyrsos.gateway.sound.volume import AlsaMixer
 from pyrsos.gateway.store import Store
+from pyrsos.link_api import AdapterEvent, RxFrame
 from pyrsos.state import Phase
 from tests.codec2 import needs_codec2
 from tests.hamlib import needs_hamlib
@@ -61,7 +63,7 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[SoundServer]:
     server.close()
 
 
-def station_file(folder: Path, name: str, radio: KenwoodRadio) -> Path:
+def station_file(folder: Path, name: str, radio: KenwoodRadio, modem: str = "") -> Path:
     folder = folder / name
     folder.mkdir()
     path = folder / "station.toml"
@@ -80,6 +82,7 @@ input = {{ id = "alsa:{name}_in" }}
 [modem]
 kind = "datac"
 accept_calls = true
+{modem}
 [store]
 path = "gateway.sqlite3"
 [log]
@@ -195,6 +198,130 @@ def test_two_gateways_exchange_messages_through_sound_cards(
                 assert session.state.phase is Phase.CONNECTED
 
         assert not radio_a.transmitting and not radio_b.transmitting
+
+    with KenwoodRadio() as radio_a, KenwoodRadio() as radio_b:
+        asyncio.run(go(radio_a, radio_b))
+
+
+QSY = "qsy = true\nqsy_ranges = [[14070000, 14090000]]"
+HOME, AWAY = 14_074_000, 14_080_000
+
+
+async def a_session(a: Gateway, b: Gateway) -> int:
+    """A calls B; returns A's key of the session once a message of A is at B."""
+    for station in (a, b):
+        await until(lambda s=station: s.modem.unavailable is None, 10, "the card open")
+    key = int((await a.http.post("/api/v1/sessions", json={"peer": "QD1ABC"})).json()["id"])
+    await a.http.post(
+        "/api/v1/messages",
+        json={"to": "QD1ABC", "text": "one"},
+        headers={"Idempotency-Key": "one"},
+    )
+    await until(lambda: _has(b, "one"), 120, "the first message at B")
+    return key
+
+
+async def _has(station: Gateway, text: str) -> bool:
+    return text in await station.inbox()
+
+
+def dials(*radios: KenwoodRadio) -> list[int]:
+    return [int(radio.frequency) for radio in radios]
+
+
+def apart(a: Gateway, b: Gateway) -> None:
+    """The cards carry sound whatever the dials say: a frame that arrives while the
+    radios are on different frequencies is not heard."""
+    for station in (a, b):
+
+        def heard(event: AdapterEvent, port: ModemPort = station.modem.port) -> None:
+            if not isinstance(event, RxFrame) or a.radio.frequency == b.radio.frequency:
+                port.on_event(event)
+
+        station.modem.adapter.listener = heard
+
+
+@pytest.mark.timeout(600)
+def test_a_session_moves_both_radios_and_they_return_when_it_closes(
+    server: SoundServer, tmp_path: Path
+) -> None:
+    """Decision 0133: spec 12 on two radios, from the operator's request to the return."""
+
+    async def go(radio_a: KenwoodRadio, radio_b: KenwoodRadio) -> None:
+        async with (
+            gateway(station_file(tmp_path, "a", radio_a, QSY), radio_a) as a,
+            gateway(station_file(tmp_path, "b", radio_b, QSY), radio_b) as b,
+        ):
+            apart(a, b)
+            key = await a_session(a, b)
+            assert (await a.http.get("/api/v1/sessions")).json()[0]["can_move"]
+            assert not (await b.http.get("/api/v1/sessions")).json()[0]["can_move"]
+            move = f"/api/v1/sessions/{key}/move"
+            answer = await a.http.post(move, json={"frequencies_hz": [AWAY]})
+            assert answer.status_code == 202, answer.text
+            again = await a.http.post(move, json={"frequencies_hz": [AWAY]})
+            assert again.json()["detail"] == "moving"
+            await until(lambda: dials(radio_a, radio_b) == [AWAY, AWAY], 180, "both radios there")
+
+            def settled() -> bool:
+                (sa,), (sb,) = (s.modem.runtime.sessions.values() for s in (a, b))
+                return (
+                    sa.state.phase is sb.state.phase is Phase.CONNECTED
+                    and not a.modem.runtime.moving
+                    and not b.modem.runtime.moving
+                )
+
+            await until(settled, 60, "connected on the new frequency")
+            for station in (a, b):
+                radio = (await station.http.get("/api/v1/radio")).json()
+                assert (radio["session_hz"], radio["works_on_hz"]) == (AWAY, HOME)
+                assert not radio["paused"]
+            await a.http.post(
+                "/api/v1/messages",
+                json={"to": "QD1ABC", "text": "two"},
+                headers={"Idempotency-Key": "two"},
+            )
+            await until(lambda: _has(b, "two"), 120, "a message on the new frequency")
+            await a.http.delete(f"/api/v1/sessions/{key}")
+            await until(lambda: dials(radio_a, radio_b) == [HOME, HOME], 120, "both radios back")
+            await until(lambda: a.running.radio.session_hz is None, 5, "calling again")
+            for station in (a, b):
+                assert station.controller.inhibited is None
+                assert not station.modem.port.violations
+
+    with KenwoodRadio() as radio_a, KenwoodRadio() as radio_b:
+        asyncio.run(go(radio_a, radio_b))
+
+
+@pytest.mark.timeout(900)
+def test_a_move_that_one_radio_cannot_make_brings_both_back(
+    server: SoundServer, tmp_path: Path
+) -> None:
+    """Decision 0133, spec 12.5: the session goes on where it was, on one frequency."""
+
+    async def go(radio_a: KenwoodRadio, radio_b: KenwoodRadio) -> None:
+        async with (
+            gateway(station_file(tmp_path, "a", radio_a, QSY), radio_a) as a,
+            gateway(station_file(tmp_path, "b", radio_b, QSY), radio_b) as b,
+        ):
+            apart(a, b)
+            key = await a_session(a, b)
+            radio_b.fixed = True
+            move = f"/api/v1/sessions/{key}/move"
+            assert (await a.http.post(move, json={"frequencies_hz": [AWAY]})).is_success
+            await until(lambda: dials(radio_a) == [AWAY], 180, "A's radio there")
+            await until(lambda: dials(radio_a) == [HOME], 240, "A's radio back")
+
+            def resumed() -> bool:
+                (session,) = a.modem.runtime.sessions.values()
+                return session.state.phase is Phase.CONNECTED and not a.modem.runtime.moving
+
+            await until(resumed, 180, "the session again")
+            for station in (a, b):
+                assert not station.modem.runtime.stranded and not station.running.radio.paused
+            kinds = [e.type for e in a.running.gateway.events.kept if e.type.startswith("session.")]
+            failed = kinds.index("session.qsy_rendezvous_failed")
+            assert "session.resumed" in kinds[failed:] and "session.qsy_moved" not in kinds
 
     with KenwoodRadio() as radio_a, KenwoodRadio() as radio_b:
         asyncio.run(go(radio_a, radio_b))

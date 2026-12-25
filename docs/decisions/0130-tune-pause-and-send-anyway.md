@@ -46,5 +46,5 @@ listens, can tell.
 - After its burst the station does not wait for the peer's answer before a tune. An answer that comes during
   the tune is lost and repeated by the protocol.
 - A QSY transaction has nothing to wait for in the gateway, which has no QSY yet. The task that brings it there
-  makes a tune wait for the end of the transaction (decision 0127 point 5).
+  makes a tune wait for the end of the transaction (decision 0127 point 5). *Changed in 0133: it does.*
 - While the modem is unavailable, a tune is refused as well (spec 13.3).

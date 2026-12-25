@@ -54,6 +54,7 @@ from pyrsos.apps.im.calling import CALLING
 from pyrsos.apps.im.outbox import OutboxEntry
 from pyrsos.codec.callsign import is_canonical
 from pyrsos.codec.clock import Clock
+from pyrsos.codec.constants import QSY_MAX_CANDIDATES
 from pyrsos.gateway.api.auth import Client, token_hash
 from pyrsos.gateway.config import GatewayConfig
 from pyrsos.gateway.events import EventBus
@@ -99,6 +100,7 @@ class Dial(NamedTuple):
     works_in: str | None = None  # its mode where Pyrsos works (decision 0132)
     mode_fits: bool = True  # it is one for the modem, as far as the radio can say
     robust_only: bool = False  # the modem keeps to its robust mode there
+    session_hz: int | None = None  # where a session moved the station (decision 0133)
 
 
 @dataclass
@@ -144,6 +146,10 @@ class Gateway:
     # Sends a call the operator started although the channel is busy (decision 0130);
     # returns "ok" or why not. None without a modem on a real radio.
     send_anyway: Callable[[int], str] | None = None
+    # Asks the peer of a session to move with this station to one of these frequencies
+    # (decision 0133), and whether it may; "ok" or why not.
+    move: Callable[[int, tuple[int, ...]], str] | None = None
+    can_move: Callable[[int], bool] = lambda key: False
     _recent: dict[int, deque[int]] = field(default_factory=dict)
 
     def now(self) -> int:
@@ -202,6 +208,15 @@ class UseFrequencyIn(BaseModel):
     frequency_hz: int | None = Field(default=None, gt=0, strict=True)  # the radio may refuse
     robust_only: bool = Field(default=False, strict=True)
     end_sessions: bool = Field(default=False, strict=True)
+
+
+class MoveIn(BaseModel):
+    """The dial frequencies the operator offers, best first; the peer picks one."""
+
+    model_config = ConfigDict(extra="forbid")
+    frequencies_hz: list[Annotated[int, Field(gt=0, le=0xFFFFFFFF, strict=True)]] = Field(
+        min_length=1, max_length=QSY_MAX_CANDIDATES
+    )
 
 
 class SessionIn(BaseModel):
@@ -600,8 +615,9 @@ def create_app(gw: Gateway) -> FastAPI:
             raise HTTPException(409, "no_radio")
         dial = gw.dial()
         left = [key for key, s in rt.sessions.items() if s.state.phase.value != "closed"]
-        if (body.frequency_hz or dial.dial_hz) == dial.works_on_hz:
-            left = []  # only the mode was another
+        here_hz = dial.works_on_hz if dial.session_hz is None else dial.session_hz
+        if (body.frequency_hz or dial.dial_hz) == here_hz and not rt.moving:
+            left = []  # the station stays where it is
         if left and not body.end_sessions:
             raise HTTPException(409, "session_active")
         result = await gw.use_frequency(body.frequency_hz, body.robust_only)
@@ -686,7 +702,13 @@ def create_app(gw: Gateway) -> FastAPI:
     @app.get("/api/v1/sessions")
     async def sessions(c: Viewer) -> list[dict[str, Any]]:
         return [
-            {"id": s.key, "peer": s.peer, "state": s.state.phase.value, "responder": s.responder}
+            {
+                "id": s.key,
+                "peer": s.peer,
+                "state": s.state.phase.value,
+                "responder": s.responder,
+                "can_move": gw.can_move(s.key),
+            }
             for s in ([] if gw.runtime is None else gw.runtime.sessions.values())
         ]
 
@@ -728,6 +750,27 @@ def create_app(gw: Gateway) -> FastAPI:
             raise HTTPException(409, result)
         log.info("%s sends the call to %s although busy", c.name, runtime.sessions[key].peer)
         return {"id": key, "state": "sending"}
+
+    @app.post("/api/v1/sessions/{key}/move", status_code=202)
+    async def move(key: int, body: MoveIn, c: Operator) -> dict[str, Any]:
+        """Asks the peer of session ``key`` to move with this station (spec 12, decision
+        0133). What becomes of it follows in the events: ``session.qsy_moved`` or why
+        not."""
+        runtime, _ = gw.modem()
+        if key not in runtime.sessions:
+            raise HTTPException(404, "no such session")
+        if gw.move is None:
+            raise HTTPException(409, "no_radio")
+        result = gw.move(key, tuple(body.frequencies_hz))
+        if result != "ok":
+            raise HTTPException(409, result)
+        log.info(
+            "%s asks %s to move to %s Hz",
+            c.name,
+            runtime.sessions[key].peer,
+            " or ".join(map(str, body.frequencies_hz)),
+        )
+        return {"id": key, "state": "moving"}
 
     @app.get("/api/v1/messages")
     async def messages(

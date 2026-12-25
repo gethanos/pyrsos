@@ -812,3 +812,166 @@ def test_which_modes_are_tried() -> None:
     assert data_modes("auto", with_data) == ("PKTUSB", "USB")
     assert data_modes("auto", without) == ("USB",)
     assert data_modes("USB", with_data) == ("USB",) and data_modes("keep", with_data) == ()
+
+
+AWAY = 14_080_000
+
+
+@asynccontextmanager
+async def moving(
+    tmp_path: Path, emulated: KenwoodRadio
+) -> AsyncIterator[tuple[Station, list[Any]]]:
+    async with working(tmp_path, emulated) as s:
+        told: list[int | None] = []
+        s.radio.on_working = told.append
+        yield s, told
+
+
+async def seen(radio: StationRadio) -> None:
+    await radio._read_health()
+
+
+def test_a_session_moves_the_dial_and_brings_it_back(tmp_path: Path) -> None:
+    # Decision 0133: the frequency the operator chose stays the one the station calls on,
+    # and the dial on its way is no pause.
+    async def go(emulated: KenwoodRadio) -> None:
+        async with moving(tmp_path, emulated) as (s, told):
+            assert await s.radio.move(AWAY)
+            assert int(emulated.frequency) == AWAY and told == [AWAY] and not s.radio.paused
+            assert (s.radio.session_hz, s.radio.works_on_hz) == (AWAY, HERE)
+            emulated.frequency = "00014090000"  # the operator looks elsewhere, and is back
+            await seen(s.radio)
+            assert s.radio.paused
+            emulated.frequency = f"{AWAY:011d}"
+            await seen(s.radio)
+            assert told == [AWAY, None, AWAY]
+            assert await s.radio.move(HERE)
+            assert int(emulated.frequency) == HERE and s.radio.session_hz is None
+            assert told[-1] == HERE and not s.radio.paused
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_move_never_takes_the_dial_from_the_operator(tmp_path: Path) -> None:
+    async def go(emulated: KenwoodRadio) -> None:
+        async with moving(tmp_path, emulated) as (s, told):
+            emulated.frequency = "00007030000"  # turned since the last health read
+            assert not await s.radio.move(AWAY)
+            assert not await s.radio.move(HERE)
+            assert int(emulated.frequency) == 7_030_000 and s.radio.paused
+            assert s.radio.session_hz is None and told == [None]
+            emulated.frequency = f"{HERE:011d}"  # the operator brings it back
+            await seen(s.radio)
+            assert told == [None, HERE]
+            assert await s.radio.move(AWAY)
+            emulated.frequency = "00007030000"
+            assert not await s.radio.move(HERE)  # the session is over, the dial stays
+            assert int(emulated.frequency) == 7_030_000 and s.radio.paused
+            assert s.radio.place_hz == HERE  # where the station goes on
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_return_finds_the_dial_brought_back_by_hand(tmp_path: Path) -> None:
+    async def go(emulated: KenwoodRadio) -> None:
+        async with moving(tmp_path, emulated) as (s, told):
+            assert await s.radio.move(AWAY)
+            emulated.frequency = f"{HERE:011d}"
+            await seen(s.radio)
+            assert s.radio.paused  # the session is not here
+            assert await s.radio.move(HERE)
+            assert not s.radio.paused and told == [AWAY, None, HERE]
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_radio_that_does_not_take_the_frequency_of_a_move_stays(tmp_path: Path) -> None:
+    async def go(emulated: KenwoodRadio) -> None:
+        async with moving(tmp_path, emulated) as (s, told):
+            emulated.fixed = True
+            assert not await s.radio.move(AWAY)
+            assert s.radio.session_hz is None and not s.radio.paused and not told
+            assert await s.radio.move(HERE)
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_return_brings_back_a_radio_that_went_to_another_frequency(tmp_path: Path) -> None:
+    class InSteps(KenwoodRadio):  # of 100 Hz
+        def _answer(self, command: str) -> str | None:
+            answer = super()._answer(command)
+            self.frequency = self.frequency[:-2] + "00"
+            return answer
+
+    async def go(emulated: KenwoodRadio) -> None:
+        async with moving(tmp_path, emulated) as (s, _):
+            assert not await s.radio.move(AWAY + 50)
+            assert int(emulated.frequency) == AWAY and s.radio.paused
+            assert await s.radio.move(HERE)  # Pyrsos had moved it, not the operator
+            assert int(emulated.frequency) == HERE and not s.radio.paused
+
+    with InSteps() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_move_sets_the_mode_again_on_a_radio_with_one_for_each_band(tmp_path: Path) -> None:
+    class ByBand(KenwoodRadio):
+        def _answer(self, command: str) -> str | None:
+            answer = super()._answer(command)
+            if command == f"FA{7_116_000:011d}":
+                self.mode = "1"  # LSB, as it was left there
+            return answer
+
+    async def go(emulated: KenwoodRadio) -> None:
+        async with for_a_modem(tmp_path, emulated, ("USB",)) as radio:
+            assert await radio.use_frequency() == "ok" and radio.works_in == "USB"
+            assert await radio.move(7_116_000)
+            assert emulated.mode == "2" and not radio.paused
+            emulated.mode = "3"  # CW, chosen by the operator on the session's frequency
+            assert not await radio.move(14_074_000)
+            assert emulated.mode == "3" and int(emulated.frequency) == 7_116_000
+
+    with ByBand() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_the_operators_choice_overtakes_a_move_that_waits(tmp_path: Path) -> None:
+    async def go(emulated: KenwoodRadio) -> None:
+        async with moving(tmp_path, emulated) as (s, _):
+            controller = s.radio.controller
+            assert controller is not None
+            controller.holds.add("mode")  # a choice of the operator under way
+            asked = asyncio.create_task(s.radio.move(AWAY))
+            await asyncio.sleep(0.2)
+            s.radio.work_on(7_116_000)
+            controller.holds.discard("mode")
+            assert not await asked and int(emulated.frequency) == HERE
+            assert s.radio.session_hz is None and s.radio.works_on_hz == 7_116_000
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_tune_waits_for_the_end_of_a_transaction_without_holding_it(tmp_path: Path) -> None:
+    async def go(emulated: KenwoodRadio) -> None:
+        async with working(tmp_path, emulated) as s:
+            controller = s.radio.controller
+            assert controller is not None
+            under_way = True
+            s.radio.transaction = lambda: under_way
+            asked = asyncio.create_task(s.radio.tune(HERE))
+            await asyncio.sleep(0.3)
+            assert not asked.done() and not controller.holds  # its bursts still go out
+            await controller.request(request(500))
+            with pytest.raises(TxDenied, match="busy"):
+                async with s.radio.quiet("levels"):
+                    pass
+            under_way = False
+            assert await (await asked) and emulated.tunes == 1
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))

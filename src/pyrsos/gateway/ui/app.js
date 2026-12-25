@@ -52,6 +52,7 @@ const state = {
   asked: null, // the frequency that waits for the word that a session ends
   channelBusy: false, // as last asked, while a call waits
   channelTimer: null,
+  moves: new Map(), // session -> what became of its last change of frequency
   pausedByOperator: false,
   pausing: false, // asked, and the transmission under way is not over yet
   mode: "station", // or "setup", while the gateway has no station file
@@ -315,14 +316,15 @@ function modeName(mode) {
 // The operator owns the radio: a dial elsewhere is no fault, and Pyrsos waits
 // (decision 0119).
 function frequencyText(r) {
-  if (!r.paused) return "Pyrsos works on " + khz(r.works_on_hz) + (r.mode ? ", " + modeName(r.mode) : "")
+  const place = r.session_hz === null ? r.works_on_hz : r.session_hz;
+  if (!r.paused) return "Pyrsos works on " + khz(place) + (r.session_hz === null ? "" : " for this session") + (r.mode ? ", " + modeName(r.mode) : "")
     + (r.robust_only ? ", with the narrow signal only" : "");
-  if (r.dial_hz !== null && r.dial_hz === r.works_on_hz) {
+  if (r.dial_hz !== null && r.dial_hz === place) {
     return "Paused. The radio is in " + modeName(r.mode) + ". Pyrsos works in " + modeName(r.works_in) + " and goes on when the radio is in it again.";
   }
   const dial = r.dial_hz === null ? "The dial was not read yet." : "The dial is at " + khz(r.dial_hz) + ".";
   return "Paused. " + dial + (r.works_on_hz === null ? " No frequency was chosen yet."
-    : " Pyrsos works on " + khz(r.works_on_hz) + " and goes on when the dial is back.");
+    : " Pyrsos works on " + khz(place) + " and goes on when the dial is back.");
 }
 
 // The band is Pyrsos-IM's choice of a calling frequency; the gateway sets the radio.
@@ -337,7 +339,7 @@ function renderBand(r) {
   $("usebutton").hidden = state.role !== "operator" || r.dial_hz === null || !(r.paused || !r.mode_fits);
   if (state.asked || state.settingRadio) return; // the question stays until it is answered
   $("endbutton").hidden = true;
-  $("bandresult").textContent = r.works_on_hz === null ? "" : r.paused ? frequencyText(r) : modeText(r);
+  $("bandresult").textContent = r.works_on_hz === null ? "" : r.paused || r.session_hz !== null ? frequencyText(r) : modeText(r);
 }
 
 function modeText(r) {
@@ -584,6 +586,7 @@ function openStream() {
   };
   socket.onmessage = (message) => {
     const event = JSON.parse(message.data);
+    if (event.type.startsWith("session.")) moveEvent(event.type.slice(8), event.data);
     if (event.type === "hello") {
       const resumed = state.run === event.run;
       state.run = event.run;
@@ -697,8 +700,9 @@ function sessionLabel(s) {
     request_received: "Being called",
     accepted: "Answering",
     connected: "Connected",
-    recovering: "Recovering",
-    closing: "Closing",
+    link_recovery: "Recovering",
+    qsy: "Changing frequency",
+    disconnecting: "Closing",
     closed: "Closed",
   };
   return labels[s.state] || s.state;
@@ -776,6 +780,7 @@ function renderPeerState() {
   const connectButton = $("peerconnect");
   connectButton.hidden = true;
   $("sendanyway").hidden = true;
+  renderMove();
   if (!state.peer) {
     $("peerstate").textContent = "";
     return;
@@ -797,6 +802,76 @@ function renderPeerState() {
       connectButton.hidden = false;
     }
   }
+}
+
+// The two stations of a session go to another frequency together (decision 0133). What
+// happened is told by the session's events, and stays until the next move or session.
+function renderMove() {
+  const session = state.peer ? sessionWith(state.peer) : null;
+  const told = session && state.moves.get(session.id);
+  const may = !!session && session.can_move && state.role === "operator" && !(told && told.under_way);
+  $("movebutton").hidden = !may || !$("moveform").hidden;
+  if (!may) $("moveform").hidden = true;
+  $("movestate").hidden = !told;
+  if (!told) return;
+  $("movestate").replaceChildren(told.text);
+  if (may && told.again) $("movestate").append(" ", button("Try again", () => askToMove(session, told.hz)));
+}
+
+function tellMove(id, change) {
+  state.moves.set(id, { ...state.moves.get(id), under_way: false, again: false, ...change });
+  renderMove();
+}
+
+async function askToMove(session, hz) {
+  $("moveform").hidden = true;
+  tellMove(session.id, { hz, under_way: true, text: "Asking " + session.peer + " to go to " + khz(hz) + "…" });
+  const result = await api("POST", "/api/v1/sessions/" + session.id + "/move", { frequencies_hz: [hz] }).catch(() => null);
+  if (result && result.status === 202) return; // the events say the rest
+  const refused = result && result.data.detail;
+  tellMove(session.id, {
+    text: !result ? "The gateway did not answer." : refused === "paused" ? "The station is paused."
+      : refused === "moving" ? "The two stations are already changing frequency."
+      : refused === "cannot_move" ? "The session cannot change its frequency now." : detail(result),
+  });
+}
+
+function moveEvent(kind, data) {
+  const { id, peer } = data;
+  const told = state.moves.get(id);
+  const there = told && told.hz ? khz(told.hz) : "the other frequency";
+  const failed = "The move to " + there + " didn't work. ";
+  const texts = {
+    qsy_moved: "You are both on " + (told && told.hz ? there : "the new frequency") + " now.",
+    qsy_no_answer: peer + " did not answer. You are both where you were.",
+    qsy_not_committed: peer + " did not answer. You are where you were.",
+    qsy_rejected: peer + " cannot go to " + there + ". You are both where you were.",
+    qsy_refused: "Close the other sessions first.",
+    qsy_retune_failed: failed + "Going back…",
+    qsy_rendezvous_failed: failed + "Going back…",
+    qsy_stranded: failed + "The radio is not where Pyrsos had it, so the station is paused. Choose a frequency to go on.",
+  };
+  if (kind === "resumed" && told && told.returning) {
+    tellMove(id, { returning: false, again: !!told.hz, text: failed + "You are both back." });
+  } else if (kind === "closed" || kind === "cancelled") {
+    state.moves.delete(id);
+  } else if (texts[kind]) {
+    const returning = kind === "qsy_retune_failed" || kind === "qsy_rendezvous_failed";
+    const again = !!(told && told.hz) && !returning && kind !== "qsy_moved" && kind !== "qsy_stranded";
+    tellMove(id, { text: texts[kind], returning, again, under_way: returning });
+  }
+}
+
+function openMove() {
+  $("moveform").hidden = false;
+  $("movebutton").hidden = true;
+  $("movekhz").focus();
+}
+
+function submitMove(event) {
+  event.preventDefault();
+  const session = sessionWith(state.peer);
+  if (session) askToMove(session, Math.round(Number($("movekhz").value) * 1000));
 }
 
 function calling(session) {
@@ -1529,6 +1604,9 @@ document.addEventListener("DOMContentLoaded", () => {
   $("endbutton").addEventListener("click", () => useFrequency(state.asked, true));
   $("pausebutton").addEventListener("click", pauseOrContinue);
   $("sendanyway").addEventListener("click", sendAnyway);
+  $("movebutton").addEventListener("click", openMove);
+  $("moveform").addEventListener("submit", submitMove);
+  $("movecancel").addEventListener("click", () => { $("moveform").hidden = true; renderMove(); });
   $("leveladvanced").addEventListener("toggle", watchLevels);
   $("receive").addEventListener("input", () => levelMoved("receive", "receivetext"));
   $("receive").addEventListener("change", () => setLevel("receive", Number($("receive").value)));

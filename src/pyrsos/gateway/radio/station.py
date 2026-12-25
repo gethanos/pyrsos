@@ -31,9 +31,18 @@ is the connection manager (Guide 4.1):
   turned the dial, or one he picked, to which the dial is then set. While the dial is
   elsewhere, or none was chosen, Pyrsos is **paused**: a state of its
   own, no fault and no inhibit, in which the station's bursts are held back. It goes
-  on by itself once the dial is back, and never follows or moves the dial by itself.
+  on by itself once the dial is back, and never follows the dial by itself; only a
+  session's move changes it.
   Each read of the dial counts: the health reads', the controller's own before it
   keys, and a tune's.
+- **Moves** (decision 0133). A session's QSY moves the dial (``move``) and brings it
+  back. While it is away, ``session_hz`` says where, and Pyrsos works there; the
+  frequency the operator chose stays the one it calls on. A move, or the return, that
+  finds the dial or the mode changed by hand leaves the radio as it is and fails. After
+  a failed return Pyrsos is paused until the dial is where the station calls, or the
+  operator chooses. The dial may be read on its way during a move, which is no pause.
+  A tune, a test of the levels and a choice by the operator wait for the end of the
+  transaction or say that the radio is busy.
 - **Tunes.** ``tune`` starts the radio's own tuner on the operator's request,
   under a grant like any transmission (spec 13.2, 13.3; decision 0090): on the
   frequency the operator names, the key-down limit reserved in the duty cycle.
@@ -211,6 +220,10 @@ class StationRadio:
         # hears where the station may work: that frequency, or None while paused
         self.on_working: Callable[[int | None], None] | None = None
         self._working_hz: int | None = None  # as last told
+        self.session_hz: int | None = None  # where a session has moved the station
+        self._on_the_way = False  # a move is setting the dial
+        self._left_at: int | None = None  # where a move that failed left the dial
+        self.transaction: Callable[[], bool] = lambda: False  # a QSY is under way
         self.settings = settings
         self.clock = clock
         self.policy = policy
@@ -286,11 +299,16 @@ class StationRadio:
             raise TxDenied("radio_unhealthy")
         if self._tune_asked:
             raise TxDenied("busy")
+        self._tune_asked = True
+        try:
+            await self._until_moved()
+        except BaseException:
+            self._tune_asked = False
+            raise
         limit_ms = self.policy.duty.max_keydown_ms
         request = TxRequest(
             TUNE_CARRIER, frequency_hz, TUNE_PASSBAND_HZ, limit_ms, by_hand=True, anyway=anyway
         )
-        self._tune_asked = True
         self.controller.holds.add("tune")
         try:
             grant = await self._tune_grant(self.controller, request)
@@ -316,6 +334,11 @@ class StationRadio:
     async def _until_idle(self, controller: TxController) -> None:
         """Until the transmission under way is over and PTT was read back."""
         while not controller.idle:
+            await asyncio.sleep(WAIT_S)
+
+    async def _until_moved(self) -> None:
+        """Until no QSY is under way: a held station would miss its times."""
+        while self.transaction():
             await asyncio.sleep(WAIT_S)
 
     def _tune_over(self, controller: TxController) -> None:
@@ -377,7 +400,7 @@ class StationRadio:
         operator's own turn. Raises TxDenied while another has it."""
         if self.controller is None:
             raise TxDenied("radio_unhealthy")
-        if name in self.controller.holds:
+        if name in self.controller.holds or self.transaction():
             raise TxDenied("busy")
         self.controller.holds.add(name)
         try:
@@ -431,8 +454,13 @@ class StationRadio:
         """The radio is not where the operator had Pyrsos work, or he has not yet
         chosen: the dial is on another frequency, or the radio in another mode."""
         return self.modem and (
-            self.works_on_hz is None or self.frequency_hz != self.works_on_hz or self.other_mode
+            self.works_on_hz is None or self.frequency_hz != self.place_hz or self.other_mode
         )
+
+    @property
+    def place_hz(self) -> int | None:
+        """Where Pyrsos works now: on a session's frequency, or where the operator chose."""
+        return self.works_on_hz if self.session_hz is None else self.session_hz
 
     @property
     def other_mode(self) -> bool:
@@ -446,11 +474,14 @@ class StationRadio:
         """The frequency the operator chose and the radio's mode there, now or before the
         gateway was started again; None: none was ever chosen, or no mode was read."""
         self.works_on_hz, self.works_in = frequency_hz, mode
-        self._tell_working()
+        self.session_hz = self._left_at = None
+        self._tell_working(again=True)
 
     def _tell_working(self, again: bool = False) -> None:
         """Tells a change; ``again``: also that the station still works there."""
-        working_hz = None if self.paused else self.works_on_hz
+        if self._on_the_way:
+            return
+        working_hz = None if self.paused else self.place_hz
         if working_hz != self._working_hz or (again and working_hz is not None):
             self._working_hz = working_hz
             if self.on_working is not None:
@@ -465,7 +496,7 @@ class StationRadio:
         frequency stays where its dial reads, and Pyrsos where it worked."""
         if self.controller is None or self.ptt is None or not self.ptt.healthy:
             return "radio_unhealthy"
-        if not self.controller.idle:
+        if not self.controller.idle or self._on_the_way:
             return "radio_busy"
         self.controller.holds.add("mode")  # nothing is keyed while the mode changes
         try:
@@ -483,6 +514,50 @@ class StationRadio:
             self.controller.holds.discard("mode")
         self.work_on(self.frequency_hz, self.mode)
         return "ok"
+
+    async def move(self, dial_hz: int) -> bool:
+        """Moves the dial for a session's QSY, or back (spec 12). False when the radio
+        is not there with the mode Pyrsos works in: it did not take the frequency or
+        does not answer, or it was not where Pyrsos had it, which only the operator
+        changes back. After a return the station belongs where it calls, wherever the
+        dial is."""
+        controller = self.controller
+        chosen_hz = self.works_on_hz
+        returning = dial_hz == chosen_hz
+        try:
+            if controller is None or self.ptt is None or not self.ptt.healthy:
+                return False
+            while not controller.idle or "mode" in controller.holds:
+                await asyncio.sleep(WAIT_S)
+            if self.works_on_hz != chosen_hz:  # the operator chose another meanwhile
+                return False
+            self._on_the_way = True
+            return await self._go_to(dial_hz)
+        except RigctldError:
+            return False
+        finally:
+            self._on_the_way = False
+            if returning:
+                self.session_hz = None
+            self._tell_working()
+
+    async def _go_to(self, dial_hz: int) -> bool:
+        assert self.ptt is not None
+        client = await self.ptt.connection()
+        await self._read_health()
+        there = self.frequency_hz == dial_hz and not self.other_mode
+        if self.paused and not there and self.frequency_hz != self._left_at:
+            return False  # the operator turned the dial, or chose another mode
+        if not await self._set_dial(client, dial_hz):
+            self._left_at = self.frequency_hz
+            return False
+        if self.other_mode:  # some radios keep a mode for each band
+            await self._set_mode(client)
+            if not await self._set_dial(client, dial_hz):
+                self._left_at = self.frequency_hz
+                return False
+        self.session_hz, self._left_at = dial_hz, None
+        return not self.paused
 
     async def _set_dial(self, client: RigctldClient, dial_hz: int) -> bool:
         """Sets the dial; True when it reads back there. What the radio answers to the
