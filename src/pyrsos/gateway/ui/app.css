@@ -102,6 +102,10 @@ textarea{resize:vertical}
 #statusbutton{margin-left:auto}
 #statusbutton+#helpbutton{margin-left:14px}
 #helpbutton+#signout{margin-left:14px}
+.moveform{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+.moveform[hidden]{display:none}
+.moveform input{width:9em}
+.movestate{margin:8px 0 0}
 .nomodem{margin:24px auto 0;max-width:520px;padding:14px 18px;border:1px dashed var(--line);border-radius:14px;color:var(--muted)}
 .nomodem[hidden]{display:none}
 .start{margin:24px auto 0;max-width:520px;padding:18px 22px;border:1px solid var(--line);border-radius:14px;background:color-mix(in srgb,var(--panel) 60%,transparent)}

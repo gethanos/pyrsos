@@ -170,7 +170,15 @@
         <span class="muted small" id="peerstate"></span>
         <button class="btn ghost small" id="peerconnect" type="button" hidden></button>
         <button class="btn ghost small" id="sendanyway" type="button" hidden title="Send this call once although something is heard on the channel">Send anyway</button>
+        <button class="btn ghost small" id="movebutton" type="button" hidden title="Go to another frequency together with the other station">Change frequency</button>
       </header>
+      <form class="moveform" id="moveform" hidden>
+        <label for="movekhz">Go together to</label>
+        <input id="movekhz" type="number" min="1" step="any" required> kHz
+        <button class="btn primary small" type="submit">Go</button>
+        <button class="btn ghost small" id="movecancel" type="button">Cancel</button>
+      </form>
+      <p class="small movestate" id="movestate" role="status" hidden></p>
       <p class="nomodem" id="nomodem" hidden>No modem yet. This station controls the radio; messages go over the air once a modem is configured. Messages stored earlier stay readable.</p>
       <div class="start" id="start" hidden>
         <h3>Getting started</h3>
@@ -251,6 +259,8 @@
   <div id="helpradio" hidden>
     <h3>Band</h3>
     <p>Each band has a calling frequency where Pyrsos-IM stations meet. Choosing one sets the radio's dial and its mode for data. To work elsewhere, turn the dial there and press <i>Use the dial's frequency</i>. If the dial is moved, the station pauses until it is back.</p>
+    <h3>Another frequency for a session</h3>
+    <p><i>Change frequency</i>, in an open conversation, asks the other station to go to another frequency with you, so that the calling frequency stays free. It takes a minute or two. If the two stations don't find each other there, both come back by themselves. When the session ends, your radio returns to the calling frequency. The station that opened the session can ask, and both stations need this turned on in their station files.</p>
     <h3>Levels</h3>
     <p>The gateway sets how loud it hears the radio. What it sends to the radio starts low. <i>Check the transmit level</i>, under <i>Status</i>, finds the right level with a dummy load.</p>
   </div>
