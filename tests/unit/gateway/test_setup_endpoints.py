@@ -179,6 +179,7 @@ def test_the_browser_and_the_terminal_write_the_same_file(store: Store, tmp_path
         load_profiles(),
         found,
         Tester(),
+        modem_missing=lambda: None,  # as in setup_mode: not what this computer has
     ).run(path, parse_args([str(path)]))
     assert view["file"] == path.read_text(encoding="utf-8")
     assert view["checklist"][0] == "SET > Connectors > DATA MOD: USB"
