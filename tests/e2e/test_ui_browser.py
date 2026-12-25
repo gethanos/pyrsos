@@ -305,6 +305,79 @@ def test_the_operator_sees_the_pause_and_chooses_the_frequency(demo) -> None:  #
         browser.close()
 
 
+def test_the_operator_pauses_and_the_page_waits_for_the_burst(demo) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0130, with the answers of a gateway on a real radio in place of the demo's:
+    # the page says Paused only once the gateway has answered.
+    port, (token, _) = demo
+    now = {"paused": False, "paused_by_operator": False}
+    waiting: list[Any] = []
+
+    def status(route: Any) -> None:
+        route.fulfill(json={**route.fetch().json(), "radio": "rigctld", **now})
+
+    def go_on(route: Any) -> None:
+        now.update(paused=False, paused_by_operator=False)
+        route.fulfill(json={"paused_by_operator": False, "transmit": "ok"})
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page(viewport={"width": 400, "height": 800})
+        errors: list[str] = []
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        a.route("**/api/v1/status", status)
+        a.route("**/api/v1/radio/pause", waiting.append)
+        a.route("**/api/v1/radio/continue", go_on)
+        sign_in(a, port, token)
+        assert a.inner_text("#pausebutton") == "Pause"
+        assert a.evaluate("document.documentElement.scrollWidth") <= 400  # on a phone, too
+        a.click("#pausebutton")
+        a.locator("#transmit", has_text="Pausing...").wait_for(timeout=10_000)
+        assert a.is_disabled("#pausebutton") and len(waiting) == 1
+        now.update(paused=True, paused_by_operator=True)  # the transmission is over
+        waiting[0].fulfill(json={"paused_by_operator": True, "transmit": "ok"})
+        a.locator("#pausebutton", has_text="Continue").wait_for(timeout=10_000)
+        assert a.inner_text("#transmit") == "Paused"
+        a.click("#pausebutton")
+        a.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
+        assert a.inner_text("#pausebutton") == "Pause" and not errors
+        browser.close()
+
+
+def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0130: offered only while a call waits on a busy channel.
+    port, (token, _) = demo
+    channel = {"channel_busy": False}
+    posted: list[str] = []
+
+    def anyway(route: Any) -> None:
+        posted.append(route.request.url)
+        channel["channel_busy"] = False
+        route.fulfill(status=202, json={"id": 1, "state": "sending"})
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page()
+        errors: list[str] = []
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        a.route(
+            "**/api/v1/status",
+            lambda route: route.fulfill(json={**route.fetch().json(), **channel}),
+        )
+        a.route("**/api/v1/sessions/*/send-anyway", anyway)
+        sign_in(a, port, token)
+        a.fill("#connectform input", "QK1A")
+        a.click("#connectform button")
+        a.locator("#peerstate", has_text="Calling").wait_for(timeout=10_000)
+        assert a.is_hidden("#sendanyway")
+        channel["channel_busy"] = True
+        a.locator("#sendanyway").wait_for(timeout=10_000)
+        assert "The channel is busy" in a.inner_text("#peerstate")
+        a.click("#sendanyway")
+        a.locator("#sendanyway").wait_for(state="hidden", timeout=10_000)
+        assert len(posted) == 1 and not errors
+        browser.close()
+
+
 def test_a_browser_that_cannot_launch_skips_unless_one_is_required(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

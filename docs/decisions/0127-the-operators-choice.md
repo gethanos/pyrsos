@@ -32,7 +32,7 @@
 ## What follows
 
 This note and the specification state the rules. The code follows them for the frequency and the tune in the
-gateway (decision 0119) and for the operator's own candidates in a QSY. The tune during a session comes next.
-Until then the gateway refuses a tune during a session (decision 0090).
+gateway (decision 0119), for the operator's own candidates in a QSY, and for the tune during a session (decision
+0130).
 
 Unchanged: QSY is used on the air only after the review of M8.

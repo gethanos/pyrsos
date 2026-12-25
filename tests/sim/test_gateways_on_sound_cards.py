@@ -290,6 +290,11 @@ def test_a_dial_turned_away_and_back_is_noticed_between_transmissions(
     with_one(tmp_path, test)
 
 
+def moved(path: Path, radio: KenwoodRadio) -> None:
+    """The same station with another emulated radio."""
+    path.write_text(re.sub(r"serial = .*", f'serial = {{ id = "{radio.path}" }}', path.read_text()))
+
+
 def test_nothing_is_sent_until_a_frequency_was_chosen_and_the_choice_is_kept(
     server: SoundServer, tmp_path: Path
 ) -> None:
@@ -310,10 +315,7 @@ def test_nothing_is_sent_until_a_frequency_was_chosen_and_the_choice_is_kept(
 
     with_one(tmp_path, test, choose=False)
     with KenwoodRadio() as radio:
-        path = tmp_path / "a/station.toml"
-        path.write_text(
-            re.sub(r"serial = .*", f'serial = {{ id = "{radio.path}" }}', path.read_text())
-        )
+        moved(tmp_path / "a/station.toml", radio)
         assert asyncio.run(again(radio, "00014074000")) == Dial(14_074_000, 14_074_000, False)
         assert asyncio.run(again(radio, "00007100000")) == Dial(7_100_000, 14_074_000, True)
 
@@ -357,3 +359,100 @@ def test_a_missing_card_leaves_the_gateway_running_and_the_modem_unavailable(
 
     with KenwoodRadio() as radio:
         asyncio.run(go(radio))
+
+
+def test_a_pause_holds_a_call_and_is_kept_over_a_restart(
+    server: SoundServer, tmp_path: Path
+) -> None:
+    # Decision 0130: what is under way ends by itself before the answer, the repeats
+    # of the call wait, and only the operator ends the pause.
+    async def test(a: Gateway) -> None:
+        await calling(a)
+        answer = await a.http.post("/api/v1/radio/pause")
+        assert answer.json() == {"paused_by_operator": True, "transmit": "ok"}
+        assert not a.radio.transmitting and a.controller.idle
+        keyed = a.radio.heard.count("TX")
+        await until(lambda: "radio refused: held" in a.refused, 60, "a refusal")
+        assert a.radio.heard.count("TX") == keyed
+
+    async def again(radio: KenwoodRadio) -> None:
+        async with gateway(tmp_path / "a/station.toml", radio, choose=False) as a:
+            assert a.running.gateway.dial().paused_by_operator
+            assert (await a.http.post("/api/v1/sessions", json={"peer": "QK1A"})).is_success
+            await until(lambda: "radio refused: held" in a.refused, 30, "a refusal")
+            assert "TX" not in a.radio.heard
+            assert (await a.http.post("/api/v1/radio/continue")).is_success
+            await until(lambda: a.radio.transmitting, 60, f"the call {a.refused}")
+            assert not a.running.started.store.paused()
+
+    with_one(tmp_path, test)
+    with KenwoodRadio() as radio:
+        moved(tmp_path / "a/station.toml", radio)
+        asyncio.run(again(radio))
+
+
+@pytest.mark.timeout(300)
+def test_a_session_goes_on_after_a_tune(server: SoundServer, tmp_path: Path) -> None:
+    # Decision 0130: asked for while the station transmits in a session. The message
+    # arrives after it, in the same session.
+    async def go(radio_a: KenwoodRadio, radio_b: KenwoodRadio) -> None:
+        path = station_file(tmp_path, "a", radio_a)
+        path.write_text(path.read_text() + '[tuner]\nkind = "builtin"\n')
+        async with (
+            gateway(path, radio_a) as a,
+            gateway(station_file(tmp_path, "b", radio_b), radio_b) as b,
+        ):
+            for station in (a, b):
+                await until(lambda s=station: s.modem.unavailable is None, 10, "the card open")
+            assert (await a.http.post("/api/v1/sessions", json={"peer": "QD1ABC"})).is_success
+            (session,) = a.modem.runtime.sessions.values()
+            await until(lambda: session.state.phase is Phase.CONNECTED, 90, "the session")
+            text = "το μήνυμα περιμένει " * 12
+            answer = await a.http.post(
+                "/api/v1/messages",
+                json={"to": "QD1ABC", "text": text.strip()},
+                headers={"Idempotency-Key": "one"},
+            )
+            assert answer.status_code == 202
+            await until(lambda: radio_a.transmitting, 60, f"a burst {a.refused}")
+            answer = await a.http.post("/api/v1/radio/tune", json={"frequency_hz": 14_074_000})
+            assert answer.status_code == 202, answer.text
+            events = a.running.gateway.events.kept
+            await until(
+                lambda: any(e.type == "radio.tune_completed" for e in events), 20, "the tune"
+            )
+            assert radio_a.tunes == 1 and await b.inbox() == []
+
+            async def arrived() -> bool:
+                return await b.inbox() == [text.strip()]
+
+            await until(arrived, 150, f"the message at B {a.refused}")
+            assert session.state.phase is Phase.CONNECTED and a.controller.inhibited is None
+
+    with KenwoodRadio() as radio_a, KenwoodRadio() as radio_b:
+        asyncio.run(go(radio_a, radio_b))
+
+
+def test_a_call_goes_out_over_a_noise_when_the_operator_says_so(
+    server: SoundServer, tmp_path: Path
+) -> None:
+    # Decision 0130: a noise that starts after the modem and does not end.
+    async def test(a: Gateway) -> None:
+        await until(lambda: a.modem.unavailable is None, 10, "the card open")
+        await until(lambda: a.controller.channel[0] is False, 20, "a quiet channel")
+        with server.noise("b"):
+            await until(lambda: a.controller.channel[0] is True, 20, "the noise")
+            answer = await a.http.post("/api/v1/sessions", json={"peer": "QK1A"})
+            key = answer.json()["id"]
+            await asyncio.sleep(5)
+            assert "TX" not in a.radio.heard
+            assert (await a.http.get("/api/v1/status")).json()["channel_busy"] is True
+            sent = await a.http.post(f"/api/v1/sessions/{key}/send-anyway")
+            assert sent.status_code == 202, sent.text
+            await until(lambda: a.radio.transmitting, 10, f"the call {a.refused}")
+            await until(lambda: a.controller.idle, 15, "its end")
+            await asyncio.sleep(10)
+            assert a.radio.heard.count("TX") == 1  # its repeats wait
+        await until(lambda: a.radio.heard.count("TX") > 1, 60, f"a repeat {a.refused}")
+
+    with_one(tmp_path, test)

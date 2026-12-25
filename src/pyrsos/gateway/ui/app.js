@@ -45,6 +45,10 @@ const state = {
   socket: null,
   retryMs: 1000,
   reloadTimer: null,
+  channelBusy: false, // as last asked, while a call waits
+  channelTimer: null,
+  pausedByOperator: false,
+  pausing: false, // asked, and the transmission under way is not over yet
   mode: "station", // or "setup", while the gateway has no station file
 };
 
@@ -102,6 +106,7 @@ function showLogin(message) {
   $("helpbutton").hidden = true;
   $("statusbutton").hidden = true;
   $("stopbutton").hidden = true;
+  $("pausebutton").hidden = true;
   $("transmit").hidden = true;
   $("stream").hidden = true;
   $("call").textContent = "";
@@ -155,6 +160,7 @@ async function showStatus() {
   rows.push(["Modem", !s.modem ? "None yet: no messages over the radio"
     : s.modem_unavailable ? "Unavailable: " + s.modem_unavailable : "Ready"]);
   if (s.modem && r.kind !== "sim") rows.push(["Frequency", frequencyText(r)]);
+  if (r.paused_by_operator) rows.push(["Paused", "By the operator: nothing is sent by itself until Continue is pressed"]);
   rows.push(["Transmit", r.transmit === "ok" ? "Ready" : "Inhibited: " + r.transmit]);
   rows.push(["Gateway", s.version + (s.commit ? " (" + s.commit + ")" : "")]);
   $("statusactions").hidden = r.kind === "sim" || r.transmit === "ok" || s.you.role !== "operator";
@@ -229,6 +235,24 @@ async function stopTransmitting() {
   await reloadAll();
 }
 
+// Nothing is sent by itself until Continue (decision 0130). The gateway answers a
+// pause once the transmission under way is over, and only then the page says Paused.
+async function pauseOrContinue() {
+  const button = $("pausebutton");
+  const wanted = !state.pausedByOperator;
+  button.disabled = true;
+  if (wanted) $("transmit").textContent = "Pausing...";
+  state.pausing = wanted;
+  const result = await api("POST", "/api/v1/radio/" + (wanted ? "pause" : "continue")).catch(() => null);
+  state.pausing = false;
+  button.disabled = false;
+  await reloadAll().catch(() => null);
+  if (!result || result.status !== 200) {
+    $("transmit").textContent = (wanted ? "Pause" : "Continue") + " refused: " + (result ? detail(result) : "the gateway did not answer");
+    $("transmit").className = "pill bad";
+  }
+}
+
 async function recoverTransmit() {
   $("recoverbutton").disabled = true;
   $("statusresult").textContent = "Reading PTT back from the radio...";
@@ -262,10 +286,14 @@ async function reloadAll(status) {
   // Stopping is for any user or operator of a real radio; recovery is the
   // operator's, in Status (decision 0096).
   $("stopbutton").hidden = s.radio !== "rigctld" || state.role === "viewer";
+  state.pausedByOperator = s.paused_by_operator;
+  $("pausebutton").hidden = s.radio !== "rigctld" || !s.modem || state.role !== "operator";
+  $("pausebutton").textContent = s.paused_by_operator && !state.pausing ? "Continue" : "Pause";
   const transmit = $("transmit");
   transmit.hidden = false;
   transmit.textContent = s.transmit !== "ok" ? "Transmit inhibited: " + s.transmit
-    : s.paused ? "Paused: see Status" : "Transmit ready";
+    : state.pausing ? "Pausing..."
+    : s.paused_by_operator ? "Paused" : s.paused ? "Paused: see Status" : "Transmit ready";
   transmit.className = "pill " + (s.transmit !== "ok" ? "bad" : s.paused ? "" : "ok");
   $("connectform").hidden = state.role !== "operator" || !s.modem;
   await Promise.all([loadStations(), loadSessions(), loadMessages()]);
@@ -508,6 +536,7 @@ function sessionLabel(s) {
 function renderSessions() {
   renderStations(); // sessions are shown with their stations
   renderThread(); // the conversation's state and its messages' labels follow them
+  watchChannel();
 }
 
 function peers() {
@@ -575,6 +604,7 @@ function sessionWith(peer) {
 function renderPeerState() {
   const connectButton = $("peerconnect");
   connectButton.hidden = true;
+  $("sendanyway").hidden = true;
   if (!state.peer) {
     $("peerstate").textContent = "";
     return;
@@ -583,7 +613,9 @@ function renderPeerState() {
   if (session && session.state === "connected") {
     $("peerstate").textContent = "Connected";
   } else if (session) {
-    $("peerstate").textContent = sessionLabel(session) + "…";
+    const waits = calling(session) && state.channelBusy;
+    $("peerstate").textContent = sessionLabel(session) + "…" + (waits ? " The channel is busy." : "");
+    $("sendanyway").hidden = !waits || state.role !== "operator";
   } else if (!state.modem) {
     $("peerstate").textContent = "No modem: no session can open";
   } else {
@@ -594,6 +626,37 @@ function renderPeerState() {
       connectButton.hidden = false;
     }
   }
+}
+
+function calling(session) {
+  return session.state === "request_sent" && !session.responder;
+}
+
+// While a call waits, the page asks whether the channel is busy, so that the operator
+// can send it anyway (decision 0130).
+function watchChannel() {
+  if (state.channelTimer !== null || !state.sessions.some(calling)) return;
+  state.channelTimer = setTimeout(async () => {
+    state.channelTimer = null;
+    const result = await api("GET", "/api/v1/status").catch(() => null);
+    if (result && result.status !== 200) return; // signed out
+    state.channelBusy = !!result && result.data.channel_busy;
+    renderPeerState();
+    watchChannel();
+  }, 1000);
+}
+
+async function sendAnyway() {
+  const session = sessionWith(state.peer);
+  if (!session) return;
+  $("sendanyway").disabled = true;
+  const result = await api("POST", "/api/v1/sessions/" + session.id + "/send-anyway").catch(() => null);
+  $("sendanyway").disabled = false;
+  $("sendanyway").hidden = true;
+  $("peerstate").textContent = !result ? "The gateway did not answer."
+    : result.status === 202 ? "Calling… The call goes out in a moment."
+    : result.data.detail === "not_calling" ? "The call is over."
+    : result.data.detail === "paused" ? "The station is paused." : detail(result);
 }
 
 function when(seconds) {
@@ -1260,6 +1323,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("stopbutton").addEventListener("click", stopTransmitting);
   $("recoverbutton").addEventListener("click", recoverTransmit);
   $("usebutton").addEventListener("click", useFrequency);
+  $("pausebutton").addEventListener("click", pauseOrContinue);
+  $("sendanyway").addEventListener("click", sendAnyway);
   $("statusclose").addEventListener("click", () => $("status").close());
   $("helpclose").addEventListener("click", () => $("help").close());
   $("peerconnect").addEventListener("click", () => {

@@ -160,8 +160,10 @@ on Linux. Messages do not pass through a modem yet, so nothing is sent over the 
   ([decision 0117](docs/decisions/0117-the-same-tests-on-the-real-modem.md)). The gateway can run
   the modem on a sound card ([decision 0119](docs/decisions/0119-the-modem-on-sound-cards.md)): two
   gateways exchange messages in real time through virtual cards and emulated radios. The operator
-  chooses the frequency, and Pyrsos pauses while the dial is elsewhere. Setup does not
-  offer it yet, and it has not run on a real card or radio.
+  chooses the frequency, and Pyrsos pauses while the dial is elsewhere. A station can be paused, or its
+  antenna tuned, during a session, which then goes on
+  ([decision 0130](docs/decisions/0130-tune-pause-and-send-anyway.md)). Setup does not offer the
+  modem yet, and it has not run on a real card or radio.
 - **Not yet:** messages over a real radio, and moving off the calling frequency on the air. Those are
   the next milestones, in the [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).
 

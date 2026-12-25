@@ -17,6 +17,8 @@ class TxRequest:
     dial_hz: int
     occupied_hz: tuple[int, int]  # audio passband relative to dial
     est_airtime_ms: int
+    by_hand: bool = False  # the operator's own act, such as a tune: no hold applies
+    anyway: bool = False  # he sends it although the channel is busy (decision 0130)
 
     def __post_init__(self) -> None:
         """The only way to key PTT takes no request that could slip past its

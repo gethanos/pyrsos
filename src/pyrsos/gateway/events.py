@@ -23,7 +23,9 @@ Types, as spec 13.2 names them:
 - ``radio.tune_started``, then ``radio.tune_completed`` or ``radio.tune_failed``:
   a tune of the radio's built-in tuner (decision 0090);
 - ``radio.working`` and ``radio.paused``: the dial is on the frequency the operator
-  chose, or left it (decision 0119);
+  chose, or left it (decision 0119); ``radio.working`` also after a tune there;
+- ``radio.pausing``, then ``radio.paused_by_operator``, and ``radio.continued``: the
+  operator pauses the station and lets it go on (decision 0130);
 - ``link.metrics``: what the modem reports about the link.
 
 What a client sees follows its role: viewers get station, session, radio and

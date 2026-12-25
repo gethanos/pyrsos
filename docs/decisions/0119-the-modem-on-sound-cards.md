@@ -76,7 +76,8 @@ played on to the end, and the burst was reported to the transport as sent.
     never follows or moves the dial by itself, except for a tune the operator asks for. A tune leaves the
     dial where it was made, so the station may be paused after it.
 17. **A session does not come along to another frequency.** Choosing one with a session open says so and
-    needs the operator's word that it ends. While paused, a session is kept within the limits it has.
+    needs the operator's word that it ends. It ends without a frame, since its peer is not there (decision
+    0128). While paused, a session is kept within the limits it has.
 18. **A burst's end is reported as soon as the radio is being unkeyed,** not after the readback, since the
     transport's waits run from there. Nothing keys before the readback is over.
 19. **A burst that the modem refuses after the radio was keyed for it counts as failed,** which has a limit,
@@ -131,5 +132,3 @@ played on to the end, and the burst was reported to the transport as sent.
 - With PTT by CAT, a gateway that is killed leaves the radio keyed (decision 0089). With PTT on RTS or DTR
   the line drops.
 - A dial turned during a transmission is noticed only after it: the radio is not asked anything then.
-- A session that ends because the operator chose another frequency says goodbye there, where its peer does
-  not hear it. The peer notices the loss by itself.

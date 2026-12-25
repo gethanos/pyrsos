@@ -87,7 +87,8 @@ class Dial(NamedTuple):
 
     dial_hz: int | None  # None: not read yet
     works_on_hz: int | None  # None: the operator has not chosen a frequency
-    paused: bool
+    paused: bool  # the dial is elsewhere, or no frequency was chosen
+    paused_by_operator: bool = False  # (decision 0130)
 
 
 @dataclass
@@ -106,8 +107,9 @@ class Gateway:
     clock: Clock | None = None  # the runtime's when there is one
     radio_answers: Callable[[], bool | None] = lambda: None
     # Starts a tune on the radio's built-in tuner; None without one (decision 0090).
-    # Raises TxDenied when the controller refuses it.
-    tune: Callable[[int], Awaitable[Any]] | None = None
+    # The second argument: although the channel is busy. Raises TxDenied when the
+    # controller refuses it.
+    tune: Callable[[int, bool], Awaitable[Any]] | None = None
     # The transmit controller's emergency stop and the operator's recovery
     # (decision 0096); None where no real radio is controlled.
     stop: Callable[[], Awaitable[None]] | None = None
@@ -118,6 +120,14 @@ class Gateway:
     # The operator's choice: Pyrsos works where the dial is now. None without a modem
     # on a real radio.
     use_frequency: Callable[[], Awaitable[str]] | None = None
+    # The operator pauses the station, True, or lets it continue (decision 0130);
+    # returns once no transmission is under way. None as for ``use_frequency``.
+    pause: Callable[[bool], Awaitable[None]] | None = None
+    # Whether the busy detector hears something on the channel now.
+    channel_busy: Callable[[], bool] = lambda: False
+    # Sends a call the operator started although the channel is busy (decision 0130);
+    # returns "ok" or why not. None without a modem on a real radio.
+    send_anyway: Callable[[int], str] | None = None
     _recent: dict[int, deque[int]] = field(default_factory=dict)
 
     def now(self) -> int:
@@ -139,10 +149,11 @@ class MessageIn(BaseModel):
 
 
 class TuneIn(BaseModel):
-    """A frequency and nothing else: never a PTT action (spec 13.2)."""
+    """A frequency, never a PTT action (spec 13.2)."""
 
     model_config = ConfigDict(extra="forbid")
     frequency_hz: int = Field(gt=0, strict=True)  # the radio says what it can do
+    anyway: bool = Field(default=False, strict=True)  # although the channel is busy
 
 
 class UseFrequencyIn(BaseModel):
@@ -370,7 +381,9 @@ def create_app(gw: Gateway) -> FastAPI:
             "transmit": gw.inhibited() or "ok",
             "modem": rt is not None,
             "modem_unavailable": None if rt is None else gw.modem_unavailable(),
-            "paused": gw.dial().paused,
+            "paused": gw.dial().paused or gw.dial().paused_by_operator,
+            "paused_by_operator": gw.dial().paused_by_operator,
+            "channel_busy": gw.channel_busy(),
             "radio": gw.config.radio.kind,  # "sim" in the demo, "rigctld" on a real radio
             "sessions": len(open_sessions),
             "you": {"name": c.name, "role": c.role},
@@ -402,15 +415,14 @@ def create_app(gw: Gateway) -> FastAPI:
     @app.post("/api/v1/radio/tune", status_code=202)
     async def tune(body: TuneIn, c: Operator) -> dict[str, Any]:
         """Starts the radio's built-in tuner on a frequency (spec 13.2): under the
-        transmit controller like any transmission, never during a session. The
-        radio ends its tune; the outcome comes as an event (decision 0090)."""
+        transmit controller like any transmission. A session waits meanwhile and
+        goes on after it (decision 0130). The answer comes when the tune starts or is
+        refused; the radio ends it, and the outcome comes as an event (decision
+        0090)."""
         if gw.tune is None:
             raise HTTPException(409, "no_tuner")
-        rt = gw.runtime
-        if rt is not None and any(s.state.phase.value != "closed" for s in rt.sessions.values()):
-            raise HTTPException(409, "session_active")
         try:
-            await gw.tune(body.frequency_hz)
+            await gw.tune(body.frequency_hz, body.anyway)
         except TxDenied as e:
             raise HTTPException(409, e.reason) from None
         return {"frequency_hz": body.frequency_hz, "state": "tuning"}
@@ -446,6 +458,29 @@ def create_app(gw: Gateway) -> FastAPI:
         )
         raise HTTPException(409, result)
 
+    async def paused(wanted: bool, c: Client) -> dict[str, Any]:
+        gw.modem()  # without one the station sends nothing by itself
+        if gw.pause is None:
+            raise HTTPException(409, "no_radio")
+        await gw.pause(wanted)
+        log.info("%s by %s", "paused" if wanted else "continued", c.name)
+        return {
+            "paused_by_operator": gw.dial().paused_by_operator,
+            "transmit": gw.inhibited() or "ok",
+        }
+
+    @app.post("/api/v1/radio/pause")
+    async def pause(c: Operator) -> dict[str, Any]:
+        """The station sends nothing by itself until ``continue``: the operator
+        changes the antenna, say. The answer comes when the transmission under way is
+        over and PTT was read back. Sessions wait (decision 0130)."""
+        return await paused(True, c)
+
+    @app.post("/api/v1/radio/continue")
+    async def go_on(c: Operator) -> dict[str, Any]:
+        """Ends the operator's pause."""
+        return await paused(False, c)
+
     @app.post("/api/v1/radio/use-frequency")
     async def use_frequency(body: UseFrequencyIn, c: Operator) -> dict[str, Any]:
         """Pyrsos works from now on where the radio's dial is, whatever frequency that
@@ -461,7 +496,7 @@ def create_app(gw: Gateway) -> FastAPI:
         if result != "ok":
             raise HTTPException(409, result)
         for key in left:
-            rt.disconnect(key)
+            rt.leave(key)  # its peer is on the other frequency (decision 0128)
         works_on_hz = gw.dial().works_on_hz
         log.info("%s chose %s Hz", c.name, works_on_hz)
         return {"works_on_hz": works_on_hz, "sessions_ended": len(left)}
@@ -555,6 +590,21 @@ def create_app(gw: Gateway) -> FastAPI:
         if key not in runtime.sessions:
             raise HTTPException(404, "no such session")
         runtime.disconnect(key)
+
+    @app.post("/api/v1/sessions/{key}/send-anyway", status_code=202)
+    async def send_anyway(key: int, c: Operator) -> dict[str, Any]:
+        """The call this station makes in session ``key`` goes out although the busy
+        detector says busy: once, not its repeats (decision 0130)."""
+        runtime, _ = gw.modem()
+        if key not in runtime.sessions:
+            raise HTTPException(404, "no such session")
+        if gw.send_anyway is None:
+            raise HTTPException(409, "no_radio")
+        result = gw.send_anyway(key)
+        if result != "ok":
+            raise HTTPException(409, result)
+        log.info("%s sends the call to %s although busy", c.name, runtime.sessions[key].peer)
+        return {"id": key, "state": "sending"}
 
     @app.get("/api/v1/messages")
     async def messages(

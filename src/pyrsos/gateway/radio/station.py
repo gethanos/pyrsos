@@ -38,7 +38,11 @@ is the connection manager (Guide 4.1):
   frequency the operator names, the key-down limit reserved in the duty cycle.
   The radio ends its tune; PTT read back released completes it. Each tune is
   reported as ``radio.tune_started``, then ``radio.tune_completed`` or
-  ``radio.tune_failed``.
+  ``radio.tune_failed``. From the request to its end the station's own traffic is
+  held (decision 0130), so a tune during a session waits for the burst under way
+  and the session goes on after it.
+- **Pause.** ``pause`` holds the station's own traffic until the operator lets it
+  continue (decision 0130).
 - **Faults** go to the gateway's fault log, which logs and publishes them
   (``radio.fault``, ``radio.recovered``). A radio fault clears only when the
   radio answers and transmission is no longer inhibited: an answer alone says
@@ -88,6 +92,9 @@ LISTEN_MS = 300  # a channel this long quiet before the station keys (spec 13.3)
 TUNE_CARRIER = -2  # the channel profile a tune is authorized under (the PTT test's is -1)
 # A tune's carrier, around the dial: its exact place is the radio's.
 TUNE_PASSBAND_HZ = (-3_000, 3_000)
+TUNE_WAIT_MS = 10_000  # for a busy channel to become quiet, such as after the peer's burst
+WAITS_FOR = frozenset({"channel_busy", "listen", "channel_unknown"})
+WAIT_S = 0.1  # between two looks at the radio or the channel
 
 
 def authorizes_nothing() -> TxPolicy:
@@ -196,6 +203,7 @@ class StationRadio:
         # hears ("radio.tune_started" and the rest, what it says) for each tune
         self.on_tune: Callable[[str, dict[str, Any]], object] | None = None
         self._tunes: set[asyncio.Task[bool]] = set()
+        self._tune_asked = False  # one tune at a time, from its request to its end
         self.frequency_hz: int | None = None  # what the last health read found
         self._lost = asyncio.Event()
         self._lost_reason = ""
@@ -243,22 +251,64 @@ class StationRadio:
 
     # ----------------------------------------------------------------- tune
 
-    async def tune(self, frequency_hz: int) -> asyncio.Task[bool]:
-        """Starts the radio's tuner on ``frequency_hz`` (spec 13.2): raises TxDenied
-        with the controller's reason when it may not transmit there now; otherwise
+    async def tune(self, frequency_hz: int, anyway: bool = False) -> asyncio.Task[bool]:
+        """Starts the radio's tuner on ``frequency_hz`` (spec 13.2), after the burst
+        under way and, unless ``anyway``, once the channel is quiet: raises TxDenied
+        with the controller's reason when it may not transmit there; otherwise
         returns the running tune, True once PTT reads back released."""
         if self.controller is None:
             raise TxDenied("radio_unhealthy")
+        if self._tune_asked:
+            raise TxDenied("busy")
         limit_ms = self.policy.duty.max_keydown_ms
-        request = TxRequest(TUNE_CARRIER, frequency_hz, TUNE_PASSBAND_HZ, limit_ms)
-        grant = await self.controller.request(request)
+        request = TxRequest(
+            TUNE_CARRIER, frequency_hz, TUNE_PASSBAND_HZ, limit_ms, by_hand=True, anyway=anyway
+        )
+        self._tune_asked = True
+        self.controller.holds.add("tune")
+        try:
+            grant = await self._tune_grant(self.controller, request)
+        except BaseException:
+            self._tune_over(self.controller)
+            raise
         task = asyncio.get_running_loop().create_task(self._tuning(grant, frequency_hz))
         self._tunes.add(task)
         task.add_done_callback(self._tunes.discard)
         return task
 
+    async def _tune_grant(self, controller: TxController, request: TxRequest) -> Grant:
+        await self._until_idle(controller)
+        until_ms = self.clock.monotonic_ms() + TUNE_WAIT_MS
+        while True:
+            try:
+                return await controller.request(request)
+            except TxDenied as e:
+                if e.reason not in WAITS_FOR or self.clock.monotonic_ms() >= until_ms:
+                    raise
+            await asyncio.sleep(WAIT_S)
+
+    async def _until_idle(self, controller: TxController) -> None:
+        """Until the transmission under way is over and PTT was read back."""
+        while not controller.idle:
+            await asyncio.sleep(WAIT_S)
+
+    def _tune_over(self, controller: TxController) -> None:
+        self._tune_asked = False
+        controller.holds.discard("tune")
+
     async def _tuning(self, grant: Grant, frequency_hz: int) -> bool:
+        """The tune, and the station's own traffic again after it. What the modem
+        heard during the carrier says nothing about the channel, so it is told anew
+        where it works."""
+        try:
+            return await self._run_tune(grant, frequency_hz)
+        finally:
+            self._tune_over(grant.controller)
+            self._tell_working(again=True)
+
+    async def _run_tune(self, grant: Grant, frequency_hz: int) -> bool:
         self._tell("radio.tune_started", {"frequency_hz": frequency_hz})
+        self._dial_read(frequency_hz)  # what is heard from now on is heard there
         try:
             done = await grant.tune()
         except TxDenied as e:
@@ -268,7 +318,6 @@ class StationRadio:
             self._tell("radio.tune_failed", failed)
             return False
         if done:
-            self._dial_read(frequency_hz)
             assert grant.keyed_at is not None and grant.ended_at is not None
             seconds = round((grant.ended_at - grant.keyed_at) / 1000, 1)
             completed: dict[str, Any] = {"frequency_hz": frequency_hz, "seconds": seconds}
@@ -280,6 +329,24 @@ class StationRadio:
             reason = self.controller.inhibited or "ended"
             self._tell("radio.tune_failed", {"frequency_hz": frequency_hz, "reason": reason})
         return done
+
+    # ---------------------------------------------------------------- pause
+
+    @property
+    def paused_by_operator(self) -> bool:
+        return self.controller is not None and "pause" in self.controller.holds
+
+    async def pause(self) -> None:
+        """The station sends nothing by itself until ``go_on``. Returns once the
+        transmission under way is over and PTT was read back."""
+        if self.controller is None:
+            return
+        self.controller.holds.add("pause")
+        await self._until_idle(self.controller)
+
+    def go_on(self) -> None:
+        if self.controller is not None:
+            self.controller.holds.discard("pause")
 
     def _tell(self, what: str, data: dict[str, Any]) -> None:
         if self.on_tune is not None:
@@ -315,9 +382,10 @@ class StationRadio:
         self.works_on_hz = frequency_hz
         self._tell_working()
 
-    def _tell_working(self) -> None:
+    def _tell_working(self, again: bool = False) -> None:
+        """Tells a change; ``again``: also that the station still works there."""
         working_hz = None if self.paused else self.works_on_hz
-        if working_hz != self._working_hz:
+        if working_hz != self._working_hz or (again and working_hz is not None):
             self._working_hz = working_hz
             if self.on_working is not None:
                 self.on_working(working_hz)

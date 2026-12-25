@@ -74,4 +74,8 @@ MIGRATIONS: dict[int, str] = {
         dial_hz     INTEGER NOT NULL
     )
     """,
+    5: """
+    -- The operator paused the station (decision 0130); one row while it is paused
+    CREATE TABLE paused (only INTEGER PRIMARY KEY CHECK (only = 1))
+    """,
 }

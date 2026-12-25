@@ -215,6 +215,26 @@ def _assembled(
             started.store.set_working_frequency(station.works_on_hz)
         return result
 
+    async def pause(wanted: bool) -> None:
+        # A restart does not end a pause. Nothing is sent before the store knows of its
+        # end, and a store that fails does not keep it from beginning.
+        if wanted:
+            controller.holds.add("pause")
+        started.store.set_paused(wanted)
+        if wanted:
+            events.publish("radio.pausing", {})
+            await station.pause()
+        else:
+            station.go_on()
+        if station.paused_by_operator == wanted:  # not ended while it waited
+            events.publish("radio.paused_by_operator" if wanted else "radio.continued", {})
+
+    def send_anyway(key: int) -> str:
+        assert modem is not None
+        if station.paused or station.paused_by_operator:
+            return "paused"
+        return "ok" if modem.port.send_anyway(key) else "not_calling"
+
     version, commit = build_info()
     ptt = station.ptt
     gateway = Gateway(
@@ -231,7 +251,12 @@ def _assembled(
         tune=station.tune if started.config.tuner.kind == "builtin" else None,
         stop=controller.emergency_stop,
         recover=controller.recover,
-        dial=lambda: Dial(station.frequency_hz, station.works_on_hz, station.paused),
+        dial=lambda: Dial(
+            station.frequency_hz, station.works_on_hz, station.paused, station.paused_by_operator
+        ),
+        pause=None if modem is None else pause,
+        channel_busy=lambda: modem is not None and controller.channel[0] is True,
+        send_anyway=None if modem is None else send_anyway,
         use_frequency=None if modem is None else use_frequency,
         modem_unavailable=lambda: None if modem is None else modem.unavailable,
     )
@@ -264,6 +289,9 @@ def _assembled(
             events.publish("radio.paused" if dial_hz is None else "radio.working", where)
 
         station.on_working = working
+        if started.store.paused():
+            controller.holds.add("pause")
+            log.warning("paused: the operator paused the station before it was started again")
         station.work_on(started.store.working_frequency())
         if station.works_on_hz is None:
             log.info("paused: the operator has not chosen a frequency yet")
