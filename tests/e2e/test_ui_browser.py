@@ -413,6 +413,53 @@ def test_ready_means_the_gateway_the_radio_and_the_modem(demo) -> None:  # type:
         browser.close()
 
 
+@pytest.mark.parametrize("role", ["operator", "user"])
+def test_stop_leads_to_recover(demo, role: str) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0096: Recover is the operator's, so Status opens for him alone. A stop
+    # during the transmit level check leads there too.
+    port, (token, _) = demo
+    transmit = {"transmit": "ok"}
+
+    def status(route: Any) -> None:
+        answer = route.fetch()
+        if answer.status != 200:  # nobody is signed in yet
+            route.fulfill(response=answer)
+            return
+        now = {**answer.json(), **transmit, "radio": "rigctld"}
+        route.fulfill(json={**now, "you": {**now["you"], "role": role}})
+
+    def radio(route: Any) -> None:
+        now = {**route.fetch().json(), **transmit, "kind": "rigctld", "name": "Xiegu G90"}
+        route.fulfill(json={**now, "ptt": "cat"})
+
+    def stop(route: Any) -> None:
+        transmit["transmit"] = "emergency_stop"
+        route.fulfill(json={"transmit": "emergency_stop"})
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page()
+        errors: list[str] = []
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        a.route("**/api/v1/status", status)
+        a.route("**/api/v1/radio", radio)
+        a.route("**/api/v1/radio/stop", stop)
+        sign_in(a, port, token)
+        a.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
+        if role == "operator":
+            a.evaluate("openCheck()")
+            a.click("#checkstop")
+            a.locator("#status[open]").wait_for(timeout=10_000)
+            sync_api.expect(a.locator("#recoverbutton")).to_be_in_viewport(ratio=1)
+        else:
+            a.click("#stopbutton")
+        a.locator("#transmit", has_text="Stopped: see Status").wait_for(timeout=10_000)
+        assert a.is_hidden("#check")
+        assert a.is_visible("#status") == (role == "operator")
+        assert not errors
+        browser.close()
+
+
 def test_tune_is_a_button_beside_the_band(demo) -> None:  # type: ignore[no-untyped-def]
     # Decision 0134, with the answers and events of a gateway on a real radio.
     port, (token, _) = demo

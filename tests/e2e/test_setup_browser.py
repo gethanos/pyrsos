@@ -175,10 +175,17 @@ def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
                 # Stop, then the operator's recovery (decision 0096). The event
                 # stream is shut first: the page shows what the answers say.
                 page.evaluate("state.socket.onclose = null; state.socket.close()")
+                # Status opens by itself with Recover in view, also on a phone, where
+                # its rows alone fill the screen.
+                page.set_viewport_size({"width": 360, "height": 400})
                 page.click("#stopbutton")
-                page.locator("#transmit", has_text="emergency_stop").wait_for(timeout=10_000)
-                page.click("#statusbutton")
-                page.locator("#statusactions").wait_for(timeout=10_000)
+                page.locator("#status[open]").wait_for(timeout=10_000)
+                page.locator("#transmit", has_text="Stopped: see Status").wait_for(timeout=10_000)
+                sync_api.expect(page.locator("#recoverbutton")).to_be_in_viewport(ratio=1)
+                shown_now = page.inner_text("#statuslist") + page.inner_text("#transmit")
+                assert "Transmit\nStopped: nothing is sent" in shown_now
+                assert "emergency_stop" not in shown_now
+                page.set_viewport_size({"width": 1280, "height": 720})
                 page.click("#recoverbutton")
                 page.locator("#statusresult", has_text="Recovered").wait_for(timeout=30_000)
                 page.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)

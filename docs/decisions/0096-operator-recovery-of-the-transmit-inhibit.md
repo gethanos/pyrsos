@@ -105,3 +105,6 @@ Two further facts from the code:
   radio switched on again: the stop stayed held, with no "radio fault cleared" until the
   operator recovered, about three minutes later, which cleared both. The log said nothing in
   between that the radio answered again; the line of point 11 was added for that.
+
+*Changed later: Status opens by itself, with Recover in view, for an operator who presses Stop, and the page says
+"Stopped" in place of `emergency_stop` (point 9).*
