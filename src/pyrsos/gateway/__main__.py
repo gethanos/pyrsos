@@ -77,7 +77,7 @@ from pyrsos.gateway.reach import reach, token_command
 from pyrsos.gateway.startup import Started, StartupError, start
 from pyrsos.gateway.station_setup import STORE_NAME, remove_stale_temporaries
 from pyrsos.gateway.store import Store
-from pyrsos.gateway.txcontrol import TxDenied
+from pyrsos.gateway.txcontrol import Grant, TxDenied
 
 if TYPE_CHECKING:
     from pyrsos.gateway.modem import StationModem
@@ -316,6 +316,16 @@ def _assembled(
             log.warning("tune failed on %d Hz: %s%s", frequency, data["reason"], detail)
 
     station.on_tune = told
+
+    def ended(grant: Grant, why: str | None) -> None:
+        assert grant.keyed_at is not None and grant.ended_at is not None
+        frequency, seconds = grant.request.dial_hz, (grant.ended_at - grant.keyed_at) / 1000
+        if why is None:
+            log.info("transmitted on %d Hz for %.1f s", frequency, seconds)
+        else:
+            log.warning("transmission on %d Hz cut after %.1f s: %s", frequency, seconds, why)
+
+    controller.on_ended = ended
     if modem is not None:
         port, levels = modem.port, modem.levels
 

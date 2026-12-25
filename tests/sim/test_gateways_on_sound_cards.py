@@ -637,6 +637,10 @@ def test_the_levels_are_tested_with_the_modems_own_burst(
         await until(lambda: not a.radio.transmitting, 1, "PTT released")
         assert (await stopped).json() == {"sent": False}
         assert a.modem.port._test is None and not outcomes
+        log = (tmp_path / "a/gateway.log").read_text(encoding="utf-8")
+        assert log.count("transmitted on 14074000 Hz for ") == 1
+        assert log.count("transmission on 14074000 Hz cut after ") == 1
+        assert log.count(" s: emergency_stop") == 1
 
     with_one(tmp_path, test)
 
