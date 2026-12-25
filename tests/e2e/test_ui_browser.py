@@ -413,6 +413,90 @@ def test_ready_means_the_gateway_the_radio_and_the_modem(demo) -> None:  # type:
         browser.close()
 
 
+def test_tune_is_a_button_beside_the_band(demo) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0134, with the answers and events of a gateway on a real radio.
+    port, (token, _) = demo
+    radio: dict[str, Any] = {"kind": "rigctld", "name": "Xiegu G90", "ptt": "cat"}
+    radio.update(works_on_hz=14_113_000, dial_hz=14_113_000, mode="PKTUSB", works_in="PKTUSB")
+    radio.update(paused=False, mode_fits=True, robust_only=False, tuner="none", tune_w=5)
+    asked: list[Any] = []
+    answers: list[dict[str, Any]] = [
+        {"status": 409, "json": {"detail": "channel_busy"}},
+        {"status": 202, "json": {"state": "tuning"}},
+        {"status": 409, "json": {"detail": "duty_cycle"}},
+    ]
+
+    def tune(route: Any) -> None:
+        asked.append(route.request.post_data_json)
+        route.fulfill(**answers[len(asked) - 1])
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page(viewport={"width": 400, "height": 800})
+        errors: list[str] = []
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        a.route(
+            "**/api/v1/status",
+            lambda route: route.fulfill(json={**route.fetch().json(), "radio": "rigctld"}),
+        )
+        a.route(
+            "**/api/v1/radio", lambda route: route.fulfill(json={**route.fetch().json(), **radio})
+        )
+        a.route("**/api/v1/radio/tune", tune)
+        sockets: list[Any] = []
+
+        def events(ws: Any) -> None:
+            sockets.append(ws)
+            ws.on_message(lambda _: ws.send(json.dumps({"type": "hello", "run": "r", "seq": 0})))
+
+        a.route_web_socket("**/api/v1/events", events)
+
+        def event(kind: str, **data: Any) -> None:
+            told = {"seq": 1, "type": f"radio.{kind}", "time": None, "data": data}
+            sockets[-1].send(json.dumps(told))
+
+        def says(text: str) -> None:
+            a.locator("#bandresult", has_text=text).wait_for(timeout=10_000)
+
+        sign_in(a, port, token)
+        a.locator("#band option:checked", has_text="20 m").wait_for(
+            state="attached", timeout=10_000
+        )
+        assert a.is_hidden("#tunebutton")  # no tuner that Pyrsos can start
+        radio.update(tuner="builtin", paused=True, dial_hz=7_000_000)
+        event("paused")
+        a.locator("#tunebutton:disabled").wait_for(timeout=10_000)  # a tune would set the dial
+        radio.update(paused=False, dial_hz=14_113_000)
+        event("working")
+        a.locator("#tunebutton:enabled").wait_for(timeout=10_000)
+        assert "5 W" in str(a.get_attribute("#tunebutton", "title"))
+        a.click("#tunebutton")
+        says("The channel is busy.")
+        assert a.inner_text("#tunebutton") == "Tune anyway"
+        a.click("#tunebutton")
+        says("Waiting to tune")
+        event("tune_started", frequency_hz=14_113_000)
+        says("Tuning, with about 5 W")
+        assert a.is_disabled("#tunebutton")
+        event("tune_completed", frequency_hz=14_113_000, seconds=2.6)
+        event("working")
+        says("Tuned in 2.6 s.")
+        assert a.inner_text("#tunebutton") == "Tune" and a.is_enabled("#tunebutton")
+        a.click("#tunebutton")
+        says("Wait a minute, then tune.")
+        event("tune_failed", frequency_hz=14_113_000, reason="tune_overrun")
+        says("The tune failed: tune_overrun.")
+        place = {"frequency_hz": 14_113_000}
+        assert asked == [
+            {**place, "anyway": False},
+            {**place, "anyway": True},
+            {**place, "anyway": False},
+        ]
+        assert a.evaluate("document.documentElement.scrollWidth") <= 400
+        assert not errors
+        browser.close()
+
+
 def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-untyped-def]
     # Decision 0130: offered only while a call waits on a busy channel.
     port, (token, _) = demo

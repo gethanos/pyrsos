@@ -103,10 +103,6 @@
         <select id="rate"></select>
         <label for="card">Sound card</label>
         <select id="card"></select>
-        <div id="tuner" hidden>
-          <p class="muted small" id="tunernote"></p>
-          <label class="check"><input type="checkbox" id="tuneron"> Use the radio's built-in tuner through Pyrsos</label>
-        </div>
         <div id="onradio" hidden>
           <h3>Radio instructions</h3>
           <ul class="notes" id="checklist"></ul>
@@ -134,6 +130,7 @@
       <h2>Pyrsos-IM</h2>
       <label for="band">Band</label>
       <select id="band"></select>
+      <button class="btn ghost small" id="tunebutton" type="button" hidden>Tune</button>
       <button class="btn ghost small" id="endbutton" type="button" hidden>End the session and change</button>
       <span class="small" id="bandresult" role="status"></span>
       <button class="link small" id="usebutton" type="button" hidden>Use the dial's frequency</button>
@@ -261,6 +258,7 @@
   <div id="helpradio" hidden>
     <h3>Band</h3>
     <p>Each band has a calling frequency where Pyrsos-IM stations meet. Choosing one sets the radio's dial and its mode for data. To work elsewhere, turn the dial there and press <i>Use the dial's frequency</i>. If the dial is moved, the station pauses until it is back.</p>
+    <p><i>Tune</i>, for a radio whose antenna tuner Pyrsos can start, tunes on this frequency. The radio transmits a carrier for some seconds, with its own tuning power. A session waits and goes on after it. Pyrsos never tunes by itself.</p>
     <h3>Another frequency for a session</h3>
     <p><i>Change frequency</i>, in an open conversation, asks the other station to go to another frequency with you, so that the calling frequency stays free. It takes a minute or two. If the two stations don't find each other there, both come back by themselves. When the session ends, your radio returns to the calling frequency. The station that opened the session can ask, and both stations need this turned on in their station files.</p>
     <h3>Levels</h3>

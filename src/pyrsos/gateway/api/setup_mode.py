@@ -87,7 +87,6 @@ from pyrsos.gateway.startup import StartupError
 from pyrsos.gateway.station_setup import (
     DUMMY_LOAD_CONFIRMATION,
     STORE_NAME,
-    TUNER_NOTE,
     Choices,
     Confirmation,
     InvalidChoice,
@@ -108,7 +107,6 @@ from pyrsos.gateway.station_setup import (
     safe_to_open,
     station_toml,
     suggested_profiles,
-    tuner_offered,
 )
 from pyrsos.gateway.store import Store, StoreFailed
 
@@ -236,7 +234,6 @@ class ChoicesIn(BaseModel):
     hamlib_model: int | None = Field(default=None, ge=1, strict=True)
     serial_speed: int | None = Field(default=None, ge=1, strict=True)
     audio: str | None = Field(default=None, max_length=256)
-    tuner: bool = Field(default=False, strict=True)
     confirmations: dict[str, bool] = Field(default_factory=dict, max_length=8)
 
 
@@ -308,7 +305,6 @@ class SetupMode:
             hamlib_model=body.hamlib_model,
             serial_speed=body.serial_speed,
             audio=body.audio,
-            tuner=body.tuner,
             missing=self.modem_missing,
         )
 
@@ -339,8 +335,6 @@ def view(c: Choices, notes: list[str], port: int) -> dict[str, Any]:
         "notes": notes,
         "checklist": list(c.checklist),
         "confirmations": [_shown(x) for x in confirmations(c)],
-        "tuner_offered": tuner_offered(c),
-        "tuner_note": TUNER_NOTE if tuner_offered(c) else None,
         "modem": c.modem,
         "ptt_testable": c.ptt in ("cat", "rts", "dtr"),
         "ptt_confirmation": _shown(DUMMY_LOAD_CONFIRMATION),

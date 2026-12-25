@@ -50,6 +50,11 @@ const state = {
   calling: [], // the calling frequencies of Pyrsos-IM, one for each band
   settingRadio: false, // until the gateway answers, the band's area keeps what it says
   asked: null, // the frequency that waits for the word that a session ends
+  place: null, // the frequency Pyrsos works on, for a tune
+  tuneW: null, // the power of the radio's tune, where it is known
+  tuning: false, // asked, or under way
+  tuneText: "", // what became of the last tune, for a while
+  tuneTimer: null,
   channelBusy: false, // as last asked, while a call waits
   transmitting: false, // the same
   reconnecting: false, // no event stream: what the page showed may be old
@@ -282,7 +287,7 @@ async function showStatus() {
     rows.push(["CAT port", (r.port || "none") + (r.serial_speed ? ", " + r.serial_speed + " bps" : "")]);
     rows.push(["PTT", r.ptt.toUpperCase()]);
     rows.push(["Sound card", r.audio || "None yet"]);
-    rows.push(["Tuner", r.tuner === "builtin" ? "The radio's built-in tuner" : "None"]);
+    rows.push(["Tuner", r.tuner === "builtin" ? "The radio's own: Tune, beside the band" : "None that Pyrsos can start"]);
   }
   rows.push(["Modem", !s.modem ? "None yet: no messages over the radio"
     : s.modem_unavailable ? "Unavailable: " + s.modem_unavailable : "Ready"]);
@@ -343,10 +348,56 @@ function renderBand(r) {
   $("band").value = known ? known.band : "";
   $("band").disabled = state.role !== "operator" || state.settingRadio;
   $("stepband").hidden = r.works_on_hz !== null;
+  state.place = r.session_hz === null || r.session_hz === undefined ? r.works_on_hz : r.session_hz;
+  state.tuneW = r.tune_w;
+  const power = r.tune_w ? " of about " + r.tune_w + " W" : "";
+  $("tunebutton").hidden = state.role !== "operator" || r.tuner !== "builtin";
+  $("tunebutton").disabled = r.paused || state.tuning || state.settingRadio;
+  $("tunebutton").title = "Start the radio's antenna tuner here: it transmits a carrier" + power;
   $("usebutton").hidden = state.role !== "operator" || r.dial_hz === null || !(r.paused || !r.mode_fits);
   if (state.asked || state.settingRadio) return; // the question stays until it is answered
   $("endbutton").hidden = true;
-  $("bandresult").textContent = r.works_on_hz === null ? "" : r.paused || r.session_hz !== null ? frequencyText(r) : modeText(r);
+  $("bandresult").textContent = r.works_on_hz === null ? "" : r.paused ? frequencyText(r)
+    : state.tuneText || (r.session_hz !== null ? frequencyText(r) : modeText(r));
+}
+
+// A tune starts here and nowhere else (decision 0134). The gateway waits for its turn,
+// and events say what becomes of it.
+const TUNE_REFUSED = {
+  busy: "The radio is busy. Try again.",
+  duty_cycle: "The radio has transmitted for long enough. Wait a minute, then tune.",
+  inhibited: "Transmitting is stopped: see Status.",
+  adapter_unavailable: "The modem is unavailable: see Status.",
+  radio_unhealthy: "The radio does not answer: see Status.",
+};
+
+// ``anyway``: the button offers the tune once more, although the channel is busy.
+function sayTune(text, tuning, anyway) {
+  state.tuneText = $("bandresult").textContent = text;
+  state.tuning = $("tunebutton").disabled = tuning;
+  $("tunebutton").textContent = anyway ? "Tune anyway" : "Tune";
+  clearTimeout(state.tuneTimer);
+  if (!tuning) state.tuneTimer = setTimeout(() => {
+    sayTune("", false);
+    loadBand();
+  }, 20000);
+}
+
+async function tune() {
+  const anyway = $("tunebutton").textContent === "Tune anyway";
+  sayTune("Waiting to tune...", true);
+  const body = { frequency_hz: state.place, anyway };
+  const result = await api("POST", "/api/v1/radio/tune", body).catch(() => null);
+  if (result && result.status === 202) return;
+  const reason = result && result.data && result.data.detail;
+  if (reason === "channel_busy") sayTune("The channel is busy.", false, true);
+  else sayTune(!result ? "The gateway did not answer." : TUNE_REFUSED[reason] || "Not tuned: " + detail(result), false);
+}
+
+function tuneEvent(kind, data) {
+  if (kind === "started") sayTune("Tuning" + (state.tuneW ? ", with about " + state.tuneW + " W" : "") + "...", true);
+  else if (kind === "completed") sayTune("Tuned in " + data.seconds + " s.", false);
+  else if (kind === "failed") sayTune("The tune failed: " + (data.detail || data.reason) + ".", false);
 }
 
 function modeText(r) {
@@ -367,6 +418,7 @@ async function loadBand() {
 // second press ends it.
 async function useFrequency(wanted, end) {
   state.asked = null;
+  if (!state.tuning) sayTune("", false);
   $("endbutton").hidden = true;
   $("band").disabled = $("usebutton").disabled = true;
   $("bandresult").textContent = "Setting the radio...";
@@ -476,7 +528,7 @@ async function reloadAll(status) {
   // The page is the gateway's, and Pyrsos-IM an area on it; the demo is Pyrsos-IM alone.
   $("appbar").hidden = s.radio !== "rigctld" || !s.modem;
   $("helpradio").hidden = $("appbar").hidden;
-  if (!$("appbar").hidden) $("foot").textContent = "Experimental: the modem has not been tested on the air yet.";
+  if (!$("appbar").hidden) $("foot").textContent = "Experimental: no message has gone over the air yet.";
   await Promise.all([loadStations(), loadSessions(), loadMessages(), $("appbar").hidden ? null : loadBand()]);
 }
 
@@ -594,6 +646,7 @@ function openStream() {
   };
   socket.onmessage = (message) => {
     const event = JSON.parse(message.data);
+    if (event.type.startsWith("radio.tune_")) tuneEvent(event.type.slice(11), event.data);
     if (event.type.startsWith("session.")) moveEvent(event.type.slice(8), event.data);
     if (event.type === "hello") {
       const resumed = state.run === event.run;
@@ -609,6 +662,7 @@ function openStream() {
     }
     if (event.type === "resync") {
       state.seq = event.seq;
+      sayTune("", false); // its end may be among what was missed
       reloadAll();
       return;
     }
@@ -1292,7 +1346,6 @@ function collect(extra) {
   const rate = $("rate").value ? Number($("rate").value) : setup.rate;
   if (rate) body.serial_speed = rate;
   if ($("card").value) body.audio = $("card").value;
-  if (!$("tuner").hidden && $("tuneron").checked) body.tuner = true;
   for (const box of $("statements").querySelectorAll("input[data-key]")) {
     body.confirmations[box.dataset.key] = box.checked;
   }
@@ -1350,8 +1403,6 @@ function show(view) {
   listInto("checklist", view.checklist);
   $("onradio").hidden = !view.checklist.length;
   listInto("notes", view.notes);
-  $("tuner").hidden = !view.tuner_offered;
-  $("tunernote").textContent = view.tuner_note || "";
   $("pttnote").textContent = view.ptt_confirmation.why;
   $("dummyloadtext").textContent = view.ptt_confirmation.statement;
   $("file").textContent = view.file;
@@ -1623,6 +1674,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("stopbutton").addEventListener("click", stopTransmitting);
   $("recoverbutton").addEventListener("click", recoverTransmit);
   $("band").addEventListener("change", chooseBand);
+  $("tunebutton").addEventListener("click", tune);
   $("usebutton").addEventListener("click", () => useFrequency({}));
   $("endbutton").addEventListener("click", () => useFrequency(state.asked, true));
   $("pausebutton").addEventListener("click", pauseOrContinue);
@@ -1664,7 +1716,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("claimform").addEventListener("submit", claim);
   $("setupform").addEventListener("submit", setUp);
   for (const id of ["radio", "port"]) $(id).addEventListener("change", radioChanged);
-  for (const id of ["callsign", "device", "radioport", "ptt", "rate", "card", "tuneron"]) {
+  for (const id of ["callsign", "device", "radioport", "ptt", "rate", "card"]) {
     $(id).addEventListener("input", changed);
   }
   $("found").addEventListener("change", modelChanged);

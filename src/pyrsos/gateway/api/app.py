@@ -468,7 +468,8 @@ def create_app(gw: Gateway) -> FastAPI:
             "audio": None if audio.input is None else card_title(audio.input),
             "answers": gw.radio_answers(),
             "transmit": gw.inhibited() or "ok",
-            "tuner": gw.config.tuner.kind,
+            "tuner": "none" if gw.tune is None else "builtin",
+            "tune_w": None if r.profile is None else r.profile.tune_w,
             **gw.dial()._asdict(),
         }
 

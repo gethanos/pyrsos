@@ -139,6 +139,7 @@ def test_state_endpoints(api: Api) -> None:
         "answers": None,  # a simulated station: no radio is watched
         "transmit": "ptt_stuck",
         "tuner": "none",
+        "tune_w": None,
         "dial_hz": None,  # the radio's dial and where Pyrsos works (decision 0119)
         "works_on_hz": None,
         "paused": False,

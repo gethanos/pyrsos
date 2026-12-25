@@ -60,6 +60,8 @@ levels, and some of what the page said:
 ## Limits
 
 - The new levels were worked out from the readings of one station and have not been tried on it yet.
+- A tune with the radio in its data mode has not been tried on hardware. If the radio changes its mode for it, the station
+  pauses until the mode is back.
 - Hamlib offers a tune for a model, not for the radio at hand: without the tuner fitted, the tune fails or does nothing.
 - Setup opens the serial port for its connection test, and the station opens it again. An interface that clicks the radio's
   relay as its port opens does so twice.

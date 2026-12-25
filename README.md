@@ -142,7 +142,7 @@ below.
   - 23 profiles for Icom, Yaesu, Kenwood, Xiegu and Elecraft radios; any other radio Hamlib
     supports can be chosen by hand.
   - The gateway keeps the radio's port to itself, controls PTT and checks its release, with a
-    PTT test into a dummy load, the built-in tuner, a Stop for users and operators and a Recover
+    PTT test into a dummy load, a Tune button for the radio's own tuner, a Stop for users and operators and a Recover
     for operators.
   - Verified on hardware so far: the Xiegu G90, which was also set up in the browser. Verified
     radios are in [docs/radios](docs/radios/README.md); before connecting yours, read

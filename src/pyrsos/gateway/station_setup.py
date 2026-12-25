@@ -6,8 +6,8 @@ This module holds what setting up a station decides: the choices, their
 defaults and checks, the confirmations asked before the radio's port is opened,
 the connection test and the station file. The terminal wizard (``setup.py``)
 and the setup endpoints of setup mode (``api/setup_mode.py``) are front ends on
-it: each keeps only how it asks and shows, so a step added here, such as the
-built-in tuner, is asked by both, and the same choices write the same file.
+it: each keeps only how it asks and shows, so a step added here is asked by both, and
+the same choices write the same file.
 
 A value that is not acceptable raises ``InvalidChoice``, which a front end
 shows and asks again; ``SetupError`` stops setup with nothing written.
@@ -60,11 +60,6 @@ VOX_NOTE = (
     "With VOX the gateway cannot check that the radio stopped transmitting, so the modem stays off:"
     " choose PTT by CAT, RTS or DTR for messages."
 )
-TUNER_NOTE = (
-    "The radio has a built-in tuner that Hamlib can start. Pyrsos can start it when you ask for"
-    " a tune, on the frequency you ask for; a tune transmits a carrier. It is off unless you"
-    " choose it (decision 0090)."
-)
 NO_PROFILE_CHECKLIST = (
     "Enable the radio's transmit time-out timer if it has one: the last PTT release path that"
     " needs no software"
@@ -95,7 +90,6 @@ class Choices:
     own_usb: bool = False  # the USB identity names the radio: its own port, not an interface
     rts_keys_transmitter: bool | None = None  # the operator's statement (decision 0085)
     connected: bool = False  # the connection test passed
-    tuner: bool = False  # the built-in tuner (decision 0090)
 
 
 # ------------------------------------------------------------- the radio and its port
@@ -265,21 +259,6 @@ def check_callsign(text: str) -> str:
     if not is_canonical(callsign):
         raise InvalidChoice("Letters, digits and / only, as on the air.")
     return callsign
-
-
-# ----------------------------------------------------------- the built-in tuner (0090)
-
-
-def tuner_offered(c: Choices) -> bool:
-    """A built-in tuner is a choice only for a model whose Hamlib caps offer TUNE."""
-    return c.caps.tune
-
-
-def set_tuner(c: Choices, wanted: bool) -> None:
-    """The built-in tuner, or none."""
-    if wanted and not tuner_offered(c):
-        raise InvalidChoice("Hamlib cannot start this model's tuner (it offers no TUNE operation)")
-    c.tuner = wanted
 
 
 # --------------------------------------------- before the port opens, and the test
@@ -469,7 +448,6 @@ def resolve(
     hamlib_model: int | None = None,
     serial_speed: int | None = None,
     audio: str | None = None,
-    tuner: bool = False,
     missing: Callable[[], str | None] = modem_missing,
 ) -> tuple[Choices, list[str]]:
     """The choices a front end gives all at once, as setup in the browser does,
@@ -513,7 +491,6 @@ def resolve(
         notes.append(note)
     load_caps(c, hamlib)
     set_rate(c, serial_speed or default_rate(c))
-    set_tuner(c, tuner)
     card = None
     if audio is not None:
         card = next((x for x in found.audio if x.id == audio), None)
@@ -574,12 +551,6 @@ def station_toml(c: Choices, store: str, port: int = DEFAULT_PORT) -> str:
         lines += ["", "[audio]", f"input = {card}", f"output = {card}"]
     if c.modem:
         lines += ["", "[modem]", 'kind = "datac"  # Pyrsos-DATAC on this sound card']
-    if c.tuner:
-        lines += [
-            "",
-            "[tuner]  # started only when the operator asks (decision 0090)",
-            'kind = "builtin"',
-        ]
     if port != DEFAULT_PORT:
         lines += ["", "[api]", f"port = {port}"]
     lines += ["", "[store]", f"path = {q(store)}", ""]

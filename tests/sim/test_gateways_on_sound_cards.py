@@ -540,7 +540,6 @@ def test_a_session_goes_on_after_a_tune(server: SoundServer, tmp_path: Path) -> 
     # arrives after it, in the same session.
     async def go(radio_a: KenwoodRadio, radio_b: KenwoodRadio) -> None:
         path = station_file(tmp_path, "a", radio_a)
-        path.write_text(path.read_text() + '[tuner]\nkind = "builtin"\n')
         async with (
             gateway(path, radio_a) as a,
             gateway(station_file(tmp_path, "b", radio_b), radio_b) as b,

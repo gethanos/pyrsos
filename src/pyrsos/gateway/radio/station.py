@@ -124,16 +124,16 @@ def authorizes_nothing() -> TxPolicy:
     return TxPolicy(frozenset(), {}, DutyCycle(1, 1.0))
 
 
-def station_policy(config: GatewayConfig) -> TxPolicy:
+def station_policy(config: GatewayConfig, can_tune: bool = False) -> TxPolicy:
     """The gateway's policy from its station file: the key-down limit and duty
-    cycle of ``[limits]``; with a built-in tuner, a tune on any frequency, since the
-    operator names it (decisions 0090, 0119); with a modem, the station's bursts, on
-    no frequency until the operator has chosen one (decision 0119). Nothing else is
-    authorized."""
+    cycle of ``[limits]``; with ``can_tune``, a radio whose tuner Hamlib can start, a tune
+    on any frequency, since the operator names it (decisions 0090, 0119, 0134);
+    with a modem, the station's bursts, on no frequency until the operator has chosen one
+    (decision 0119). Nothing else is authorized."""
     limits = config.limits
     duty = DutyCycle(limits.max_key_down_s * 1000, limits.duty_fraction)
     bands: dict[int, tuple[tuple[int, int], ...] | None] = {}
-    if config.tuner.kind == "builtin":
+    if can_tune and config.tuner.kind != "none":
         bands[TUNE_CARRIER] = None
     if config.modem.kind != "none":
         bands[STATION_CHANNEL] = ()
@@ -292,6 +292,10 @@ class StationRadio:
             await owned.stop()  # closing the port lowers its lines (HUPCL)
 
     # ----------------------------------------------------------------- tune
+
+    @property
+    def can_tune(self) -> bool:
+        return TUNE_CARRIER in self.policy.authorized
 
     async def tune(self, frequency_hz: int, anyway: bool = False) -> asyncio.Task[bool]:
         """Starts the radio's tuner on ``frequency_hz`` (spec 13.2), after the burst

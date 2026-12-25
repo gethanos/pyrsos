@@ -9,7 +9,7 @@ import pytest
 from pyrsos.gateway.config import ConfigError, load_config
 from pyrsos.gateway.devices import Device, DeviceError, DeviceRef, resolve
 from pyrsos.gateway.radio.profiles import ProfileError, parse_profile
-from pyrsos.gateway.radio.station import STATION_CHANNEL, station_policy
+from pyrsos.gateway.radio.station import STATION_CHANNEL, TUNE_CARRIER, station_policy
 
 FULL = """
 [station]
@@ -78,7 +78,7 @@ def test_a_minimal_simulated_station(tmp_path: Path) -> None:
         )
     )
     assert c.radio.kind == "sim" and c.radio.serial is None and c.log.path is None
-    assert (c.limits.duty_fraction, c.im_max_text, c.tuner.kind) == (0.5, 4096, "none")
+    assert (c.limits.duty_fraction, c.im_max_text, c.tuner.kind) == (0.5, 4096, "auto")
     assert (
         load_config(
             write(
@@ -225,6 +225,17 @@ def test_a_builtin_tuner_and_a_file_that_still_lists_its_bands(tmp_path: Path) -
         c = load_config(write(tmp_path, tuner(tmp_path, f'kind = "builtin"\nbands = {bands}')))
         assert c.tuner.kind == "builtin"
         assert len(c.notes) == 1 and "tuner.bands has no effect any more" in c.notes[0]
+
+
+def test_a_tune_needs_a_tuner_hamlib_can_start_and_the_station_files_leave(
+    tmp_path: Path,
+) -> None:
+    # Decision 0134: the button is the permission, unless the file takes it away.
+    for section, allowed in (("", True), ('kind = "builtin"', True), ('kind = "none"', False)):
+        c = load_config(write(tmp_path, tuner(tmp_path, section)))
+        for can_tune in (True, False):
+            policy = station_policy(c, can_tune)
+            assert (TUNE_CARRIER in policy.authorized) == (allowed and can_tune)
 
 
 def test_tuner_settings_the_gateway_cannot_honour_are_refused(tmp_path: Path) -> None:

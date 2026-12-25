@@ -196,13 +196,13 @@ def test_start_up_on_the_real_radio_and_the_api_without_a_modem(tmp_path: Path) 
 
 @needs_hamlib
 def test_a_tune_asked_through_the_api_on_the_real_radio(tmp_path: Path) -> None:
-    # Decision 0090: with a built-in tuner in the station file, the operator's
+    # Decisions 0090 and 0134: without a word in the station file, the operator's
     # request starts the radio's tuner on the frequency it names, whatever an older
     # station file still lists (decision 0119); the radio ends
     # its tune and the events say so. The API is served on the gateway's loop.
     import httpx2
 
-    tuner = '[tuner]\nkind = "builtin"\nbands = [[14000000, 14350000]]\n'
+    tuner = "[tuner]\nbands = [[14000000, 14350000]]\n"
 
     async def go(radio: KenwoodRadio) -> None:
         running = await open_station(

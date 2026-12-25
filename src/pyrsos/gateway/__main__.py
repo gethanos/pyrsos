@@ -22,8 +22,8 @@ runtime starts, no discovery or beacon is sent, and nothing is queued for a
 modem that does not exist. The API serves the radio, the station's state, setup
 and events; sessions and message submissions answer 503
 ``no_modem_configured``. The radio side authorizes only what the station file
-allows: with a built-in tuner, a tune the operator asks for (decision 0090), and
-with a modem the station's bursts, on the frequency the operator chose; while the
+allows: on a radio whose tuner Hamlib can start, a tune the operator asks for (decision
+0090), and with a modem the station's bursts, on the frequency the operator chose; while the
 dial is elsewhere the station is paused (the PTT test is ``ptt_test.py``).
 
 SIGINT or SIGTERM stops the API, then whatever transmits: the modem falls silent,
@@ -155,7 +155,7 @@ async def open_station(
                 f'tuner.kind is "builtin", but Hamlib cannot start the tuner of model'
                 f" {r.hamlib_model} (it offers no TUNE operation)"
             )
-        policy = station_policy(config)
+        policy = station_policy(config, caps.tune)
         station = StationRadio(
             settings(r, caps),
             clock,
@@ -278,7 +278,7 @@ def _assembled(
         events=events,
         clock=clock,
         radio_answers=lambda: ptt.healthy,
-        tune=station.tune if started.config.tuner.kind == "builtin" else None,
+        tune=station.tune if station.can_tune else None,
         stop=controller.emergency_stop,
         recover=controller.recover,
         dial=lambda: Dial(
