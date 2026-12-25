@@ -57,6 +57,7 @@ from pyrsos.gateway.api.auth import Client, token_hash
 from pyrsos.gateway.config import GatewayConfig
 from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import PYRSOS_IM, ImService
+from pyrsos.gateway.levels import HOW_TO_RECEIVE, HOW_TO_TRANSMIT, Levels, NoCard
 from pyrsos.gateway.logs import LOGGER
 from pyrsos.gateway.radio.discovery import (
     Discovery,
@@ -126,6 +127,11 @@ class Gateway:
     # The operator pauses the station, True, or lets it continue (decision 0130);
     # returns once no transmission is under way. None as for ``use_frequency``.
     pause: Callable[[bool], Awaitable[None]] | None = None
+    # The sound card's levels (decision 0132), and the burst that tests them, which
+    # returns whether it went out whole and raises TxDenied. None without a modem on a
+    # real radio.
+    levels: Levels | None = None
+    test_levels: Callable[[], Awaitable[bool]] | None = None
     # Whether the busy detector hears something on the channel now.
     channel_busy: Callable[[], bool] = lambda: False
     # Sends a call the operator started although the channel is busy (decision 0130);
@@ -157,6 +163,21 @@ class TuneIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     frequency_hz: int = Field(gt=0, strict=True)  # the radio says what it can do
     anyway: bool = Field(default=False, strict=True)  # although the channel is busy
+
+
+class LevelsIn(BaseModel):
+    """Percent of what the card can do; a level left out stays as it is."""
+
+    model_config = ConfigDict(extra="forbid")
+    transmit: int | None = Field(default=None, ge=0, le=100, strict=True)
+    receive: int | None = Field(default=None, ge=0, le=100, strict=True)
+
+
+class LevelTestIn(BaseModel):
+    """``dummy_load``: the operator states that one is connected."""
+
+    model_config = ConfigDict(extra="forbid")
+    dummy_load: bool = Field(strict=True)
 
 
 class UseFrequencyIn(BaseModel):
@@ -483,6 +504,50 @@ def create_app(gw: Gateway) -> FastAPI:
     async def go_on(c: Operator) -> dict[str, Any]:
         """Ends the operator's pause."""
         return await paused(False, c)
+
+    def levels() -> Levels:
+        if gw.levels is None:
+            raise HTTPException(503 if gw.runtime is None else 409, "no_sound_card")
+        return gw.levels
+
+    @app.get("/api/v1/levels")
+    async def read_levels(c: User) -> dict[str, Any]:
+        """The sound card's levels in percent, and how loud it hears (decision 0132)."""
+        return {
+            **levels().view(),
+            "how_to_receive": HOW_TO_RECEIVE,
+            "how_to_transmit": HOW_TO_TRANSMIT,
+        }
+
+    @app.post("/api/v1/levels")
+    async def set_levels(body: LevelsIn, c: Operator) -> dict[str, Any]:
+        """Sets one level or both; they are kept, and set again each time the card is
+        opened."""
+        held = levels()
+        try:
+            await held.change(body.transmit, body.receive)
+        except NoCard:
+            raise HTTPException(409, "no_sound_card") from None
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        return held.view()
+
+    @app.post("/api/v1/levels/test")
+    async def test_levels(body: LevelTestIn, c: Operator) -> dict[str, Any]:
+        """One burst of the modem at the level set, into a dummy load; the answer comes
+        when it is over."""
+        levels()
+        if gw.test_levels is None:
+            raise HTTPException(409, "no_radio")
+        if not body.dummy_load:
+            raise HTTPException(422, "dummy_load")
+        log.info("%s sends a test burst for the levels", c.name)
+        try:
+            return {"sent": await gw.test_levels()}
+        except NoCard:
+            raise HTTPException(409, "no_sound_card") from None
+        except TxDenied as e:
+            raise HTTPException(409, e.reason) from None
 
     @app.post("/api/v1/radio/use-frequency")
     async def use_frequency(body: UseFrequencyIn, c: Operator) -> dict[str, Any]:

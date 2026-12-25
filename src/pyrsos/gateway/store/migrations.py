@@ -82,4 +82,12 @@ MIGRATIONS: dict[int, str] = {
     -- The radio's mode on that frequency, by Hamlib's name; NULL: not known (decision 0132)
     ALTER TABLE working_frequency ADD COLUMN mode TEXT
     """,
+    7: """
+    -- The sound card's levels in percent (decision 0132); one row once they were set
+    CREATE TABLE levels (
+        only        INTEGER PRIMARY KEY CHECK (only = 1),
+        transmit    INTEGER NOT NULL,
+        receive     INTEGER  -- NULL: the card has no volume for what it captures
+    )
+    """,
 }

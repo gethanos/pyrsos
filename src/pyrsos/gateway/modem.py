@@ -16,6 +16,9 @@ the modem has assessed the channel again.
 **Where it may send.** The station's bursts are authorized on the one frequency the
 operator chose, within the modem's passband above the dial, and nowhere else. While
 the dial is elsewhere, or none was chosen, the station is paused.
+
+**The levels** of the card (``levels.py``) are set each time it is opened. The burst
+that tests them is sent here, through the port, and the runtime knows nothing of it.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Protocol
 
 from pyrsos.adapters.datac import profile
 from pyrsos.adapters.datac.adapter import DatacAdapter
@@ -37,20 +41,23 @@ from pyrsos.codec.tlv import Tlv
 from pyrsos.gateway.config import GatewayConfig
 from pyrsos.gateway.devices import DeviceRef
 from pyrsos.gateway.im import PYRSOS_IM, ImService
+from pyrsos.gateway.levels import Kept, Levels, Mixers, burst_for_test
 from pyrsos.gateway.link import fitted
 from pyrsos.gateway.logs import FaultLog
 from pyrsos.gateway.radio.station import STATION_CHANNEL
 from pyrsos.gateway.sound.alsa import AlsaError, Pcm, UnusableDevice
 from pyrsos.gateway.sound.cards import CardError, held_message, pcm_name
 from pyrsos.gateway.sound.device import UNCERTAINTY_MS, SoundDevice, Stream
+from pyrsos.gateway.sound.volume import AlsaMixer
 from pyrsos.gateway.stationport import StationPort
-from pyrsos.gateway.txcontrol import LoopScheduler, TxController
-from pyrsos.link_api import TxJob
+from pyrsos.gateway.txcontrol import LoopScheduler, TxController, TxRequest, run_now
+from pyrsos.link_api import AdapterEvent, JobEvent, JobState, TxJob
 from pyrsos.state import AppSupport, StationConfig
 from pyrsos.transport.halves import HalfHistory, HalfStore
 from pyrsos.transport.runtime import RuntimeConfig, StationRuntime
 
 FAULT = "modem"
+ENDED = frozenset({JobState.COMPLETED, JobState.FAILED, JobState.CANCELLED})
 DEVICE_MS = 300  # for the sound to reach the radio and its end to be sure; T7.10
 FIRST_PAUSE_S, MAX_PAUSE_S = 1.0, 30.0
 MAX_RECORD, CREDIT = 20_000, 64
@@ -58,6 +65,10 @@ PASSBAND_HZ = (  # of every mode, above the dial
     min(m.audio_hz[0] for m in profile.MODES.values()),
     max(m.audio_hz[1] for m in profile.MODES.values()),
 )
+
+
+class StationStore(HalfStore, Kept, Protocol):
+    """The store, as far as the modem needs it."""
 
 
 class NoDevice:
@@ -85,6 +96,7 @@ class ModemPort(StationPort):
 
     adapter: DatacAdapter
     paused: bool = True  # until the operator has chosen a frequency
+    _test: tuple[int, asyncio.Future[bool]] | None = None  # the test burst's job and end
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -116,6 +128,41 @@ class ModemPort(StationPort):
             self.runtime.channel_unknown()
         self.adapter.retuned()
 
+    async def send_test(self, frame: bytes) -> bool:
+        """One burst for the levels (decision 0132), the operator's own act: no hold
+        applies, nor the busy detector. True when it went out whole. Raises TxDenied."""
+        job = TxJob((frame,), robust=True, pollable_last=False)
+        request = TxRequest(
+            self.channel_profile,
+            self.dial_hz,
+            self.passband_hz(job),
+            self.reserved_ms(job),
+            by_hand=True,
+            anyway=True,
+        )
+        grant = await self.controller.request(request)
+        async with grant:
+            ended: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+            self._test = await self.adapter.submit(job), ended
+            try:
+                whole = await ended
+            finally:
+                self._test = None
+            if not whole:
+                self.controller.cut(grant, "the test burst broke off")
+        return whole and not grant.cut
+
+    def on_event(self, event: AdapterEvent) -> None:
+        if self._test is None or not isinstance(event, JobEvent) or event.job_id != self._test[0]:
+            super().on_event(event)
+        elif event.state in ENDED and not self._test[1].done():
+            self._test[1].set_result(event.state is JobState.COMPLETED)
+
+    def _cut(self) -> None:
+        super()._cut()
+        if self._test is not None:
+            run_now(self.adapter.cancel(self._test[0]))
+
 
 Streams = tuple[Stream, Stream]  # playback, capture
 
@@ -143,6 +190,16 @@ def open_card(output: DeviceRef, input_: DeviceRef, root: Path = Path("/")) -> S
     return opened[0], opened[1]
 
 
+def card_mixers(output: DeviceRef, input_: DeviceRef, root: Path = Path("/")) -> Mixers:
+    """The volumes of the station's card; none for a device that is no card itself."""
+
+    def mixer(ref: DeviceRef, direction: str) -> AlsaMixer | None:
+        name = pcm_name(ref, direction, root)
+        return AlsaMixer(name.split(",")[0]) if name.startswith("hw:") else None
+
+    return Mixers(mixer(output, "playback"), mixer(input_, "capture"))
+
+
 class StationModem:
     def __init__(
         self,
@@ -150,8 +207,9 @@ class StationModem:
         clock: Clock,
         controller: TxController,
         faults: FaultLog,
-        store: HalfStore,
+        store: StationStore,
         find_card: Callable[[DeviceRef, DeviceRef], Streams] = open_card,
+        find_mixers: Callable[[DeviceRef, DeviceRef], Mixers] = card_mixers,
         first_pause_s: float = FIRST_PAUSE_S,
     ) -> None:
         """Raises Codec2Error when the codec2 library cannot be used."""
@@ -163,6 +221,7 @@ class StationModem:
         self.clock = clock
         self.faults = faults
         self.find_card = find_card
+        self.find_mixers = find_mixers
         self.first_pause_s = first_pause_s
         self.unavailable: str | None = "the sound card has not been opened yet"
         loop = asyncio.get_running_loop()
@@ -194,17 +253,24 @@ class StationModem:
         )
         self.port.runtime = self.runtime
         self.adapter.link_of = self.runtime.link_frame
+        self.levels = Levels(store, faults.logger, self._send_test)
+        self._callsign = config.callsign
         self.device: SoundDevice | None = None
         self._lost: asyncio.Event = asyncio.Event()
+
+    async def _send_test(self) -> bool:
+        return await self.port.send_test(burst_for_test(self._callsign, profile.MTU))
 
     # ---------------------------------------------------------------- the card
 
     async def _open(self) -> None:
+        mixers = await asyncio.to_thread(self.find_mixers, *self._refs)
         playback, capture = await asyncio.to_thread(self.find_card, *self._refs)
         self._lost.clear()
         device = SoundDevice(self.clock, playback, capture, self._card_lost)
         device.listener = self.adapter
         self.device = device
+        await self.levels.opened(device, mixers)  # before anything can be played
         self.adapter.device = device
         await self.adapter.open(profile.PROFILE)
         try:
@@ -226,6 +292,7 @@ class StationModem:
 
     async def _close_card(self) -> None:
         device, self.device = self.device, None
+        self.levels.closed()
         self.adapter.device = NoDevice()
         if device is not None:
             await device.close()

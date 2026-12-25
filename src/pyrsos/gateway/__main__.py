@@ -75,6 +75,7 @@ from pyrsos.gateway.reach import reach, token_command
 from pyrsos.gateway.startup import Started, StartupError, start
 from pyrsos.gateway.station_setup import STORE_NAME, remove_stale_temporaries
 from pyrsos.gateway.store import Store
+from pyrsos.gateway.txcontrol import TxDenied
 
 if TYPE_CHECKING:
     from pyrsos.gateway.modem import StationModem
@@ -236,6 +237,13 @@ def _assembled(
         if station.paused_by_operator == wanted:  # not ended while it waited
             events.publish("radio.paused_by_operator" if wanted else "radio.continued", {})
 
+    async def test_levels() -> bool:
+        assert modem is not None
+        if station.paused:
+            raise TxDenied("paused")
+        async with station.quiet("levels"):
+            return await modem.levels.test()
+
     def send_anyway(key: int) -> str:
         assert modem is not None
         if station.paused or station.paused_by_operator:
@@ -270,6 +278,8 @@ def _assembled(
         pause=None if modem is None else pause,
         channel_busy=lambda: modem is not None and controller.channel[0] is True,
         send_anyway=None if modem is None else send_anyway,
+        levels=None if modem is None else modem.levels,
+        test_levels=None if modem is None else test_levels,
         use_frequency=None if modem is None else use_frequency,
         modem_unavailable=lambda: None if modem is None else modem.unavailable,
     )

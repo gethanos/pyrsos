@@ -389,6 +389,20 @@ class Store:
         else:
             self.db.execute("DELETE FROM paused")
 
+    @_serialized
+    def levels(self) -> tuple[int, int | None] | None:
+        """The sound card's transmit and receive levels in percent (decision 0132);
+        None: they were never set."""
+        row = self.db.execute("SELECT transmit, receive FROM levels").fetchone()
+        return None if row is None else (int(row[0]), row[1])
+
+    @_serialized
+    def set_levels(self, transmit: int, receive: int | None) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO levels (only, transmit, receive) VALUES (1, ?, ?)",
+            (transmit, receive),
+        )
+
     # ------------------------------------------- Session ID halves (spec 4.2)
 
     @_serialized

@@ -2,6 +2,8 @@
 """The gateway's REST API: tokens and roles, idempotency, rate limits (spec 13.2;
 decision 0054; T5.5)."""
 
+import asyncio
+import logging
 import random
 import sqlite3
 import sys
@@ -17,6 +19,7 @@ from pyrsos.gateway.api.app import Dial, Gateway, create_app
 from pyrsos.gateway.api.auth import Client, new_token, token_hash
 from pyrsos.gateway.config import ApiConfig, GatewayConfig, RadioConfig
 from pyrsos.gateway.im import ImService
+from pyrsos.gateway.levels import Heard, Levels, Mixers, NoCard
 from pyrsos.gateway.radio.discovery import (
     Discovery,
     RadioCandidate,
@@ -26,6 +29,7 @@ from pyrsos.gateway.radio.discovery import (
 )
 from pyrsos.gateway.store import Store
 from pyrsos.gateway.tokens import main as tokens
+from pyrsos.gateway.txcontrol import TxDenied
 from pyrsos.sim import Simulation
 from tests.conformance.test_conformance_im import config
 from tests.sim.test_runtime_in_simulation import A, B
@@ -46,6 +50,9 @@ ROUTES = [
     ("POST", "/api/v1/radio/tune"),
     ("POST", "/api/v1/radio/stop"),
     ("POST", "/api/v1/radio/pause"),
+    ("GET", "/api/v1/levels"),
+    ("POST", "/api/v1/levels"),
+    ("POST", "/api/v1/levels/test"),
     ("POST", "/api/v1/radio/continue"),
     ("POST", "/api/v1/radio/recover"),
 ]
@@ -453,7 +460,6 @@ def test_a_tune_is_the_operators_and_names_a_frequency(api: Api) -> None:
     # Spec 13.2; decision 0090: the request names a frequency, never a PTT action;
     # the controller's refusal comes back with its reason. A session does not refuse
     # it (decision 0130).
-    from pyrsos.gateway.txcontrol import TxDenied
 
     asked: list[tuple[int, bool]] = []
 
@@ -533,6 +539,62 @@ def test_the_operator_sends_a_waiting_call_anyway(api: Api) -> None:
     r = api.http.post(url, headers=operator)
     assert (r.status_code, r.json()) == (409, {"detail": "not_calling"})
     assert api.http.post("/api/v1/sessions/99/send-anyway", headers=operator).status_code == 404
+
+
+def test_the_operator_sets_and_tests_the_levels(api: Api) -> None:
+    # Decision 0132.
+    user, operator = api.h("user"), api.h("operator")
+    url = "/api/v1/levels"
+    assert api.http.get(url, headers=user).status_code == 409  # the simulator has no card
+
+    class Kept:
+        row: tuple[int, int | None] | None = None
+
+        def levels(self) -> tuple[int, int | None] | None:
+            return self.row
+
+        def set_levels(self, transmit: int, receive: int | None) -> None:
+            self.row = transmit, receive
+
+    class Card:
+        gain = 1.0
+
+        def heard_level(self) -> Heard | None:
+            return Heard(-20.0, -41.26)
+
+    outcomes: list[bool | Exception] = [True, False, TxDenied("paused"), NoCard()]
+
+    async def send() -> bool:
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    kept = Kept()
+    held = api.gw.levels = Levels(kept, logging.getLogger("test"), send)
+    api.gw.test_levels = held.test
+    r = api.http.post(url, headers=operator, json={"transmit": 40})
+    assert (r.status_code, r.json()) == (409, {"detail": "no_sound_card"})
+    asyncio.run(held.opened(Card(), Mixers()))
+    r = api.http.get(url, headers=user).json()
+    assert r["heard"] == {"peak_dbfs": -20.0, "rms_dbfs": -41.3, "advice": "good"}
+    assert "dummy load" in r["how_to_transmit"] and not r["stored"]
+    held._busy = asyncio.Lock()  # the first loop's
+    assert api.http.post(url, headers=user, json={"transmit": 40}).status_code == 403
+    for body in ({"transmit": 101}, {"transmit": "40"}, {"other": 1}, {"receive": 50}):
+        assert api.http.post(url, headers=operator, json=body).status_code == 422, body
+    r = api.http.post(url, headers=operator, json={"transmit": 40})
+    assert r.json()["transmit"] == 40 and kept.row == (40, None)
+    test = url + "/test"
+    assert api.http.post(test, headers=user, json={"dummy_load": True}).status_code == 403
+    assert api.http.post(test, headers=operator, json={"dummy_load": False}).status_code == 422
+    assert len(outcomes) == 4
+    for answer in ((200, {"sent": True}), (200, {"sent": False})):
+        r = api.http.post(test, headers=operator, json={"dummy_load": True})
+        assert (r.status_code, r.json()) == answer
+    for detail in ("paused", "no_sound_card"):
+        r = api.http.post(test, headers=operator, json={"dummy_load": True})
+        assert (r.status_code, r.json()) == (409, {"detail": detail})
 
 
 def test_a_user_stops_transmitting_and_only_an_operator_recovers(api: Api) -> None:

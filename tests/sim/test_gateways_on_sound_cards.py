@@ -10,7 +10,7 @@ import sys
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx2 as httpx
 import pytest
@@ -21,7 +21,11 @@ from pyrsos.gateway.__main__ import Running, open_station
 from pyrsos.gateway.api.app import Dial, create_app
 from pyrsos.gateway.api.auth import new_token, token_hash
 from pyrsos.gateway.clock import SystemClock
+from pyrsos.gateway.levels import Mixers
 from pyrsos.gateway.radio.discovery import Discovery
+from pyrsos.gateway.set_levels import main
+from pyrsos.gateway.sound.volume import AlsaMixer
+from pyrsos.gateway.store import Store
 from pyrsos.state import Phase
 from tests.codec2 import needs_codec2
 from tests.hamlib import needs_hamlib
@@ -465,3 +469,91 @@ def test_a_call_goes_out_over_a_noise_when_the_operator_says_so(
         await until(lambda: a.radio.heard.count("TX") > 1, 60, f"a repeat {a.refused}")
 
     with_one(tmp_path, test)
+
+
+def test_the_levels_are_tested_with_the_modems_own_burst(
+    server: SoundServer, tmp_path: Path
+) -> None:
+    # Decision 0132, on ALSA's real mixer: the burst goes out at the level set, though
+    # the station is paused, and the runtime hears nothing of it. Stop ends it at once.
+    async def test(a: Gateway) -> None:
+        await until(lambda: a.controller.channel[0] is False, 20, "a quiet channel")
+        mixer = AlsaMixer("a")
+        levels = a.modem.levels
+        await levels.opened(cast(Any, a.modem.device), Mixers(mixer, mixer))
+        view = (await a.http.get("/api/v1/levels")).json()
+        assert (view["transmit"], view["receive"], view["stored"]) == (30, 100, False)
+        assert mixer.transmit() == 30 and view["heard"] is not None
+        answer = await a.http.post("/api/v1/levels", json={"transmit": 42, "receive": 70})
+        assert answer.is_success and (mixer.transmit(), mixer.receive()) == (42, 70)
+        assert a.running.started.store.levels() == (42, 70)
+
+        assert (await a.http.post("/api/v1/radio/pause")).is_success
+        outcomes: list[bool] = []
+        a.modem.runtime.transmitted = outcomes.append  # type: ignore[method-assign]
+        url, load = "/api/v1/levels/test", {"dummy_load": True}
+        answer = await a.http.post(url, json=load)
+        assert answer.json() == {"sent": True}, answer.text
+        assert a.radio.heard.count("TX") == 1 and not a.radio.transmitting
+        assert not outcomes and a.controller.holds == {"pause"}
+
+        stopped = asyncio.create_task(a.http.post(url, json=load))
+        await until(lambda: a.radio.transmitting, 10, "the second burst")
+        await a.http.post("/api/v1/radio/stop")
+        await until(lambda: not a.radio.transmitting, 1, "PTT released")
+        assert (await stopped).json() == {"sent": False}
+        assert a.modem.port._test is None and not outcomes
+
+    with_one(tmp_path, test)
+
+
+def test_no_test_burst_before_a_frequency_was_chosen(server: SoundServer, tmp_path: Path) -> None:
+    async def test(a: Gateway) -> None:
+        await until(lambda: a.controller.channel[0] is False, 20, "a quiet channel")
+        answer = await a.http.post("/api/v1/levels/test", json={"dummy_load": True})
+        assert (answer.status_code, answer.json()) == (409, {"detail": "paused"})
+        assert "TX" not in a.radio.heard
+
+    with_one(tmp_path, test, choose=False)
+
+
+def test_the_levels_are_set_in_a_terminal(server: SoundServer, tmp_path: Path) -> None:
+    # Decision 0132: the virtual cards have no volume of their own here.
+    answers = [
+        "y",  # work where the dial is
+        "n",  # do not listen again
+        "y",  # a dummy load is connected
+        "",  # test the level it starts with
+        "150",
+        "35",
+        "",  # keep it
+        "n",  # and do not test it again
+    ]
+    said: list[str] = []
+
+    class Operator:
+        def say(self, text: str = "") -> None:
+            said.append(text)
+
+        def ask(self, question: str, default: str | None = None) -> str:
+            said.append(question)
+            return answers.pop(0) or (default or "")
+
+    with KenwoodRadio() as radio:
+        radio.mode = "1"  # LSB
+        path = station_file(tmp_path, "a", radio)
+        status = main(
+            [str(path)],
+            Operator(),
+            find_devices=lambda: Discovery((), (), ()),
+            lines=RecordedLines(),
+            **READBACK,
+        )
+        text = "\n".join(said)
+        assert status == 0 and not answers, text
+        assert radio.mode == "2" and radio.heard.count("TX") == 2, text
+        assert not radio.transmitting
+    assert text.count("  Sent.") == 2 and "Kept: 35 percent" in text, text
+    with Store(tmp_path / "a/gateway.sqlite3") as store:
+        assert store.levels() == (35, None)
+        assert store.working_frequency() == (14_074_000, "USB") and not store.paused()

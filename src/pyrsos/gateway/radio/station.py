@@ -60,7 +60,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from pyrsos.codec.clock import Clock
@@ -99,6 +99,7 @@ TUNE_CARRIER = -2  # the channel profile a tune is authorized under (the PTT tes
 TUNE_PASSBAND_HZ = (-3_000, 3_000)
 DATA_MODE = "PKTUSB"  # Hamlib's name for upper sideband with sound from the data input
 MODE_READS, MODE_READ_S = 6, 0.25  # a radio's backend may answer from its cache for a while
+ASSESS_WAIT_MS = 3_000  # the modem listens for a second after a change of frequency
 TUNE_WAIT_MS = 10_000  # for a busy channel to become quiet, such as after the peer's burst
 WAITS_FOR = frozenset({"channel_busy", "listen", "channel_unknown"})
 WAIT_S = 0.1  # between two looks at the radio or the channel
@@ -364,6 +365,25 @@ class StationRadio:
             return
         self.controller.holds.add("pause")
         await self._until_idle(self.controller)
+
+    @contextlib.asynccontextmanager
+    async def quiet(self, name: str) -> AsyncIterator[None]:
+        """The station sends nothing by itself in here, and at the start no transmission
+        is under way and the modem has heard the channel, if it does so in time: the
+        operator's own turn. Raises TxDenied while another has it."""
+        if self.controller is None:
+            raise TxDenied("radio_unhealthy")
+        if name in self.controller.holds:
+            raise TxDenied("busy")
+        self.controller.holds.add(name)
+        try:
+            await self._until_idle(self.controller)
+            until_ms = self.clock.monotonic_ms() + ASSESS_WAIT_MS
+            while self.controller.channel[0] is None and self.clock.monotonic_ms() < until_ms:
+                await asyncio.sleep(WAIT_S)
+            yield
+        finally:
+            self.controller.holds.discard(name)
 
     def go_on(self) -> None:
         if self.controller is not None:
