@@ -900,8 +900,12 @@ Rules for every task:
 | T7.10 | Hardware session on the maintainer's station: levels, spectrum, PTT timing, and faults during a transmission; in the same sitting, the Windows measurements of decision 0095 point 3. A test between two radios through attenuators is made when a second radio is available; it is not part of the gate | The results are in `docs/radios/` and in decision notes, and what was not tested is said to be unverified. The session on the radio was on 2026-12-25 (decision 0134); the spectrum, PTT timing and the Windows measurements are open |
 | T7.11 | Registration: the profile's definition, golden vectors and failure tests published, with an ID in the interoperable range | Gate M7: the registered profile passes K04 and K05 in the Watterson bench |
 | T7.12 | QSY in the gateway: the radio's dial moved and brought back for a session, the operator's request on the page and what became of it, and a dial turned by hand meanwhile (decision 0133). Off unless the operator turns it on | Two gateways on emulated radios move, exchange a message and return; a move that one radio cannot make brings both back; the dial is never taken from the operator |
+| T7.13 | A codec2 library of our own: 1.3.0 pinned, with a faster search for bursts, and the settings of every mode of Pyrsos-DATAC | The same samples and the same decisions as codec2 for the modes it has; an operator gets it without a compiler |
+| T7.14 | Short bursts in Pyrsos-DATAC: 54 and 30 bytes on the carriers of DATAC3, for calls, beacons and acknowledgements | K04 and K05 with them, and the twelve-station runs of T7.7 repeated |
+| T7.15 | A narrow mode in Pyrsos-DATAC: DATAC4 and a short burst on its carriers, used where only a narrow signal is allowed; every station listens for it | K04 and K05 in the narrow mode; a normal station hears a call in it |
 
-T7.12 needs no radio and does not wait for T7.10 or T7.11.
+T7.12 needs no radio and does not wait for T7.10 or T7.11. T7.13 to T7.15 come before T7.11, in
+their order: the registered profile has every mode a station has to listen for.
 
 T7.1 and T7.2 can change the tasks that follow; the change is made here, with its reason. T7.7 can run beside T7.8 to T7.10.
 

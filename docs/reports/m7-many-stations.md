@@ -100,4 +100,7 @@ accepted and four moves on that seed. One run shows that nothing is badly wrong;
   with QSY and 1.5 to 1.8 without it, so only large differences show.
 - How often the sound of a burst is noticed late, and how often noise is taken for a signal, come from decision 0113 and
   are drawn evenly; false alarms are left out.
+  *Added after decision 0113's change of the thresholds to 10 and 7 dB: with the delays measured for them, and the
+  same 300 seeds, 97.1% are accepted with QSY on steady paths and 94.2% on fading ones, against 97.2% and 95.8% with the
+  delays used here; without QSY 80.5% and 67.0%, against 80.8% and 69.7%.*
 - The diagnostic scripts behind these tables are not in the repository.
