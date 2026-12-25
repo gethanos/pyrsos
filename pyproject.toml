@@ -5,8 +5,9 @@ version = "0.2.0"
 description = "Pyrsos reference implementation: open data transport for amateur HF radio"
 readme = "README.md"
 requires-python = ">=3.12"
-license = "AGPL-3.0-or-later"
-license-files = ["LICENSE", "LICENSE-SPEC"]
+# The modem library in the package holds codec2, KISS FFT and a compiler's runtime.
+license = "AGPL-3.0-or-later AND LGPL-2.1-only AND BSD-3-Clause AND MIT"
+license-files = ["LICENSE", "LICENSE-SPEC", "src/pyrsos/adapters/datac/lib/LICENSES.txt"]
 authors = [{ name = "Athanasios Antonios Georgalas (SV1TEU)" }]
 keywords = ["amateur radio", "ham radio", "HF", "data protocol", "modem", "messaging"]
 classifiers = [
