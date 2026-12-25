@@ -249,11 +249,16 @@ def test_a_modem_transmits_nowhere_until_the_operator_chose(tmp_path: Path) -> N
     assert load_config(write(tmp_path, text)).modem.kind == "none"
     c = load_config(write(tmp_path, text + '[modem]\nkind = "datac"\n'))
     assert c.modem.kind == "datac" and not c.modem.accept_calls
+    assert c.modem.radio_mode == "auto"
     policy = station_policy(c)
     assert policy.authorized == {STATION_CHANNEL} and policy.listen_ms == 300
     assert not policy.in_band(STATION_CHANNEL, 14_100_000, (650, 2_350))
     c = load_config(write(tmp_path, text + '[modem]\nkind = "datac"\naccept_calls = true\n'))
     assert c.modem.accept_calls
+    c = load_config(write(tmp_path, text + '[modem]\nkind = "datac"\nradio_mode = "keep"\n'))
+    assert c.modem.radio_mode == "keep"
+    with pytest.raises(ConfigError, match="modem.radio_mode must be one of"):
+        load_config(write(tmp_path, text + '[modem]\nkind = "datac"\nradio_mode = "FM"\n'))
 
 
 def test_a_modem_the_station_file_cannot_give_is_refused(tmp_path: Path) -> None:

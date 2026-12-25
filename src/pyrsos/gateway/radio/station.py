@@ -70,7 +70,12 @@ from pyrsos.gateway.radio.discovery import Discovery
 from pyrsos.gateway.radio.hamlib import SerialCaps
 from pyrsos.gateway.radio.port import Lines, PortError
 from pyrsos.gateway.radio.ptt import RadioPtt
-from pyrsos.gateway.radio.rigctld import OwnedRadio, RadioSettings, RigctldError
+from pyrsos.gateway.radio.rigctld import (
+    OwnedRadio,
+    RadioSettings,
+    RigctldClient,
+    RigctldError,
+)
 from pyrsos.gateway.txcontrol import (
     HELD,
     DutyCycle,
@@ -92,6 +97,8 @@ LISTEN_MS = 300  # a channel this long quiet before the station keys (spec 13.3)
 TUNE_CARRIER = -2  # the channel profile a tune is authorized under (the PTT test's is -1)
 # A tune's carrier, around the dial: its exact place is the radio's.
 TUNE_PASSBAND_HZ = (-3_000, 3_000)
+DATA_MODE = "PKTUSB"  # Hamlib's name for upper sideband with sound from the data input
+MODE_READS, MODE_READ_S = 6, 0.25  # a radio's backend may answer from its cache for a while
 TUNE_WAIT_MS = 10_000  # for a busy channel to become quiet, such as after the peer's burst
 WAITS_FOR = frozenset({"channel_busy", "listen", "channel_unknown"})
 WAIT_S = 0.1  # between two looks at the radio or the channel
@@ -118,6 +125,16 @@ def station_policy(config: GatewayConfig) -> TxPolicy:
         bands[STATION_CHANNEL] = ()
     listen_ms = 0 if config.modem.kind == "none" else LISTEN_MS
     return TxPolicy(frozenset(bands), bands, duty, listen_ms)
+
+
+def data_modes(radio_mode: str, caps: SerialCaps) -> tuple[str, ...]:
+    """The modes to try for the modem, by Hamlib's names, best first; none: the
+    radio's mode is left as it is (decision 0132)."""
+    if radio_mode == "keep":
+        return ()
+    if radio_mode != "auto":
+        return (radio_mode,)
+    return (DATA_MODE, "USB") if DATA_MODE in caps.modes else ("USB",)
 
 
 def settings(radio: RadioConfig, caps: SerialCaps) -> RadioSettings:
@@ -179,10 +196,13 @@ class StationRadio:
         max_pause_s: float = 30.0,
         lines: Lines | None = None,
         modem: bool = False,
+        data_modes: tuple[str, ...] = (),
         **ptt_timing: float,
     ) -> None:
         self.modem = modem
+        self.data_modes = data_modes  # to try for the modem, best first
         self.works_on_hz: int | None = None  # the frequency the operator chose
+        self.works_in: str | None = None  # the radio's mode then; None: it cannot say
         # hears where the station may work: that frequency, or None while paused
         self.on_working: Callable[[int | None], None] | None = None
         self._working_hz: int | None = None  # as last told
@@ -205,6 +225,7 @@ class StationRadio:
         self._tunes: set[asyncio.Task[bool]] = set()
         self._tune_asked = False  # one tune at a time, from its request to its end
         self.frequency_hz: int | None = None  # what the last health read found
+        self.mode: str | None = None  # the same, by Hamlib's name; None: not read
         self._lost = asyncio.Event()
         self._lost_reason = ""
 
@@ -355,31 +376,52 @@ class StationRadio:
     # --------------------------------------------------------------- health
 
     async def _read_health(self) -> None:
-        """One health read: the frequency, never PTT. Raises RigctldError."""
+        """One health read: the frequency, with a modem the mode too, never PTT.
+        Raises RigctldError."""
         assert self.ptt is not None
-        answer = await (await self.ptt.connection()).command("get_freq")
+        client = await self.ptt.connection()
+        answer = await client.command("get_freq")
         try:
             frequency_hz = round(float(answer["Frequency"]))
         except (KeyError, ValueError):
             raise RigctldError(f"the radio's frequency cannot be read from {answer}") from None
+        mode = await self._read_mode(client) if self.modem else None
         self.ptt.healthy = True
+        self.mode = mode
         self._dial_read(frequency_hz)
+
+    async def _read_mode(self, client: RigctldClient) -> str | None:
+        """The radio's mode, or None from a radio that cannot say. Raises RigctldError
+        when it does not answer."""
+        try:
+            return (await client.command("get_mode")).get("Mode") or None
+        except RigctldError as e:
+            if e.code is None:  # no answer: the connection is gone
+                raise
+            return None
 
     # ------------------------------------------------------------- the dial
 
     @property
     def paused(self) -> bool:
-        """The dial is not on the frequency the operator chose, or none was chosen."""
-        return self.modem and (self.works_on_hz is None or self.frequency_hz != self.works_on_hz)
+        """The radio is not where the operator had Pyrsos work, or he has not yet
+        chosen: the dial is on another frequency, or the radio in another mode."""
+        return self.modem and (
+            self.works_on_hz is None or self.frequency_hz != self.works_on_hz or self.other_mode
+        )
+
+    @property
+    def other_mode(self) -> bool:
+        return None not in (self.works_in, self.mode) and self.mode != self.works_in
 
     def _dial_read(self, frequency_hz: int) -> None:
         self.frequency_hz = frequency_hz
         self._tell_working()
 
-    def work_on(self, frequency_hz: int | None) -> None:
-        """The frequency the operator chose, now or before the gateway was started
-        again; None: none was ever chosen."""
-        self.works_on_hz = frequency_hz
+    def work_on(self, frequency_hz: int | None, mode: str | None = None) -> None:
+        """The frequency the operator chose and the radio's mode there, now or before the
+        gateway was started again; None: none was ever chosen, or no mode was read."""
+        self.works_on_hz, self.works_in = frequency_hz, mode
         self._tell_working()
 
     def _tell_working(self, again: bool = False) -> None:
@@ -392,17 +434,50 @@ class StationRadio:
 
     async def use_frequency(self) -> str:
         """The operator's choice: Pyrsos works where the dial is now, whatever that
-        frequency is. Returns "ok", or why the dial cannot be read."""
+        frequency is. The radio's mode for the modem is set first, and what it reads back
+        is the mode Pyrsos works in: a radio that does not take the mode is left in its
+        own, which the operator is told. Returns "ok", or why the dial cannot be read."""
         if self.controller is None or self.ptt is None or not self.ptt.healthy:
             return "radio_unhealthy"
         if not self.controller.idle:
             return "radio_busy"
+        self.controller.holds.add("mode")  # nothing is keyed while the mode changes
         try:
-            await self._read_health()
+            await self._set_mode(await self.ptt.connection())
+            await self._read_health()  # after it: a mode can bring its own dial offset
         except RigctldError:
             return "radio_unhealthy"
-        self.work_on(self.frequency_hz)
+        finally:
+            self.controller.holds.discard("mode")
+        self.work_on(self.frequency_hz, self.mode)
         return "ok"
+
+    async def _set_mode(self, client: RigctldClient) -> None:
+        """The first mode for the modem that the radio takes and reads back. One that
+        reads back as another mode for the modem was taken as well: some radios report
+        their data mode as USB, and setting USB then would end it."""
+        if not self.data_modes or await self._read_mode(client) == self.data_modes[0]:
+            return
+        for mode in self.data_modes:
+            try:
+                await client.command("set_mode", mode, "0")  # 0: the mode's usual filter
+            except RigctldError as e:
+                if e.code is None:
+                    raise
+                continue  # refused: the next one
+            read = await self._read_mode(client)
+            for _ in range(MODE_READS):
+                if read in (mode, None):
+                    break
+                await asyncio.sleep(MODE_READ_S)
+                read = await self._read_mode(client)
+            if read is None or read in self.data_modes:
+                return
+
+    @property
+    def mode_fits(self) -> bool:
+        """The radio is in a mode for the modem, as far as it can say."""
+        return not self.data_modes or self.mode is None or self.mode in self.data_modes
 
     def _unhealthy(self, reason: str) -> None:
         self._told_held = False
@@ -478,6 +553,7 @@ __all__ = [
     "StationRadio",
     "TUNE_CARRIER",
     "TUNE_PASSBAND_HZ",
+    "data_modes",
     "authorizes_nothing",
     "names_radio",
     "opening_refused",

@@ -66,6 +66,7 @@ from pyrsos.gateway.radio.profiles import load_profiles
 from pyrsos.gateway.radio.ptt import RadioPtt
 from pyrsos.gateway.radio.station import (
     StationRadio,
+    data_modes,
     opening_refused,
     settings,
     station_policy,
@@ -153,7 +154,12 @@ async def open_station(
             )
         policy = station_policy(config)
         station = StationRadio(
-            settings(r, caps), clock, policy, modem=config.modem.kind != "none", **radio_options
+            settings(r, caps),
+            clock,
+            policy,
+            modem=config.modem.kind != "none",
+            data_modes=data_modes(config.modem.radio_mode, caps),
+            **radio_options,
         )
         opened.append(station)
         return await station.open()
@@ -176,7 +182,7 @@ def _assembled(
     started: Started, station: StationRadio, clock: Clock, modem_options: Mapping[str, Any]
 ) -> Running:
     """The gateway around the opened radio: its modem, its API's view and its events."""
-    controller = station.controller
+    controller, log = station.controller, started.logger
     assert controller is not None and station.ptt is not None
     station.faults = started.faults
     if started.inhibited is not None:
@@ -212,7 +218,8 @@ def _assembled(
     async def use_frequency() -> str:
         result = await station.use_frequency()
         if result == "ok" and station.works_on_hz is not None:
-            started.store.set_working_frequency(station.works_on_hz)
+            started.store.set_working_frequency(station.works_on_hz, station.works_in)
+            log.info("the radio is in %s for the modem", station.mode or "a mode it cannot say")
         return result
 
     async def pause(wanted: bool) -> None:
@@ -252,7 +259,13 @@ def _assembled(
         stop=controller.emergency_stop,
         recover=controller.recover,
         dial=lambda: Dial(
-            station.frequency_hz, station.works_on_hz, station.paused, station.paused_by_operator
+            station.frequency_hz,
+            station.works_on_hz,
+            station.paused,
+            station.paused_by_operator,
+            station.mode,
+            station.works_in,
+            station.mode_fits,
         ),
         pause=None if modem is None else pause,
         channel_busy=lambda: modem is not None and controller.channel[0] is True,
@@ -260,7 +273,6 @@ def _assembled(
         use_frequency=None if modem is None else use_frequency,
         modem_unavailable=lambda: None if modem is None else modem.unavailable,
     )
-    log = started.logger
 
     def told(what: str, data: dict[str, Any]) -> None:
         events.publish(what, data)
@@ -282,7 +294,9 @@ def _assembled(
         def working(dial_hz: int | None) -> None:
             port.work_on(dial_hz)
             where = {"dial_hz": station.frequency_hz, "works_on_hz": station.works_on_hz}
-            if dial_hz is None:
+            if dial_hz is None and station.frequency_hz == station.works_on_hz:
+                log.info("paused: the radio is in %s, not %s", station.mode, station.works_in)
+            elif dial_hz is None:
                 log.info("paused: the dial is at %(dial_hz)s Hz, not %(works_on_hz)s Hz", where)
             else:
                 log.info("working on %d Hz", dial_hz)
@@ -292,11 +306,15 @@ def _assembled(
         if started.store.paused():
             controller.holds.add("pause")
             log.warning("paused: the operator paused the station before it was started again")
-        station.work_on(started.store.working_frequency())
+        station.work_on(*started.store.working_frequency())
         if station.works_on_hz is None:
             log.info("paused: the operator has not chosen a frequency yet")
         elif station.paused:
-            log.info("paused until the dial is on %d Hz", station.works_on_hz)
+            log.info(
+                "paused until the radio is on %d Hz%s",
+                station.works_on_hz,
+                "" if station.works_in is None else f" in {station.works_in}",
+            )
     return Running(started, station, gateway, modem)
 
 

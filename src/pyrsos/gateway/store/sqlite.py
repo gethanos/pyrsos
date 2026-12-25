@@ -364,15 +364,17 @@ class Store:
     # --------------------------------------- the working frequency (decision 0119)
 
     @_serialized
-    def working_frequency(self) -> int | None:
-        """The dial the operator chose for the station; None: none was ever chosen."""
-        row = self.db.execute("SELECT dial_hz FROM working_frequency").fetchone()
-        return None if row is None else int(row[0])
+    def working_frequency(self) -> tuple[int | None, str | None]:
+        """The dial the operator chose for the station and the radio's mode there; None:
+        none was ever chosen, or the radio could not say."""
+        row = self.db.execute("SELECT dial_hz, mode FROM working_frequency").fetchone()
+        return (None, None) if row is None else (int(row[0]), row[1])
 
     @_serialized
-    def set_working_frequency(self, dial_hz: int) -> None:
+    def set_working_frequency(self, dial_hz: int, mode: str | None) -> None:
         self.db.execute(
-            "INSERT OR REPLACE INTO working_frequency (only, dial_hz) VALUES (1, ?)", (dial_hz,)
+            "INSERT OR REPLACE INTO working_frequency (only, dial_hz, mode) VALUES (1, ?, ?)",
+            (dial_hz, mode),
         )
 
     @_serialized

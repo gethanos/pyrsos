@@ -133,6 +133,9 @@ def test_state_endpoints(api: Api) -> None:
         "works_on_hz": None,
         "paused": False,
         "paused_by_operator": False,
+        "mode": None,
+        "works_in": None,
+        "mode_fits": True,
     }
     assert api.http.get("/api/v1/stations", headers=viewer).json() == []
     key = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).json()["id"]
@@ -707,13 +710,13 @@ def test_the_operator_chooses_the_frequency_and_a_session_stays_behind(api: Api)
     url = "/api/v1/radio/use-frequency"
     assert api.http.post(url, headers=operator, json={}).json() == {"detail": "no_radio"}
     dial = Dial(5_351_500, 14_100_000, True)
-    answers = ["radio_busy", "ok", "ok"]
+    answers = ["radio_busy", "ok", "ok", "ok"]
 
     async def use() -> str:
         nonlocal dial
         result = answers.pop(0)
         if result == "ok":
-            dial = Dial(5_351_500, 5_351_500, False)
+            dial = Dial(5_351_500, 5_351_500, False, False, "USB", "USB")
         return result
 
     api.gw.use_frequency, api.gw.dial = use, lambda: dial
@@ -725,8 +728,17 @@ def test_the_operator_chooses_the_frequency_and_a_session_stays_behind(api: Api)
     r = api.http.post(url, headers=operator, json={})
     assert (r.status_code, r.json()["detail"]) == (409, "radio_busy") and dial.paused
     r = api.http.post(url, headers=operator, json={})
-    assert r.json() == {"works_on_hz": 5_351_500, "sessions_ended": 0}
+    assert r.json() == {
+        "works_on_hz": 5_351_500,
+        "mode": "USB",
+        "mode_fits": True,
+        "sessions_ended": 0,
+    }
     key = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).json()["id"]
+    dial = Dial(5_351_500, 5_351_500, True, False, "CW", "USB")
+    r = api.http.post(url, headers=operator, json={})
+    assert r.json()["sessions_ended"] == 0  # only the mode was another (decision 0132)
+    dial = Dial(5_351_500, 14_100_000, True)
     r = api.http.post(url, headers=operator, json={})
     assert (r.status_code, r.json()["detail"]) == (409, "session_active") and len(answers) == 1
     r = api.http.post(url, headers=operator, json={"end_sessions": True})

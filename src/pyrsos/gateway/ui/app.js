@@ -164,7 +164,7 @@ async function showStatus() {
   rows.push(["Transmit", r.transmit === "ok" ? "Ready" : "Inhibited: " + r.transmit]);
   rows.push(["Gateway", s.version + (s.commit ? " (" + s.commit + ")" : "")]);
   $("statusactions").hidden = r.kind === "sim" || r.transmit === "ok" || s.you.role !== "operator";
-  $("useactions").hidden = !r.paused || r.dial_hz === null || s.you.role !== "operator";
+  $("useactions").hidden = !(r.paused || !r.mode_fits) || r.dial_hz === null || s.you.role !== "operator";
   $("usebutton").textContent = "Use this frequency";
   $("usebutton").dataset.end = "";
   $("statuslist").replaceChildren(
@@ -186,7 +186,10 @@ function khz(hz) {
 // The operator owns the radio: a dial elsewhere is no fault, and Pyrsos waits
 // (decision 0119).
 function frequencyText(r) {
-  if (!r.paused) return "Pyrsos works on " + khz(r.works_on_hz);
+  if (!r.paused) return "Pyrsos works on " + khz(r.works_on_hz) + (r.mode ? " in " + r.mode : "");
+  if (r.dial_hz !== null && r.dial_hz === r.works_on_hz) {
+    return "Paused. The radio is in " + r.mode + ". Pyrsos works in " + r.works_in + " and goes on when the radio is in it again.";
+  }
   const dial = r.dial_hz === null ? "The dial was not read yet." : "The dial is at " + khz(r.dial_hz) + ".";
   return "Paused. " + dial + (r.works_on_hz === null ? " No frequency was chosen yet."
     : " Pyrsos works on " + khz(r.works_on_hz) + " and goes on when the dial is back.");
@@ -207,7 +210,9 @@ async function useFrequency() {
       return;
     }
     $("statusresult").textContent =
-      result && result.status === 200 ? "Pyrsos works on " + khz(result.data.works_on_hz) + " now."
+      result && result.status === 200 ? "Pyrsos works on " + khz(result.data.works_on_hz) + " now" + (result.data.mode_fits
+        ? (result.data.mode ? ", with the radio in " + result.data.mode + "." : ". The radio cannot say its mode: set it to upper sideband for data.")
+        : ", but the radio did not take a mode for data: it is in " + result.data.mode + ". Set it on the radio and press Use this frequency again.")
       : !result ? "The gateway did not answer."
       : RECOVERY_REFUSED[result.data.detail] || detail(result);
     await Promise.all([reloadAll(), showStatus()]);

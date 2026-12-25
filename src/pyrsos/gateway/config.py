@@ -27,6 +27,7 @@ store, and every problem is reported at once, not only the first.
     [modem]
     kind = "datac"                         # none, datac
     accept_calls = false                   # answer every call without asking
+    radio_mode = "auto"                    # auto, PKTUSB, USB, keep
 
     [limits]
     duty_fraction = 0.5
@@ -67,7 +68,10 @@ External tuners and ``tune_on_new_frequency`` are refused (decision 0090).
 ``modem.kind = "datac"`` runs the Pyrsos-DATAC modem on the sound card of
 ``[audio]`` (decision 0119), on a radio reached through ``rigctld``. The station
 works on the frequency the operator chooses while the gateway runs, and transmits
-nowhere else. Setup does not write this section yet.
+nowhere else. When he does, the gateway sets the radio's mode for the modem and reads it
+back (decision 0132): ``radio_mode = "auto"`` takes the radio's data mode, PKTUSB in
+Hamlib's names, or USB for a model without one. ``"USB"`` is for a sound card on a radio
+that takes sound from it only there, and ``"keep"`` leaves the mode as it is.
 
 Relative paths are taken from the directory of the station file. On Windows, a path
 that starts with / but names no drive is taken on the station file's drive, as
@@ -133,6 +137,7 @@ class TunerConfig:
 class ModemConfig:
     kind: str = "none"
     accept_calls: bool = False
+    radio_mode: str = "auto"  # what the operator's choice of a frequency sets
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,7 +194,7 @@ _KEYS: dict[str, set[str]] = {
     },
     "audio": {"input", "output"},
     "tuner": {"kind", "tune_on_new_frequency", "bands"},
-    "modem": {"kind", "accept_calls"},
+    "modem": {"kind", "accept_calls", "radio_mode"},
     "limits": {"duty_fraction", "max_key_down_s"},
     "store": {"path"},
     "log": {"path", "json", "max_bytes", "backups"},
@@ -198,6 +203,7 @@ _KEYS: dict[str, set[str]] = {
 }
 _REQUIRED = {"station", "radio", "store"}
 PTT = set(PTT_METHODS)
+RADIO_MODES = {"auto", "PKTUSB", "USB", "keep"}
 MODEM_KEY_DOWN_S = 5  # holds the longest burst and what the sound card needs around it
 
 
@@ -345,6 +351,7 @@ def _modem(r: _Reader, radio: RadioConfig, audio: AudioConfig, limits: LimitsCon
     """The [modem] section (decision 0119)."""
     kind = r.choice("modem", "kind", {"none", "datac"}, "none")
     accept = r.get("modem", "accept_calls", bool, False)
+    mode = r.choice("modem", "radio_mode", RADIO_MODES, "auto")
     if kind != "none":
         if radio.kind != "rigctld":
             r.problems.append(f'modem.kind "{kind}" needs a radio reached through rigctld')
@@ -357,7 +364,7 @@ def _modem(r: _Reader, radio: RadioConfig, audio: AudioConfig, limits: LimitsCon
                 f"limits.max_key_down_s must be at least {MODEM_KEY_DOWN_S} with a modem: its"
                 " longest burst would never be sent"
             )
-    return ModemConfig(kind, accept)
+    return ModemConfig(kind, accept, mode)
 
 
 def _tuner(r: _Reader, radio: RadioConfig) -> TunerConfig:

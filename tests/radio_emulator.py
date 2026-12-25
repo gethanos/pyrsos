@@ -28,6 +28,7 @@ class KenwoodRadio:
         self.rate = rate
         self.frequency = "00014074000"
         self.mode = "2"  # USB
+        self.refused_modes: tuple[str, ...] = ()  # kept in the mode it is in
         self.transmitting = False
         self.stuck = False  # ignores the unkey command, as a radio with a fault would
         self.tune_s = 0.5  # how long a tune transmits; then it ends on its own
@@ -73,6 +74,8 @@ class KenwoodRadio:
             timer.start()
             return None
         if arg:  # a setting: taken without an answer
+            if name == "MD" and arg not in self.refused_modes:
+                self.mode = arg
             if name == "FA":
                 self.frequency = arg.zfill(11)
             return None

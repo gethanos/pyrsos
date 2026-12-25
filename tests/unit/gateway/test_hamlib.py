@@ -132,6 +132,15 @@ def test_whether_hamlib_can_start_the_radios_tuner() -> None:
     assert parse_caps("Port type:\tNetwork link\nVFO Ops: TUNE\n") == SerialCaps(False, tune=True)
 
 
+def test_the_modes_hamlib_knows_for_a_model() -> None:
+    # Decision 0132: PKTUSB is the data mode; Hamlib 4.5.5 lists none for the TS-480.
+    caps = parse_caps(
+        "Port type:\tRS-232\nMode list: AM CW USB LSB PKTUSB \n"
+        "Serial speed: 19200..19200 baud, 8N1, ctrl=NONE\n"
+    )
+    assert caps.modes == {"AM", "CW", "USB", "LSB", "PKTUSB"}
+
+
 def test_a_missing_rigctl_says_how_to_install_hamlib() -> None:
     with pytest.raises(HamlibError) as e:
         run(["pyrsos-no-such-rigctl", "-l"])

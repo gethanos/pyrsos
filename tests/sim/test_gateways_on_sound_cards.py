@@ -264,7 +264,12 @@ def test_a_moved_dial_is_never_transmitted_on_and_pauses(
         assert (await a.http.get("/api/v1/status")).json()["paused"] is True
         used = {"end_sessions": True}  # the call goes with the old frequency
         answer = await a.http.post("/api/v1/radio/use-frequency", json=used)
-        assert answer.json() == {"works_on_hz": 5_351_500, "sessions_ended": 1}
+        assert answer.json() == {
+            "works_on_hz": 5_351_500,
+            "mode": "USB",
+            "mode_fits": True,
+            "sessions_ended": 1,
+        }
         await calling(a)  # there, on a frequency of no list
         assert a.modem.port.dial_hz == 5_351_500 and a.radio.frequency == "00005351500"
 
@@ -316,8 +321,12 @@ def test_nothing_is_sent_until_a_frequency_was_chosen_and_the_choice_is_kept(
     with_one(tmp_path, test, choose=False)
     with KenwoodRadio() as radio:
         moved(tmp_path / "a/station.toml", radio)
-        assert asyncio.run(again(radio, "00014074000")) == Dial(14_074_000, 14_074_000, False)
-        assert asyncio.run(again(radio, "00007100000")) == Dial(7_100_000, 14_074_000, True)
+        assert asyncio.run(again(radio, "00014074000")) == Dial(
+            14_074_000, 14_074_000, False, False, "USB", "USB"
+        )
+        assert asyncio.run(again(radio, "00007100000")) == Dial(
+            7_100_000, 14_074_000, True, False, "USB", "USB"
+        )
 
 
 def test_stopping_the_gateway_ends_a_transmission_first(

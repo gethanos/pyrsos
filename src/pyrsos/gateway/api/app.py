@@ -87,8 +87,11 @@ class Dial(NamedTuple):
 
     dial_hz: int | None  # None: not read yet
     works_on_hz: int | None  # None: the operator has not chosen a frequency
-    paused: bool  # the dial is elsewhere, or no frequency was chosen
+    paused: bool  # the dial or the mode is another, or no frequency was chosen
     paused_by_operator: bool = False  # (decision 0130)
+    mode: str | None = None  # the radio's, by Hamlib's name; None: not read
+    works_in: str | None = None  # its mode where Pyrsos works (decision 0132)
+    mode_fits: bool = True  # it is one for the modem, as far as the radio can say
 
 
 @dataclass
@@ -485,11 +488,15 @@ def create_app(gw: Gateway) -> FastAPI:
     async def use_frequency(body: UseFrequencyIn, c: Operator) -> dict[str, Any]:
         """Pyrsos works from now on where the radio's dial is, whatever frequency that
         is: the operator's choice (decision 0119). A session does not come along, so
-        with one open the choice must say that it ends."""
+        with one open on another frequency the choice must say that it ends. The radio's
+        mode for the modem is set as well, and read back (decision 0132)."""
         rt, _ = gw.modem()
         if gw.use_frequency is None:
             raise HTTPException(409, "no_radio")
+        dial = gw.dial()
         left = [key for key, s in rt.sessions.items() if s.state.phase.value != "closed"]
+        if dial.dial_hz == dial.works_on_hz:
+            left = []  # only the mode was another
         if left and not body.end_sessions:
             raise HTTPException(409, "session_active")
         result = await gw.use_frequency()
@@ -497,9 +504,14 @@ def create_app(gw: Gateway) -> FastAPI:
             raise HTTPException(409, result)
         for key in left:
             rt.leave(key)  # its peer is on the other frequency (decision 0128)
-        works_on_hz = gw.dial().works_on_hz
-        log.info("%s chose %s Hz", c.name, works_on_hz)
-        return {"works_on_hz": works_on_hz, "sessions_ended": len(left)}
+        dial = gw.dial()
+        log.info("%s chose %s Hz", c.name, dial.works_on_hz)
+        return {
+            "works_on_hz": dial.works_on_hz,
+            "mode": dial.mode,
+            "mode_fits": dial.mode_fits,
+            "sessions_ended": len(left),
+        }
 
     @app.get("/api/v1/radio/profiles")
     async def radio_profiles(c: Operator) -> list[dict[str, Any]]:

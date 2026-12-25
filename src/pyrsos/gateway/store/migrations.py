@@ -78,4 +78,8 @@ MIGRATIONS: dict[int, str] = {
     -- The operator paused the station (decision 0130); one row while it is paused
     CREATE TABLE paused (only INTEGER PRIMARY KEY CHECK (only = 1))
     """,
+    6: """
+    -- The radio's mode on that frequency, by Hamlib's name; NULL: not known (decision 0132)
+    ALTER TABLE working_frequency ADD COLUMN mode TEXT
+    """,
 }
