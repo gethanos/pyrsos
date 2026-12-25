@@ -297,7 +297,8 @@ async function showStatus() {
     rows.push(["Transmit level", levels.transmit_checked ? "Set for this station" : "Low, not checked yet"]);
   }
   if (r.paused_by_operator) rows.push(["Paused", "By the operator: nothing is sent by itself until Continue is pressed"]);
-  rows.push(["Transmit", r.transmit !== "ok" ? "Inhibited: " + r.transmit
+  rows.push(["Transmit", r.transmit === "emergency_stop" ? "Stopped: nothing is sent until an operator presses Recover"
+    : r.transmit !== "ok" ? "Inhibited: " + r.transmit
     : s.modem_unavailable ? "Not ready: the modem is unavailable" : s.paused ? "Paused" : "Ready"]);
   rows.push(["Gateway", s.version + (s.commit ? " (" + s.commit + ")" : "")]);
   $("statusactions").hidden = r.kind === "sim" || r.transmit === "ok" || s.you.role !== "operator";
@@ -453,6 +454,7 @@ const RECOVERY_REFUSED = {
   ptt_unverified: "PTT could not be read back. Try again.",
 };
 
+// The station then sends nothing until it is recovered, so Status opens with Recover.
 async function stopTransmitting() {
   const result = await api("POST", "/api/v1/radio/stop").catch(() => null);
   if (!result || result.status !== 200) {
@@ -460,7 +462,11 @@ async function stopTransmitting() {
     $("transmit").className = "pill bad";
     return;
   }
-  await reloadAll();
+  $("check").close();
+  if (state.role !== "operator") return reloadAll(); // Recover is the operator's
+  $("statusresult").textContent = "";
+  await Promise.all([reloadAll(), showStatus()]);
+  $("statusactions").scrollIntoView({ block: "nearest" });
 }
 
 // Nothing is sent by itself until Continue (decision 0130). The gateway answers a
@@ -520,7 +526,8 @@ async function reloadAll(status) {
   // Ready means all of it: the gateway, the radio and the modem (decision 0134). A radio
   // that does not answer inhibits transmitting.
   const transmit = $("transmit");
-  const missing = s.transmit !== "ok" ? "Transmit inhibited: " + s.transmit : s.modem_unavailable ? "Modem unavailable" : "";
+  const missing = s.transmit === "emergency_stop" ? "Stopped: see Status"
+    : s.transmit !== "ok" ? "Transmit inhibited: " + s.transmit : s.modem_unavailable ? "Modem unavailable" : "";
   transmit.hidden = state.reconnecting;
   transmit.textContent = missing || (state.pausing ? "Pausing..." : s.paused ? "Paused" : "Transmit ready");
   transmit.className = "pill " + (missing ? "bad" : s.paused ? "" : "ok");

@@ -86,7 +86,8 @@ Without a browser, the terminal wizard does the same:
 `uv run python -m pyrsos.gateway.setup ~/pyrsos-station.toml`, from the `pyrsos` directory.
 
 **Stop** on the station's page ends any transmission at once and keeps the station from
-transmitting until an operator presses **Recover** in **Status**, after checking the radio. If the
+transmitting until an operator presses **Recover** in **Status**, after checking the radio. Status
+opens by itself for the operator who pressed Stop. If the
 radio was off or lost meanwhile, wait for the gateway's "the radio answers again" line first;
 until then Recover says the radio does not answer.
 
