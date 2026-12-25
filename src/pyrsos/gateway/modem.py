@@ -27,7 +27,7 @@ from __future__ import annotations
 import asyncio
 import random
 import secrets
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
@@ -37,13 +37,14 @@ from pyrsos.adapters.datac.adapter import DatacAdapter
 from pyrsos.adapters.datac.codec2 import Codec2, Codec2Error
 from pyrsos.adapters.sound import AudioDevice
 from pyrsos.codec.clock import Clock
+from pyrsos.codec.frames import QsyCandidate
 from pyrsos.codec.registry import Capability
 from pyrsos.codec.tlv import Tlv
-from pyrsos.gateway.config import GatewayConfig
+from pyrsos.gateway.config import GatewayConfig, ModemConfig
 from pyrsos.gateway.devices import DeviceRef
 from pyrsos.gateway.im import PYRSOS_IM, ImService
 from pyrsos.gateway.levels import Kept, Levels, Mixers, burst_for_test
-from pyrsos.gateway.link import fitted
+from pyrsos.gateway.link import fitted, qsy_within_timing
 from pyrsos.gateway.logs import FaultLog
 from pyrsos.gateway.radio.station import STATION_CHANNEL
 from pyrsos.gateway.sound.alsa import AlsaError, Pcm, UnusableDevice
@@ -54,11 +55,14 @@ from pyrsos.gateway.stationport import StationPort
 from pyrsos.gateway.txcontrol import LoopScheduler, TxController, TxRequest, run_now
 from pyrsos.link_api import AdapterEvent, JobEvent, JobState, TxJob
 from pyrsos.state import AppSupport, StationConfig
+from pyrsos.state.qsy import QsyConfig
+from pyrsos.state.session import Phase
 from pyrsos.transport.halves import HalfHistory, HalfStore
 from pyrsos.transport.runtime import RuntimeConfig, StationRuntime
 
 FAULT = "modem"
 ENDED = frozenset({JobState.COMPLETED, JobState.FAILED, JobState.CANCELLED})
+SETTLE_S = 0.5  # after a move, before the station sends or trusts what it hears; T7.10
 DEVICE_MS = 300  # for the sound to reach the radio and its end to be sure; T7.10
 FIRST_PAUSE_S, MAX_PAUSE_S = 1.0, 30.0
 MAX_RECORD, CREDIT = 20_000, 64
@@ -98,6 +102,8 @@ class ModemPort(StationPort):
     adapter: DatacAdapter
     paused: bool = True  # until the operator has chosen a frequency
     robust_only: bool = False
+    # moves the radio's dial for a QSY; False: it is not there (decision 0133)
+    move: Callable[[int], Awaitable[bool]] | None = None
     _test: tuple[int, asyncio.Future[bool]] | None = None  # the test burst's job and end
 
     def __post_init__(self) -> None:
@@ -134,6 +140,15 @@ class ModemPort(StationPort):
         if self.runtime is not None:
             self.runtime.channel_unknown()
         self.adapter.retuned()
+
+    def retune(self, dial_hz: int) -> None:
+        self.controller.spawn(self._retune(dial_hz))
+
+    async def _retune(self, dial_hz: int) -> None:
+        moved = self.move is not None and await self.move(dial_hz)
+        if moved:
+            await asyncio.sleep(SETTLE_S)
+        self._retuned(moved and not self.paused)
 
     async def send_test(self, frame: bytes) -> bool:
         """One burst for the levels (decision 0132), the operator's own act: no hold
@@ -207,6 +222,21 @@ def card_mixers(output: DeviceRef, input_: DeviceRef, root: Path = Path("/")) ->
     return Mixers(mixer(output, "playback"), mixer(input_, "capture"))
 
 
+def _qsy(config: ModemConfig) -> QsyConfig | None:
+    """The station's QSY, when the operator turned it on (decision 0133). What another
+    station proposes is accepted only inside his ranges."""
+    if not config.qsy:
+        return None
+    return QsyConfig(
+        discovery_hz=0,  # until the operator chooses a frequency: the station is paused
+        passband_hz=PASSBAND_HZ,
+        credit=CREDIT,
+        reachable_hz=config.qsy_ranges,
+        authorized=frozenset({STATION_CHANNEL}),
+        bands_hz={STATION_CHANNEL: config.qsy_ranges},
+    )
+
+
 class StationModem:
     def __init__(
         self,
@@ -238,20 +268,23 @@ class StationModem:
 
         self.adapter = DatacAdapter(clock, NoDevice(), defer)
         self.port = ModemPort(self.adapter, controller, channel_profile=STATION_CHANNEL)
+        qsy = _qsy(config.modem)
         station = StationConfig(
             config.callsign,
             self.adapter.capabilities.profiles,
-            Capability.DATAGRAM,
+            Capability.DATAGRAM if qsy is None else Capability.DATAGRAM | Capability.QSY,
             MAX_RECORD,
             CREDIT,
         )
         parameters = tuple(Tlv(*p) for p in ImService.channel_params(config.im_max_text))
         im = AppSupport(PYRSOS_IM, parameters)
+        runtime = fitted(
+            RuntimeConfig(station, (im,), auto_accept=config.modem.accept_calls, qsy=qsy),
+            self.adapter.capabilities,
+        )
+        runtime, self.qsy_off = qsy_within_timing(runtime, self.adapter.capabilities.timing)
         self.runtime = StationRuntime(
-            fitted(
-                RuntimeConfig(station, (im,), auto_accept=config.modem.accept_calls),
-                self.adapter.capabilities,
-            ),
+            runtime,
             clock,
             LoopScheduler(clock),
             self.port,
@@ -267,6 +300,26 @@ class StationModem:
 
     async def _send_test(self) -> bool:
         return await self.port.send_test(burst_for_test(self._callsign, profile.MTU))
+
+    def can_move(self, key: int) -> bool:
+        """Whether this station may ask the peer of session ``key`` to move with it: it
+        opened the session, and both stations have QSY on (spec 12.2)."""
+        session = self.runtime.sessions.get(key)
+        return (
+            session is not None
+            and session.qsy_machine is not None
+            and not session.responder
+            and session.state.phase is Phase.CONNECTED
+        )
+
+    def move(self, key: int, candidates: tuple[QsyCandidate, ...]) -> str:
+        """The operator moves session ``key`` to one of ``candidates``; "ok" or why not."""
+        if self.runtime.moving:
+            return "moving"
+        if not self.can_move(key):
+            return "cannot_move"
+        self.runtime.move(key, candidates)
+        return "ok"
 
     # ---------------------------------------------------------------- the card
 

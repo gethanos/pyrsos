@@ -356,3 +356,18 @@ def test_profiles_that_cannot_be_read_stop_the_gateway(
     monkeypatch.setattr("pyrsos.gateway.config.load_profiles", broken)
     with pytest.raises(ConfigError, match="the radio profiles cannot be read"):
         load_config(write(tmp_path, RIGCTLD + 'model = "icom-ic7300"\n'))
+
+
+def test_qsy_is_off_until_the_operator_turns_it_on(tmp_path: Path) -> None:
+    # Decision 0133. Its ranges say where another station may ask this one to go.
+    text = tuner(tmp_path, 'kind = "none"') + '[modem]\nkind = "datac"\n'
+    assert not load_config(write(tmp_path, text)).modem.qsy
+    c = load_config(write(tmp_path, text + "qsy = true\n"))
+    assert c.modem.qsy and c.modem.qsy_ranges == ()
+    c = load_config(write(tmp_path, text + "qsy = true\nqsy_ranges = [[14110000, 14120000]]\n"))
+    assert c.modem.qsy_ranges == ((14_110_000, 14_120_000),)
+    for wrong in ("7", "[[1]]", "[[2, 1]]", '[["a", 3]]', "[[true, 3]]", "[1, 2]"):
+        with pytest.raises(ConfigError, match=r"modem.qsy_ranges must be a list of"):
+            load_config(write(tmp_path, text + f"qsy = true\nqsy_ranges = {wrong}\n"))
+    with pytest.raises(ConfigError, match=r"no effect without modem.qsy"):
+        load_config(write(tmp_path, text + "qsy_ranges = [[14110000, 14120000]]\n"))

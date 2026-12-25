@@ -170,7 +170,10 @@ below.
   ([decision 0130](docs/decisions/0130-tune-pause-and-send-anyway.md)). Station setup turns the
   modem on and finds the receive level; the operator chooses a band, and the gateway sets the radio's
   frequency and data mode
-  ([decision 0132](docs/decisions/0132-the-modem-in-station-setup.md)). It has not run on a real card
+  ([decision 0132](docs/decisions/0132-the-modem-in-station-setup.md)). Two stations in a session can
+  move to another frequency together, and their radios return by themselves
+  ([decision 0133](docs/decisions/0133-a-session-moves-a-real-radio.md)); this is off unless the
+  operator turns it on. It has not run on a real card
   or radio yet.
 - **Not yet:** messages over a real radio, and moving off the calling frequency on the air. Those are
   the next milestones, in the [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).

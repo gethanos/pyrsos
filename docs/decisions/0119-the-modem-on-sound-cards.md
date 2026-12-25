@@ -73,7 +73,7 @@ played on to the end, and the burst was reported to the transport as sent.
 16. **A dial elsewhere pauses the station.** That is a state of its own, neither a fault nor an inhibit, and
     needs no recovery. Nothing is keyed, and what is heard is not taken for the station's. It goes on by
     itself when the dial is back. A station whose operator has not chosen yet is paused as well. Pyrsos
-    never follows or moves the dial by itself, except for a tune the operator asks for. A tune leaves the
+    never follows or moves the dial by itself, except for a tune the operator asks for. *Changed in 0133: a session's QSY moves it too.* A tune leaves the
     dial where it was made, so the station may be paused after it.
 17. **A session does not come along to another frequency.** Choosing one with a session open says so and
     needs the operator's word that it ends. It ends without a frame, since its peer is not there (decision

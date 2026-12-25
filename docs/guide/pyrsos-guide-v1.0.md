@@ -899,6 +899,9 @@ Rules for every task:
 | T7.9 | Station setup for the modem: the radio's data mode set and read back, the receive level found by the gateway, a guided check of the transmit level, and the bands of Pyrsos-IM (decisions 0088, 0132) | It works in the browser and in the terminal, and the levels are stored with the station |
 | T7.10 | Hardware session on the maintainer's station, into a dummy load: levels, spectrum, PTT timing, and faults during a transmission; in the same sitting, the Windows measurements of decision 0095 point 3. A test between two radios through attenuators is made when a second radio is available; it is not part of the gate | The results are in decision notes, and what was not tested is said to be unverified |
 | T7.11 | Registration: the profile's definition, golden vectors and failure tests published, with an ID in the interoperable range | Gate M7: the registered profile passes K04 and K05 in the Watterson bench |
+| T7.12 | QSY in the gateway: the radio's dial moved and brought back for a session, the operator's request on the page and what became of it, and a dial turned by hand meanwhile (decision 0133). Off unless the operator turns it on | Two gateways on emulated radios move, exchange a message and return; a move that one radio cannot make brings both back; the dial is never taken from the operator |
+
+T7.12 needs no radio and does not wait for T7.10 or T7.11.
 
 T7.1 and T7.2 can change the tasks that follow; the change is made here, with its reason. T7.7 can run beside T7.8 to T7.10.
 
