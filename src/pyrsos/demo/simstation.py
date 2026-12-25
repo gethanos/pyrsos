@@ -14,15 +14,13 @@ one package allowed above both. The tests and the demo use it.
 
 from __future__ import annotations
 
-import dataclasses
 import random
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 
 from pyrsos.adapters.sim import profile as sim_profile
-from pyrsos.codec.registry import Capability
-from pyrsos.gateway.link import fitted
+from pyrsos.gateway.link import fitted, qsy_within_timing
 from pyrsos.gateway.stationport import StationPort
 from pyrsos.gateway.txcontrol import (
     DutyCycle,
@@ -34,7 +32,6 @@ from pyrsos.link_api import (
     AdapterEvent,
     ProfileRef,
     RxFrame,
-    TimingDecl,
     TxJob,
 )
 from pyrsos.sim.channel import DISCOVERY_HZ
@@ -142,7 +139,7 @@ def runtime_station(
         rx_late_ms=rx_late_ms,
     )
     if link_profiles is not None:
-        adapter.capabilities = dataclasses.replace(adapter.capabilities, profiles=link_profiles)
+        adapter.capabilities = replace(adapter.capabilities, profiles=link_profiles)
     return assemble(
         sim,
         config,
@@ -169,7 +166,7 @@ def assemble(
     # The link profile, with its frame and burst sizes, is the adapter's (spec 11.1,
     # decisions 0044 and 0117); a station that names another does not start.
     config = fitted(config, adapter.capabilities)
-    config, qsy_off = _qsy_within_timing(config, adapter.capabilities.timing)
+    config, qsy_off = qsy_within_timing(config, adapter.capabilities.timing)
     policy = TxPolicy(
         frozenset({CHANNEL_PROFILE}),
         {CHANNEL_PROFILE: (BAND_HZ,)},
@@ -196,23 +193,3 @@ def assemble(
         runtime.log.append((runtime.now(), qsy_off))
     port.attached()
     return RuntimeStation(runtime, adapter, controller, port)
-
-
-def _qsy_within_timing(
-    config: RuntimeConfig, timing: TimingDecl
-) -> tuple[RuntimeConfig, str | None]:
-    """QSY only on an adapter whose declared timing fits half the relative bound
-    each way (decision 0101 point 2): otherwise the station neither offers nor
-    accepts it, and says why (Q05, decision 0104)."""
-    qsy = config.qsy
-    if qsy is None or timing.meets(qsy.relative_timing_bound_ms):
-        return config, None
-    station = dataclasses.replace(
-        config.station, capabilities=config.station.capabilities & ~Capability.QSY
-    )
-    why = (
-        f"QSY off: the adapter declares {timing.tx_uncertainty_ms} ms TX and "
-        f"{timing.rx_uncertainty_ms} ms RX uncertainty, over half the "
-        f"{qsy.relative_timing_bound_ms} ms bound"
-    )
-    return dataclasses.replace(config, station=station, qsy=None), why

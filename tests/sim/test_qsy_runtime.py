@@ -243,3 +243,30 @@ def test_a_moved_session_recovers_on_its_working_frequency() -> None:
     assert resumes and all(r.cause is ResumeCause.LINK_LOSS for r in resumes)
     assert a.runtime.sessions[key].state.phase is Phase.CONNECTED
     assert a.runtime.dial_hz == WORKING == b.runtime.dial_hz  # recovered where it was
+
+
+def test_a_station_silent_after_a_failed_return_goes_on_where_the_operator_works() -> None:
+    """Decision 0133: the operator brings the radio back, or has the station call on
+    another frequency, and its silence ends."""
+    sim, a, b, key = pair()
+    a.port.fail_retune = lambda dial_hz: True  # neither the move nor the return
+    a.runtime.move(key, TO_WORKING)
+    sim.run(until_ms=sim.now_ms + MOVE_MS)
+    assert a.runtime.stranded and not a.runtime.moving
+    a.runtime.calls_on(DIAL_HZ)
+    assert not a.runtime.stranded and a.runtime.dial_hz == DIAL_HZ
+    since = sim.now_ms
+    sim.run(until_ms=sim.now_ms + MOVE_MS)
+    assert sent(sim, A, since)
+    assert a.runtime.sessions[key].state.phase is not Phase.QSY
+
+
+def test_a_transaction_is_under_way_until_both_ends_of_it() -> None:
+    sim, a, b, key = pair()
+    assert not a.runtime.moving and not b.runtime.moving
+    a.runtime.move(key, TO_WORKING)
+    sim.run(until_ms=sim.now_ms + waits(30_000))
+    assert a.runtime.moving and b.runtime.moving
+    sim.run(until_ms=sim.now_ms + MOVE_MS)
+    assert "qsy_moved" in kinds(a.runtime)
+    assert not a.runtime.moving and not b.runtime.moving

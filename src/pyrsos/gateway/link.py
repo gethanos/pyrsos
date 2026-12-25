@@ -4,15 +4,18 @@
 What a station says about its link comes from its configuration, and what it can do
 from its adapter. ``fitted`` brings the two together before the station starts, and
 refuses a station that names a link profile its adapter does not have: in the
-profiles it offers and accepts in session setup, or in its beacon.
+profiles it offers and accepts in session setup, or in its beacon. ``qsy_within_timing``
+turns QSY off on an adapter whose timing does not allow it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 
+from pyrsos.codec.registry import Capability
 from pyrsos.codec.tlv import LinkProfiles
-from pyrsos.link_api import AdapterCapabilities, ProfileRef
+from pyrsos.link_api import AdapterCapabilities, ProfileRef, TimingDecl
 from pyrsos.transport.runtime import RuntimeConfig
 
 
@@ -43,4 +46,22 @@ def _text(profiles: Iterable[ProfileRef]) -> str:
     return ", ".join(f"0x{p.profile_id:04x} v{p.version}" for p in profiles)
 
 
-__all__ = ["LinkProfileError", "fitted"]
+def qsy_within_timing(
+    config: RuntimeConfig, timing: TimingDecl
+) -> tuple[RuntimeConfig, str | None]:
+    """QSY only on an adapter whose declared timing fits half the relative bound
+    each way (decision 0101 point 2): otherwise the station neither offers nor
+    accepts it, and says why (Q05, decision 0104)."""
+    qsy = config.qsy
+    if qsy is None or timing.meets(qsy.relative_timing_bound_ms):
+        return config, None
+    station = replace(config.station, capabilities=config.station.capabilities & ~Capability.QSY)
+    why = (
+        f"QSY off: the adapter declares {timing.tx_uncertainty_ms} ms TX and "
+        f"{timing.rx_uncertainty_ms} ms RX uncertainty, over half the "
+        f"{qsy.relative_timing_bound_ms} ms bound"
+    )
+    return replace(config, station=station, qsy=None), why
+
+
+__all__ = ["LinkProfileError", "fitted", "qsy_within_timing"]

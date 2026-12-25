@@ -140,6 +140,7 @@ from pyrsos.state import (
     QsyFinished,
     QsyInitiator,
     QsyOutcome,
+    QsyPhase,
     QsyResponder,
     QsyStarted,
     QsyState,
@@ -586,6 +587,27 @@ class StationRuntime:
             return
         session.move_to = candidates
         self._post(("session", key), QsyWanted())
+        self._drain()
+
+    @property
+    def moving(self) -> bool:
+        """A QSY transaction is under way, from the operator's request or the peer's
+        proposal until the station is on one frequency again. Holding the station back
+        or moving its dial would break it."""
+        return self._silent_for_move() or any(
+            s.qsy is not None and s.qsy.phase is not QsyPhase.IDLE for s in self.sessions.values()
+        )
+
+    def calls_on(self, dial_hz: int) -> None:
+        """The operator had the station call and listen on ``dial_hz``, or brought the
+        radio back there, and the radio is there now (decision 0133). A station that was
+        silent after a failed return goes on."""
+        if self.cfg.qsy is None:
+            return
+        self.cfg = replace(self.cfg, qsy=replace(self.cfg.qsy, discovery_hz=dial_hz))
+        self.dial_hz, self.stranded = dial_hz, False
+        if self._tuning is not None and self._tuning[2] != dial_hz:
+            self._tuning = None  # overtaken by the operator
         self._drain()
 
     def retuned(self, ok: bool) -> None:
@@ -1226,7 +1248,10 @@ class StationRuntime:
     def _silent(self) -> bool:
         """Station-wide silence (decision 0101 point 17): a retune pending or
         settling, or a failed return to the discovery frequency."""
-        return self.stranded or self._tuning is not None or self._tune_waiting is not None
+        return self.stranded or self._silent_for_move()
+
+    def _silent_for_move(self) -> bool:
+        return self._tuning is not None or self._tune_waiting is not None
 
     def _retune(self, owner: Any, transition_id: int, dial_hz: int) -> None:
         """One retune at a time, never during a burst: one asked for while a frame
