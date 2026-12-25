@@ -16,6 +16,7 @@ from pyrsos.gateway import modem as modem_module
 from pyrsos.gateway.clock import SystemClock
 from pyrsos.gateway.config import AudioConfig, GatewayConfig, ModemConfig, RadioConfig
 from pyrsos.gateway.devices import DeviceRef
+from pyrsos.gateway.levels import Mixers
 from pyrsos.gateway.logs import FaultLog
 from pyrsos.gateway.modem import FAULT, StationModem, Streams, open_card
 from pyrsos.gateway.sound.alsa import AlsaError, Format, UnusableDevice
@@ -122,7 +123,11 @@ def test_it_is_tried_again_by_itself_and_each_new_reason_is_said(tmp_path: Path)
         faults = FaultLog(logger, clock.monotonic_ms)
         controller = loop_controller(SlowRadio())
         controller.adapter_down = "not_ready"
-        options: Any = {"find_card": find, "first_pause_s": 0.02}
+        options: Any = {
+            "find_card": find,
+            "find_mixers": lambda *_: Mixers(),
+            "first_pause_s": 0.02,
+        }
         modem = StationModem(config, clock, controller, faults, cast(Any, store), **options)
         running = asyncio.create_task(modem.run())
         async with asyncio.timeout(5):
@@ -174,7 +179,11 @@ def test_a_card_that_does_not_start_is_closed_and_tried_again(tmp_path: Path, br
         )
         store = Store(config.store_path)
         faults = FaultLog(logging.getLogger("test.modem"), clock.monotonic_ms)
-        options: Any = {"find_card": find, "first_pause_s": 0.02}
+        options: Any = {
+            "find_card": find,
+            "find_mixers": lambda *_: Mixers(),
+            "first_pause_s": 0.02,
+        }
         controller = loop_controller(SlowRadio())
         modem = StationModem(config, clock, controller, faults, cast(Any, store), **options)
         running = asyncio.create_task(modem.run())

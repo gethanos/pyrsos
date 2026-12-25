@@ -226,6 +226,7 @@ def served(
             profiles=load_profiles(),
             find_devices=find_devices,
             tester=tester or Tester(),
+            modem_missing=lambda: None,
             station_file=tmp_path / "station.toml",
             start=Started(),
         )
@@ -277,15 +278,17 @@ def test_one_radio_found_is_chosen_and_set_up_with_one_button(tmp_path: Path) ->
         page.locator("#statements input[data-key=load_connected]").check(timeout=10_000)
         page.click("#setupbutton")
         page.locator("#progress li.ok", has_text="Station saved").wait_for(timeout=10_000)
-        assert page.locator("#progress li").all_inner_texts()[:3] == [
+        assert page.locator("#progress li").all_inner_texts()[:4] == [
             "Radio answers on CAT (115200 bps)",
             "PTT method selected (RTS)",
             "Matching USB audio device found (CODEC)",
+            f"Station saved ({tmp_path / 'station.toml'})",
         ]
         assert page.is_hidden("#setupbutton")  # the checklist in its place
         assert page.is_hidden("#advanced[open]")  # nothing else was opened
     saved = (tmp_path / "station.toml").read_text(encoding="utf-8")
     assert 'model = "icom-ic7300"' in saved and 'name = "CODEC"' in saved
+    assert '[modem]\nkind = "datac"' in saved  # decision 0132
 
 
 def test_found_radios_and_an_adapter_are_set_up_with_one_button(tmp_path: Path) -> None:
@@ -386,3 +389,43 @@ def test_a_radio_that_does_not_answer_stops_with_one_hint(tmp_path: Path) -> Non
         assert page.locator("#progress li").count() == 1  # nothing saved or started
         assert page.is_visible("#setupbutton")  # to try again
     assert not (tmp_path / "station.toml").exists()
+
+
+@pytest.mark.parametrize("quiet", [False, True])
+def test_the_checklist_ends_with_the_modem_as_it_is(tmp_path: Path, quiet: bool) -> None:
+    # Decision 0132: each line is said once it is true, and the operator does nothing.
+    # The running station's answers stand in for it.
+    from tests.unit.gateway.test_setup import found
+
+    levels: dict[str, Any] = {"open": False, "receive": None, "heard": None}
+    levels.update(receive_state="finding", transmit=30, transmit_checked=False)
+    heard = {"peak_dbfs": -20.0, "rms_dbfs": -40.0, "advice": "good"}
+    asked: list[dict[str, Any]] = []
+
+    def answer(route: Any) -> None:
+        asked.append(dict(levels))
+        if len(asked) == 2:
+            levels.update(open=True, receive=60, heard=heard)
+        if len(asked) == 3:
+            levels.update(receive=70, receive_state="too_quiet" if quiet else "good")
+        route.fulfill(json=asked[-1])
+
+    with served(tmp_path, found) as page:
+        page.locator("#radio option").first.wait_for(state="attached", timeout=10_000)
+        page.route("**/api/v1/levels", answer)
+        saved = {"station_file": "station.toml", "started": True}
+        page.route("**/api/v1/setup/save", lambda route: route.fulfill(json=saved))
+        page.evaluate("untilStation = async () => true; start = async () => {}")
+        page.fill("#callsign", "sv1teu")
+        page.locator("#statements input[data-key=load_connected]").check(timeout=10_000)
+        page.click("#setupbutton")
+        page.locator("#progress li.ok", has_text="Listening").wait_for(timeout=20_000)
+        assert page.locator("#progress li").all_inner_texts()[-4:] == [
+            "Station running",
+            "Modem ready",
+            "Receive level: Too quiet: check the audio cable and raise the level of the"
+            " radio's data output"
+            if quiet
+            else "Receive level set",
+            "Listening",
+        ]

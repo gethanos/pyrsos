@@ -28,6 +28,7 @@ from pyrsos.gateway.station_setup import (
     set_model,
     set_ptt,
     set_rate,
+    set_sound_card,
     set_tuner,
     station_toml,
 )
@@ -174,3 +175,21 @@ def test_what_a_killed_save_left_is_removed(tmp_path: Path) -> None:
     other.write_text("not ours", encoding="utf-8")
     assert remove_stale_temporaries(path) == [left]
     assert not left.exists() and other.exists()
+
+
+def test_when_the_modem_goes_on_the_sound_card() -> None:
+    # Decision 0132: never a question, and off only with the reason.
+    usb = UsbDevice("1-2", "0d8c", "0014", None, "USB Audio")
+    card = SoundCard("usb-1-2", "Device", 1, usb, capture=True, playback=True)
+    c = Choices(ptt="rts")
+    assert set_sound_card(c, card, lambda: None) is None and c.modem and c.audio == card
+    for ptt, chosen, missing, says in (
+        ("rts", None, None, "No sound card"),
+        ("vox", card, None, "With VOX"),
+        ("rts", replace(card, capture=False), None, "cannot both"),
+        ("rts", card, "It needs codec2", "It needs codec2. Then run setup again"),
+    ):
+        c.ptt = ptt
+        note = set_sound_card(c, chosen, lambda missing=missing: missing)
+        assert note is not None and says in note and not c.modem and c.audio == chosen
+        assert "[modem]" not in station_toml(c, "s.sqlite3")

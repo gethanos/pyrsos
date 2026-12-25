@@ -43,13 +43,14 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from importlib import resources
-from typing import Annotated, Any, NamedTuple
+from typing import Annotated, Any, Literal, NamedTuple
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from pyrsos.apps.im.calling import CALLING
 from pyrsos.apps.im.outbox import OutboxEntry
 from pyrsos.codec.callsign import is_canonical
 from pyrsos.codec.clock import Clock
@@ -57,6 +58,11 @@ from pyrsos.gateway.api.auth import Client, token_hash
 from pyrsos.gateway.config import GatewayConfig
 from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import PYRSOS_IM, ImService
+from pyrsos.gateway.levels import (
+    Levels,
+    NoCard,
+    TransmitCheck,
+)
 from pyrsos.gateway.logs import LOGGER
 from pyrsos.gateway.radio.discovery import (
     Discovery,
@@ -87,8 +93,12 @@ class Dial(NamedTuple):
 
     dial_hz: int | None  # None: not read yet
     works_on_hz: int | None  # None: the operator has not chosen a frequency
-    paused: bool  # the dial is elsewhere, or no frequency was chosen
+    paused: bool  # the dial or the mode is another, or no frequency was chosen
     paused_by_operator: bool = False  # (decision 0130)
+    mode: str | None = None  # the radio's, by Hamlib's name; None: not read
+    works_in: str | None = None  # its mode where Pyrsos works (decision 0132)
+    mode_fits: bool = True  # it is one for the modem, as far as the radio can say
+    robust_only: bool = False  # the modem keeps to its robust mode there
 
 
 @dataclass
@@ -117,12 +127,18 @@ class Gateway:
     # Why the modem cannot be used now, such as a sound card in use; None: it can.
     modem_unavailable: Callable[[], str | None] = lambda: None
     dial: Callable[[], Dial] = lambda: Dial(None, None, False)
-    # The operator's choice: Pyrsos works where the dial is now. None without a modem
-    # on a real radio.
-    use_frequency: Callable[[], Awaitable[str]] | None = None
+    # The operator's choice: Pyrsos works on this frequency, or for None where the dial is
+    # now; and whether the modem keeps to its robust mode there. None without a modem on
+    # a real radio.
+    use_frequency: Callable[[int | None, bool], Awaitable[str]] | None = None
     # The operator pauses the station, True, or lets it continue (decision 0130);
     # returns once no transmission is under way. None as for ``use_frequency``.
     pause: Callable[[bool], Awaitable[None]] | None = None
+    # The sound card's levels (decision 0132), and the burst that tests them, which
+    # returns whether it went out whole and raises TxDenied; its argument is a level to try
+    # for that burst alone. None without a modem on a real radio.
+    levels: Levels | None = None
+    test_levels: Callable[[int | None], Awaitable[bool]] | None = None
     # Whether the busy detector hears something on the channel now.
     channel_busy: Callable[[], bool] = lambda: False
     # Sends a call the operator started although the channel is busy (decision 0130);
@@ -156,10 +172,35 @@ class TuneIn(BaseModel):
     anyway: bool = Field(default=False, strict=True)  # although the channel is busy
 
 
-class UseFrequencyIn(BaseModel):
-    """The frequency is the dial's, so none is given."""
+class LevelsIn(BaseModel):
+    """Percent of what the card can do; a level left out stays as it is, and with "auto"
+    the gateway finds the one the card hears at."""
 
     model_config = ConfigDict(extra="forbid")
+    transmit: int | None = Field(default=None, ge=0, le=100, strict=True)
+    receive: Annotated[int, Field(ge=0, le=100, strict=True)] | Literal["auto"] | None = None
+
+
+class LevelTestIn(BaseModel):
+    """``dummy_load``: the operator states that one is connected."""
+
+    model_config = ConfigDict(extra="forbid")
+    dummy_load: bool = Field(strict=True)
+
+
+class LevelCheckIn(LevelTestIn):
+    """``answer``: what the radio's power did at the last burst (``TransmitCheck``);
+    "again" sends that burst once more, and without one a new check starts."""
+
+    answer: Literal["rose", "same", "none", "again"] | None = None
+
+
+class UseFrequencyIn(BaseModel):
+    """Without a frequency, the dial's."""
+
+    model_config = ConfigDict(extra="forbid")
+    frequency_hz: int | None = Field(default=None, gt=0, strict=True)  # the radio may refuse
+    robust_only: bool = Field(default=False, strict=True)
     end_sessions: bool = Field(default=False, strict=True)
 
 
@@ -481,25 +522,107 @@ def create_app(gw: Gateway) -> FastAPI:
         """Ends the operator's pause."""
         return await paused(False, c)
 
+    def levels() -> Levels:
+        if gw.levels is None:
+            raise HTTPException(503 if gw.runtime is None else 409, "no_sound_card")
+        return gw.levels
+
+    @app.get("/api/v1/levels")
+    async def read_levels(c: User) -> dict[str, Any]:
+        """The sound card's levels in percent, and how loud it hears (decision 0132)."""
+        return levels().view()
+
+    @app.post("/api/v1/levels")
+    async def set_levels(body: LevelsIn, c: Operator) -> dict[str, Any]:
+        """Sets one level or both; they are kept, and set again each time the card is
+        opened."""
+        held = levels()
+        try:
+            await held.change(body.transmit, body.receive)
+        except NoCard:
+            raise HTTPException(409, "no_sound_card") from None
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        return held.view()
+
+    @app.post("/api/v1/levels/test")
+    async def test_levels(body: LevelTestIn, c: Operator) -> dict[str, Any]:
+        """One burst of the modem into a dummy load, at the level set or at the one given;
+        the answer comes when it is over."""
+        return {"sent": await test_burst(body, c, None)}
+
+    async def test_burst(body: LevelTestIn, c: Client, transmit: int | None) -> bool:
+        levels()
+        if gw.test_levels is None:
+            raise HTTPException(409, "no_radio")
+        if not body.dummy_load:
+            raise HTTPException(422, "dummy_load")
+        log.info("%s sends a test burst for the levels", c.name)
+        try:
+            return await gw.test_levels(transmit)
+        except NoCard:
+            raise HTTPException(409, "no_sound_card") from None
+        except TxDenied as e:
+            raise HTTPException(409, e.reason) from None
+
+    @app.post("/api/v1/levels/check")
+    async def check_transmit(body: LevelCheckIn, c: Operator) -> dict[str, Any]:
+        """The next step of the transmit level's check: the answer to the last burst, then
+        the next burst, until the level is found and kept (decision 0132)."""
+        held = levels()
+        if body.answer is None:
+            held.check = TransmitCheck()
+        elif held.check is None:
+            raise HTTPException(409, "no_check")
+        elif body.answer != "again":
+            held.check.answer(body.answer)
+        check, sent = held.check, None
+        if check.state == "asking":
+            sent = await test_burst(body, c, check.level)
+        else:
+            held.check = None
+        if check.state == "done":
+            try:
+                await held.change(transmit=check.level)
+            except NoCard:
+                raise HTTPException(409, "no_sound_card") from None
+        return {"state": check.state, "first": check.first, "sent": sent, "level": check.level}
+
     @app.post("/api/v1/radio/use-frequency")
     async def use_frequency(body: UseFrequencyIn, c: Operator) -> dict[str, Any]:
-        """Pyrsos works from now on where the radio's dial is, whatever frequency that
-        is: the operator's choice (decision 0119). A session does not come along, so
-        with one open the choice must say that it ends."""
+        """Pyrsos works from now on on the frequency given, to which the radio's dial is
+        set, or else where the dial is: the operator's choice (decision 0119). A session
+        does not come along, so with one open on another frequency the choice must say
+        that it ends. The radio's mode for the modem is set as well, and read back
+        (decision 0132)."""
         rt, _ = gw.modem()
         if gw.use_frequency is None:
             raise HTTPException(409, "no_radio")
+        dial = gw.dial()
         left = [key for key, s in rt.sessions.items() if s.state.phase.value != "closed"]
+        if (body.frequency_hz or dial.dial_hz) == dial.works_on_hz:
+            left = []  # only the mode was another
         if left and not body.end_sessions:
             raise HTTPException(409, "session_active")
-        result = await gw.use_frequency()
+        result = await gw.use_frequency(body.frequency_hz, body.robust_only)
         if result != "ok":
             raise HTTPException(409, result)
         for key in left:
             rt.leave(key)  # its peer is on the other frequency (decision 0128)
-        works_on_hz = gw.dial().works_on_hz
-        log.info("%s chose %s Hz", c.name, works_on_hz)
-        return {"works_on_hz": works_on_hz, "sessions_ended": len(left)}
+        dial = gw.dial()
+        log.info("%s chose %s Hz", c.name, dial.works_on_hz)
+        return {
+            "works_on_hz": dial.works_on_hz,
+            "mode": dial.mode,
+            "mode_fits": dial.mode_fits,
+            "robust_only": dial.robust_only,
+            "sessions_ended": len(left),
+        }
+
+    @app.get("/api/v1/im/frequencies")
+    async def im_frequencies(c: Viewer) -> list[dict[str, Any]]:
+        """Where Pyrsos-IM proposes to meet, one frequency for each band."""
+        return [f._asdict() for f in CALLING]
 
     @app.get("/api/v1/radio/profiles")
     async def radio_profiles(c: Operator) -> list[dict[str, Any]]:

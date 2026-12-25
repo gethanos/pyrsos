@@ -374,11 +374,13 @@ def test_many_threads_share_one_store_safely(tmp_path: Path) -> None:
 def test_the_working_frequency_is_kept(tmp_path: Path) -> None:
     # Decision 0119: the operator's last choice, whatever it is, over a restart.
     with Store(tmp_path / "s.sqlite3") as store:
-        assert store.working_frequency() is None
-        store.set_working_frequency(14_100_000)
-        store.set_working_frequency(5_351_500)
+        assert store.working_frequency() == (None, None)
+        store.set_working_frequency(14_100_000, "PKTUSB")
+        store.set_working_frequency(5_351_500, None)
     with Store(tmp_path / "s.sqlite3") as store:
-        assert store.working_frequency() == 5_351_500
+        assert store.working_frequency() == (5_351_500, None)
+        store.set_working_frequency(5_351_500, "USB")
+        assert store.working_frequency() == (5_351_500, "USB")
 
 
 def test_a_pause_is_kept(tmp_path: Path) -> None:
@@ -388,3 +390,14 @@ def test_a_pause_is_kept(tmp_path: Path) -> None:
             store.set_paused(paused)
         with Store(tmp_path / "s.sqlite3") as store:
             assert store.paused() is paused
+
+
+def test_the_sound_levels_are_kept(tmp_path: Path) -> None:
+    # Decision 0132.
+    with Store(tmp_path / "s.sqlite3") as store:
+        assert store.levels() == (None, None)
+        store.set_levels(None, 50)
+        assert store.levels() == (None, 50)
+        store.set_levels(35, 60)
+    with Store(tmp_path / "s.sqlite3") as store:
+        assert store.levels() == (35, 60)

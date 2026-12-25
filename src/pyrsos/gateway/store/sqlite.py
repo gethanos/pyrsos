@@ -364,15 +364,26 @@ class Store:
     # --------------------------------------- the working frequency (decision 0119)
 
     @_serialized
-    def working_frequency(self) -> int | None:
-        """The dial the operator chose for the station; None: none was ever chosen."""
-        row = self.db.execute("SELECT dial_hz FROM working_frequency").fetchone()
-        return None if row is None else int(row[0])
+    def working_frequency(self) -> tuple[int | None, str | None]:
+        """The dial the operator chose for the station and the radio's mode there; None:
+        none was ever chosen, or the radio could not say."""
+        row = self.db.execute("SELECT dial_hz, mode FROM working_frequency").fetchone()
+        return (None, None) if row is None else (int(row[0]), row[1])
 
     @_serialized
-    def set_working_frequency(self, dial_hz: int) -> None:
+    def robust_only(self) -> bool:
+        """The modem keeps to its robust mode on that frequency (decision 0132)."""
+        row = self.db.execute("SELECT robust_only FROM working_frequency").fetchone()
+        return row is not None and bool(row[0])
+
+    @_serialized
+    def set_working_frequency(
+        self, dial_hz: int, mode: str | None, robust_only: bool = False
+    ) -> None:
         self.db.execute(
-            "INSERT OR REPLACE INTO working_frequency (only, dial_hz) VALUES (1, ?)", (dial_hz,)
+            "INSERT OR REPLACE INTO working_frequency (only, dial_hz, mode, robust_only)"
+            " VALUES (1, ?, ?, ?)",
+            (dial_hz, mode, int(robust_only)),
         )
 
     @_serialized
@@ -386,6 +397,20 @@ class Store:
             self.db.execute("INSERT OR IGNORE INTO paused (only) VALUES (1)")
         else:
             self.db.execute("DELETE FROM paused")
+
+    @_serialized
+    def levels(self) -> tuple[int | None, int | None]:
+        """The sound card's transmit and receive levels in percent (decision 0132);
+        None: the operator never set it."""
+        row = self.db.execute("SELECT transmit, receive FROM levels").fetchone()
+        return (None, None) if row is None else (row[0], row[1])
+
+    @_serialized
+    def set_levels(self, transmit: int | None, receive: int | None) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO levels (only, transmit, receive) VALUES (1, ?, ?)",
+            (transmit, receive),
+        )
 
     # ------------------------------------------- Session ID halves (spec 4.2)
 

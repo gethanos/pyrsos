@@ -52,7 +52,14 @@ HUB_NOTE = (
     " computers, a Raspberry Pi among them, every USB port shares one hub: check that this is"
     " the radio's sound card."
 )
-NO_CARD_NOTE = "No sound card set: write [audio] in the station file when the modem comes (M7)."
+NO_CARD_NOTE = (
+    "No sound card chosen: the station controls the radio and sends no messages. Run setup again"
+    " once the radio's sound card is connected."
+)
+VOX_NOTE = (
+    "With VOX the gateway cannot check that the radio stopped transmitting, so the modem stays off:"
+    " choose PTT by CAT, RTS or DTR for messages."
+)
 TUNER_NOTE = (
     "The radio has a built-in tuner that Hamlib can start. Pyrsos can start it when you ask for"
     " a tune, on the frequency you ask for; a tune transmits a carrier. It is off unless you"
@@ -82,6 +89,7 @@ class Choices:
     ptt: str = "cat"
     serial_speed: int | None = None
     audio: SoundCard | None = None
+    modem: bool = False  # Pyrsos-DATAC on that sound card (decision 0132)
     checklist: list[str] = field(default_factory=list)
     caps: SerialCaps = field(default_factory=lambda: SerialCaps(True))
     own_usb: bool = False  # the USB identity names the radio: its own port, not an interface
@@ -215,6 +223,41 @@ def paired_card(candidate: RadioCandidate | None) -> tuple[SoundCard | None, str
         return None, None
     card = candidate.audio
     return card, (HUB_NOTE if card.usb.path != candidate.usb.path else None)
+
+
+def modem_missing() -> str | None:
+    """What this computer lacks for the modem, and how to get it; None: nothing."""
+    try:
+        from pyrsos.adapters.datac.codec2 import Codec2, Codec2Error
+    except ImportError:
+        return "The modem needs one more part of Pyrsos: uv sync --extra gateway --extra modem"
+    try:
+        Codec2()
+    except Codec2Error:
+        return (
+            "The modem needs the codec2 library, 1.2.0 or later: sudo apt install libcodec2-1.2"
+            " (Debian, Ubuntu, Raspberry Pi OS), or codec2 from your distribution"
+        )
+    return None
+
+
+def set_sound_card(
+    c: Choices, card: SoundCard | None, missing: Callable[[], str | None] = modem_missing
+) -> str | None:
+    """The radio's sound card, and the modem on it: it is not a question, since the
+    station has one modem to run (decision 0132). A note when there is none."""
+    c.audio, c.modem = card, False
+    if card is None:
+        return NO_CARD_NOTE
+    if not (card.playback and card.capture):
+        return f"The sound card {card.name} cannot both play and capture, so the modem stays off."
+    if c.ptt == "vox":
+        return VOX_NOTE
+    note = missing()
+    if note is not None:
+        return f"{note}. Then run setup again; until then the station sends no messages."
+    c.modem = True
+    return None
 
 
 def check_callsign(text: str) -> str:
@@ -427,11 +470,13 @@ def resolve(
     serial_speed: int | None = None,
     audio: str | None = None,
     tuner: bool = False,
+    missing: Callable[[], str | None] = modem_missing,
 ) -> tuple[Choices, list[str]]:
     """The choices a front end gives all at once, as setup in the browser does,
     through the same steps the terminal wizard asks one by one; the notes those
     steps give. ``serial_speed`` None takes the default rate; ``audio`` names a
-    sound card found by discovery, None none."""
+    sound card found by discovery, None none; ``missing`` says what this computer
+    lacks for the modem."""
     try:
         models = hamlib.models()
     except HamlibError as e:
@@ -469,6 +514,7 @@ def resolve(
     load_caps(c, hamlib)
     set_rate(c, serial_speed or default_rate(c))
     set_tuner(c, tuner)
+    card = None
     if audio is not None:
         card = next((x for x in found.audio if x.id == audio), None)
         if card is None:
@@ -476,7 +522,9 @@ def resolve(
         paired, note = paired_card(candidate)
         if card is paired and note:
             notes.append(note)
-        c.audio = card
+    note = set_sound_card(c, card, missing)
+    if note:
+        notes.append(note)
     c.callsign = check_callsign(callsign)
     return c, notes
 
@@ -524,6 +572,8 @@ def station_toml(c: Choices, store: str, port: int = DEFAULT_PORT) -> str:
     if c.audio is not None:
         card = f"{{ id = {q(c.audio.id)}, name = {q(c.audio.name)} }}"
         lines += ["", "[audio]", f"input = {card}", f"output = {card}"]
+    if c.modem:
+        lines += ["", "[modem]", 'kind = "datac"  # Pyrsos-DATAC on this sound card']
     if c.tuner:
         lines += [
             "",

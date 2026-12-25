@@ -382,3 +382,34 @@ def test_an_unexpected_error_loses_the_device_and_closes_the_card() -> None:
     rig, closed = with_thread("running")
     assert closed == ["playback", "capture"] and rig.ears.lost == 1
     assert rig.reasons == ["the sound stopped: ValueError('odd')"]
+
+
+def test_the_modems_sound_is_made_quieter_for_a_card_without_a_volume() -> None:
+    # Decision 0132.
+    async def go() -> None:
+        peaks = []
+        for gain in (1.0, 0.1):
+            rig = Rig()
+            rig.device.gain = gain
+            rig.play()
+            await rig.run(800)
+            peaks.append(max(int(np.abs(s).max()) for _, s in rig.out.sound if len(s)))
+        assert peaks[0] == pytest.approx(8_000, rel=0.1)
+        assert peaks[1] == pytest.approx(peaks[0] / 10, rel=0.02)
+
+    asyncio.run(go())
+
+
+def test_how_loud_the_card_hears_leaves_the_stations_own_bursts_out() -> None:
+    async def go() -> None:
+        rig = Rig()
+        assert rig.device.heard_level() is None
+        await rig.run(500)
+        level = rig.device.heard_level()
+        assert level is not None and level.peak_dbfs == pytest.approx(-30.3, abs=0.1)
+        pieces = len(rig.device._loudness)
+        rig.play()
+        await rig.run(400)
+        assert len(rig.device._loudness) <= pieces + 1  # one was under way
+
+    asyncio.run(go())

@@ -42,6 +42,10 @@ class SoundServer:
                 lines.append(
                     f'pcm.{name}_{end} {{ type pulse server "unix:{self.socket}" device {device} }}'
                 )
+            lines.append(
+                f'ctl.{name} {{ type pulse server "unix:{self.socket}" device from_{name}'
+                f" source from_{other}.monitor }}"
+            )
         config.write_text("\n".join(lines) + "\n")
         monkeypatch.setenv("ALSA_CONFIG_PATH", str(config))
         self._pacers: list[subprocess.Popen[bytes]] = []

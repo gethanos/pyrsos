@@ -82,7 +82,7 @@ played on to the end, and the burst was reported to the transport as sent.
     transport's waits run from there. Nothing keys before the readback is over.
 19. **A burst that the modem refuses after the radio was keyed for it counts as failed,** which has a limit,
     rather than going back into the queue, which has none.
-20. **The gateway's modem.** `[modem] kind = "datac"` in the station file, written by hand until T7.9, on a
+20. **The gateway's modem.** `[modem] kind = "datac"` in the station file, which setup writes (decision 0132), on a
     radio reached through `rigctld`. It answers calls by itself only with `modem.accept_calls = true`,
     and sends no beacons.
 21. **A card that cannot be opened leaves the gateway running** and the modem unavailable, with the reason

@@ -18,6 +18,10 @@ event loop watches for the stalls, because the thread may hang in the driver. A
 lost device says so once and does nothing more. A burst during which playback runs
 dry is broken: it fails, and the device goes on. Sound that was not read in time is
 reported as missed.
+
+**Levels** (decision 0132). ``gain`` makes the modem's sound quieter, for a card without
+a volume of its own, and ``heard_level`` says how loud the captured sound was in the last
+moments, apart from the station's own bursts.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ import asyncio
 import contextlib
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -33,6 +38,7 @@ from typing import Protocol
 import numpy as np
 
 from pyrsos.codec.clock import Clock
+from pyrsos.gateway.levels import Heard, dbfs
 from pyrsos.gateway.sound.alsa import AlsaError, Format
 from pyrsos.gateway.sound.convert import MODEM_RATE, Resampler
 
@@ -42,6 +48,7 @@ PIECE_MS = 50  # what the modem hears at a time
 STALL_MS = 200  # longer than the sound kept ahead of the card
 SILENT_MS = 1_000
 WATCH_S = 0.05
+LEVEL_PIECES = 40  # of PIECE_MS each: what a level is measured over
 GAP_MS = 5  # less than this after an overrun is no gap
 LOCK_S = 0.05  # the thread holds the lock for less, unless it hangs in the driver
 
@@ -103,6 +110,8 @@ class SoundDevice:
         self.loop = loop if loop is not None else asyncio.get_running_loop()
         self.listener: Listener | None = None
         self.notes: list[str] = []  # what went wrong without losing the device
+        self.gain = 1.0
+        self._loudness: deque[tuple[float, float]] = deque(maxlen=LEVEL_PIECES)
         self._out, self._in = playback.format, capture.format
         self._to_modem = Resampler(self._in.rate, MODEM_RATE)
         self._lock = threading.Lock()  # the playback stream and the burst on it
@@ -215,12 +224,26 @@ class SoundDevice:
         # The filter's own delay is made up for at the front and played out at the end.
         sound = up.convert(np.concatenate([samples, np.zeros(2 * round(up.delay), np.int16)]))
         sound = sound[round(up.delay * self._out.rate / MODEM_RATE) :]
+        if self.gain != 1.0:
+            sound = np.rint(sound * self.gain).astype(np.int16)
         lead = lead_samples * self._out.rate // MODEM_RATE
         burst = _Burst(
             np.concatenate([np.zeros(lead, np.int16), sound]), lead, len(samples), started, ended
         )
         self._moved_at = self.clock.monotonic_ms()
         self._burst = burst
+
+    def heard_level(self) -> Heard | None:
+        """None: nothing was captured yet."""
+        pieces = tuple(self._loudness)
+        if not pieces:
+            return None
+        power = sum(p for _, p in pieces) / len(pieces)
+        return Heard(dbfs(max(peak for peak, _ in pieces)), dbfs(power**0.5))
+
+    def hear_anew(self) -> None:
+        """What was heard so far no longer counts: the card's volume was changed."""
+        self._loudness.clear()
 
     def stop(self) -> int:
         burst, self._burst = self._burst, None
@@ -324,7 +347,11 @@ class SoundDevice:
         self._captured_frames += len(frames)
         if self._captured_frames * 1_000 < PIECE_MS * rate:
             return
-        piece = self._to_modem.convert(np.concatenate(self._captured))
+        raw = np.concatenate(self._captured)
+        if self._burst is None:
+            loud = np.abs(raw.astype(np.float64))
+            self._loudness.append((float(loud.max()), float(np.mean(loud**2))))
+        piece = self._to_modem.convert(raw)
         gap = 0
         if self._last_capture is not None and self._overran:
             gap = at - self._last_capture - self._captured_frames * 1_000 // rate

@@ -45,6 +45,11 @@ const state = {
   socket: null,
   retryMs: 1000,
   reloadTimer: null,
+  levelsTimer: null,
+  levelMoving: false, // a slider is being moved
+  calling: [], // the calling frequencies of Pyrsos-IM, one for each band
+  settingRadio: false, // until the gateway answers, the band's area keeps what it says
+  asked: null, // the frequency that waits for the word that a session ends
   channelBusy: false, // as last asked, while a call waits
   channelTimer: null,
   pausedByOperator: false,
@@ -139,12 +144,128 @@ async function start() {
 
 // ------------------------------------------------------------------- status
 
+// ------------------------------------------------ the levels (decision 0132)
+//
+// The gateway's own: it finds the receive level, and the transmit level starts low.
+// The check asks one thing, whether the radio's power rose; the gateway decides.
+const LEVELS_REFUSED = {
+  no_sound_card: "The sound card is not open: see the modem under Status.",
+  paused: "Paused: choose a band first.",
+  channel_unknown: "The modem has not heard the channel yet. Try again in a moment.",
+  duty_cycle: "The radio has transmitted for long enough. Wait a minute, then send it again.",
+  busy: "The radio is busy. Try again.",
+  dummy_load: "Connect a dummy load and say so first.",
+};
+const ADVICE = { good: "good", too_loud: "too loud", too_quiet: "too quiet" };
+const RECEIVE = {
+  finding: "The gateway is setting it",
+  good: "Set",
+  operator: "Set by the operator",
+  too_loud: "Too loud: lower the level of the radio's data output",
+  too_quiet: "Too quiet: check the audio cable and raise the level of the radio's data output",
+};
+const CHECK_ENDS = {
+  done: "Done. The level is set for this station.",
+  too_loud: "Even a low level is too loud for the radio. Lower the level of its data input, in the radio's menu, and check again.",
+  no_power: "The radio shows no power. Check the audio cable, the radio's data mode and the level of its data input, then check again.",
+};
+
+function levelsRefused(result) {
+  return !result ? "The gateway did not answer." : LEVELS_REFUSED[result.data.detail] || detail(result);
+}
+
+async function readLevels() {
+  const result = await api("GET", "/api/v1/levels").catch(() => null);
+  return result && result.status === 200 ? result.data : null;
+}
+
+// A card without a volume of its own leaves only the radio's to change.
+function receiveText(v) {
+  if (!v.open) return "No sound card open";
+  if (v.receive_state !== "radio") return RECEIVE[v.receive_state];
+  return v.heard && v.heard.advice !== "good" ? RECEIVE[v.heard.advice] : "Good, as the radio gives it";
+}
+
+function renderLevels(v) {
+  $("heardtext").textContent = !v.heard ? "Nothing heard yet" : v.heard.rms_dbfs + " dB, " + ADVICE[v.heard.advice];
+  $("heard").value = v.heard ? v.heard.rms_dbfs : -90;
+  $("receiverow").hidden = $("autorow").hidden = v.receive === null;
+  $("receiveauto").checked = v.receive_state !== "operator";
+  for (const [id, text, value] of [["receive", "receivetext", v.receive], ["transmitlevel", "transmittext", v.transmit]]) {
+    if (state.levelMoving) continue; // under the operator's hand
+    $(id).value = value === null ? 0 : value;
+    $(text).textContent = $(id).value + " %";
+  }
+}
+
+function watchLevels() {
+  clearTimeout(state.levelsTimer);
+  state.levelsTimer = setTimeout(async () => {
+    if (!$("status").open || !$("leveladvanced").open) return;
+    const levels = await readLevels();
+    if (levels) renderLevels(levels);
+    watchLevels();
+  }, 1000);
+}
+
+function levelMoved(id, text) {
+  state.levelMoving = true;
+  $(text).textContent = $(id).value + " %";
+}
+
+async function setLevel(name, value) {
+  const result = await api("POST", "/api/v1/levels", { [name]: value }).catch(() => null);
+  state.levelMoving = false;
+  $("levelresult").textContent = result && result.status === 200 ? "" : levelsRefused(result);
+  if (result && result.status === 200) renderLevels(result.data);
+}
+
+function openCheck() {
+  $("status").close();
+  $("checkload").checked = false;
+  $("checktext").textContent = "";
+  $("checkstart").textContent = "Start";
+  $("checkstart").dataset.answer = "";
+  askPower(null);
+  $("check").showModal();
+}
+
+// null: no question is open, and the check can be started or a burst sent again.
+function askPower(first) {
+  for (const id of ["powerrose", "powersame", "powernone"]) $(id).hidden = first === null;
+  if (first) $("powersame").hidden = true; // nothing to compare the first with
+  $("powerrose").textContent = first ? "Yes" : "Yes, it rose";
+  $("checkstart").hidden = first !== null;
+  $("checkstart").disabled = !$("checkload").checked;
+}
+
+async function checkStep(answer) {
+  askPower(null);
+  $("checkstart").disabled = true;
+  $("checktext").textContent = "Sending: watch the radio's power.";
+  const body = { dummy_load: $("checkload").checked, ...(answer ? { answer } : {}) };
+  const result = await api("POST", "/api/v1/levels/check", body).catch(() => null);
+  const ok = result && result.status === 200;
+  if (ok && result.data.state === "asking" && result.data.sent) {
+    $("checktext").textContent = result.data.first ? "Did the meter show power?" : "Did the power rise?";
+    askPower(result.data.first);
+    return;
+  }
+  const again = !ok || result.data.state === "asking"; // the burst did not go out whole
+  $("checktext").textContent = !ok ? levelsRefused(result)
+    : again ? "The burst broke off before its end." : CHECK_ENDS[result.data.state];
+  $("checkstart").textContent = again ? "Send it again" : "Check again";
+  $("checkstart").dataset.answer = again && !(result && result.data && result.data.detail === "no_check") ? "again" : "";
+  askPower(null);
+}
+
 // The gateway as it runs: the radio and how it is reached, the sound card, the
 // modem and whether it may transmit, from the gateway each time it is opened.
 async function showStatus() {
   const [radio, status] = await Promise.all([api("GET", "/api/v1/radio"), api("GET", "/api/v1/status")]);
   if (radio.status !== 200 || status.status !== 200) return;
   const r = radio.data, s = status.data;
+  const levels = r.kind !== "sim" && s.modem && s.you.role !== "viewer" ? await readLevels() : null;
   const rows = [];
   if (r.kind === "sim") {
     rows.push(["Radio", "Simulated: nothing is transmitted"]);
@@ -160,13 +281,16 @@ async function showStatus() {
   rows.push(["Modem", !s.modem ? "None yet: no messages over the radio"
     : s.modem_unavailable ? "Unavailable: " + s.modem_unavailable : "Ready"]);
   if (s.modem && r.kind !== "sim") rows.push(["Frequency", frequencyText(r)]);
+  if (levels) {
+    rows.push(["Receive level", receiveText(levels)]);
+    rows.push(["Transmit level", levels.transmit_checked ? "Set for this station" : "Low, not checked yet"]);
+  }
   if (r.paused_by_operator) rows.push(["Paused", "By the operator: nothing is sent by itself until Continue is pressed"]);
   rows.push(["Transmit", r.transmit === "ok" ? "Ready" : "Inhibited: " + r.transmit]);
   rows.push(["Gateway", s.version + (s.commit ? " (" + s.commit + ")" : "")]);
   $("statusactions").hidden = r.kind === "sim" || r.transmit === "ok" || s.you.role !== "operator";
-  $("useactions").hidden = !r.paused || r.dial_hz === null || s.you.role !== "operator";
-  $("usebutton").textContent = "Use this frequency";
-  $("usebutton").dataset.end = "";
+  $("checkactions").hidden = $("leveladvanced").hidden = !levels || s.you.role !== "operator";
+  if (levels) renderLevels(levels);
   $("statuslist").replaceChildren(
     ...rows.flatMap(([term, text]) => {
       const dt = document.createElement("dt");
@@ -183,42 +307,85 @@ function khz(hz) {
   return (hz / 1000).toFixed(3).replace(/0{1,2}$/, "") + " kHz";
 }
 
+// Hamlib's name for a mode, in the operator's words.
+function modeName(mode) {
+  return mode === "PKTUSB" ? "USB data mode" : mode;
+}
+
 // The operator owns the radio: a dial elsewhere is no fault, and Pyrsos waits
 // (decision 0119).
 function frequencyText(r) {
-  if (!r.paused) return "Pyrsos works on " + khz(r.works_on_hz);
+  if (!r.paused) return "Pyrsos works on " + khz(r.works_on_hz) + (r.mode ? ", " + modeName(r.mode) : "")
+    + (r.robust_only ? ", with the narrow signal only" : "");
+  if (r.dial_hz !== null && r.dial_hz === r.works_on_hz) {
+    return "Paused. The radio is in " + modeName(r.mode) + ". Pyrsos works in " + modeName(r.works_in) + " and goes on when the radio is in it again.";
+  }
   const dial = r.dial_hz === null ? "The dial was not read yet." : "The dial is at " + khz(r.dial_hz) + ".";
   return "Paused. " + dial + (r.works_on_hz === null ? " No frequency was chosen yet."
     : " Pyrsos works on " + khz(r.works_on_hz) + " and goes on when the dial is back.");
 }
 
-// Pyrsos works where the dial is from now on. A session stays behind on the old
-// frequency: the first answer says so, and the second press ends it.
-async function useFrequency() {
-  const button = $("usebutton");
-  button.disabled = true;
-  try {
-    const body = { end_sessions: button.dataset.end === "yes" };
-    const result = await api("POST", "/api/v1/radio/use-frequency", body).catch(() => null);
-    if (result && result.status === 409 && result.data.detail === "session_active") {
-      button.dataset.end = "yes";
-      button.textContent = "End the session and use it";
-      $("statusresult").textContent = "A session is open on the other frequency. Using this one ends it.";
-      return;
-    }
-    $("statusresult").textContent =
-      result && result.status === 200 ? "Pyrsos works on " + khz(result.data.works_on_hz) + " now."
-      : !result ? "The gateway did not answer."
-      : RECOVERY_REFUSED[result.data.detail] || detail(result);
-    await Promise.all([reloadAll(), showStatus()]);
-  } finally {
-    button.disabled = false;
+// The band is Pyrsos-IM's choice of a calling frequency; the gateway sets the radio.
+function renderBand(r) {
+  const known = state.calling.find((c) => c.frequency_hz === r.works_on_hz);
+  const options = state.calling.map((c) => new Option(c.band + ", " + khz(c.frequency_hz), c.band));
+  if (!known) options.unshift(new Option(r.works_on_hz === null ? "Choose a band" : "Other: " + khz(r.works_on_hz), ""));
+  $("band").replaceChildren(...options);
+  $("band").value = known ? known.band : "";
+  $("band").disabled = state.role !== "operator" || state.settingRadio;
+  $("stepband").hidden = r.works_on_hz !== null;
+  $("usebutton").hidden = state.role !== "operator" || r.dial_hz === null || !(r.paused || !r.mode_fits);
+  if (state.asked || state.settingRadio) return; // the question stays until it is answered
+  $("endbutton").hidden = true;
+  $("bandresult").textContent = r.works_on_hz === null ? "" : r.paused ? frequencyText(r) : modeText(r);
+}
+
+function modeText(r) {
+  if (!r.mode_fits) return "The radio did not take a mode for data: it is in " + modeName(r.mode) + ". Set it on the radio, then use the dial's frequency.";
+  return r.mode ? "" : "The radio cannot say its mode: set it to upper sideband for data.";
+}
+
+async function loadBand() {
+  const [radio, calling] = await Promise.all([
+    api("GET", "/api/v1/radio"),
+    state.calling.length ? null : api("GET", "/api/v1/im/frequencies"),
+  ]);
+  if (calling && calling.status === 200) state.calling = calling.data;
+  if (radio.status === 200) renderBand(radio.data);
+}
+
+// A session stays behind on the old frequency: the first answer says so, and the
+// second press ends it.
+async function useFrequency(wanted, end) {
+  state.asked = null;
+  $("endbutton").hidden = true;
+  $("band").disabled = $("usebutton").disabled = true;
+  $("bandresult").textContent = "Setting the radio...";
+  state.settingRadio = true;
+  const body = { ...wanted, end_sessions: !!end };
+  const result = await api("POST", "/api/v1/radio/use-frequency", body).catch(() => null);
+  state.settingRadio = false;
+  $("usebutton").disabled = false;
+  const refused = result && result.status !== 200 && result.data.detail;
+  if (refused === "session_active") state.asked = wanted;
+  await reloadAll().catch(() => null);
+  if (refused === "session_active") {
+    $("bandresult").textContent = "A session is open here. Changing the frequency ends it.";
+    $("endbutton").hidden = false;
+  } else if (!result || result.status !== 200) {
+    $("bandresult").textContent = !result ? "The gateway did not answer." : RECOVERY_REFUSED[refused] || detail(result);
   }
+}
+
+function chooseBand() {
+  const c = state.calling.find((one) => one.band === $("band").value);
+  if (c) useFrequency({ frequency_hz: c.frequency_hz, robust_only: c.robust_only });
 }
 
 const RECOVERY_REFUSED = {
   not_inhibited: "Nothing to recover: transmitting is allowed.",
   radio_busy: "The radio is busy. Try again in a moment.",
+  frequency_refused: "The radio did not go to that frequency.",
   radio_unhealthy: "The radio does not answer. Check it and its cable first.",
   ptt_stuck: "PTT still reads keyed. Check the radio, then recover again.",
   tune_in_progress: "The radio is still finishing its tune. Transmitting is allowed again once it ends.",
@@ -293,10 +460,14 @@ async function reloadAll(status) {
   transmit.hidden = false;
   transmit.textContent = s.transmit !== "ok" ? "Transmit inhibited: " + s.transmit
     : state.pausing ? "Pausing..."
-    : s.paused_by_operator ? "Paused" : s.paused ? "Paused: see Status" : "Transmit ready";
+    : s.paused_by_operator ? "Paused" : s.paused ? "Paused" : "Transmit ready";
   transmit.className = "pill " + (s.transmit !== "ok" ? "bad" : s.paused ? "" : "ok");
   $("connectform").hidden = state.role !== "operator" || !s.modem;
-  await Promise.all([loadStations(), loadSessions(), loadMessages()]);
+  // The page is the gateway's, and Pyrsos-IM an area on it; the demo is Pyrsos-IM alone.
+  $("appbar").hidden = s.radio !== "rigctld" || !s.modem;
+  $("helpradio").hidden = $("appbar").hidden;
+  if (!$("appbar").hidden) $("foot").textContent = "Experimental: the modem has not been tested on the air yet.";
+  await Promise.all([loadStations(), loadSessions(), loadMessages(), $("appbar").hidden ? null : loadBand()]);
 }
 
 async function loadStations() {
@@ -1176,6 +1347,7 @@ function chosenLines(body) {
   else if (!radio || radio.audio !== card.id) step("Sound card selected (" + card.name + ", set under Advanced)").className = "ok";
   else if (radio.audio_note && !named) step("Sound card " + card.name + " shares a USB hub with the radio: check it under Advanced").className = "warn";
   else step("Matching USB audio device found (" + card.name + ")").className = "ok";
+  if (card && setup.view && !setup.view.modem) step("No modem yet: see the notes under Advanced").className = "warn";
 }
 
 // Saves and starts; true once the station runs.
@@ -1204,10 +1376,40 @@ async function saveAndStart() {
   }
   done(running, "Station running", "ok");
   state.mode = "station";
+  const modem = !!(setup.view && setup.view.modem);
+  if (modem) await modemLines();
   hideAll();
   await start();
-  showStatus(); // what setup did, on the station's own page
+  if (!modem) showStatus(); // what setup did, on the station's own page
   return true;
+}
+
+// The modem as the running station has it. Each line is said once it is true; after
+// ``SETTLE_MS`` the station goes on by itself, and Status shows the rest.
+const SETTLE_MS = 40000;
+async function modemLines() {
+  const until = Date.now() + SETTLE_MS;
+  const modem = step("Starting the modem...");
+  let level = null, levels = null;
+  while (Date.now() < until) {
+    levels = await readLevels();
+    if (levels && levels.open && !level) {
+      done(modem, "Modem ready", "ok");
+      level = step("Setting the receive level...");
+    }
+    if (level && levels && levels.heard && levels.receive_state !== "finding") break;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  if (!level) {
+    const status = await api("GET", "/api/v1/status").catch(() => null);
+    const why = status && status.data && status.data.modem_unavailable;
+    done(modem, "Modem not ready" + (why ? ": " + why : ""), "warn");
+    return;
+  }
+  const good = levels && (levels.receive_state === "good" || (levels.receive_state === "radio" && levels.heard && levels.heard.advice === "good"));
+  done(level, good ? "Receive level set" : levels ? "Receive level: " + receiveText(levels) : "The gateway did not answer", good ? "ok" : "warn");
+  if (levels && levels.heard) step("Listening").className = "ok";
+  await new Promise((resolve) => setTimeout(resolve, 2000)); // to be read
 }
 
 async function saveAnyway() {
@@ -1322,9 +1524,25 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("stopbutton").addEventListener("click", stopTransmitting);
   $("recoverbutton").addEventListener("click", recoverTransmit);
-  $("usebutton").addEventListener("click", useFrequency);
+  $("band").addEventListener("change", chooseBand);
+  $("usebutton").addEventListener("click", () => useFrequency({}));
+  $("endbutton").addEventListener("click", () => useFrequency(state.asked, true));
   $("pausebutton").addEventListener("click", pauseOrContinue);
   $("sendanyway").addEventListener("click", sendAnyway);
+  $("leveladvanced").addEventListener("toggle", watchLevels);
+  $("receive").addEventListener("input", () => levelMoved("receive", "receivetext"));
+  $("receive").addEventListener("change", () => setLevel("receive", Number($("receive").value)));
+  $("receiveauto").addEventListener("change", () => setLevel("receive", $("receiveauto").checked ? "auto" : Number($("receive").value)));
+  $("transmitlevel").addEventListener("input", () => levelMoved("transmitlevel", "transmittext"));
+  $("transmitlevel").addEventListener("change", () => setLevel("transmit", Number($("transmitlevel").value)));
+  $("checkbutton").addEventListener("click", openCheck);
+  $("checkload").addEventListener("change", () => { $("checkstart").disabled = !$("checkload").checked; });
+  $("checkstart").addEventListener("click", () => checkStep($("checkstart").dataset.answer));
+  $("powerrose").addEventListener("click", () => checkStep("rose"));
+  $("powersame").addEventListener("click", () => checkStep("same"));
+  $("powernone").addEventListener("click", () => checkStep("none"));
+  $("checkstop").addEventListener("click", stopTransmitting);
+  $("checkclose").addEventListener("click", () => $("check").close());
   $("statusclose").addEventListener("click", () => $("status").close());
   $("helpclose").addEventListener("click", () => $("help").close());
   $("peerconnect").addEventListener("click", () => {

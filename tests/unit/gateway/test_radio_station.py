@@ -20,8 +20,9 @@ import pytest
 
 from pyrsos.gateway.clock import SystemClock
 from pyrsos.gateway.logs import FaultLog
-from pyrsos.gateway.radio.rigctld import RadioSettings
-from pyrsos.gateway.radio.station import FAULT, TUNE_CARRIER, StationRadio
+from pyrsos.gateway.radio.hamlib import SerialCaps
+from pyrsos.gateway.radio.rigctld import RadioSettings, RigctldError
+from pyrsos.gateway.radio.station import FAULT, TUNE_CARRIER, StationRadio, data_modes
 from pyrsos.gateway.txcontrol import DutyCycle, TxDenied, TxPolicy, TxRequest
 from tests.hamlib import needs_hamlib
 from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines
@@ -640,3 +641,174 @@ def test_a_pause_answers_after_the_transmission_and_a_tune_passes_it(tmp_path: P
 
     with KenwoodRadio() as emulated:
         run(lambda: go(emulated))
+
+
+@asynccontextmanager
+async def for_a_modem(
+    tmp_path: Path, emulated: KenwoodRadio, modes: tuple[str, ...]
+) -> AsyncIterator[StationRadio]:
+    s = Station(tmp_path, policy=BOTH, timing=READBACK, modem=True, data_modes=modes)
+    s.plug(emulated)
+    await s.radio.open()
+    manager = asyncio.create_task(s.radio.run())
+    try:
+        yield s.radio
+    finally:
+        manager.cancel()
+        await asyncio.gather(manager, return_exceptions=True)
+
+
+def test_the_choice_of_a_frequency_sets_the_radios_mode_and_reads_it_back(tmp_path: Path) -> None:
+    # Decision 0132, with Hamlib's own rigctld. Another mode chosen on the radio pauses
+    # the station like another frequency does, and it goes on by itself.
+    async def go(emulated: KenwoodRadio) -> None:
+        emulated.mode = "1"  # LSB
+        async with for_a_modem(tmp_path, emulated, ("USB",)) as radio:
+            assert radio.mode == "LSB" and radio.works_in is None and not radio.mode_fits
+            assert await radio.use_frequency() == "ok"
+            assert emulated.mode == "2" and radio.mode == radio.works_in == "USB"
+            assert radio.mode_fits and not radio.paused
+            assert radio.controller is not None and not radio.controller.holds
+            emulated.mode = "3"  # CW, on the same frequency
+            await until(lambda: radio.paused)
+            assert radio.other_mode and radio.works_in == "USB"
+            emulated.mode = "2"
+            await until(lambda: not radio.paused)
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_band_sets_the_radios_dial_and_reads_it_back(tmp_path: Path) -> None:
+    # Decision 0132, with Hamlib's own rigctld.
+    async def go(emulated: KenwoodRadio) -> None:
+        emulated.mode = "3"
+        async with for_a_modem(tmp_path, emulated, ("USB",)) as radio:
+            assert await radio.use_frequency(14_113_000) == "ok"
+            assert emulated.frequency == "00014113000" and emulated.mode == "2"
+            assert radio.works_on_hz == radio.frequency_hz == 14_113_000 and not radio.paused
+            emulated.fixed = True  # a dial that is locked on the radio
+            assert await radio.use_frequency(7_116_000) == "frequency_refused"
+            assert radio.works_on_hz == 14_113_000 and not radio.paused
+            assert radio.controller is not None and not radio.controller.holds
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+@pytest.mark.parametrize("moved_by_mode", [0, 1_500])
+def test_a_refused_frequency_or_mode_counts_when_it_reads_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, moved_by_mode: int
+) -> None:
+    # The G90 answers a frequency with an error and takes it (decision 0090). Another
+    # radio moves its dial with the mode, so the frequency is set once more.
+    monkeypatch.setattr("pyrsos.gateway.radio.station.MODE_READ_S", 0)
+
+    class Client:
+        def __init__(self) -> None:
+            self.hz, self.mode, self.sent = 7_000_000, "CW", list[str]()
+
+        async def command(self, name: str, *args: str) -> dict[str, str]:
+            self.sent.append(name)
+            if name == "set_freq":
+                self.hz = int(args[0])
+                raise RigctldError("rigctld set_freq was refused (Hamlib error -9)", -9)
+            if name == "set_mode":
+                self.mode = args[0]
+                self.hz += moved_by_mode
+                raise RigctldError("rigctld set_mode was refused (Hamlib error -9)", -9)
+            return {"Frequency": str(self.hz)} if name == "get_freq" else {"Mode": self.mode}
+
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, policy=BOTH, timing=READBACK, modem=True, data_modes=("PKTUSB",))
+        s.plug(emulated)
+        await s.radio.open()
+        client = Client()
+
+        async def connection() -> Client:
+            return client
+
+        assert s.radio.ptt is not None
+        real = s.radio.ptt.connection
+        s.radio.ptt.connection = connection  # type: ignore[method-assign, assignment]
+        try:
+            assert await s.radio.use_frequency(14_113_000) == "ok"
+            assert (s.radio.works_on_hz, s.radio.works_in) == (14_113_000, "PKTUSB")
+            assert client.sent.count("set_freq") == (2 if moved_by_mode else 1)
+            assert client.sent.count("set_mode") == 1
+        finally:
+            s.radio.ptt.connection = real  # type: ignore[method-assign]
+            await s.radio.close()
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_radio_that_does_not_take_the_mode_is_left_in_its_own(tmp_path: Path) -> None:
+    async def go(emulated: KenwoodRadio) -> None:
+        emulated.mode, emulated.refused_modes = "1", ("2",)
+        async with for_a_modem(tmp_path, emulated, ("USB",)) as radio:
+            assert await radio.use_frequency() == "ok"
+            assert radio.works_in == "LSB" and not radio.mode_fits and not radio.paused
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_the_mode_is_left_alone_where_the_operator_says_so(tmp_path: Path) -> None:
+    async def go(emulated: KenwoodRadio) -> None:
+        emulated.mode = "1"
+        async with for_a_modem(tmp_path, emulated, ()) as radio:
+            assert await radio.use_frequency() == "ok"
+            assert emulated.mode == "1" and radio.mode_fits
+        assert not any(c.startswith("MD") and c[2:] for c in emulated.heard)
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+@pytest.mark.parametrize(
+    ("takes", "reports", "asked"),
+    [
+        ({"PKTUSB"}, {}, ["PKTUSB"]),
+        ({"PKTUSB"}, {"PKTUSB": "USB"}, ["PKTUSB"]),  # USB after it would end the data mode
+        ({"PKTUSB"}, {"PKTUSB": None}, ["PKTUSB"]),  # the radio cannot say
+        ({"USB"}, {}, ["PKTUSB", "USB"]),
+        (set(), {}, ["PKTUSB", "USB"]),
+    ],
+)
+def test_the_next_mode_is_tried_only_where_the_first_was_not_taken(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    takes: set[str],
+    reports: dict[str, str | None],
+    asked: list[str],
+) -> None:
+    monkeypatch.setattr("pyrsos.gateway.radio.station.MODE_READ_S", 0)
+    radio = Station(tmp_path, modem=True, data_modes=("PKTUSB", "USB")).radio
+
+    class Client:
+        mode = "CW"
+        asked: list[str] = []
+
+        async def command(self, name: str, *args: str) -> dict[str, str]:
+            if name == "set_mode":
+                self.asked.append(args[0])
+                if args[0] in takes:
+                    self.mode = args[0]
+                return {}
+            read = reports.get(self.mode, self.mode)
+            return {} if read is None else {"Mode": read}
+
+    client = Client()
+    client.asked = []
+    asyncio.run(radio._set_mode(client))  # type: ignore[arg-type]
+    assert client.asked == asked and client.mode == ("CW" if not takes else asked[-1])
+
+
+def test_which_modes_are_tried() -> None:
+    with_data = SerialCaps(True, modes=frozenset({"USB", "PKTUSB"}))
+    without = SerialCaps(True, modes=frozenset({"USB", "CW"}))
+    assert data_modes("auto", with_data) == ("PKTUSB", "USB")
+    assert data_modes("auto", without) == ("USB",)
+    assert data_modes("USB", with_data) == ("USB",) and data_modes("keep", with_data) == ()

@@ -2,6 +2,8 @@
 """The gateway's REST API: tokens and roles, idempotency, rate limits (spec 13.2;
 decision 0054; T5.5)."""
 
+import asyncio
+import logging
 import random
 import sqlite3
 import sys
@@ -17,6 +19,7 @@ from pyrsos.gateway.api.app import Dial, Gateway, create_app
 from pyrsos.gateway.api.auth import Client, new_token, token_hash
 from pyrsos.gateway.config import ApiConfig, GatewayConfig, RadioConfig
 from pyrsos.gateway.im import ImService
+from pyrsos.gateway.levels import Heard, Levels, Mixers, NoCard
 from pyrsos.gateway.radio.discovery import (
     Discovery,
     RadioCandidate,
@@ -26,6 +29,7 @@ from pyrsos.gateway.radio.discovery import (
 )
 from pyrsos.gateway.store import Store
 from pyrsos.gateway.tokens import main as tokens
+from pyrsos.gateway.txcontrol import TxDenied
 from pyrsos.sim import Simulation
 from tests.conformance.test_conformance_im import config
 from tests.sim.test_runtime_in_simulation import A, B
@@ -46,6 +50,11 @@ ROUTES = [
     ("POST", "/api/v1/radio/tune"),
     ("POST", "/api/v1/radio/stop"),
     ("POST", "/api/v1/radio/pause"),
+    ("GET", "/api/v1/levels"),
+    ("POST", "/api/v1/levels"),
+    ("POST", "/api/v1/levels/test"),
+    ("POST", "/api/v1/levels/check"),
+    ("GET", "/api/v1/im/frequencies"),
     ("POST", "/api/v1/radio/continue"),
     ("POST", "/api/v1/radio/recover"),
 ]
@@ -133,6 +142,10 @@ def test_state_endpoints(api: Api) -> None:
         "works_on_hz": None,
         "paused": False,
         "paused_by_operator": False,
+        "mode": None,
+        "works_in": None,
+        "mode_fits": True,
+        "robust_only": False,
     }
     assert api.http.get("/api/v1/stations", headers=viewer).json() == []
     key = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).json()["id"]
@@ -450,7 +463,6 @@ def test_a_tune_is_the_operators_and_names_a_frequency(api: Api) -> None:
     # Spec 13.2; decision 0090: the request names a frequency, never a PTT action;
     # the controller's refusal comes back with its reason. A session does not refuse
     # it (decision 0130).
-    from pyrsos.gateway.txcontrol import TxDenied
 
     asked: list[tuple[int, bool]] = []
 
@@ -530,6 +542,89 @@ def test_the_operator_sends_a_waiting_call_anyway(api: Api) -> None:
     r = api.http.post(url, headers=operator)
     assert (r.status_code, r.json()) == (409, {"detail": "not_calling"})
     assert api.http.post("/api/v1/sessions/99/send-anyway", headers=operator).status_code == 404
+
+
+def test_the_operator_sets_and_tests_the_levels(api: Api) -> None:
+    # Decision 0132.
+    user, operator = api.h("user"), api.h("operator")
+    url = "/api/v1/levels"
+    assert api.http.get(url, headers=user).status_code == 409  # the simulator has no card
+
+    class Kept:
+        row: tuple[int | None, int | None] = (None, None)
+
+        def levels(self) -> tuple[int | None, int | None]:
+            return self.row
+
+        def set_levels(self, transmit: int | None, receive: int | None) -> None:
+            self.row = transmit, receive
+
+    class Card:
+        gain = 1.0
+
+        def heard_level(self) -> Heard | None:
+            return Heard(-20.0, -41.26)
+
+        def hear_anew(self) -> None: ...
+
+    outcomes: list[bool | Exception] = [True, False, TxDenied("paused"), NoCard()]
+
+    async def send() -> bool:
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    kept = Kept()
+    held = api.gw.levels = Levels(kept, logging.getLogger("test"), send)
+    api.gw.test_levels = held.test
+    r = api.http.post(url, headers=operator, json={"transmit": 40})
+    assert (r.status_code, r.json()) == (409, {"detail": "no_sound_card"})
+    asyncio.run(held.opened(Card(), Mixers()))
+    r = api.http.get(url, headers=user).json()
+    assert r["heard"] == {"peak_dbfs": -20.0, "rms_dbfs": -41.3, "advice": "good"}
+    assert r["receive_state"] == "radio" and not r["transmit_checked"]
+    held._busy = asyncio.Lock()  # the first loop's
+    assert api.http.post(url, headers=user, json={"transmit": 40}).status_code == 403
+    for body in ({"transmit": 101}, {"transmit": "40"}, {"other": 1}, {"receive": 50}):
+        assert api.http.post(url, headers=operator, json=body).status_code == 422, body
+    r = api.http.post(url, headers=operator, json={"transmit": 40})
+    assert r.json()["transmit"] == 40 and kept.row == (40, None)
+    test = url + "/test"
+    assert api.http.post(test, headers=user, json={"dummy_load": True}).status_code == 403
+    assert api.http.post(test, headers=operator, json={"dummy_load": False}).status_code == 422
+    assert len(outcomes) == 4
+    for answer in ((200, {"sent": True}), (200, {"sent": False})):
+        r = api.http.post(test, headers=operator, json={"dummy_load": True})
+        assert (r.status_code, r.json()) == answer
+    for detail in ("paused", "no_sound_card"):
+        r = api.http.post(test, headers=operator, json={"dummy_load": True})
+        assert (r.status_code, r.json()) == (409, {"detail": detail})
+
+    # The check: one question after each burst, and the level kept at its end.
+    check, tried = url + "/check", list[int | None]()
+
+    async def tried_at(transmit: int | None) -> bool:
+        tried.append(transmit)
+        return await held.test(transmit)
+
+    api.gw.test_levels = tried_at
+
+    def step(answer: str | None = None, load: bool = True) -> Any:
+        body = {"dummy_load": load, **({"answer": answer} if answer else {})}
+        return api.http.post(check, headers=operator, json=body)
+
+    assert step("rose").json() == {"detail": "no_check"}
+    assert step(load=False).status_code == 422 and not tried
+    outcomes += [True, TxDenied("duty_cycle"), False, True, True]
+    assert step().json() == {"state": "asking", "first": True, "sent": True, "level": 30}
+    assert step("rose").json() == {"detail": "duty_cycle"}  # the answer counted all the same
+    assert step("again").json()["sent"] is False
+    assert step("again").json() == {"state": "asking", "first": False, "sent": True, "level": 40}
+    assert step("rose").json()["level"] == 50
+    assert step("same").json() == {"state": "done", "first": False, "sent": None, "level": 30}
+    assert tried == [30, 40, 40, 40, 50] and kept.row == (30, None)
+    assert step("again").status_code == 409  # it is over
 
 
 def test_a_user_stops_transmitting_and_only_an_operator_recovers(api: Api) -> None:
@@ -707,29 +802,53 @@ def test_the_operator_chooses_the_frequency_and_a_session_stays_behind(api: Api)
     url = "/api/v1/radio/use-frequency"
     assert api.http.post(url, headers=operator, json={}).json() == {"detail": "no_radio"}
     dial = Dial(5_351_500, 14_100_000, True)
-    answers = ["radio_busy", "ok", "ok"]
+    answers = ["radio_busy", "ok", "ok", "ok"]
 
-    async def use() -> str:
+    asked: list[tuple[int | None, bool]] = []
+
+    async def use(dial_hz: int | None, robust_only: bool) -> str:
         nonlocal dial
+        asked.append((dial_hz, robust_only))
         result = answers.pop(0)
         if result == "ok":
-            dial = Dial(5_351_500, 5_351_500, False)
+            at = dial_hz or 5_351_500
+            dial = Dial(at, at, False, False, "USB", "USB", robust_only=robust_only)
         return result
 
     api.gw.use_frequency, api.gw.dial = use, lambda: dial
     assert api.http.get("/api/v1/status", headers=user).json()["paused"] is True
     assert api.http.get("/api/v1/radio", headers=user).json()["dial_hz"] == 5_351_500
     assert api.http.post(url, headers=user, json={}).status_code == 403
-    r = api.http.post(url, headers=operator, json={"frequency_hz": 7_000_000})
-    assert r.status_code == 422  # it is the dial's, so none is given
+    for wrong in (0, -7_000_000, "7000000"):
+        r = api.http.post(url, headers=operator, json={"frequency_hz": wrong})
+        assert r.status_code == 422 and not asked
     r = api.http.post(url, headers=operator, json={})
     assert (r.status_code, r.json()["detail"]) == (409, "radio_busy") and dial.paused
     r = api.http.post(url, headers=operator, json={})
-    assert r.json() == {"works_on_hz": 5_351_500, "sessions_ended": 0}
+    assert r.json() == {
+        "works_on_hz": 5_351_500,
+        "mode": "USB",
+        "mode_fits": True,
+        "robust_only": False,
+        "sessions_ended": 0,
+    }
     key = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).json()["id"]
+    dial = Dial(5_351_500, 5_351_500, True, False, "CW", "USB")
+    r = api.http.post(url, headers=operator, json={})
+    assert r.json()["sessions_ended"] == 0  # only the mode was another (decision 0132)
+    dial = Dial(5_351_500, 14_100_000, True)
     r = api.http.post(url, headers=operator, json={})
     assert (r.status_code, r.json()["detail"]) == (409, "session_active") and len(answers) == 1
     r = api.http.post(url, headers=operator, json={"end_sessions": True})
     assert r.json()["sessions_ended"] == 1
     assert api.station.runtime.sessions[key].left  # without a goodbye (decision 0128)
     assert api.station.runtime.sessions[key].state.phase.value == "closed"
+    # A band of Pyrsos-IM: the frequency is given, and the radio goes there.
+    bands = {b["band"]: b for b in api.http.get("/api/v1/im/frequencies", headers=user).json()}
+    assert len(bands) == 10 and bands["20 m"]["frequency_hz"] == 14_113_000
+    assert [b for b in bands if bands[b]["robust_only"]] == ["30 m"]
+    answers.append("ok")
+    body = {k: bands["30 m"][k] for k in ("frequency_hz", "robust_only")}
+    r = api.http.post(url, headers=operator, json=body).json()
+    assert r["works_on_hz"] == 10_129_500 and r["robust_only"]
+    assert asked[-1] == (10_129_500, True) and asked[0] == (None, False)
