@@ -236,8 +236,6 @@ def test_newest_record_acks_replace_queued_ones() -> None:
 
 
 def test_after_a_poll_the_peer_has_the_floor() -> None:
-    from pyrsos.transport.runtime import POLL_FLOOR_MS
-
     sim, a, b = pair()
     sim.run(until_ms=130_000)
     key = connected(sim, a, b)
@@ -248,10 +246,10 @@ def test_after_a_poll_the_peer_has_the_floor() -> None:
     rt._in_flight, rt._transmitting = (polled,), True
     rt.transmitted(True)
     held_from = rt.now()
-    assert rt._floor_until == held_from + POLL_FLOOR_MS
+    assert rt._floor_until == held_from + rt.cfg.poll_floor_ms
     rt.disconnect(key)  # a frame to send at once
     assert not rt._transmitting  # it waits for the floor
-    sim.run(until_ms=sim.now_ms + POLL_FLOOR_MS + 30_000)
+    sim.run(until_ms=sim.now_ms + rt.cfg.poll_floor_ms + 30_000)
     assert sent_disconnect(sim)
 
 

@@ -195,9 +195,9 @@ SEQUENCE_SPACE = 0x10000
 CLOSED_LINGER_MS = 120_000  # a closed session answers duplicates this long (spec 9.3)
 RETRY_BUSY_MS = 1_000  # wait before trying the radio again after a refusal
 # After a POLL the station gives the peer the floor (spec A.4: the answer comes
-# within 1 s after the 300 ms guard, one robust burst long), so it does not
-# transmit over the answer it asked for (decision 0038).
-POLL_FLOOR_MS = 4_000
+# within 1 s after the 300 ms guard), so it does not transmit over the answer it
+# asked for (decision 0038): this long, and a robust burst.
+POLL_ANSWER_MS = 1_500
 TURNAROUND_GUARD_MS = 300
 # Decision 0107: the channel counts as shared while other stations' decoded frames
 # took at least SHARED_FRACTION of the last SHARED_WINDOW_MS (airtime at the robust
@@ -382,6 +382,7 @@ class RuntimeConfig:
     # Spec 7.9: each channel's class comes from its application profile; normal if unset.
     priorities: Mapping[ProfileRef, Priority] = field(default_factory=dict)
     frames_per_burst: int = 8  # the link profile's, as the adapter declares it
+    robust_burst_ms: int = 2_500  # the same: the longest in the robust mode
     ack_initial_ms: int = ACK_INITIAL_MS  # the same: before a round trip was measured
     # QSY settings (decisions 0100 to 0103); None: the station never offers QSY. The
     # gateway sets none until RF trials (decision 0101 point 2).
@@ -393,11 +394,16 @@ class RuntimeConfig:
         if self.station.capabilities & Capability.QSY and self.qsy is None:
             raise ValueError("the QSY capability is offered without QSY settings")
 
+    @property
+    def poll_floor_ms(self) -> int:
+        """How long the peer has the floor after a POLL."""
+        return POLL_ANSWER_MS + self.robust_burst_ms
+
     def for_adapter(self, capabilities: AdapterCapabilities) -> RuntimeConfig:
         """This configuration with the link profile's sizes, as the adapter declares
         them: the session MTU, the discovery maximum, the frames of a burst, the
-        initial record ACK timeout, and the airtime the QSY transition delay is
-        reckoned with."""
+        initial record ACK timeout, and the airtime of a robust burst, with which
+        the QSY transition delay and the floor after a POLL are reckoned."""
         qsy = self.qsy
         if qsy is not None:
             qsy = replace(qsy, commit_airtime_ms=capabilities.robust_burst_ms)
@@ -405,6 +411,7 @@ class RuntimeConfig:
             self,
             context=DecodeContext(capabilities.mtu, capabilities.discovery_max),
             frames_per_burst=capabilities.frames_per_burst,
+            robust_burst_ms=capabilities.robust_burst_ms,
             ack_initial_ms=capabilities.ack_initial_ms,
             qsy=qsy,
         )
@@ -1673,7 +1680,7 @@ class StationRuntime:
         """A frame is on the air: the machines that track it learn so."""
         header = frame.header
         if isinstance(header, SessionHeader) and header.poll:
-            self._floor_until = self.now() + POLL_FLOOR_MS
+            self._floor_until = self.now() + self.cfg.poll_floor_ms
         carries_callsign = isinstance(header, DiscoveryHeader) or header.type in (
             FrameType.DISCONNECT,
             FrameType.CALLSIGN_ID,
