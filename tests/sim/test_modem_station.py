@@ -75,6 +75,20 @@ def test_the_channel_of_the_simulator_decides_what_is_heard() -> None:
     assert len(heard) == 2
 
 
+@needs_codec2
+def test_a_station_hears_an_empty_channel_until_its_modem_finds_it_clear() -> None:
+    # Noise can count as a signal for a moment (decision 0113). Where that was the last
+    # sound of a station it found the channel busy for ten minutes (Q04, seed 2).
+    sim = Simulation(1)
+    station = modem_station(sim, for_the_modem(cfg(A)))
+    sim.run(until_ms=60_000)  # the channel is empty and no longer played
+    modem = station.port.adapter
+    assert not modem.busy
+    modem._report(True, sim.now_ms)
+    sim.run(until_ms=65_000)
+    assert not modem.busy
+
+
 def test_beacons_are_reckoned_with_their_airtime_on_the_link_profile() -> None:
     # Spec 6.2: T_b is measured on the link profile (decision 0129).
     beacon = BeaconConfig(A, Capability.DATAGRAM, 7, (LinkProfiles((SIM,)),))

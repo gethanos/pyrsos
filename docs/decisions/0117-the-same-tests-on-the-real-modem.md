@@ -18,6 +18,7 @@
 3. **An empty channel is not played.** The modem hears from the start of a burst until 2.5 s after the
    last one. Without this the session scenarios, with half an hour of silence each, would take too
    long. False detections in long silence are therefore not tested here; 0113 measures them.
+   *Changed in 0131: it is also played for as long as a modem finds the channel busy.*
 4. **K05 is met by Pyrsos-SIM and Pyrsos-DATAC.** Its text asks for two adapters, and the difference
    between these two is larger than between two modems with the same waveform: another MTU, other
    airtimes, several frames in a burst, and a detector that takes time. A second open modem stays

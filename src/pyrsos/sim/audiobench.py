@@ -25,6 +25,9 @@ _PER_MS = SAMPLE_RATE // 1_000
 class Listener(Protocol):
     """What a device gives its sound to: the modem adapter."""
 
+    @property
+    def busy(self) -> bool: ...
+
     def heard(self, audio: bytes, at_ms: int) -> None: ...
 
 
@@ -109,8 +112,9 @@ class ScenarioBench(AudioBench):
     arrive twice, is left out.
 
     A modem does nothing in noise, so an empty channel is not played: devices hear
-    from the start of a burst to ``tail_ms`` after the last one. That makes long
-    scenarios possible."""
+    from the start of a burst to ``tail_ms`` after the last one, and on while their
+    modem finds the channel busy: noise alone does that now and then, and only more
+    sound ends it. That makes long scenarios possible."""
 
     TAIL_MS = 2_500  # the receivers and the busy detector have settled by then
 
@@ -151,7 +155,8 @@ class ScenarioBench(AudioBench):
         self.listen_for(name, self.tail_ms)
 
     def worth_hearing(self, device: BenchDevice, now_ms: int) -> bool:
-        return now_ms <= self._hear_until[device.name]
+        busy = device.listener is not None and device.listener.busy
+        return busy or now_ms <= self._hear_until[device.name]
 
 
 if TYPE_CHECKING:
