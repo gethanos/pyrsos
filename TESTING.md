@@ -263,6 +263,6 @@ Security problems go privately as [SECURITY.md](SECURITY.md) describes.
 
 ## Not yet
 
-Messages over a real radio, many stations on one channel, moving off the calling
-frequency, and anything on the air. **Until field testing is complete, use on the air is for
+A message between two real radios, a station with a real radio on Windows, and moving off the
+calling frequency on a real radio. **Until field testing is complete, use on the air is for
 testing,** and no message should depend on it. Operators use it at their own responsibility.

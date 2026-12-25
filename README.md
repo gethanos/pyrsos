@@ -52,10 +52,14 @@ It starts the gateway in setup mode and prints an address and a setup code. Open
 a browser on the same computer, or through the SSH tunnel it shows, type the code, choose your
 radio, enter your callsign and press **Set up**. The gateway tests the radio and starts the
 station, which keeps its settings in `~/pyrsos-station.toml`; the same line starts it from then
-on. With the radio's sound card connected and the codec2 library installed
-(`sudo apt install libcodec2-1.2` on Debian 13 and Ubuntu 24.04), setup turns the modem on too. Then
-choose a band, and check the transmit level under **Status**: it starts very low. The modem has keyed one
-radio and has not yet carried a message between two.
+on.
+
+**The modem** is part of setup when the radio's sound card is connected and the codec2 library
+is installed (`sudo apt install libcodec2-1.2` on Debian 13 and Ubuntu 24.04). Choose a band,
+and the gateway sets the radio's frequency and data mode and finds the receive level. The
+transmit level starts very low: check it under **Status**. The modem is experimental: make your
+first tests at low power into a dummy load.
+
 To sign in again later, or from another browser, make a sign-in token, with a name of your
 choice:
 
@@ -124,61 +128,24 @@ with empty stores. [TESTING.md](TESTING.md) has things to try and how to report 
 
 ## Where it stands
 
-The latest release is [0.2.0](docs/releases/v0.2.0.md): Pyrsos now runs next to a real radio,
-on Linux. That release has no modem and sends no messages over the air; `main` has the first one, as
-below.
+The latest release is [0.2.0](docs/releases/v0.2.0.md), which runs next to a real radio on Linux
+and has no modem yet. `main` has the first one.
 
-- **Works, in simulation:** the protocol's transport (sessions, reliable records, datagrams,
-  flow control, recovery), Pyrsos-IM messaging between two gateways with a web interface and
-  an API, and restarts on both sides without losing or duplicating a message.
-- **Verified:** two independent codecs (Python and Rust) agree on every golden vector, and
-  every night on 500,000 altered frames; every decoder is fuzzed every night; every session
-  and record scenario passes thousands of simulated runs; the whole two-gateway path passes
-  200.
-- **With a real radio, on Linux; Windows follows before the field tests:**
-  - Station setup in the browser ([decision 0094](docs/decisions/0094-station-setup-in-the-browser.md))
-    or in a terminal: choose the radio, enter the callsign, press Set up. The gateway handles
-    CAT, PTT and audio, tests the radio and starts the station.
-  - 23 profiles for Icom, Yaesu, Kenwood, Xiegu and Elecraft radios; any other radio Hamlib
-    supports can be chosen by hand.
-  - The gateway keeps the radio's port to itself, controls PTT and checks its release, with a
-    PTT test into a dummy load, a Tune button for the radio's own tuner, a Stop for users and operators and a Recover
-    for operators.
-  - Verified on hardware so far: the Xiegu G90, which was also set up in the browser. Verified
-    radios are in [docs/radios](docs/radios/README.md); before connecting yours, read
-    [TESTING.md](TESTING.md).
-- **Works, in simulation, with many stations:** twelve stations calling on one frequency,
-  and sessions moving off the calling frequency to frequencies of their own, tested against
-  lost, repeated and late frames and against timing errors. With the moves, 98.3% of the
-  records submitted are accepted, below the target of 99%; the
-  [performance report](docs/reports/m6-performance.md) says where the rest are lost and what
-  is still open. Senders pace themselves when they hear other stations, so heavy contention
-  slows delivery instead of flooding the channel. With the times and collisions of the first modem,
-  97.4% are accepted on steady paths and 95.4% on fading ones
-  ([report](docs/reports/m7-many-stations.md)).
-- **In progress, the first modem:** two open waveforms are chosen and measured on a simulated radio
-  channel ([decision 0111](docs/decisions/0111-the-audio-channel-bench.md)), and the
-  [link profile](docs/profiles/pyrsos-datac.md) that carries Pyrsos over them is written, as an
-  experimental one. In simulation, two whole gateways exchange messages through the modem over
-  fading channels, each delivered once across lost links and restarts, and each direction
-  chooses its speed by what arrives
-  ([decision 0117](docs/decisions/0117-the-same-tests-on-the-real-modem.md)). The gateway can run
-  the modem on a sound card ([decision 0119](docs/decisions/0119-the-modem-on-sound-cards.md)): two
-  gateways exchange messages in real time through virtual cards and emulated radios. The operator
-  chooses the frequency, and Pyrsos pauses while the dial is elsewhere. A station can be paused, or its
-  antenna tuned, during a session, which then goes on
-  ([decision 0130](docs/decisions/0130-tune-pause-and-send-anyway.md)). Station setup turns the
-  modem on; the operator chooses a band, and the gateway sets the radio's frequency and data mode and
-  finds the receive level ([decision 0132](docs/decisions/0132-the-modem-in-station-setup.md)). Two stations in a session can
-  move to another frequency together, and their radios return by themselves
-  ([decision 0133](docs/decisions/0133-a-session-moves-a-real-radio.md)); this is off unless the
-  operator turns it on. On a real station, a
-  Xiegu G90 with a USB sound card, the modem listened, transmitted, and stopped in every fault that was
-  tried ([results](docs/radios/xiegu-g90.md)). Nothing was decoded over the air yet.
-- **Not yet:** messages over a real radio, and moving off the calling frequency on the air. Those are
-  the next milestones, in the [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).
+| | |
+| --- | --- |
+| **Protocol** | Sessions, reliable records, datagrams, flow control and recovery work, tested over thousands of simulated runs. Two independent codecs, in Python and Rust, agree on every golden vector |
+| **Pyrsos-IM** | Messaging between two gateways, with a web interface and an API. Each message is stored once, across lost links and restarts |
+| **Station setup** | In the browser or a terminal, on Linux: choose the radio, enter the callsign, press **Set up**. 23 radio profiles, and any other radio Hamlib supports by hand. Verified on hardware so far: the [Xiegu G90](docs/radios/xiegu-g90.md) |
+| **First modem** | [Pyrsos-DATAC](docs/profiles/pyrsos-datac.md), an open modem built on the codec2 data waveforms; experimental. Two gateways exchange messages through it in simulation, and it has transmitted through a real radio |
+| **At the radio** | The gateway controls PTT and checks its release, pauses while the dial is elsewhere, and has Tune, Pause, Stop and Recover on its page. A lost sound card, a pulled USB cable and a killed gateway were tested on the G90 during a transmission |
+| **Many stations** | Twelve busy stations on one calling frequency, each pair moving to a frequency of its own: 97.1% of the records are accepted on steady paths and 94.2% on fading ones, in simulation. The target is 99% ([report](docs/reports/m7-many-stations.md)) |
 
-> ⚠️ **Not on the air yet.** Pyrsos has not been tested over a radio link. Until field testing is
+**Next:** shorter bursts for calls and acknowledgements, a narrow mode, a message between two
+real radios, and Windows with a real radio. The [task
+plan](docs/guide/pyrsos-guide-v1.0.md#8-task-plan) has the details, and the [decision
+notes](docs/decisions/) the reasons.
+
+> ⚠️ **Not on the air yet.** No message has passed between two real radios. Until field testing is
 > complete, use on the air is for testing, and no message should depend on it. Operators use it at
 > their own responsibility.
 
