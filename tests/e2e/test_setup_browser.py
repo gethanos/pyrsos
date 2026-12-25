@@ -226,6 +226,7 @@ def served(
             profiles=load_profiles(),
             find_devices=find_devices,
             tester=tester or Tester(),
+            modem_missing=lambda: None,
             station_file=tmp_path / "station.toml",
             start=Started(),
         )
@@ -277,15 +278,17 @@ def test_one_radio_found_is_chosen_and_set_up_with_one_button(tmp_path: Path) ->
         page.locator("#statements input[data-key=load_connected]").check(timeout=10_000)
         page.click("#setupbutton")
         page.locator("#progress li.ok", has_text="Station saved").wait_for(timeout=10_000)
-        assert page.locator("#progress li").all_inner_texts()[:3] == [
+        assert page.locator("#progress li").all_inner_texts()[:4] == [
             "Radio answers on CAT (115200 bps)",
             "PTT method selected (RTS)",
             "Matching USB audio device found (CODEC)",
+            "Modem Pyrsos-DATAC on it",
         ]
         assert page.is_hidden("#setupbutton")  # the checklist in its place
         assert page.is_hidden("#advanced[open]")  # nothing else was opened
     saved = (tmp_path / "station.toml").read_text(encoding="utf-8")
     assert 'model = "icom-ic7300"' in saved and 'name = "CODEC"' in saved
+    assert '[modem]\nkind = "datac"' in saved  # decision 0132
 
 
 def test_found_radios_and_an_adapter_are_set_up_with_one_button(tmp_path: Path) -> None:
@@ -330,10 +333,11 @@ def test_found_radios_and_an_adapter_are_set_up_with_one_button(tmp_path: Path) 
         page.click("#setupbutton")
         page.locator("#progress li.ok", has_text="Station saved").wait_for(timeout=10_000)
         steps = page.locator("#progress li")
-        assert steps.all_inner_texts()[:4] == [
+        assert steps.all_inner_texts()[:5] == [
             "Radio answers on CAT (19200 bps)",
             "PTT method selected (CAT)",
             "Sound card Device shares a USB hub with the radio: check it under Advanced",
+            "Modem Pyrsos-DATAC on it",
             f"Station saved ({tmp_path / 'station.toml'})",
         ]
         assert [steps.nth(i).get_attribute("class") for i in range(4)] == [

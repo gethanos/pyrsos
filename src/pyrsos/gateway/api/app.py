@@ -408,6 +408,7 @@ def create_app(gw: Gateway) -> FastAPI:
             "paused": gw.dial().paused or gw.dial().paused_by_operator,
             "paused_by_operator": gw.dial().paused_by_operator,
             "channel_busy": gw.channel_busy(),
+            "first_steps": first_steps(),
             "radio": gw.config.radio.kind,  # "sim" in the demo, "rigctld" on a real radio
             "sessions": len(open_sessions),
             "you": {"name": c.name, "role": c.role},
@@ -504,6 +505,13 @@ def create_app(gw: Gateway) -> FastAPI:
     async def go_on(c: Operator) -> dict[str, Any]:
         """Ends the operator's pause."""
         return await paused(False, c)
+
+    def first_steps() -> list[str]:
+        """What an operator has yet to do before the station's first call."""
+        if gw.use_frequency is None or gw.levels is None:
+            return []
+        steps = [] if gw.dial().works_on_hz is not None else ["frequency"]
+        return steps if gw.levels.stored else [*steps, "levels"]
 
     def levels() -> Levels:
         if gw.levels is None:

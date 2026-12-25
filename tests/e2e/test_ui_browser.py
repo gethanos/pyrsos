@@ -378,6 +378,77 @@ def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-unty
         browser.close()
 
 
+def test_a_new_station_is_led_to_its_first_call(demo) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0132, with the answers of a gateway on a real radio in place of the demo's:
+    # the frequency first, then the levels, and the steps go once both are done.
+    port, (token, _) = demo
+    steps = ["frequency", "levels"]
+    levels: dict[str, Any] = {
+        "open": True,
+        "stored": False,
+        "transmit": 30,
+        "receive": 60,
+        "heard": {"peak_dbfs": -18.0, "rms_dbfs": -41.0, "advice": "good"},
+        "how_to_receive": "Listen.",
+        "how_to_transmit": "Send.",
+    }
+    tests: list[Any] = []
+
+    def use(route: Any) -> None:
+        steps.remove("frequency")
+        route.fulfill(
+            json={"works_on_hz": 14_106_000, "mode": "USB", "mode_fits": True, "sessions_ended": 0}
+        )
+
+    def level(route: Any) -> None:
+        if route.request.method == "POST":
+            levels.update(route.request.post_data_json, stored=True)
+            if "levels" in steps:
+                steps.remove("levels")
+        route.fulfill(json=levels)
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page(viewport={"width": 400, "height": 800})
+        errors: list[str] = []
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        a.route(
+            "**/api/v1/status",
+            lambda route: route.fulfill(
+                json={**route.fetch().json(), "radio": "rigctld", "first_steps": steps}
+            ),
+        )
+        a.route("**/api/v1/radio/use-frequency", use)
+        a.route("**/api/v1/levels", level)
+        a.route("**/api/v1/levels/test", tests.append)
+        sign_in(a, port, token)
+        a.locator("#firststeps").wait_for(timeout=10_000)
+        assert a.is_disabled("#firstlevels")
+        a.click("#firstfrequency")
+        a.locator("#firstresult", has_text="14106.0 kHz now, with the radio in USB").wait_for(
+            timeout=10_000
+        )
+        a.locator("#stepfrequency").wait_for(state="hidden", timeout=10_000)
+        a.click("#firstlevels")
+        a.locator("#levels[open]").wait_for(timeout=10_000)
+        assert a.inner_text("#heardtext") == "-41 dB, at most -18 dB: good"
+        assert a.is_disabled("#testburst")  # until the dummy load is stated
+        a.check("#levelload")
+        a.fill("#transmitlevel", "35")  # the slider moved
+        a.locator("#transmittext", has_text="35 %").wait_for(timeout=10_000)
+        a.click("#testburst")
+        a.locator("#levelresult", has_text="Sending").wait_for(timeout=10_000)
+        assert levels["transmit"] == 35 and a.is_enabled("#levelstop")
+        assert tests[0].request.post_data_json == {"dummy_load": True}
+        tests[0].fulfill(json={"sent": True})
+        a.locator("#levelresult", has_text="Sent.").wait_for(timeout=10_000)
+        assert a.evaluate("document.documentElement.scrollWidth") <= 400
+        a.click("#levelsclose")
+        a.locator("#firststeps").wait_for(state="hidden", timeout=10_000)
+        assert not errors
+        browser.close()
+
+
 def test_a_browser_that_cannot_launch_skips_unless_one_is_required(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

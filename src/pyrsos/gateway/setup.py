@@ -15,7 +15,8 @@ written here, on the station, before the gateway runs. The wizard:
    profile is offered the profile, saying whether it is verified on real
    hardware, and the operator decides;
 4. asks for the PTT method, the CAT rate and the sound card, each defaulting to
-   the profile's or to what discovery found, and, for a model whose Hamlib caps
+   the profile's or to what discovery found; the modem runs on that sound card and is
+   not a question (decision 0132); and, for a model whose Hamlib caps
    offer TUNE, whether to use the radio's built-in tuner (decision 0090; off by
    default);
 5. warns that opening the serial port can key some interfaces briefly, and,
@@ -34,7 +35,8 @@ The connection test sends no PTT command. Opening the serial port can still key
 some interfaces briefly, as step 5 says. Once the file is written and the
 connection test passed, the wizard offers the PTT test (``ptt_test.py``), which
 keys the radio into a dummy load through the transmit controller; its default
-is no. Level calibration comes with the first modem (M7).
+is no. With a modem it names the next step, choosing the frequency and setting the
+sound levels, on the gateway's page or with ``set_levels.py`` (decision 0132).
 
 What setup decides lives in ``station_setup.py``, shared with setting up in the
 browser (decision 0094); this module is the terminal's front end on it.
@@ -61,7 +63,6 @@ from pyrsos.gateway.radio.profiles import (
 )
 from pyrsos.gateway.radio.rigctld import ConnectionReport, RadioSettings
 from pyrsos.gateway.station_setup import (
-    NO_CARD_NOTE,
     STORE_NAME,
     TUNER_NOTE,
     Choices,
@@ -74,6 +75,7 @@ from pyrsos.gateway.station_setup import (
     default_ptt,
     default_rate,
     load_caps,
+    modem_missing,
     paired_card,
     profile_label,
     profile_state,
@@ -87,6 +89,7 @@ from pyrsos.gateway.station_setup import (
     set_port,
     set_ptt,
     set_rate,
+    set_sound_card,
     set_tuner,
     station_toml,
     suggested_profiles,
@@ -171,6 +174,7 @@ class Wizard:
     profiles: Mapping[str, RadioProfile] = field(default_factory=load_profiles)
     find_devices: Callable[[], Discovery] | None = None
     tester: Tester = connection_test
+    modem_missing: Callable[[], str | None] = modem_missing
     ptt_tester: PttTester | None = None  # the PTT test; ptt_test.ptt_test when None
 
     def run(self, path: Path, args: argparse.Namespace) -> Choices:
@@ -187,12 +191,13 @@ class Wizard:
         if models.unread:
             ui.say(f"  {len(models.unread)} lines of rigctl -l could not be read and are left out.")
         c = Choices()
-        candidate = self._radio(args)
+        found = (self.find_devices or (lambda: discover(self.profiles)))()
+        candidate = self._radio(args, found)
         self._port(c, candidate, args)
         self._model(c, candidate, models, args)
         self._ptt_and_rate(c, args)
         self._tuner(c)
-        self._audio(c, candidate)
+        self._audio(c, candidate, found)
         c.callsign = self._callsign(args)
         self._test(c, args)
         if c.checklist:
@@ -209,6 +214,11 @@ class Wizard:
         ui.say("")
         ui.say(f"Wrote {path}.")
         self._ptt_test(c, config, path, args)
+        if c.modem:
+            ui.say("")
+            ui.say("Before the first call, choose the frequency and set the sound levels: on the")
+            ui.say("gateway's page once it runs, or here, with the gateway stopped:")
+            ui.say(f"  python -m pyrsos.gateway.set_levels {path}")
         return c
 
     def _ptt_test(self, c: Choices, config: GatewayConfig, path: Path, args: Any) -> None:
@@ -239,11 +249,10 @@ class Wizard:
 
     # ------------------------------------------------------------------ steps
 
-    def _radio(self, args: argparse.Namespace) -> RadioCandidate | None:
+    def _radio(self, args: argparse.Namespace, found: Discovery) -> RadioCandidate | None:
         ui = self.ui
         if args.serial:
             return None
-        found = (self.find_devices or (lambda: discover(self.profiles)))()
         if not found.radios:
             ui.say("No USB serial port found. Write the radio's serial device by hand.")
             return None
@@ -363,15 +372,27 @@ class Wizard:
         ui.say(f"  {TUNER_NOTE}")
         set_tuner(c, yes_no(ui, "Use the radio's built-in tuner through Pyrsos", False))
 
-    def _audio(self, c: Choices, candidate: RadioCandidate | None) -> None:
+    def _audio(self, c: Choices, candidate: RadioCandidate | None, found: Discovery) -> None:
+        """The card paired with the radio, or another one: an interface's card is on a
+        USB port of its own."""
+        ui = self.ui
         card, note = paired_card(candidate)
         if card is not None:
             if note:
-                self.ui.say(f"  {note}")
-            if yes_no(self.ui, f"Use the sound card paired with it, {card.name} ({card.id})", True):
-                c.audio = card
-                return
-        self.ui.say(NO_CARD_NOTE)
+                ui.say(f"  {note}")
+            if not yes_no(ui, f"Use the sound card paired with it, {card.name} ({card.id})", True):
+                card = None
+        others = [x for x in found.audio if candidate is None or x != candidate.audio]
+        if card is None and others:
+            ui.say("Sound cards found:")
+            options = [f"{x.name} ({x.id})" for x in others]
+            index = choose(
+                ui, "Which one is the radio's", [*options, "None for now"], len(others) + 1
+            )
+            card = others[index] if index < len(others) else None
+        missing = set_sound_card(c, card, self.modem_missing)
+        if missing:
+            ui.say(f"  {missing}")
 
     def _callsign(self, args: argparse.Namespace) -> str:
         while True:

@@ -41,6 +41,11 @@ textarea{resize:vertical}
 .btn.stop{background:var(--flame);color:#fff;margin-left:10px}
 .statusactions{display:flex;gap:10px;align-items:center;margin:12px 0 0}
 .statusactions[hidden]{display:none}
+.level{display:flex;gap:10px;align-items:center}
+.level[hidden]{display:none}
+.level label{min-width:70px}
+.level input,.level meter{flex:1;min-width:0}
+.level output{min-width:44px;text-align:right}
 .btn:disabled{opacity:.5;cursor:default}
 .app{flex:1;min-height:0;display:grid;grid-template-columns:300px minmax(0,1fr)}
 .side{border-right:1px solid var(--line);padding:16px 14px;overflow-y:auto;background:var(--deep);display:flex;flex-direction:column;gap:18px}

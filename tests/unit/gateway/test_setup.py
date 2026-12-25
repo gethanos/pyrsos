@@ -160,7 +160,9 @@ class Tester:
 
 
 def wizard(op: Operator, tester: Tester | None = None, ham: Hamlib | None = None) -> Wizard:
-    return Wizard(op, ham or hamlib(), load_profiles(), found, tester or Tester())
+    return Wizard(
+        op, ham or hamlib(), load_profiles(), found, tester or Tester(), modem_missing=lambda: None
+    )
 
 
 def args(*extra: str) -> argparse.Namespace:
@@ -179,6 +181,8 @@ def test_the_g90_through_its_interface(tmp_path: Path) -> None:
     assert config.radio.serial_speed == 19200 and config.radio.hamlib_model == 3088
     assert config.radio.serial is not None and config.radio.serial.id == DIGIRIG_PORT.id
     assert config.audio.input is not None and config.audio.input.id == "usb-1-3.2"
+    assert config.modem.kind == "datac" and c.modem  # it is not a question (decision 0132)
+    assert any("set_levels" in line for line in op.said)
     assert "serial_speed" not in path.read_text(encoding="utf-8")
     (s,) = tester.settings
     assert (s.hamlib_model, s.device, s.ptt, s.serial_speed, s.hardware_handshake) == (
@@ -224,7 +228,7 @@ def test_an_ic7300_found_on_usb(tmp_path: Path) -> None:
 
 
 def test_a_radio_without_a_profile(tmp_path: Path) -> None:
-    op = Operator(["2", "example r-1", "1", "dtr", "4800", "n", "SV1TEU", "y", "n"])
+    op = Operator(["2", "example r-1", "1", "dtr", "4800", "n", "", "SV1TEU", "y", "n"])
     path = tmp_path / "station.toml"
     c = wizard(op).run(path, args())
     config = load_config(path)
@@ -252,14 +256,14 @@ def test_ptt_by_cat_is_explained_and_a_line_is_not(tmp_path: Path) -> None:
     assert len(said) == 1
     assert "may stay in transmit" in said[0] and "cannot guarantee" in said[0]
     assert "RTS or DTR" in said[0] and "only" not in said[0]
-    by_line = Operator(["2", "example r-1", "1", "dtr", "4800", "n", "SV1TEU", "y", "n"])
+    by_line = Operator(["2", "example r-1", "1", "dtr", "4800", "n", "", "SV1TEU", "y", "n"])
     wizard(by_line).run(tmp_path / "dtr.toml", args())
     assert not any("With PTT by CAT" in line for line in by_line.said)
 
 
 def test_hardware_handshake_reaches_the_connection_test(tmp_path: Path) -> None:
     tester = Tester()
-    op = Operator(["", "", "SV1TEU", "y", "y", "n"])
+    op = Operator(["", "", "", "SV1TEU", "y", "y", "n"])
     wizard(op, tester).run(
         tmp_path / "station.toml", args("--serial", "/dev/ttyUSB3", "--model", "yaesu-ft991a")
     )
@@ -402,7 +406,7 @@ def test_hardware_handshake_through_an_interface_needs_its_own_confirmation(
 ) -> None:
     # FT-991A typed by hand: not recognized by its own USB identity.
     tester = Tester()
-    op = Operator(["", "", "SV1TEU", "n", "n"])
+    op = Operator(["", "", "", "SV1TEU", "n", "n"])
     with pytest.raises(SetupError, match="before the connection test"):
         wizard(op, tester).run(
             tmp_path / "s.toml", args("--serial", "/dev/ttyUSB3", "--model", "yaesu-ft991a")
@@ -656,7 +660,7 @@ def test_a_ptt_test_that_stops_or_fails_keeps_the_station_file(tmp_path: Path) -
 def test_the_interface_statement_is_written_for_the_gateway(tmp_path: Path) -> None:
     # Decision 0085, point 12: the operator's answer reaches the station file.
     tester = Tester()
-    op = Operator(["", "", "SV1TEU", "y", "y", "n"])
+    op = Operator(["", "", "", "SV1TEU", "y", "y", "n"])
     path = tmp_path / "s.toml"
     wizard(op, tester).run(path, args("--serial", "/dev/ttyUSB3", "--model", "yaesu-ft991a"))
     assert "rts_keys_transmitter = false" in path.read_text(encoding="utf-8")
@@ -723,3 +727,31 @@ def test_the_load_statement_before_the_port_opens_is_not_the_ptt_tests(tmp_path:
     w.ptt_tester = ptt
     w.run(tmp_path / "station.toml", args("--load-connected"))
     assert ptt.calls == [("xiegu-g90", 2, False)]
+
+
+# ------------------------------------------------- the modem (decision 0132)
+
+
+def test_a_sound_card_on_a_port_of_its_own_can_be_chosen(tmp_path: Path) -> None:
+    op = Operator(["2", "g90", "1", "y", "", "", "n", "1", "sv1teu", "y", "n"])
+    path = tmp_path / "s.toml"
+    c = wizard(op).run(path, args())
+    config = load_config(path)
+    assert config.audio.input is not None and config.audio.input.id == "usb-1-2.2"
+    assert c.modem and config.modem.kind == "datac"
+
+
+def test_without_a_card_or_the_modems_library_the_station_has_no_modem(tmp_path: Path) -> None:
+    none = Operator(["2", "g90", "1", "y", "", "", "n", "", "sv1teu", "y", "n"])
+    path = tmp_path / "none.toml"
+    assert not wizard(none).run(path, args()).modem
+    assert "[modem]" not in path.read_text(encoding="utf-8")
+    assert any("sends no messages" in line for line in none.said)
+    lacks = Operator(G90_ANSWERS + ["n"])
+    w = wizard(lacks)
+    w.modem_missing = lambda: "The modem needs the codec2 library"
+    path = tmp_path / "lacks.toml"
+    assert not w.run(path, args()).modem
+    config = load_config(path)
+    assert config.audio.input is not None and config.modem.kind == "none"
+    assert any("codec2 library. Then run setup again" in line for line in lacks.said)

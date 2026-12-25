@@ -118,7 +118,17 @@ uv run python -m pyrsos.gateway.tokens ~/pyrsos-station.toml add me operator
 uv run python -m pyrsos.gateway ~/pyrsos-station.toml
 ```
 
-Each prints what to open and how. Setup does not offer the modem yet, so the station sends no messages.
+Each prints what to open and how.
+
+**Modem.** It is experimental and not tested on a radio yet: use it only into a dummy load, at low power.
+Setup turns it on when the radio's sound card is connected and the codec2 library is installed
+(`sudo apt install libcodec2-1.2` on Debian 13 and Ubuntu 24.04). With the gateway running, the page
+leads you through two steps: **Use this frequency**, which also sets the radio's data mode, and **Set
+the levels**. Without a browser, with the gateway stopped:
+
+```bash
+uv run python -m pyrsos.gateway.set_levels ~/pyrsos-station.toml
+```
 
 **Built-in tuner.** If the radio has one, allow it in the station file:
 

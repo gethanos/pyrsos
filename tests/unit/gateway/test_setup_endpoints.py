@@ -79,6 +79,7 @@ def setup_mode(store: Store, **kwargs: Any) -> SetupMode:
         "ptt_tester": PttTester(),
     }
     options.update(kwargs)
+    options.setdefault("modem_missing", lambda: None)
     return SetupMode(store, 8080, **options)
 
 
@@ -197,6 +198,10 @@ def test_a_radio_through_an_interface_with_its_notes(store: Store) -> None:
     view = post(http(setup_mode(store)), "check", body).json()
     assert any("PTT by CAT" in n for n in view["notes"])
     assert any("shares a USB hub" in n for n in view["notes"])
+    assert view["modem"] and '[modem]\nkind = "datac"' in view["file"]  # decision 0132
+    lacking = setup_mode(store, modem_missing=lambda: "The modem needs more")
+    lacks = post(http(lacking), "check", body).json()
+    assert not lacks["modem"] and any("The modem needs more" in n for n in lacks["notes"])
     assert 'model = "xiegu-g90"' in view["file"] and "serial_speed" not in view["file"]
 
 

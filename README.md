@@ -52,8 +52,10 @@ It starts the gateway in setup mode and prints an address and a setup code. Open
 a browser on the same computer, or through the SSH tunnel it shows, type the code, choose your
 radio, enter your callsign and press **Set up**. The gateway tests the radio and starts the
 station, which keeps its settings in `~/pyrsos-station.toml`; the same line starts it from then
-on. Setup does not offer the modem yet, so the station controls the radio but sends no messages over
-the air.
+on. With the radio's sound card connected and the codec2 library installed
+(`sudo apt install libcodec2-1.2` on Debian 13 and Ubuntu 24.04), setup turns the modem on too, and the
+page leads you to the frequency and the sound levels. The modem has not been tested on a radio yet: make
+first tests into a dummy load.
 To sign in again later, or from another browser, make a sign-in token, with a name of your
 choice:
 
@@ -123,7 +125,8 @@ with empty stores. [TESTING.md](TESTING.md) has things to try and how to report 
 ## Where it stands
 
 The latest release is [0.2.0](docs/releases/v0.2.0.md): Pyrsos now runs next to a real radio,
-on Linux. Messages do not pass through a modem yet, so nothing is sent over the air.
+on Linux. That release has no modem and sends no messages over the air; `main` has the first one, as
+below.
 
 - **Works, in simulation:** the protocol's transport (sessions, reliable records, datagrams,
   flow control, recovery), Pyrsos-IM messaging between two gateways with a web interface and
@@ -162,8 +165,10 @@ on Linux. Messages do not pass through a modem yet, so nothing is sent over the 
   gateways exchange messages in real time through virtual cards and emulated radios. The operator
   chooses the frequency, and Pyrsos pauses while the dial is elsewhere. A station can be paused, or its
   antenna tuned, during a session, which then goes on
-  ([decision 0130](docs/decisions/0130-tune-pause-and-send-anyway.md)). Setup does not offer the
-  modem yet, and it has not run on a real card or radio.
+  ([decision 0130](docs/decisions/0130-tune-pause-and-send-anyway.md)). Station setup turns the
+  modem on, sets the radio's data mode and guides the operator through the sound levels
+  ([decision 0132](docs/decisions/0132-the-modem-in-station-setup.md)). It has not run on a real card
+  or radio yet.
 - **Not yet:** messages over a real radio, and moving off the calling frequency on the air. Those are
   the next milestones, in the [implementation guide](docs/guide/pyrsos-guide-v1.0.md#8-task-plan).
 

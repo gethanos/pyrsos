@@ -97,6 +97,7 @@ from pyrsos.gateway.station_setup import (
     connection_hint,
     connection_test,
     create_station_file,
+    modem_missing,
     paired_card,
     profile_state,
     profiles_for_model,
@@ -268,6 +269,7 @@ class SetupMode:
     hamlib: Hamlib = field(default_factory=Hamlib)
     profiles: Mapping[str, RadioProfile] = field(default_factory=load_profiles)
     find_devices: Callable[[], Discovery] | None = None
+    modem_missing: Callable[[], str | None] = modem_missing
     tester: Tester = connection_test
     ptt_tester: PttTester = ptt_test
     radio: asyncio.Lock = field(default_factory=asyncio.Lock)  # one radio operation at a time
@@ -307,6 +309,7 @@ class SetupMode:
             serial_speed=body.serial_speed,
             audio=body.audio,
             tuner=body.tuner,
+            missing=self.modem_missing,
         )
 
 
@@ -338,6 +341,7 @@ def view(c: Choices, notes: list[str], port: int) -> dict[str, Any]:
         "confirmations": [_shown(x) for x in confirmations(c)],
         "tuner_offered": tuner_offered(c),
         "tuner_note": TUNER_NOTE if tuner_offered(c) else None,
+        "modem": c.modem,
         "ptt_testable": c.ptt in ("cat", "rts", "dtr"),
         "ptt_confirmation": _shown(DUMMY_LOAD_CONFIRMATION),
     }
