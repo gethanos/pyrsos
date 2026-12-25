@@ -15,8 +15,11 @@
 2. **It listens in both modes at once,** and is deaf while it transmits. A cancelled job falls silent
    at once, and says whether any of its burst had been played.
 3. **The channel is busy** while there is energy on it or a receiver is inside a burst. Energy is
-   compared with the noise floor in the band of each mode: 3 dB above it is busy, and clear needs
-   half a second below 2 dB. The floor is the quietest 2% of the last two minutes. The station's own
+   compared with the noise floor in the band of each mode: 10 dB above it is busy, and clear needs
+   half a second below 7 dB. The floor is the level that a tenth of the last two minutes stay below. The
+   threshold is high on purpose: only a strong signal keeps the station from transmitting, and
+   neither the noise of the band nor a weak signal does. *Changed after the first test on a radio; it
+   was 3 and 2 dB above the quietest 2%.* The station's own
    transmission counts as busy, so that the channel is clear again only after listening to it.
 4. **Timing.** Transmission ends with the waveform; reception is the moment a block is complete. The
    declared uncertainty is the device's own for transmission, and 200 ms more for reception.
@@ -29,11 +32,24 @@
 
 Without a radio, a sound card or an AGC; fading is two paths 2 ms apart with a spread of 0.7 Hz.
 
-**Busy detection.** One hour of noise gave no false alarm from the energy detector, and neither receiver
+**Busy detection,** with the first thresholds of 3 and 2 dB. One hour of noise gave no false alarm from the energy detector, and neither receiver
 found a burst in it. From the start of a burst to the busy report of the adapter, 384 bursts from 0 to
 20 dB, steady and fading: half within 56 ms, the slowest 179 ms. The energy detector alone, 15
 bursts for each figure, missed none down to -3 dB, where the slowest took 2 s in fading. The channel is
 reported clear about 0.65 s after a burst ends.
+
+*Added with the thresholds of 10 and 7 dB.* Ten minutes of noise whose level moves were reported busy as follows:
+
+| Noise | 3 and 2 dB | 10 and 7 dB |
+| --- | --: | --: |
+| Rises and falls slowly by 1.5 dB | 48% | none |
+| Rises and falls slowly by 3 dB | 66% | none |
+| Wanders at random, 2 dB rms | 78% | none |
+| Crackles of 50 ms, 20 dB, one in 2 s | 30% | 29% |
+
+A burst of the modem was reported busy after 180 ms at the latest from 10 dB up, five bursts for each figure. Below
+6 dB the receivers find it, not its energy: after 430 ms at the latest without fading, down to -3 dB, and in
+fading at 0 dB and below 5 of 10 were noticed only after 3 s or more.
 
 **Reception.** A block was reported 50 to 57 ms after its burst ended, and once 101 ms, in 381 bursts.
 
@@ -63,7 +79,8 @@ separately. *Corrected in 0114: it is added, and better figures are given there.
 
 ## Limits
 
-- A signal that never pauses for two minutes, or that was there when the station began to listen, is
+- A weak signal of another kind is not sensed, and the station may transmit over it.
+- A signal that is there for more than nine tenths of the time heard, two minutes at most, or that was there when the station began to listen, is
   taken for the noise floor and not sensed.
 - A radio's AGC and filters change the level of the noise with the signal. The thresholds and the two
   minutes are checked on a radio in T7.10.

@@ -4,10 +4,17 @@
 The detector knows nothing of waveforms, so it senses signals of any kind. It
 compares the power now with the noise floor, in the band of each mode, since a
 narrow signal stands out more in a narrow band. The floor is a low quantile of
-the power over the last minutes: the quiet moments between signals. A signal
-that never pauses for that long becomes the floor and is no longer sensed; so is
-one that was there before the detector first listened. It needs NumPy (the
-``modem`` extra).
+the power over the last two minutes: the quiet moments between signals.
+
+Only a strong signal counts. The noise of a band rises and falls by some
+decibels, and so does what a radio's automatic gain makes of it; a threshold
+near the noise would call that a signal and keep the station from transmitting.
+A weak signal is therefore not sensed here; the receivers find the weak bursts
+of the modem itself.
+
+A signal that is there for more than nine tenths of the time heard, which is two
+minutes at most, becomes the floor and is no longer sensed; so is one that was
+there before the detector first listened. It needs NumPy (the ``modem`` extra).
 """
 
 from __future__ import annotations
@@ -22,10 +29,10 @@ from pyrsos.adapters.datac.profile import MODES
 STEP = SAMPLE_RATE // 20  # samples measured at a time: 50 ms
 SMOOTH = 4  # steps averaged into the power now: 200 ms
 FLOOR_STEPS = 120 * SAMPLE_RATE // STEP  # two minutes
-FLOOR_QUANTILE = 0.02
+FLOOR_QUANTILE = 0.1  # so that twelve silent seconds, as in a muted radio, are not the floor
 FIRST_STEPS = 20  # a second of sound before the first assessment
-BUSY_DB = 3.0  # above the floor: busy
-CLEAR_DB = 2.0  # below this for HOLD steps: clear
+BUSY_DB = 10.0  # above the floor: busy
+CLEAR_DB = 7.0  # below this for HOLD steps: clear
 HOLD = 10  # half a second, over which a fade does not look like the end
 
 

@@ -578,10 +578,12 @@ def test_a_session_goes_on_after_a_tune(server: SoundServer, tmp_path: Path) -> 
 def test_a_call_goes_out_over_a_noise_when_the_operator_says_so(
     server: SoundServer, tmp_path: Path
 ) -> None:
-    # Decision 0130: a noise that starts after the modem and does not end.
+    # Decision 0130: a noise that starts after the modem and does not end. The quiet
+    # before it is long enough for the noise not to become the detector's floor.
     async def test(a: Gateway) -> None:
         await until(lambda: a.modem.unavailable is None, 10, "the card open")
         await until(lambda: a.controller.channel[0] is False, 20, "a quiet channel")
+        await asyncio.sleep(10)
         with server.noise("b"):
             await until(lambda: a.controller.channel[0] is True, 20, "the noise")
             answer = await a.http.post("/api/v1/sessions", json={"peer": "QK1A"})
