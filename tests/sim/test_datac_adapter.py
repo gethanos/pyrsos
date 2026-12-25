@@ -9,6 +9,8 @@ import pytest
 
 pytest.importorskip("numpy")
 
+import numpy as np
+
 from pyrsos.adapters.datac import profile
 from pyrsos.adapters.datac.adapter import DatacAdapter
 from pyrsos.adapters.datac.block import FORMAT
@@ -375,6 +377,56 @@ def test_received_frames_are_reported_within_the_declared_bound(
     assert len(late) >= 4
     assert min(late) >= -decl.tx_uncertainty_ms
     assert max(late) <= decl.rx_uncertainty_ms + decl.tx_uncertainty_ms
+
+
+def sound(level: np.ndarray, seed: int = 7) -> np.ndarray:
+    """Noise of 35 steps rms, its level in dB given for each tenth of a second."""
+    noise = np.random.default_rng(seed).normal(0, 35, 800 * len(level))
+    return noise * np.repeat(10 ** (level / 20), 800)
+
+
+def busy_for(detector: BusyDetector, samples: np.ndarray) -> int:
+    """Tenths of a second after which the detector said busy."""
+    count = 0
+    for piece in samples.reshape(-1, 800):
+        detector.hear(piece.astype(np.int16).tobytes())
+        count += detector.busy is True
+    return count
+
+
+def test_noise_that_rises_and_falls_is_not_busy() -> None:
+    # As the noise of a band does, and a radio's automatic gain.
+    time_s = np.arange(3_000) / 10
+    detector = BusyDetector()
+    assert busy_for(detector, sound(3 * np.sin(2 * np.pi * time_s / 40))) == 0
+    assert detector.busy is False
+
+
+def test_noise_after_a_silent_radio_is_not_busy() -> None:
+    # A radio that gives no sound for some seconds, as in another mode or after transmitting.
+    level = np.zeros(1_800)
+    level[600:660] = -60
+    assert busy_for(BusyDetector(), sound(level)) == 0
+
+
+@pytest.mark.parametrize(("above_db", "sensed"), [(3, False), (6, False), (15, True), (25, True)])
+def test_only_a_strong_signal_is_busy(above_db: int, sensed: bool) -> None:
+    detector = BusyDetector()
+    assert busy_for(detector, sound(np.zeros(600))) == 0
+    during = busy_for(detector, sound(np.full(100, float(above_db)), seed=8))
+    assert during >= 98 if sensed else during == 0
+    busy_for(detector, sound(np.zeros(20)))
+    assert detector.busy is False
+
+
+def test_a_weak_burst_of_the_modem_is_still_noticed() -> None:
+    sim, a, b = two(snr_db=0.0)
+    sim.run(until_ms=6_000)
+    job = a.submit(RECORD)
+    sim.run(until_ms=13_000)
+    started = a.jobs(job)[2].at_ms
+    busy = next(e for e in b.channel() if e.health is Health.BUSY)
+    assert busy.at_ms is not None and 0 < busy.at_ms - started <= 600
 
 
 def test_noise_alone_is_never_busy() -> None:
