@@ -49,6 +49,7 @@ every path had 5 dB or more, so DATAC4's reach counted for nothing.
 4. **DATAC4 is left out of this profile, not out of Pyrsos.** A profile's robust mode has to be its
    most robust one (spec 11.2), so with DATAC4 in the ladder every control frame would use it. It
    can carry a weak-signal profile of its own.
+   *Changed in 0137: it is in this profile, for channels that permit only a narrow signal.*
 5. **MTU and discovery maximum are 124 bytes:** a DATAC3 block less one byte for the format and one
    for the length. No frame is cut below Pyrsos, and a DATAC1 block carries four full frames.
 6. **Items, not one frame per block.** Frames share a block, and link control travels with them, so

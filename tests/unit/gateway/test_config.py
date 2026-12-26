@@ -281,9 +281,9 @@ def test_a_modem_the_station_file_cannot_give_is_refused(tmp_path: Path) -> None
     ):
         with pytest.raises(ConfigError, match=why):
             load_config(write(tmp_path, text + f"[modem]\n{section}\n"))
-    short = text.replace("max_key_down_s = 20", "max_key_down_s = 4")
+    short = text.replace("max_key_down_s = 20", "max_key_down_s = 16")
     assert short != text
-    with pytest.raises(ConfigError, match="max_key_down_s must be at least 5 with a modem"):
+    with pytest.raises(ConfigError, match="max_key_down_s must be at least 17 with a modem"):
         load_config(write(tmp_path, short + '[modem]\nkind = "datac"\n'))
     sim = '[station]\ncallsign = "SV1TEU"\n[radio]\nkind = "sim"\n[store]\npath = "s.db"\n'
     with pytest.raises(ConfigError, match="rigctld.*audio.input and audio.output"):

@@ -16,11 +16,15 @@ from pyrsos.adapters.datac.block import (
     FORMAT,
     BlockError,
     Item,
+    Joiner,
+    Part,
+    PartCode,
     RateCode,
     RateItem,
     decode_block,
     encode_block,
     item_size,
+    parts_of,
     room,
 )
 from pyrsos.adapters.datac.codec2 import SAMPLE_RATE, Codec2
@@ -131,6 +135,8 @@ def expected(items: Sequence[dict[str, Any]]) -> tuple[Item, ...]:
     return tuple(
         bytes.fromhex(i["frame_hex"])
         if "frame_hex" in i
+        else Part(PartCode[i["part"]], bytes.fromhex(i["data_hex"]))
+        if "part" in i
         else RateItem(
             RateCode[i["rate"]],
             int(i["session_id"], 16),
@@ -160,7 +166,11 @@ def test_invalid_vectors(vector: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ("mode", "items"),
     [
-        (2, (b"a",)),
+        (6, (b"a",)),
+        (0, (Part(PartCode.FIRST, bytes(52)),)),
+        (2, (Part(PartCode.FIRST, bytes(51)),)),
+        (2, (Part(PartCode.LAST, bytes(52)),)),
+        (2, (Part(PartCode.LAST, b"a"), b"a")),
         (0, ()),
         (0, (b"",)),
         (1, (bytes(125),)),
@@ -181,7 +191,46 @@ def test_the_encoder_refuses_what_the_profile_cannot_carry(
 
 def test_an_unknown_mode_is_not_decoded() -> None:
     with pytest.raises(BlockError):
-        decode_block(2, bytes(126))
+        decode_block(6, bytes(126))
+
+
+@given(st.integers(room(2), profile.MTU))
+@example(103)
+@example(104)
+def test_a_longer_frame_comes_back_from_its_parts(size: int) -> None:
+    # Decision 0137: in the fewest blocks, each of which keeps to the profile.
+    frame = bytes((7 * i + size) % 256 for i in range(size))
+    parts, joiner, burst_ms = parts_of(frame), Joiner(), profile.MODES[2].burst_ms
+    assert len(parts) == (2 if size <= profile.NARROW_FRAGMENT else 3) <= profile.MAX_PARTS
+    joined = []
+    for n, part in enumerate(parts):
+        assert decode_block(2, encode_block(2, (part,))) == (part,)
+        joined.append(joiner.take(part, 1_000 + n * burst_ms))
+    assert joined == [None] * (len(parts) - 1) + [frame]
+
+
+@pytest.mark.parametrize("size", [1, 52, 125])
+def test_what_fits_a_block_or_no_frame_goes_in_no_parts(size: int) -> None:
+    with pytest.raises(BlockError):
+        parts_of(bytes(size))
+
+
+def test_parts_that_do_not_belong_together_make_no_frame() -> None:
+    first, middle, last = parts_of(bytes(range(124)))
+    ms = profile.MODES[2].burst_ms
+    for came in (
+        [(last, 0)],
+        [(middle, 0), (last, ms)],
+        [(first, 0), (last, 2 * ms)],  # the middle one was lost
+        [(first, 0), (middle, ms + 1_000), (last, 2 * ms + 1_000)],  # a pause between them
+        [(first, 0), (middle, ms), (middle, 2 * ms), (last, 3 * ms)],  # too many
+    ):
+        joiner = Joiner()
+        assert [joiner.take(part, at) for part, at in came] == [None] * len(came)
+    joiner = Joiner()  # and a new first part starts afresh
+    joiner.take(first, 0)
+    came = [joiner.take(part, 300 + n * ms) for n, part in enumerate((first, middle, last))]
+    assert came == [None, None, bytes(range(124))]
 
 
 rates = st.builds(

@@ -147,6 +147,18 @@ jobs:
           tests/sim/test_records_scenario.py tests/sim/test_qsy_scenarios.py
           tests/sim/test_m5_scenario.py tests/sim/test_shared_channel.py
           -p no:cacheprovider --timeout=10800
+      - name: "The same modem on a narrow channel, 4 seeds (decision 0137)"
+        if: always()
+        env:
+          PYRSOS_REQUIRE_CODEC2: "1"
+          PYRSOS_STATIONS: narrow
+          PYRSOS_SCENARIO_SEEDS: "4"
+        run: >-
+          uv run pytest tests/conformance/test_conformance_adapter_swap.py
+          tests/conformance/test_conformance_sessions.py
+          tests/conformance/test_conformance_records.py
+          tests/conformance/test_conformance_liveness.py tests/sim/test_qsy_runtime.py
+          -p no:cacheprovider --timeout=7200
 
   second-modem:
     name: "Stations on a second modem, ARDOP (K05)"

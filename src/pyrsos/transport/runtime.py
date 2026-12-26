@@ -385,6 +385,7 @@ class RuntimeConfig:
     frames_per_burst: int = 8  # the link profile's, as the adapter declares it
     robust_burst_ms: int = 2_500  # the same: the longest in the robust mode
     ack_initial_ms: int = ACK_INITIAL_MS  # the same: before a round trip was measured
+    fragment_max: int | None = None  # the same: what a new record is cut into; None: the MTU
     # QSY settings (decisions 0100 to 0103); None: the station never offers QSY. The
     # gateway sets none until RF trials (decision 0101 point 2).
     qsy: QsyConfig | None = None
@@ -403,8 +404,9 @@ class RuntimeConfig:
     def for_adapter(self, capabilities: AdapterCapabilities) -> RuntimeConfig:
         """This configuration with the link profile's sizes, as the adapter declares
         them: the session MTU, the discovery maximum, the frames of a burst, the
-        initial record ACK timeout, and the airtime of a robust burst, with which
-        the QSY transition delay and the floor after a POLL are reckoned."""
+        initial record ACK timeout, the size of a fragment, and the airtime of a robust
+        burst, with which the QSY transition delay and the floor after a POLL are
+        reckoned."""
         qsy = self.qsy
         if qsy is not None:
             qsy = replace(qsy, commit_airtime_ms=capabilities.robust_burst_ms)
@@ -414,6 +416,7 @@ class RuntimeConfig:
             frames_per_burst=capabilities.frames_per_burst,
             robust_burst_ms=capabilities.robust_burst_ms,
             ack_initial_ms=capabilities.ack_initial_ms,
+            fragment_max=capabilities.fragment_max,
             qsy=qsy,
         )
 
@@ -597,6 +600,14 @@ class StationRuntime:
         return self._silent_for_move() or any(
             s.qsy is not None and s.qsy.phase is not QsyPhase.IDLE for s in self.sessions.values()
         )
+
+    def link_changed(self, capabilities: AdapterCapabilities) -> None:
+        """The link carries bursts of another length from now on, since the channel
+        permits other modes (decision 0137). The sizes a session agreed on do not
+        change; what it reckoned with at its start it keeps."""
+        self.cfg = self.cfg.for_adapter(capabilities)
+        if self.cfg.beacon is not None:
+            self._beacon_machine = self._beacons(self.cfg.beacon)
 
     def calls_on(self, dial_hz: int) -> None:
         """The operator had the station call and listen on ``dial_hz``, or brought the
@@ -1362,6 +1373,7 @@ class StationRuntime:
                 peer_cfg.credit,
                 frames_per_burst=self.cfg.frames_per_burst,
                 ack_initial_ms=self.cfg.ack_initial_ms,
+                fragment_max=self.cfg.fragment_max,
             )
         )
         session.records_machine, session.records = sender, sender.initial()

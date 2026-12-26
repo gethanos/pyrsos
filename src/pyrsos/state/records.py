@@ -100,6 +100,7 @@ class SenderConfig:
     frames_per_burst: int = FRAMES_PER_BURST  # the link profile's, as the adapter declares it
     local_failures: int = LOCAL_FAILURES
     ack_initial_ms: int = ACK_INITIAL_MS  # before a round trip was measured: the link profile's
+    fragment_max: int | None = None  # the longest fragment frame, if shorter than the MTU
 
     @property
     def poll_every(self) -> int:
@@ -373,10 +374,10 @@ class RecordSender:
 
     def split(self, data: bytes) -> tuple[bytes, ...]:
         """Spec 7.2: RECORD_SINGLE if it fits the MTU, otherwise fragments that
-        fill the MTU except the last."""
+        fill the MTU except the last, or what the link carries best (decision 0137)."""
         if SINGLE_OVERHEAD + len(data) <= self.config.mtu:
             return (data,)
-        size = self.config.mtu - FRAGMENT_OVERHEAD
+        size = (self.config.fragment_max or self.config.mtu) - FRAGMENT_OVERHEAD
         return tuple(data[i : i + size] for i in range(0, len(data), size))
 
     def _frame(self, record: OutRecord, index: int, poll: bool) -> SendFrame:

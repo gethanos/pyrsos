@@ -214,7 +214,8 @@ _KEYS: dict[str, set[str]] = {
 _REQUIRED = {"station", "radio", "store"}
 PTT = set(PTT_METHODS)
 RADIO_MODES = {"auto", "PKTUSB", "USB", "keep"}
-MODEM_KEY_DOWN_S = 5  # holds the longest burst and what the sound card needs around it
+# Holds the longest transmission, three narrow bursts, and what the sound card needs around it.
+MODEM_KEY_DOWN_S = 17
 
 
 class _Reader:
@@ -376,7 +377,7 @@ def _modem(r: _Reader, radio: RadioConfig, audio: AudioConfig, limits: LimitsCon
         if limits.max_key_down_s < MODEM_KEY_DOWN_S:
             r.problems.append(
                 f"limits.max_key_down_s must be at least {MODEM_KEY_DOWN_S} with a modem: its"
-                " longest burst would never be sent"
+                " longest transmission would never be sent"
             )
     return ModemConfig(kind, accept, mode, qsy, ranges)
 

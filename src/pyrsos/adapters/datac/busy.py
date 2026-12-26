@@ -6,6 +6,9 @@ compares the power now with the noise floor, in the band of each mode, since a
 narrow signal stands out more in a narrow band. The floor is a low quantile of
 the power over the last two minutes: the quiet moments between signals.
 
+On a narrow channel only the band of the narrow modes counts: what lies beside it
+is not in the way (decision 0137).
+
 Only a strong signal counts. The noise of a band rises and falls by some
 decibels, and so does what a radio's automatic gain makes of it; a threshold
 near the noise would call that a signal and keep the station from transmitting.
@@ -24,7 +27,7 @@ from collections import deque
 import numpy as np
 
 from pyrsos.adapters.datac.codec2 import SAMPLE_BYTES, SAMPLE_RATE
-from pyrsos.adapters.datac.profile import MODES
+from pyrsos.adapters.datac.profile import MODES, NARROW_MODE
 
 STEP = SAMPLE_RATE // 20  # samples measured at a time: 50 ms
 SMOOTH = 4  # steps averaged into the power now: 200 ms
@@ -39,13 +42,14 @@ HOLD = 10  # half a second, over which a fade does not look like the end
 class BusyDetector:
     """Feed it all the audio in order; ``busy`` is None until it can tell."""
 
-    def __init__(self) -> None:
+    def __init__(self, narrow: bool = False) -> None:
         self.busy: bool | None = None
+        self.narrow = narrow  # can change at any time: every band is measured
         self._window = np.hanning(STEP)
         hz = np.arange(STEP // 2 + 1) * SAMPLE_RATE / STEP
-        self._bands = [
-            (hz >= low) & (hz <= high) for low, high in (m.audio_hz for m in MODES.values())
-        ]
+        bands_hz = sorted({m.audio_hz for m in MODES.values()})
+        self._bands = [(hz >= low) & (hz <= high) for low, high in bands_hz]
+        self._narrow_band = bands_hz.index(MODES[NARROW_MODE].audio_hz)
         self._pending = b""
         self._recent: deque[np.ndarray] = deque(maxlen=SMOOTH)
         self._history: deque[np.ndarray] = deque(maxlen=FLOOR_STEPS)
@@ -80,7 +84,8 @@ class BusyDetector:
         if len(self._history) < FIRST_STEPS:
             return
         floor = np.quantile(np.array(self._history), FLOOR_QUANTILE, axis=0)
-        above_db = float(np.max(10 * np.log10(power / floor)))
+        above = 10 * np.log10(power / floor)
+        above_db = float(above[self._narrow_band] if self.narrow else np.max(above))
         if above_db >= BUSY_DB:
             self.busy, self._quiet_steps = True, 0
         elif above_db >= CLEAR_DB:

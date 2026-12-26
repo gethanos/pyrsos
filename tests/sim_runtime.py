@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The stations of the tests: ``pyrsos.demo.simstation``, on the simulated modem or,
 with PYRSOS_STATIONS=modem or inside ``the_modem()``, on the real one (K05; decision
-0117). PYRSOS_STATIONS=ardop: on ARDOP, the modem of the tests alone (decision 0121)."""
+0117). PYRSOS_STATIONS=narrow: on the same in its narrow modes (decision 0137), and
+PYRSOS_STATIONS=ardop: on ARDOP, the modem of the tests alone (decision 0121)."""
 
 import dataclasses
 import os
@@ -33,7 +34,7 @@ def _chosen(stations: str) -> dict[str, Any] | None:
         from tests.ardop import ARDOP
 
         return {"modem": ARDOP}
-    return {"": None, "modem": {}}[stations]
+    return {"": None, "modem": {}, "narrow": {"narrow": True}}[stations]
 
 
 _modem = _chosen(os.environ.get("PYRSOS_STATIONS", ""))
@@ -65,9 +66,12 @@ def waits(ms: int) -> int:
     much longer on another one as its robust burst is."""
     if _modem is None:
         return ms
+    from pyrsos.adapters.datac.profile import MODES, NARROW_MODE
     from pyrsos.demo.modemstation import DATAC as FIRST
 
     burst_ms = _modem.get("modem", FIRST).robust_burst_ms
+    if _modem.get("narrow"):
+        burst_ms = MODES[NARROW_MODE].burst_ms
     return ms * max(burst_ms, SIM_BURST_MS) // SIM_BURST_MS
 
 

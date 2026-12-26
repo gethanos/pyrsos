@@ -16,22 +16,29 @@ The mode of data frames is the rate control's choice for their session
 what a frame is; without it data goes in ``data_mode``. The frames of one job
 share a burst, and rate items join a robust one where there is room. A robust burst
 goes in the shortest mode that holds it (decision 0136).
+
+Where the channel permits only a narrow signal everything goes in the narrow modes,
+which every station hears as well (decision 0137).
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from pyrsos.adapters.datac import profile
 from pyrsos.adapters.datac.block import (
     BlockError,
     Item,
+    Joiner,
+    Part,
     RateItem,
     decode_block,
     encode_block,
     item_size,
+    parts_of,
     room,
 )
 from pyrsos.adapters.datac.busy import BusyDetector
@@ -90,6 +97,7 @@ class DatacAdapter(SoundAdapter):
         self.data_mode = data_mode
         self.link_of = link_of
         self.rate = RateControl()
+        self.narrow = False  # the channel permits only the narrow modes
         capabilities = AdapterCapabilities(
             api_version=1,
             profiles=(profile.PROFILE,),
@@ -120,6 +128,7 @@ class DatacAdapter(SoundAdapter):
         self._deaf = False  # the last sound came while transmitting
         self._playing_data: tuple[int, list[LinkFrame]] = (0, [])  # its mode and data frames
         self._reserved: tuple[TxJob, int] | None = None  # the job last asked about, its mode
+        self._joiner = Joiner()
         self._overlap = False  # bursts overlapped since the channel was last clear of them
         self._ok = self._failed = 0
 
@@ -142,11 +151,15 @@ class DatacAdapter(SoundAdapter):
             self._release()
             self._emit(HealthEvent(Health.FAILED, ErrorCategory.MODEM))
             return self.capabilities
-        self._detector, self._busy, self._heard, self._deaf = BusyDetector(), None, 0, False
+        self._detector = BusyDetector(self.narrow)
+        self._busy, self._heard, self._deaf = None, 0, False
         self._is_open, self._closed = True, False
         return self.capabilities
 
     def fits(self, job: TxJob) -> bool:
+        """In the narrow modes a frame that no block holds travels alone, in parts."""
+        if self.narrow:
+            return _fits(profile.NARROW_MODE, job.frames) or _in_parts(job.frames)
         return _fits(self._mode(job), job.frames)
 
     # ------------------------------------------------------------ transmitting
@@ -158,8 +171,16 @@ class DatacAdapter(SoundAdapter):
 
     def permit(self, modes: frozenset[int]) -> None:
         """The modes the channel profile in use permits, by their occupied bandwidth.
-        The robust mode always is one."""
+        Without the robust mode the narrow ones take over, and the capabilities change
+        with it: the owner tells the station."""
         self.rate.permit(modes)
+        self.narrow = self._detector.narrow = profile.ROBUST_MODE not in modes
+        longest = profile.NARROW_MODE if self.narrow else profile.ROBUST_MODE
+        self.capabilities = replace(
+            self.capabilities,
+            robust_burst_ms=profile.PTT_ON_MS + profile.MODES[longest].burst_ms,
+            fragment_max=profile.NARROW_FRAGMENT if self.narrow else None,
+        )
 
     def airtime_ms(self, job: TxJob) -> int:
         """How long the job keeps the radio transmitting, in the mode it would go in
@@ -167,7 +188,7 @@ class DatacAdapter(SoundAdapter):
         meanwhile: the watchdog ends the transmission after the time reserved for it."""
         mode = self._burst_mode(job)
         self._reserved = job, mode
-        return profile.PTT_ON_MS + profile.MODES[mode].burst_ms
+        return profile.PTT_ON_MS + _bursts(mode, job.frames) * profile.MODES[mode].burst_ms
 
     def audio_hz(self, job: TxJob) -> tuple[int, int]:
         """The band the job occupies above the dial, in the mode it would go in now."""
@@ -205,15 +226,18 @@ class DatacAdapter(SoundAdapter):
         mode = reserved[1] if reserved is not None and same else self._burst_mode(job)
         links = self._links(job.frames)
         items: tuple[Item, ...] = job.frames
-        if mode in profile.ROBUST_BURSTS:
+        if mode in profile.ROBUST_BURSTS:  # there is no choice of a mode in the narrow ones
             for session_id in self._speaks_for(job.frames, links, mode):
                 items += self.rate.take_items(session_id)
+        blocks = [items]
+        if _bursts(mode, job.frames) > 1:
+            blocks = [(part,) for part in parts_of(job.frames[0])]
         try:
-            block = encode_block(mode, items)
+            sound = [self._modulators[mode].modulate(encode_block(mode, b)) for b in blocks]
         except BlockError:
             raise NoSound(ErrorCategory.CONFIG) from None
         self._playing_data = (mode, [link for link in links if link.data])
-        return self._modulators[mode].modulate(block)
+        return b"".join(sound)
 
     def _speaks_for(
         self, frames: tuple[bytes, ...], links: list[LinkFrame], mode: int
@@ -233,6 +257,9 @@ class DatacAdapter(SoundAdapter):
     def _burst_mode(self, job: TxJob) -> int:
         """The mode the job's burst goes in, with the rate items that go with it: for the
         robust mode the shortest burst that holds them."""
+        if self.narrow:
+            fitting = (m for m in profile.NARROW_BURSTS if _fits(m, job.frames))
+            return next(fitting, profile.NARROW_MODE)
         mode = self._mode(job)
         if mode != profile.ROBUST_MODE:
             return mode
@@ -315,6 +342,7 @@ class DatacAdapter(SoundAdapter):
             self._emit(RxFailure(mode, at_ms))
         else:
             self._ok += 1
+            items = self._joined(items, at_ms)
             self._rate(mode, items, burst.snr_db)
             frames = [item for item in items if isinstance(item, bytes)]
             for frame in frames:
@@ -332,6 +360,14 @@ class DatacAdapter(SoundAdapter):
                 bandwidth_hz=profile.MODES[mode].bandwidth_hz,
             )
         )
+
+    def _joined(self, items: tuple[Item, ...], at_ms: int) -> tuple[Item, ...]:
+        """With the frame that a last part completes, in place of the parts."""
+        part = items[0] if items else None
+        if not isinstance(part, Part):
+            return items
+        frame = self._joiner.take(part, at_ms)
+        return () if frame is None else (frame,)
 
     def _assess(self, at_ms: int) -> None:
         """Busy while there is energy on the channel or a receiver is inside a burst,
@@ -355,8 +391,8 @@ class DatacAdapter(SoundAdapter):
         self._receivers = {
             mode: ModeReceiver(library, m.waveform) for mode, m in profile.MODES.items()
         }
-        self._detector, self._busy, self._heard = BusyDetector(), None, 0
-        self._overlap = False
+        self._detector, self._busy, self._heard = BusyDetector(self.narrow), None, 0
+        self._overlap, self._joiner = False, Joiner()
 
     def _release(self) -> None:
         for modulator in self._modulators.values():
@@ -369,7 +405,17 @@ class DatacAdapter(SoundAdapter):
 
 def _ladder(mode: int) -> int:
     """The mode of rate control's ladder that a burst's mode stands for."""
-    return profile.ROBUST_MODE if mode in profile.ROBUST_BURSTS else mode
+    return profile.ROBUST_MODE if mode in profile.ROBUST_BURSTS + profile.NARROW_BURSTS else mode
+
+
+def _in_parts(frames: tuple[bytes, ...]) -> bool:
+    return len(frames) == 1 and room(profile.NARROW_MODE) <= len(frames[0]) <= profile.MTU
+
+
+def _bursts(mode: int, frames: tuple[bytes, ...]) -> int:
+    """How many bursts of ``mode`` carry these frames."""
+    parts = mode == profile.NARROW_MODE and _in_parts(frames)
+    return len(parts_of(frames[0])) if parts else 1
 
 
 def _fits(mode: int, frames: tuple[bytes, ...]) -> bool:

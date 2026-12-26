@@ -160,6 +160,7 @@ def assemble(
     duty_fraction: float = 0.5,
     half_store: HalfStore | None = None,
     radio: SimRadio | None = None,
+    max_keydown_ms: int = sim_profile.MAX_BURST_MS + 1_000,
 ) -> RuntimeStation:
     """The station around ``adapter``: its transmit controller, port and runtime."""
     name = config.station.callsign
@@ -170,7 +171,7 @@ def assemble(
     policy = TxPolicy(
         frozenset({CHANNEL_PROFILE}),
         {CHANNEL_PROFILE: (BAND_HZ,)},
-        DutyCycle(sim_profile.MAX_BURST_MS + 1_000, duty_fraction),
+        DutyCycle(max_keydown_ms, duty_fraction),
     )
     controller = TxController(
         adapter.clock,

@@ -29,6 +29,7 @@ transmit level needs the modem's own sound (decision 0088).
    another application proposes its own.
 5. **On 30 m the modem keeps to its robust mode,** whose signal is narrower, for as long as the station works there by
    the choice of that band. The dial's frequency brings no such limit.
+   *Changed in 0137: to its narrow modes, which are narrower still.*
 6. **The mode** is the data mode on upper sideband (Hamlib's PKTUSB), or USB for a model without one.
    `modem.radio_mode` names another, `"USB"`, or leaves the mode alone, `"keep"`. A radio that takes the data mode and
    reports it as USB is left in it.

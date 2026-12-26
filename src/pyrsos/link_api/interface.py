@@ -84,6 +84,9 @@ class AdapterCapabilities:
     # The longest a burst in the robust mode keeps the radio transmitting: the QSY
     # transition delay has to cover its repeats (spec 12.3).
     robust_burst_ms: int = 2_500
+    # The longest frame a new record is cut into, where the link carries shorter ones than
+    # the MTU better (decision 0137); None: the MTU.
+    fragment_max: int | None = None
 
     def __post_init__(self) -> None:
         """A declaration that cannot be true is refused before anything relies on
@@ -109,6 +112,8 @@ class AdapterCapabilities:
             problems.append("negative timing uncertainty")
         if not 3_000 <= self.ack_initial_ms <= 60_000:  # the bounds of spec A.4
             problems.append(f"initial ACK timeout {self.ack_initial_ms} ms not 3 to 60 s")
+        if self.fragment_max is not None and not MIN_MTU <= self.fragment_max <= self.mtu:
+            problems.append(f"fragments of {self.fragment_max} bytes, not {MIN_MTU} to the MTU")
         if self.robust_burst_ms < 1:
             problems.append(f"robust burst of {self.robust_burst_ms} ms")
         if not 1 <= self.frames_per_burst <= 255:

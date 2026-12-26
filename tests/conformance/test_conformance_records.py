@@ -103,14 +103,20 @@ def test_R01_single_frame_record_is_accepted() -> None:
     assert results(a) == [RecordDone(1, 0, Outcome.ACCEPTED)]
 
 
+def fragment_room(station: RuntimeStation) -> int:
+    """The bytes of a record that a full fragment carries on the station's link."""
+    declared = station.adapter.capabilities
+    return (declared.fragment_max or declared.mtu) - FRAGMENT_OVERHEAD
+
+
 @pytest.mark.conformance("R04")
 def test_R04_only_missing_fragments_are_resent() -> None:
     sim, a, b = pair(seed=22)
     sim.run(until_ms=130_000)
     key = connected(sim, a, b)
     sid = a.runtime.sessions[key].session_id or 0
-    # Four fragments whatever the adapter's MTU: three full ones and a short one.
-    room = a.adapter.capabilities.mtu - FRAGMENT_OVERHEAD
+    # Four fragments whatever the adapter's sizes: three full ones and a short one.
+    room = fragment_room(a)
     data = (bytes(range(256)) * 4)[: 3 * room + 40]
     # Only the ACKs this test writes reach A, so the partial state is exact.
     a.port.drop_rx = lambda frame: decode_envelope(frame, CTX).header.type is FrameType.RECORD_ACK
@@ -151,7 +157,7 @@ def test_a_lost_ack_makes_no_held_fragment_go_again() -> None:
     sim.run(until_ms=130_000)
     key = connected(sim, a, b)
     b.runtime.register_application(IM_APP, lambda record: Answer(True))
-    room = a.adapter.capabilities.mtu - FRAGMENT_OVERHEAD
+    room = fragment_room(a)
     lost = {"fragment 10": 1}
 
     def on_fragment(frame: bytes) -> bool:

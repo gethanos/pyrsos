@@ -100,7 +100,7 @@ class Dial(NamedTuple):
     mode: str | None = None  # the radio's, by Hamlib's name; None: not read
     works_in: str | None = None  # its mode where Pyrsos works (decision 0132)
     mode_fits: bool = True  # it is one for the modem, as far as the radio can say
-    robust_only: bool = False  # the modem keeps to its robust mode there
+    narrow_only: bool = False  # the modem keeps to its narrow modes there
     session_hz: int | None = None  # where a session moved the station (decision 0133)
 
 
@@ -131,7 +131,7 @@ class Gateway:
     modem_unavailable: Callable[[], str | None] = lambda: None
     dial: Callable[[], Dial] = lambda: Dial(None, None, False)
     # The operator's choice: Pyrsos works on this frequency, or for None where the dial is
-    # now; and whether the modem keeps to its robust mode there. None without a modem on
+    # now; and whether the modem keeps to its narrow modes there. None without a modem on
     # a real radio.
     use_frequency: Callable[[int | None, bool], Awaitable[str]] | None = None
     # The operator pauses the station, True, or lets it continue (decision 0130);
@@ -209,7 +209,7 @@ class UseFrequencyIn(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     frequency_hz: int | None = Field(default=None, gt=0, strict=True)  # the radio may refuse
-    robust_only: bool = Field(default=False, strict=True)
+    narrow_only: bool = Field(default=False, strict=True)
     end_sessions: bool = Field(default=False, strict=True)
 
 
@@ -624,7 +624,7 @@ def create_app(gw: Gateway) -> FastAPI:
             left = []  # the station stays where it is
         if left and not body.end_sessions:
             raise HTTPException(409, "session_active")
-        result = await gw.use_frequency(body.frequency_hz, body.robust_only)
+        result = await gw.use_frequency(body.frequency_hz, body.narrow_only)
         if result != "ok":
             raise HTTPException(409, result)
         for key in left:
@@ -635,7 +635,7 @@ def create_app(gw: Gateway) -> FastAPI:
             "works_on_hz": dial.works_on_hz,
             "mode": dial.mode,
             "mode_fits": dial.mode_fits,
-            "robust_only": dial.robust_only,
+            "narrow_only": dial.narrow_only,
             "sessions_ended": len(left),
         }
 

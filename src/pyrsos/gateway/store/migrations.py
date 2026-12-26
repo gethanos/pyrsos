@@ -92,4 +92,8 @@ MIGRATIONS: dict[int, str] = {
         receive     INTEGER
     )
     """,
+    8: """
+    -- What the modem keeps to there are its narrow modes (decision 0137)
+    ALTER TABLE working_frequency RENAME COLUMN robust_only TO narrow_only
+    """,
 }

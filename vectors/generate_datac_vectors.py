@@ -11,7 +11,7 @@ import json
 import pathlib
 
 HERE = pathlib.Path(__file__).parent
-SIZE = {0: 126, 1: 510, 4: 54, 5: 30}
+SIZE = {0: 126, 1: 510, 2: 54, 3: 30, 4: 54, 5: 30}
 SESSION = bytes.fromhex("3A7C51E2")
 
 core = json.loads((HERE / "pyrsos-v1-vectors.json").read_text(encoding="utf-8"))
@@ -35,12 +35,22 @@ def block(mode, *parts):
     return (b"\x51" + b"".join(parts)).ljust(SIZE[mode], b"\x00")
 
 
+def part(code, data):
+    """A part of a longer frame; the last one says its length."""
+    length = bytes([len(data)]) if code == 0x7F else b""
+    return bytes([code]) + length + data
+
+
 def shown(data):
     return data.hex().upper()
 
 
 def f(data):
     return {"frame_hex": shown(data)}
+
+
+def p(name, data):
+    return {"part": name.split("-")[0], "data_hex": shown(data)}
 
 
 def r(kind, transaction, current, requested):
@@ -125,6 +135,18 @@ valid = [
         block(4, frame(FULL[0][:30]), rate(0x82, 3, 0, 1), rate(0x81, 4, 1, 0)),
         [f(FULL[0][:30]), r("CONFIRM", 3, 0, 1), r("REQUEST", 4, 1, 0)],
     ),
+    ("D-BEACON-2", "The beacon in mode 2", 2, block(2, frame(BEACON)), [f(BEACON)]),
+    ("D-FULL-3", "28 bytes fill mode 3", 3, block(3, frame(FULL[0][:28])), [f(FULL[0][:28])]),
+    *(
+        (f"D-PART-{name}", about, 2, block(2, part(code, data)), [p(name, data)])
+        for name, about, code, data in (
+            ("FIRST", "The first 52 bytes of a frame of 124", 0x7D, FULL[0][:52]),
+            ("MIDDLE", "The next 52", 0x7E, FULL[0][52:104]),
+            ("LAST", "The last 20", 0x7F, FULL[0][104:]),
+            ("LAST-FULL", "The longest last part", 0x7F, FULL[0][:51]),
+            ("LAST-EMPTY", "The part before it was the end", 0x7F, b""),
+        )
+    ),
 ]
 
 flipped = bytearray(block(0, frame(BEACON)))
@@ -174,6 +196,10 @@ invalid = [
     ("DX-RATE-FROM-SHORT", "Mode 5 is not in the ladder", 4, block(4, rate(0x82, 1, 5, 1))),
     ("DX-SIZE-4", "A block of mode 5 in mode 4", 4, block(5, frame(FULL[0][:28]))),
     ("DX-SIZE-5", "A block of mode 4 in mode 5", 5, block(4, frame(BEACON))),
+    ("DX-PART-0", "Parts belong to mode 2 alone", 0, block(0, part(0x7D, FULL[0][:52]))),
+    ("DX-PART-4", "Parts belong to mode 2 alone", 4, block(4, part(0x7F, FULL[0][:20]))),
+    ("DX-PART-LAST-LONG", "Longer than its block", 2, b"\x51\x7f\x34" + b"\x01" * 51),
+    ("DX-PART-PADDING", "Something after the last part", 2, block(2, part(0x7F, b"\x01"), b"\x01")),
     ("DX-FRAME-CUT-5", "29 bytes do not fit mode 5", 5, b"\x51\x1d" + b"\x01" * 28),
 ]
 

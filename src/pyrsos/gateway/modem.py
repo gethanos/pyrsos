@@ -101,19 +101,22 @@ class ModemPort(StationPort):
 
     adapter: DatacAdapter
     paused: bool = True  # until the operator has chosen a frequency
-    robust_only: bool = False
+    narrow_only: bool = False
     # moves the radio's dial for a QSY; False: it is not there (decision 0133)
     move: Callable[[int], Awaitable[bool]] | None = None
     _test: tuple[int, asyncio.Future[bool]] | None = None  # the test burst's job and end
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        self.keep_robust(False)
+        self.keep_narrow(False)
 
-    def keep_robust(self, robust_only: bool) -> None:
-        """Whether the modem keeps to its robust, narrower mode where the station works."""
-        self.robust_only = robust_only
-        self.adapter.permit(frozenset() if robust_only else frozenset(profile.MODES))
+    def keep_narrow(self, narrow_only: bool) -> None:
+        """Whether the modem keeps to its narrow modes where the station works (decision
+        0137). It listens for all of them either way."""
+        self.narrow_only = narrow_only
+        self.adapter.permit(frozenset(profile.NARROW_BURSTS if narrow_only else profile.MODES))
+        if self.runtime is not None:
+            self.runtime.link_changed(self.adapter.capabilities)
 
     def passband_hz(self, job: TxJob) -> tuple[int, int]:
         return self.adapter.audio_hz(job)

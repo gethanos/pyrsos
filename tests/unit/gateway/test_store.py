@@ -383,6 +383,23 @@ def test_the_working_frequency_is_kept(tmp_path: Path) -> None:
         assert store.working_frequency() == (5_351_500, "USB")
 
 
+def test_the_narrow_signal_is_kept_over_the_update_that_renamed_it(tmp_path: Path) -> None:
+    # Decision 0137: what the operator chose before the update still holds after it.
+    path = tmp_path / "s.sqlite3"
+    earlier = {number: step for number, step in MIGRATIONS.items() if number < 8}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("pyrsos.gateway.store.sqlite.MIGRATIONS", earlier)
+        Store(path).close()
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "INSERT INTO working_frequency (only, dial_hz, mode, robust_only)"
+            " VALUES (1, 10129500, 'USB', 1)"
+        )
+    db.close()
+    with Store(path) as store:
+        assert store.working_frequency() == (10_129_500, "USB") and store.narrow_only()
+
+
 def test_a_pause_is_kept(tmp_path: Path) -> None:
     # Decision 0130: a restart does not end it.
     for paused in (True, True, False):

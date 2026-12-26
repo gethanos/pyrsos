@@ -11,16 +11,17 @@ from measurement in the task named.
 | Parameter | Value |
 | --- | --- |
 | Profile ID, version | `0x8002`, 1 (experimental range) |
-| Waveform | DATAC3 and DATAC1, raw data modes of codec2, and C54 and C30, shorter bursts on the carriers of DATAC3; all with codec2's default clipping and transmit filter |
+| Waveform | DATAC3, DATAC1 and DATAC4, raw data modes of codec2; C54 and C30, shorter bursts on the carriers of DATAC3; N30, a shorter burst on those of DATAC4; all with codec2's default clipping and transmit filter |
 | MTU | 124 bytes |
 | Maximum discovery frame | 124 bytes |
 | Blocks per burst | 1 |
-| Maximum burst duration | 4.4 s |
+| Maximum burst duration | 5.39 s |
+| Maximum transmission | 16.2 s: a frame in three parts (section 3) |
 | Anti-replay window | 64 |
 | Link ARQ | None (record ARQ only) |
 | Soft combining | Not supported |
 
-The waveforms are defined by the published source of codec2 1.3.0 and the settings of C54 and C30 in decision 0135,
+The waveforms are defined by the published source of codec2 1.3.0 and the settings of C54, C30 and N30 in decision 0135,
 point 7, with the library of `native/modem` as their implementation. The stored waveforms of
 `tests/unit/adapters/datac_waveform.json` pin them (decision 0111).
 
@@ -30,25 +31,28 @@ point 7, with the library of `native/modem` as their implementation. The stored 
 | --: | --- | --- | --: | --: | --: | --- | --- |
 | 0 | DATAC3 | OFDM, 9 carriers, QPSK, LDPC (2048,1024) | 126 bytes | 296 bit/s | 3.41 s | 1100 to 1900 Hz | Robust mode: discovery, session control, acknowledgements, recovery, QSY, link control; every session starts here |
 | 1 | DATAC1 | OFDM, 27 carriers, QPSK, LDPC (8192,4096) | 510 bytes | 927 bit/s | 4.40 s | 650 to 2350 Hz | Record and datagram frames |
+| 2 | DATAC4 | OFDM, 4 carriers, QPSK, LDPC (1472,448) | 54 bytes | 80 bit/s | 5.39 s | 1300 to 1650 Hz | Everything on a narrow channel |
+| 3 | N30 | As mode 2, 25 data frames in a burst, LDPC (768,256) | 30 bytes | 81 bit/s | 2.97 s | 1300 to 1650 Hz | In place of mode 2, for what fits |
 | 4 | C54 | As mode 0, 21 data frames in a burst | 54 bytes | 171 bit/s | 2.53 s | 1100 to 1900 Hz | In place of mode 0, for what fits |
 | 5 | C30 | As mode 0, 11 data frames in a burst, LDPC (768,256) | 30 bytes | 168 bit/s | 1.43 s | 1100 to 1900 Hz | In place of mode 0, for what fits |
 
 - The net rate counts the block's payload over the whole burst.
 - The audio is sent on upper sideband, so occupied audio is also the occupied bandwidth above the
   dial frequency. It is the band to plan with: it holds 99% of the power, measured on the waveform
-  before a radio as 1140 to 1860 Hz and 660 to 2340 Hz and rounded outward to 50 Hz. The modes'
-  nominal bandwidths are 500 and 1700 Hz.
+  before a radio as 1140 to 1860 Hz for DATAC3, 660 to 2340 Hz for DATAC1 and 1319 to 1618 Hz for DATAC4, and
+  rounded outward to 50 Hz. The modes' nominal bandwidths are 500, 1700 and 250 Hz.
 - **Modes 4 and 5 stand for the robust mode,** as 11.2 permits: they are at least as reliable. On the bench,
   over two paths 2 ms apart with a spread of 0.7 Hz, 300 bursts for each figure, 36, 54 and 53% of the
   bursts of modes 0, 4 and 5 arrive at -2 dB, 73, 79 and 75% at 0 dB and 92, 92 and 93% at 2 dB. A sender uses the
   shortest of the three whose block holds what it sends.
-- Modes 2 and 3 are not used. A receiver of this version does not listen for them.
 - A channel profile that permits less than 1700 Hz permits modes 0, 4 and 5 only.
+- **On a narrow channel modes 2 and 3 take the place of all the others.** A channel is narrow when its channel profile permits
+  less than the 800 Hz of mode 0, or when the operator keeps the station to a narrow signal. Mode 2 is then
+  the robust mode, and mode 3 stands for it where it holds what is sent. There is no faster mode there.
 - A receiver accepts a frequency difference of up to 50 Hz between the two stations.
-- A station uses only modes 0, 4 and 5 before a session exists. A receiver listens for all four
-  modes at all times.
-- DATAC4 is not part of this profile. A more robust mode would have to be the robust mode (11.2),
-  so it belongs to a profile of its own.
+- A station uses only modes 0, 4 and 5 before a session exists, or modes 2 and 3 on a narrow channel.
+- **A receiver listens for all six modes at all times,** whatever its own channel. So two stations hear each other
+  when only one of them keeps to a narrow signal, and each answers in the modes of its own channel.
 
 ## 3. Block format (below Pyrsos)
 
@@ -68,7 +72,9 @@ An item starts with one byte:
 | `0x00` | No more items; every byte from here to the end is zero |
 | `0x01` to `0x7C` (1 to 124) | A Pyrsos frame of that length follows |
 | `0x80` to `0xFF` | A link control item: its body's length (1), then the body |
-| `0x7D` to `0x7F` | Invalid |
+| `0x7D` | The first part of a frame, 52 bytes. Mode 2 only |
+| `0x7E` | A middle part, 52 bytes. Mode 2 only |
+| `0x7F` | The last part. Mode 2 only: its length (1), 0 to 51, then its bytes |
 
 The padding is absent when the items fill the block. A sender puts at least one item in a block.
 
@@ -83,8 +89,14 @@ the block, a length is invalid, a rate item's body is not 7 bytes or names anoth
 padding byte is not zero, or there is no item. Each Pyrsos frame keeps its own CRC and is checked as in
 5.4.
 
+**Parts.** On a narrow channel a frame of 53 to 124 bytes is longer than a block. The sender cuts it into two parts, or three
+from 104 bytes on, each in a DATAC4 block of its own, and sends the bursts one after another in one transmission, without a
+pause. A part has its block for itself. A receiver joins a part to the one before it only if its burst ended 5.39 s after
+that one's, within 0.4 s, and passes on the frame with its last part. If a burst is lost, the frame is lost. The frame's own
+CRC (5.4) finds parts of two frames that were joined. A part in another mode than 2 makes its block invalid.
+
 One 124-byte frame fits a DATAC3 block, and four fit a DATAC1 block, with a
-rate item beside them. The longest frame is 52 bytes in a C54 block and 28 bytes in a C30 block. Small frames
+rate item beside them. The longest frame is 52 bytes in a C54 or DATAC4 block and 28 bytes in a C30 or N30 block. Small frames
 share a block: a RECORD\_ACK and a LINK\_PROBE travel together in one burst.
 
 ## 4. Which mode carries what
@@ -100,6 +112,10 @@ share a block: a RECORD\_ACK and a LINK\_PROBE travel together in one burst.
    that block: in the shorter of those they fit. Rate items that are due are counted first, so a short
    frame with one may take the longer burst.
 
+5. On a narrow channel every frame goes in mode 3 if its block holds the burst's frames, otherwise in mode 2. New records
+   are cut into fragments of 103 bytes there, two parts each. Fragments cut before, on another channel, stay
+   as they are.
+
 ## 5. Half-duplex timing
 
 | Item | Value |
@@ -109,7 +125,7 @@ share a block: a RECORD\_ACK and a LINK\_PROBE travel together in one burst.
 | Turnaround guard | 300 ms (*provisional*, T7.10) |
 | Decoding | A block is delivered within 200 ms after its burst ends; mostly 50 to 70 ms, at most 101 ms, measured without a sound device |
 | Response after POLL | Within 1 s of reception, after the guard |
-| Airtime in the QSY transition delay (12.3) | The longest robust burst with PTT on, 3.5 s |
+| Airtime in the QSY transition delay (12.3) | The longest robust burst with PTT on, 3.5 s; on a narrow channel 5.4 s |
 | Initial record ACK timeout | 10 s, then adapted from measured round trips as in A.4 (decision 0123) |
 
 Timing events are the end of the burst's audio for transmission and the delivery of its block for
@@ -121,7 +137,7 @@ that has not declared it does not offer QSY.
 Each direction of a session has its own mode, and the station that receives it decides which. It
 says so with rate items in the mode 0 blocks it sends the peer anyway, such as its acknowledgements.
 A change of mode therefore takes no burst of its own. The numbers are first values, checked with many stations in simulation (decision 0123).
-The ladder is modes 0 and 1. In this section a block in mode 4 or 5 counts as one in mode 0.
+The ladder is modes 0 and 1. In this section a block in mode 4 or 5 counts as one in mode 0. On a narrow channel there is no choice of a mode and nothing of this is sent.
 
 - **A rate item belongs to the session it names,** and is sent only in a block that also carries a
   frame of that session. A station ignores an item without such a frame of one of its open sessions.

@@ -87,6 +87,15 @@ def test_single_when_it_fits_the_mtu_otherwise_full_fragments() -> None:
     assert b"".join(parts) == b"y" * (241 + PART)
 
 
+def test_fragments_are_as_long_as_the_link_carries_best() -> None:
+    # Decision 0137: shorter than the MTU, while a record that fits the MTU goes as one.
+    narrow = RecordSender(replace(CFG, fragment_max=103))
+    assert narrow.split(b"x" * 240) == (b"x" * 240,)
+    parts = narrow.split(b"y" * 241)
+    assert [len(p) for p in parts] == [PART - 153, PART - 153, 241 - 2 * (PART - 153)]
+    assert b"".join(parts) == b"y" * 241
+
+
 def test_a_new_record_is_numbered_and_polled() -> None:
     step = send(b"hello")
     (frame,) = frames(step)

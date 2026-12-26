@@ -222,12 +222,12 @@ def _assembled(
         )
     events.attach(None if modem is None else modem.runtime, im, started.faults)
 
-    async def use_frequency(dial_hz: int | None, robust_only: bool) -> str:
+    async def use_frequency(dial_hz: int | None, narrow_only: bool) -> str:
         assert modem is not None
         result = await station.use_frequency(dial_hz)
         if result == "ok" and station.works_on_hz is not None:
-            modem.port.keep_robust(robust_only)
-            started.store.set_working_frequency(station.works_on_hz, station.works_in, robust_only)
+            modem.port.keep_narrow(narrow_only)
+            started.store.set_working_frequency(station.works_on_hz, station.works_in, narrow_only)
             log.info("the radio is in %s for the modem", station.mode or "a mode it cannot say")
         return result
 
@@ -289,7 +289,7 @@ def _assembled(
             station.mode,
             station.works_in,
             station.mode_fits,
-            modem is not None and modem.port.robust_only,
+            modem is not None and modem.port.narrow_only,
             station.session_hz,
         ),
         pause=None if modem is None else pause,
@@ -350,7 +350,7 @@ def _assembled(
             events.publish("radio.paused", where)
 
         station.on_working, station.on_elsewhere = working, elsewhere
-        port.keep_robust(started.store.robust_only())
+        port.keep_narrow(started.store.narrow_only())
         if started.store.paused():
             controller.holds.add("pause")
             log.warning("paused: the operator paused the station before it was started again")

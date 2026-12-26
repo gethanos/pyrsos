@@ -330,7 +330,7 @@ function modeName(mode) {
 function frequencyText(r) {
   const place = r.session_hz === null ? r.works_on_hz : r.session_hz;
   if (!r.paused) return "Pyrsos works on " + khz(place) + (r.session_hz === null ? "" : " for this session") + (r.mode ? ", " + modeName(r.mode) : "")
-    + (r.robust_only ? ", with the narrow signal only" : "");
+    + (r.narrow_only ? ", with the narrow signal only" : "");
   if (r.dial_hz !== null && r.dial_hz === place) {
     const back = r.works_in === "PKTUSB" ? "its " + modeName(r.works_in) : modeName(r.works_in);
     return "Paused: the radio is in " + modeName(r.mode) + ". Set it back to " + back + " to go on.";
@@ -441,7 +441,7 @@ async function useFrequency(wanted, end) {
 
 function chooseBand() {
   const c = state.calling.find((one) => one.band === $("band").value);
-  if (c) useFrequency({ frequency_hz: c.frequency_hz, robust_only: c.robust_only });
+  if (c) useFrequency({ frequency_hz: c.frequency_hz, narrow_only: c.narrow_only });
 }
 
 const RECOVERY_REFUSED = {
