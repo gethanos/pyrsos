@@ -38,6 +38,7 @@ one (decision 0093).
 import asyncio
 import contextlib
 import logging
+import math
 import sys
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -77,7 +78,7 @@ from pyrsos.gateway.radio.profiles import RadioProfile, load_profiles
 from pyrsos.gateway.sound.cards import card_title
 from pyrsos.gateway.store import Store, StoreFailed
 from pyrsos.gateway.txcontrol import TxDenied
-from pyrsos.transport.runtime import SessionsUnavailable, StationRuntime
+from pyrsos.transport.runtime import CallProgress, SessionsUnavailable, StationRuntime
 
 WINDOW_MS = 60_000
 LINK_STALE_S = 600  # a modem measurement older than this is reported as stale
@@ -209,10 +210,15 @@ class LevelTestIn(BaseModel):
 
 
 class LevelCheckIn(LevelTestIn):
-    """``answer``: what the radio's power did at the last burst (``TransmitCheck``);
-    "again" sends that burst once more, and without one a new check starts."""
+    """``answer``: the highest power of the last burst in watts, 0 for none
+    (``TransmitCheck``); "again" sends that burst once more, and without one a new check
+    starts."""
 
-    answer: Literal["rose", "same", "none", "again"] | None = None
+    answer: (
+        Annotated[float, Field(ge=0, le=10_000, strict=True, allow_inf_nan=False)]
+        | Literal["again"]
+        | None
+    ) = None
 
 
 class UseFrequencyIn(BaseModel):
@@ -239,6 +245,17 @@ class CallsIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     automatic: bool | None = Field(default=None, strict=True)
     ring: bool | None = Field(default=None, strict=True)
+
+
+def _call(progress: CallProgress | None) -> dict[str, Any] | None:
+    if progress is None:
+        return None
+    return {
+        "try": progress.attempt,
+        "tries": progress.attempts,
+        "left_s": math.ceil(progress.left_ms / 1000),
+        "waits": progress.waits,
+    }
 
 
 class SessionIn(BaseModel):
@@ -724,6 +741,9 @@ def create_app(gw: Gateway) -> FastAPI:
 
     @app.get("/api/v1/sessions")
     async def sessions(c: Viewer) -> list[dict[str, Any]]:
+        runtime = gw.runtime
+        if runtime is None:
+            return []
         return [
             {
                 "id": s.key,
@@ -731,8 +751,9 @@ def create_app(gw: Gateway) -> FastAPI:
                 "state": s.state.phase.value,
                 "responder": s.responder,
                 "can_move": gw.can_move(s.key),
+                "call": _call(runtime.calling(s.key)),
             }
-            for s in ([] if gw.runtime is None else gw.runtime.sessions.values())
+            for s in runtime.sessions.values()
         ]
 
     @app.post("/api/v1/sessions", status_code=201)

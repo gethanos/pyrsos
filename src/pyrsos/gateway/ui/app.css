@@ -46,6 +46,8 @@ textarea{resize:vertical}
 .level[hidden]{display:none}
 .level label{min-width:70px}
 .level input,.level meter{flex:1;min-width:0}
+.power{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.power input{width:6em}
 .level output{min-width:44px;text-align:right}
 .btn:disabled{opacity:.5;cursor:default}
 .app{flex:1;min-height:0;display:grid;grid-template-columns:300px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}

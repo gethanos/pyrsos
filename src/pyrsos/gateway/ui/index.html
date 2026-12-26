@@ -236,15 +236,17 @@
 </dialog>
 <dialog class="help" id="check" aria-labelledby="checktitle">
   <header><h2 id="checktitle">Transmit level</h2><button class="link" id="checkclose" type="button">Close</button></header>
-  <p>Set the radio to the power you will use: the level belongs to it. The radio sends some short bursts on its frequency, each a little stronger. Watch its power meter, and go by the highest value of each burst.</p>
+  <p>Set the radio to the power you will use: the level belongs to it. The radio sends some short bursts on its frequency, each a little stronger. Watch its power meter, and write down here the highest value of each burst. A rough reading will do.</p>
   <p class="muted small">The bursts do not wait for a clear channel: listen first.</p>
   <label class="check" id="loadrow"><input type="checkbox" id="checkload"> <span>Antenna or dummy load connected</span></label>
   <p id="checktext" role="status"></p>
   <p class="statusactions">
     <button class="btn primary small" id="checkstart" type="button" disabled>Start</button>
-    <button class="btn primary small" id="powerrose" type="button" hidden></button>
-    <button class="btn ghost small" id="powersame" type="button" hidden>No, the same</button>
-    <button class="btn ghost small" id="powernone" type="button" hidden>No power at all</button>
+    <span class="power" id="powerrow" hidden>
+      <input id="power" type="number" min="0" max="10000" step="any" inputmode="decimal" aria-label="Highest power in watts"> W
+      <button class="btn primary small" id="powerok" type="button">Next</button>
+      <button class="btn ghost small" id="powernone" type="button">No power at all</button>
+    </span>
     <button class="btn stop small" id="checkstop" type="button">Stop</button>
   </p>
 </dialog>

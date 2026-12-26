@@ -35,7 +35,7 @@ import random
 from collections import deque
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from pyrsos.codec import (
     DecodeAction,
@@ -421,6 +421,15 @@ class RuntimeConfig:
         )
 
 
+class CallProgress(NamedTuple):
+    """A call that nobody has answered yet."""
+
+    attempt: int  # the transmission under way, or the last one: 1 is the first
+    attempts: int  # how many there will be
+    left_ms: int  # until the next one is due, or after the last until the call is given up
+    waits: bool  # it is not sent yet: the channel is not free, or the station may not send
+
+
 @dataclass
 class Session:
     """Everything the runtime holds for one session attempt."""
@@ -506,6 +515,7 @@ class StationRuntime:
         self._events: deque[tuple[Any, Event]] = deque()
         self._draining = False
         self._timers: dict[tuple[Any, str], int] = {}
+        self._call_due: dict[int, int] = {}  # session -> when its call is repeated or given up
         self._tx = TxQueue(quantum=config.context.mtu)  # the scheduler (decision 0044)
         self._transmitting = False
         self._in_flight: tuple[Frame, ...] = ()  # handed to the radio, not yet completed
@@ -655,6 +665,18 @@ class StationRuntime:
                 event = DeclineRequest(1, min(0xFFFF, e.retry_after_s))
         self._post(("session", key), event)
         self._drain()
+
+    def calling(self, key: int) -> CallProgress | None:
+        """How the call of this station in session ``key`` goes; None once it is over."""
+        session = self.sessions.get(key)
+        if session is None or session.responder or session.state.phase is not Phase.REQUEST_SENT:
+            return None
+        return CallProgress(
+            session.state.attempts + 1,
+            self.cfg.station.timers.request_retries + 1,
+            max(0, self._call_due[key] - self.scheduler.now_ms),
+            any(e.key == key for e in self._tx),
+        )
 
     def session_for(self, session_id: int) -> Session | None:
         return next((s for s in self.sessions.values() if s.session_id == session_id), None)
@@ -1166,7 +1188,10 @@ class StationRuntime:
                 self._post(owner, TimerFired(name, self.now()))
                 self._drain()
 
-        self.scheduler.schedule(self.scheduler.now_ms + max(0, delay_ms), fire)
+        due = self.scheduler.now_ms + max(0, delay_ms)
+        if owner[0] == "session" and name == "request":
+            self._call_due[owner[1]] = due
+        self.scheduler.schedule(due, fire)
 
     def _notify(self, owner: Any, note: Notify) -> None:
         if owner == ("access",):
@@ -1450,6 +1475,7 @@ class StationRuntime:
 
     def _drop(self, key: int) -> None:
         session = self.sessions.pop(key, None)
+        self._call_due.pop(key, None)
         if session is not None:
             for timer in [k for k in self._timers if len(k[0]) > 1 and k[0][1] == key]:
                 self._timers[timer] += 1

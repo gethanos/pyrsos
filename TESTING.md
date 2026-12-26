@@ -132,7 +132,8 @@ the page, choose a **band**: the radio goes to its calling frequency, in the dat
 finds the receive level. When a station calls yours, the page asks you to accept or decline, or answers
 by itself if you tick *Answer calls automatically*.
 The transmit level starts very low. **Status**, then **Check the transmit level**, finds the right one
-for your radio, cable and sound card with some short bursts, into an antenna or a dummy load. Listen
+for your radio, cable and sound card with some short bursts, into an antenna or a dummy load. Type in the
+highest power your radio shows for each. Listen
 first, since the bursts do not wait for a clear channel. The level belongs to the power the radio is set
 to: with another power, check it again. Without a browser, with the gateway stopped:
 

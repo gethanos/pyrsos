@@ -401,15 +401,23 @@ def test_a_level_is_tried_for_one_burst_alone() -> None:
     run(go())
 
 
+def watts(level_db: float, limit_db: float = 99, silent_below_db: float = -99) -> float:
+    """What a radio shows that gives 4 W at -36 dB, read to the whole watt above 2."""
+    if level_db < silent_below_db:
+        return 0
+    power = 4 * 10 ** ((min(level_db, limit_db) + 36) / 10)
+    return round(power) if power > 2 else round(power, 1)
+
+
 @pytest.mark.parametrize(
     ("limit_db", "silent_below_db", "state", "level_db"),
     [
         # the radio limits its power from this level on; below that one it shows none
-        (-31, -99, "done", -33),  # the G90's, measured
+        (-32, -99, "done", -33),
         (-20, -99, "done", -21),
         (99, -99, "done", 0),
         (-36, -99, "too_loud", None),
-        (-3, -10, "done", -6),
+        (-3, -10, "done", -3),
         (-10, -10, "done", -9),  # where it shows power it is limited already: below that
         (99, 99, "no_power", None),
     ],
@@ -417,29 +425,34 @@ def test_a_level_is_tried_for_one_burst_alone() -> None:
 def test_the_check_ends_below_the_radios_limit(
     limit_db: int, silent_below_db: int, state: str, level_db: int | None
 ) -> None:
-    # Decisions 0132 and 0134: whatever the meter's scale, the answer is only whether it rose.
-    check, before, bursts = TransmitCheck(STEPS), -99.0, 0
+    check, bursts = TransmitCheck(STEPS), 0
     while check.state == "asking":
         bursts += 1
-        db = STEPS.db[check.level]
-        silent = db < silent_below_db
-        power = min(db, limit_db)
-        rose = check.first or power > before
-        check.answer("none" if silent else "rose" if rose else "same")
-        before = power
+        check.answer(watts(STEPS.db[check.level], limit_db, silent_below_db))
     assert check.state == state and bursts <= 14
     assert level_db is None or STEPS.db[check.level] == level_db
+
+
+@pytest.mark.parametrize("read", [(4, 7, 11, 15, 17, 20, 20), (4, 8, 10, 10)])
+def test_the_check_ends_where_a_real_radio_begins_to_limit(read: tuple[int, ...]) -> None:
+    # Decision 0140: the G90's meter, set to 20 W and to 10 W. Its power goes on rising long
+    # after it no longer doubles with each burst.
+    check, bursts = TransmitCheck(STEPS), 0
+    while check.state == "asking":
+        check.answer(read[bursts])
+        bursts += 1
+    assert check.state == "done" and STEPS.db[check.level] == -33 and bursts == 3
 
 
 def test_a_check_that_starts_at_the_limit_starts_again_from_below() -> None:
     card = Loudness([-60.0 + 0.6 * p for p in range(101)])
     check = TransmitCheck(card)
     first = check.level
-    check.answer("rose")
-    check.answer("same")
+    check.answer(5)
+    check.answer(5)
     assert check.state == "asking" and check.first
     assert round(card.db[check.level] - card.db[first]) == -12
-    check.answer("none")
-    check.answer("rose")
-    check.answer("same")  # the burst before it showed no power: the limit is between
+    check.answer(0)
+    check.answer(5)
+    check.answer(5)  # the burst before it showed no power: the limit is between
     assert check.state == "done" and card.db[check.level] < card.db[first] - 6

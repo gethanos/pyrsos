@@ -1299,3 +1299,30 @@ def test_a_probe_that_waits_for_the_radio_does_not_lose_the_link() -> None:
     assert a.runtime.sessions[key].state.phase is Phase.CONNECTED
     assert "link_lost" not in kinds(a)
     assert a.runtime.sessions[key].state.probes_unanswered == 0  # it was answered
+
+
+def test_how_a_call_goes_that_nobody_answers() -> None:
+    # Decision 0140: the operator sees each try, and when the next one is due.
+    sim, a, _ = pair()
+    sim.run(until_ms=130_000)
+    key = a.runtime.connect("QK1A", (IM.app,))
+    assert a.runtime.calling(key) is not None
+    seen: dict[int, list[int]] = {}
+    while (progress := a.runtime.calling(key)) is not None:
+        assert progress.attempts == 5
+        seen.setdefault(progress.attempt, []).append(progress.left_ms)
+        sim.run(until_ms=sim.now_ms + 1_000)
+    assert list(seen) == [1, 2, 3, 4, 5]
+    for left in seen.values():  # it counts down, second by second, and to its end
+        assert left[0] >= 14_000 and left[-1] <= 1_000
+        assert {before - after for before, after in zip(left, left[1:], strict=False)} == {1_000}
+    assert kinds(a)[-1] == "failed" and a.runtime.calling(999) is None
+
+
+def test_a_call_that_waits_for_the_channel_says_so() -> None:
+    sim, a, _ = pair()
+    sim.run(until_ms=130_000)
+    a.runtime.channel_busy(True, a.runtime.now())
+    key = a.runtime.connect("QK1A", (IM.app,))
+    progress = a.runtime.calling(key)
+    assert progress is not None and progress.waits and progress.attempt == 1

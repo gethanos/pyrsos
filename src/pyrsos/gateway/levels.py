@@ -44,6 +44,7 @@ from pyrsos.gateway.sound.volume import Mixer
 START_DB = -36.0  # of the loudest: where a level that was not checked is, and a check starts
 SOFTWARE_DB = 40  # the range of the modem's own level, where the card has no volume
 SEARCH_DB, RISE_DB = 6.0, 3.0  # a check's steps, until the radio shows power and then
+LIMITED_DB = 1.5  # so much less power than the level asks for: more than a meter is misread
 BACK_DB = 12.0  # down to where it starts again, if its first burst was at the limit
 STEP_ERROR_DB = 0.5  # a card's steps seldom meet a level exactly
 LOUD_PEAK_DBFS = -1.0  # at or above it the sound was clipped, or nearly
@@ -122,51 +123,57 @@ class Loudness:
 
 
 class TransmitCheck:
-    """Finds the transmit level from what the operator sees on the radio's power meter.
+    """Finds the transmit level from the power the operator reads on the radio's meter.
 
-    The bursts get louder step by step. Once the power no longer rises, the radio limits
-    the sound, which would spoil the signal, so the level is the last but one that raised
-    the power. Every radio shows its power; what an ALC meter shows, and which way it
-    moves, differs between them. If the power does not rise from the first burst that
-    shows any, that one was at the limit: the level is a step below it when the burst
-    before it showed none, and otherwise the check starts again from further below."""
+    The bursts get louder step by step, and the power should rise as much as the level
+    does: 3 dB is twice the power. Where it stays ``LIMITED_DB`` behind, the radio limits
+    the sound, which spoils the signal, although its power may still rise a little. The
+    level is the last one before that (decision 0140). It goes by the power because every
+    radio shows it; what an ALC meter shows, and which way it moves, differs between them.
+    If the second burst that shows power is behind already, the first may have been at the
+    limit: the level is a step below it when the burst before it showed none, and otherwise
+    the check starts again from further below."""
 
     def __init__(self, loudness: Loudness) -> None:
         self.loudness = loudness
         self.level = loudness.start
         self.state = "asking"  # "done", "too_loud", "no_power"
         self._silent = False  # the burst before the first power showed none
-        self._powered: list[int] = []  # the levels that raised the power, in order
+        self._clean: list[int] = []  # the levels whose power rose as it should, in order
+        self._gain_db = -math.inf  # the most power for a level, among those
 
     @property
     def first(self) -> bool:
         """No power was seen yet, so there is nothing to compare the next burst with."""
-        return not self._powered
+        return not self._clean
 
-    def answer(self, power: str) -> None:
-        """What the power did at the last burst: "rose", "same", or "none" at all."""
+    def answer(self, watts: float) -> None:
+        """The highest power the last burst showed; 0: none at all."""
         if self.state != "asking":
             return
-        if power == "same" and self._powered:
-            self._limited()
-            return
-        if power == "none":
-            self._silent = self._silent or self.first
+        if watts > 0:
+            gain_db = 10 * math.log10(watts) - self.loudness.db[self.level]
+            if self._gain_db - gain_db >= LIMITED_DB:
+                self._limited()
+                return
+            self._gain_db = max(self._gain_db, gain_db)
+            self._clean.append(self.level)
         else:
-            self._powered.append(self.level)
+            self._silent = self._silent or self.first
         if self.loudness.db[self.level] == 0:
             self.state = "no_power" if self.first else "done"
         else:
             self.level = self.loudness.louder(self.level, SEARCH_DB if self.first else RISE_DB)
 
     def _limited(self) -> None:
-        lowest = self._powered[0]
-        if len(self._powered) > 1:
-            self.level, self.state = self._powered[-2], "done"
+        lowest = self._clean[0]
+        if len(self._clean) > 1:
+            self.level, self.state = self._clean[-1], "done"
         elif self._silent:
             self.level, self.state = self.loudness.quieter(lowest, RISE_DB), "done"
         elif lowest > self.loudness.lowest:
-            self.level, self._powered = self.loudness.quieter(lowest, BACK_DB), []
+            self.level = self.loudness.quieter(lowest, BACK_DB)
+            self._clean, self._gain_db = [], -math.inf
         else:
             self.state = "too_loud"
 

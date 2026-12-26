@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import math
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -151,12 +152,11 @@ async def _asked(running: Running, levels: Levels, ui: _InThread) -> None:
         if not whole:
             if not await ui.yes("Send it again", True):
                 return
-        elif not await ui.yes("Did the radio show any power", None):
-            check.answer("none")
-        elif check.first or await ui.yes("Was it more than at the burst before", None):
-            check.answer("rose")
         else:
-            check.answer("same")
+            watts = None
+            while watts is None:
+                watts = _watts(await ui.ask("Its highest power in watts, 0 for none", None))
+            check.answer(watts)
     if check.state == "done":
         await levels.change(transmit=check.level)
         ui.say("  The level is set, for the power the radio is set to now.")
@@ -166,6 +166,14 @@ async def _asked(running: Running, levels: Levels, ui: _InThread) -> None:
 
 def _percent(answer: str) -> int | None:
     return int(answer) if answer.isdigit() and int(answer) <= 100 else None
+
+
+def _watts(answer: str) -> float | None:
+    try:
+        watts = float(answer.strip().replace(",", "."))
+    except ValueError:
+        return None
+    return watts if 0 <= watts < math.inf else None
 
 
 def main(argv: Sequence[str], ui: Ui | None = None, **station: Any) -> int:
