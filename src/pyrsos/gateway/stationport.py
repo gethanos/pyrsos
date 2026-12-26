@@ -100,6 +100,9 @@ class StationPort:
         """The longest the job may keep the radio keyed: the watchdog ends it there."""
         raise NotImplementedError
 
+    def prepare(self, job: TxJob) -> None:
+        """What the modem can do for the job before the radio is keyed for it."""
+
     def on_air_ms(self, frame: bytes, robust: bool) -> int:
         raise NotImplementedError
 
@@ -208,6 +211,7 @@ class StationPort:
         """Keys the radio and gives the modem the job. A radio that takes time answers
         after ``transmit`` has returned; a refusal then goes to the runtime's
         ``not_keyed`` (decision 0122), and is the answer of ``transmit`` otherwise."""
+        self.prepare(job)
         try:
             await grant.__aenter__()
         except TxDenied as denied:

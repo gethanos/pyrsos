@@ -169,6 +169,12 @@ class DatacAdapter(SoundAdapter):
         """The mode of the burst on the device, or of the last one."""
         return self._playing_data[0]
 
+    @property
+    def block_max(self) -> int:
+        """The longest frame that goes in one block of the robust mode in use."""
+        mode = profile.NARROW_MODE if self.narrow else profile.ROBUST_MODE
+        return min(profile.MTU, room(mode) - 1)
+
     def permit(self, modes: frozenset[int]) -> None:
         """The modes the channel profile in use permits, by their occupied bandwidth.
         Without the robust mode the narrow ones take over, and the capabilities change

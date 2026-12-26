@@ -7,6 +7,7 @@ radio or a real card: that is T7.10's."""
 import asyncio
 import re
 import sys
+import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,14 +18,19 @@ import pytest
 
 pytest.importorskip("numpy")
 
+import numpy as np
+
+from pyrsos.adapters.datac import profile
+from pyrsos.adapters.datac.codec2 import DatacModem
 from pyrsos.gateway.__main__ import Running, open_station
 from pyrsos.gateway.api.app import Dial, create_app
 from pyrsos.gateway.api.auth import new_token, token_hash
 from pyrsos.gateway.clock import SystemClock
-from pyrsos.gateway.levels import Loudness, Mixers
+from pyrsos.gateway.levels import Loudness, Mixers, burst_for_test
 from pyrsos.gateway.modem import ModemPort
 from pyrsos.gateway.radio.discovery import Discovery
 from pyrsos.gateway.set_levels import main
+from pyrsos.gateway.sound.convert import Resampler
 from pyrsos.gateway.sound.volume import AlsaMixer
 from pyrsos.gateway.store import Store
 from pyrsos.link_api import AdapterEvent, RxFrame
@@ -672,6 +678,7 @@ def test_a_band_of_pyrsos_im_is_kept_with_its_narrow_signal(
             assert answer["works_on_hz"] == 10_129_500 and answer["narrow_only"], answer
             assert radio.frequency == "00010129500"
             assert a.modem.adapter.narrow and a.modem.runtime.cfg.fragment_max == 103
+            assert a.modem.adapter.block_max == 52  # a burst for the levels is one block
         async with gateway(path, radio, choose=False) as a:
             assert not a.running.radio.paused
             assert a.modem.adapter.narrow and a.modem.runtime.cfg.fragment_max == 103
@@ -689,11 +696,10 @@ def test_the_levels_are_set_in_a_terminal(server: SoundServer, tmp_path: Path) -
         "y",  # work where the dial is
         "n",  # do not listen again
         "y",  # an antenna or a dummy load is connected
-        "y",  # the first burst showed power
-        "y",  # and so did the second,
-        "y",  # more of it
-        "y",  # the third showed power,
-        "n",  # but no more than the second
+        "4",  # the power of the first burst
+        "more",  # no number: asked again
+        "7,5",  # of the second
+        "8",  # and of the third, which should be 15
     ]
     said: list[str] = []
 
@@ -721,5 +727,37 @@ def test_the_levels_are_set_in_a_terminal(server: SoundServer, tmp_path: Path) -
         assert not radio.transmitting
     assert text.count("  Sent.") == 3 and "The level is set, for the power" in text, text
     with Store(tmp_path / "a/gateway.sqlite3") as store:
-        assert store.levels() == (Loudness().start, None)
+        assert store.levels() == (Loudness().louder(Loudness().start, 3), None)
         assert store.working_frequency() == (14_074_000, "USB") and not store.paused()
+
+
+@pytest.mark.timeout(120)
+def test_the_longest_burst_goes_out_whole_on_a_slow_computer(
+    server: SoundServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Decision 0140: on a Raspberry Pi the sound of the three bursts of a long frame took
+    # longer than the watchdog allows, once the radio was keyed.
+    modulate, convert = DatacModem.modulate, Resampler.convert
+
+    def slow_modulate(self: DatacModem, payload: bytes) -> bytes:
+        time.sleep(0.1)
+        return modulate(self, payload)
+
+    def slow_convert(self: Resampler, samples: np.ndarray) -> np.ndarray:
+        if len(samples) > 3_000:  # a whole burst at once, not a piece of what is heard
+            time.sleep(len(samples) / 8_000 * 0.02)
+        return convert(self, samples)
+
+    monkeypatch.setattr(DatacModem, "modulate", slow_modulate)
+    monkeypatch.setattr(Resampler, "convert", slow_convert)
+
+    async def go(a: Gateway) -> None:
+        await until(lambda: a.modem.unavailable is None, 10, "the card open")
+        body = {"frequency_hz": 10_129_500, "narrow_only": True}
+        assert (await a.http.post("/api/v1/radio/use-frequency", json=body)).is_success
+        await until(lambda: a.controller.channel[0] is False, 10, "the channel heard")
+        frame = burst_for_test("SV1TEU", profile.MTU)
+        assert await a.modem.port.send_test(frame)
+        assert a.controller.policy.duty.used_ms(a.modem.clock.monotonic_ms()) > 16_000
+
+    with_one(tmp_path, go)

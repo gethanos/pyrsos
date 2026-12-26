@@ -165,7 +165,7 @@ async function start() {
 //
 // The gateway's own: it finds the receive level where the station works, and the
 // transmit level starts low (decision 0134).
-// The check asks one thing, whether the radio's power rose; the gateway decides.
+// The check asks one thing, the power the radio showed; the gateway decides.
 const LEVELS_REFUSED = {
   no_sound_card: "The sound card is not open: see the modem under Status.",
   paused: "Paused: choose a band first.",
@@ -245,29 +245,36 @@ function openCheck() {
   $("checktext").textContent = "";
   $("checkstart").textContent = "Start";
   $("checkstart").dataset.answer = "";
-  askPower(null);
+  askPower(false);
   $("check").showModal();
 }
 
-// null: no question is open, and the check can be started or a burst sent again.
-function askPower(first) {
-  for (const id of ["powerrose", "powersame", "powernone"]) $(id).hidden = first === null;
-  if (first) $("powersame").hidden = true; // nothing to compare the first with
-  $("powerrose").textContent = first ? "Yes" : "Yes, more";
-  $("checkstart").hidden = first !== null;
+// While no question is open the check can be started, or a burst sent again.
+function askPower(open) {
+  $("powerrow").hidden = !open;
+  $("checkstart").hidden = open;
   $("checkstart").disabled = !$("checkload").checked;
+  if (!open) return;
+  $("power").value = "";
+  $("power").focus();
+}
+
+function answerPower() {
+  const watts = $("power").valueAsNumber;
+  if (watts >= 0) checkStep(watts);
+  else $("power").focus();
 }
 
 async function checkStep(answer) {
-  askPower(null);
+  askPower(false);
   $("checkstart").disabled = true;
   $("checktext").textContent = "Sending: watch for the highest power.";
-  const body = { load_connected: $("checkload").checked, ...(answer ? { answer } : {}) };
+  const body = { load_connected: $("checkload").checked, ...(answer === undefined ? {} : { answer }) };
   const result = await api("POST", "/api/v1/levels/check", body).catch(() => null);
   const ok = result && result.status === 200;
   if (ok && result.data.state === "asking" && result.data.sent) {
-    $("checktext").textContent = result.data.first ? "Did the meter show power?" : "Was the highest power more than the last time?";
-    askPower(result.data.first);
+    $("checktext").textContent = "What was the highest power?";
+    askPower(true);
     return;
   }
   const again = !ok || result.data.state === "asking"; // the burst did not go out whole
@@ -275,7 +282,7 @@ async function checkStep(answer) {
     : again ? "The burst broke off before its end." : CHECK_ENDS[result.data.state];
   $("checkstart").textContent = again ? "Send it again" : "Check again";
   $("checkstart").dataset.answer = again && !(result && result.data && result.data.detail === "no_check") ? "again" : "";
-  askPower(null);
+  askPower(false);
 }
 
 // The gateway as it runs: the radio and how it is reached, the sound card, the
@@ -879,8 +886,7 @@ function renderPeerState() {
     $("peerstate").textContent = "Connected";
   } else if (session) {
     const waits = calling(session) && state.channelBusy;
-    const now = calling(session) && state.transmitting ? " Transmitting." : waits ? " The channel is busy." : "";
-    $("peerstate").textContent = sessionLabel(session) + "…" + now;
+    $("peerstate").textContent = sessionLabel(session) + "…" + (calling(session) ? " " + callText(session.call) : "");
     $("sendanyway").hidden = !waits || state.role !== "operator";
   } else if (!state.modem) {
     $("peerstate").textContent = "No modem: no session can open";
@@ -969,8 +975,18 @@ function calling(session) {
   return session.state === "request_sent" && !session.responder;
 }
 
-// While a call waits, the page asks whether the channel is busy, so that the operator
-// can send it anyway (decision 0130).
+// What a call does now, and what comes next (decision 0140).
+function callText(call) {
+  if (!call) return "";
+  const which = "try " + call.try + " of " + call.tries;
+  if (state.transmitting) return "Transmitting, " + which + ".";
+  if (state.channelBusy) return "The channel is busy: " + which + " waits.";
+  if (call.waits || !call.left_s) return "Waiting for a free channel, " + which + ".";
+  return "Listening for an answer. " + (call.try < call.tries ? "Next try in " : "Gives up in ") + call.left_s + " s.";
+}
+
+// While a call waits, the page asks every second how it goes, and whether the channel is
+// busy, so that the operator can send it anyway (decision 0130).
 function watchChannel() {
   if (state.channelTimer !== null || !state.sessions.some(calling)) return;
   state.channelTimer = setTimeout(async () => {
@@ -979,6 +995,11 @@ function watchChannel() {
     if (result && result.status !== 200) return; // signed out
     state.channelBusy = !!result && result.data.channel_busy;
     state.transmitting = !!result && result.data.transmitting;
+    const now = await api("GET", "/api/v1/sessions").catch(() => null);
+    for (const s of (now && now.data) || []) {
+      const shown = state.sessions.find((known) => known.id === s.id);
+      if (shown) shown.call = s.call; // its state follows with the events
+    }
     renderPeerState();
     watchChannel();
   }, 1000);
@@ -1837,10 +1858,10 @@ document.addEventListener("DOMContentLoaded", () => {
   $("transmitlevel").addEventListener("change", () => setLevel("transmit", Number($("transmitlevel").value)));
   $("checkbutton").addEventListener("click", openCheck);
   $("checkload").addEventListener("change", () => { $("checkstart").disabled = !$("checkload").checked; });
-  $("checkstart").addEventListener("click", () => checkStep($("checkstart").dataset.answer));
-  $("powerrose").addEventListener("click", () => checkStep("rose"));
-  $("powersame").addEventListener("click", () => checkStep("same"));
-  $("powernone").addEventListener("click", () => checkStep("none"));
+  $("checkstart").addEventListener("click", () => checkStep($("checkstart").dataset.answer || undefined));
+  $("powerok").addEventListener("click", answerPower);
+  $("power").addEventListener("keydown", (e) => { if (e.key === "Enter") answerPower(); });
+  $("powernone").addEventListener("click", () => checkStep(0));
   $("checkstop").addEventListener("click", stopTransmitting);
   $("checkclose").addEventListener("click", () => $("check").close());
   $("statusclose").addEventListener("click", () => $("status").close());

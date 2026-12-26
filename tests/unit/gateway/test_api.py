@@ -650,20 +650,21 @@ def test_the_operator_sets_and_tests_the_levels(api: Api) -> None:
 
     api.gw.test_levels = tried_at
 
-    def step(answer: str | None = None, load: bool = True) -> Any:
-        body = {"load_connected": load, **({"answer": answer} if answer else {})}
+    def step(answer: float | str | None = None, load: bool = True) -> Any:
+        body = {"load_connected": load, **({} if answer is None else {"answer": answer})}
         return api.http.post(check, headers=operator, json=body)
 
-    assert step("rose").json() == {"detail": "no_check"}
+    assert step(4).json() == {"detail": "no_check"}
     assert step(load=False).status_code == 422 and not tried
     outcomes += [True, TxDenied("duty_cycle"), False, True, True]
     assert step().json() == {"state": "asking", "first": True, "sent": True, "level": 9}
-    assert step("rose").json() == {"detail": "duty_cycle"}  # the answer counted all the same
+    assert step(4).json() == {"detail": "duty_cycle"}  # the answer counted all the same
     assert step("again").json()["sent"] is False
     assert step("again").json() == {"state": "asking", "first": False, "sent": True, "level": 16}
-    assert step("rose").json()["level"] == 23
-    assert step("same").json() == {"state": "done", "first": False, "sent": None, "level": 9}
-    assert tried == [9, 16, 16, 16, 23] and kept.row == (9, None)
+    assert step(7.5).json()["level"] == 23
+    assert step("more").status_code == step(-1).status_code == 422
+    assert step(8).json() == {"state": "done", "first": False, "sent": None, "level": 16}
+    assert tried == [9, 16, 16, 16, 23] and kept.row == (16, None)
     assert step("again").status_code == 409  # it is over
 
 

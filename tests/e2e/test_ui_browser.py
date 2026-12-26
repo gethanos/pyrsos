@@ -14,6 +14,7 @@ With PYRSOS_BROWSER_CHANNEL=chrome they use an installed Chrome instead.
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -575,10 +576,15 @@ def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-unty
         assert a.is_hidden("#sendanyway")
         channel.update(channel_busy=True, transmitting=False)
         a.locator("#sendanyway").wait_for(timeout=10_000)
-        assert "The channel is busy" in a.inner_text("#peerstate")
+        assert "The channel is busy: try 1 of 5 waits." in a.inner_text("#peerstate")
         a.click("#sendanyway")
         a.locator("#sendanyway").wait_for(state="hidden", timeout=10_000)
-        assert len(posted) == 1 and not errors
+        assert len(posted) == 1
+        # Decision 0140: how long until the next try, second by second.
+        a.locator(
+            "#peerstate", has_text=re.compile(r"Listening for an answer\. Next try in \d")
+        ).wait_for(timeout=20_000)
+        assert not errors
         browser.close()
 
 
@@ -753,16 +759,19 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
         assert a.is_disabled("#checkstart")  # until an antenna or a dummy load is stated
         a.check("#checkload")
         a.click("#checkstart")
-        a.locator("#checktext", has_text="Did the meter show power?").wait_for(timeout=10_000)
-        assert a.is_hidden("#powersame") and a.is_enabled("#checkstop")
-        a.click("#powerrose")
+        a.locator("#checktext", has_text="What was the highest power?").wait_for(timeout=10_000)
+        assert a.is_enabled("#checkstop")
+        a.click("#powerok")  # without a number nothing happens
+        a.fill("#power", "4.5")
+        a.click("#powerok")
         a.locator("#checktext", has_text="broke off").wait_for(timeout=10_000)
-        assert a.is_hidden("#powerrose")
+        assert a.is_hidden("#powerrow")
         a.click("#checkstart")
-        a.locator("#checktext", has_text="Was the highest power more").wait_for(timeout=10_000)
-        a.click("#powersame")
+        a.locator("#checktext", has_text="What was the highest power?").wait_for(timeout=10_000)
+        assert a.input_value("#power") == ""
+        a.click("#powernone")
         a.locator("#checktext", has_text="Done. The level is set").wait_for(timeout=10_000)
-        assert checks == [None, "rose", "again", "same"] and "%" not in a.inner_text("#check")
+        assert checks == [None, 4.5, "again", 0] and "%" not in a.inner_text("#check")
         assert a.evaluate("document.documentElement.scrollWidth") <= 400
         a.click("#checkclose")
         a.click("#statusbutton")

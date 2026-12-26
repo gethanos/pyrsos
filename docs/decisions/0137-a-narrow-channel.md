@@ -64,8 +64,10 @@ a 2.1 GHz x86-64 server.
 ## Limits
 
 - All of this is simulation. Neither mode has been sent by a radio, and a transmission of 16 s has not been tried on one.
+  *Changed in 0140: DATAC4 was sent by a radio on 2026-12-26. The transmission of 16 s was cut by the watchdog, which is corrected there.*
 - Many stations on one narrow channel were not run: the model of 0123 has no figures of these modes.
 - The processor time of six modes on a Raspberry Pi is not measured with this library.
+  *Measured on 2026-12-26: 37 to 40 percent of one core of a Raspberry Pi 4.*
 - In the gateway the narrow signal goes with the calling frequency. A session that QSY moves keeps the signal it has, whatever the
   other frequency permits, so the operator lists only channels where it is right.
 - After a DATAC4 burst N30's receiver now and then reports a failed burst (0135). It changes nothing but a count.

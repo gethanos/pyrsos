@@ -11,7 +11,14 @@ pytest.importorskip("numpy")
 import numpy as np
 
 from pyrsos.gateway.sound.alsa import AlsaError, Format
-from pyrsos.gateway.sound.device import SILENT_MS, STALL_MS, UNCERTAINTY_MS, SoundDevice
+from pyrsos.gateway.sound.convert import Resampler
+from pyrsos.gateway.sound.device import (
+    CONVERTED,
+    SILENT_MS,
+    STALL_MS,
+    UNCERTAINTY_MS,
+    SoundDevice,
+)
 
 BUFFER_MS = 80
 
@@ -411,5 +418,38 @@ def test_how_loud_the_card_hears_leaves_the_stations_own_bursts_out() -> None:
         rig.play()
         await rig.run(400)
         assert len(rig.device._loudness) <= pieces + 1  # one was under way
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("rate", [48_000, 44_100])
+def test_a_burst_is_converted_as_the_card_takes_it(
+    rate: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Decision 0140: a long burst starts as soon as a short one. The pieces make the same
+    # sound as the whole.
+    async def go() -> None:
+        sizes: list[int] = []
+        convert = Resampler.convert
+
+        def counted(self: Resampler, samples: np.ndarray) -> np.ndarray:
+            if self is not rig.device._to_modem:  # that is what the card hears
+                sizes.append(len(samples))
+            return convert(self, samples)
+
+        rig = Rig(Format(2, rate))
+        await rig.run(300)
+        monkeypatch.setattr(Resampler, "convert", counted)
+        audio = np.frombuffer(rig.play(3_000, 0), np.int16)
+        assert not sizes  # nothing yet: the radio is keyed already
+        written = len(rig.out.sound)
+        await rig.run(3_300)
+        assert max(sizes) <= CONVERTED and [what for what, _ in rig.events] == ["start", "end"]
+        played = np.concatenate([s for _, s in rig.out.sound[written:]])
+        up = Resampler(8_000, rate)
+        whole = convert(up, np.concatenate([audio, np.zeros(2 * round(up.delay), np.int16)]))
+        whole = whole[round(up.delay * rate / 8_000) :]
+        first = int(np.flatnonzero(played)[0]) - int(np.flatnonzero(whole)[0])
+        assert np.array_equal(played[first : first + len(whole)], whole)
 
     asyncio.run(go())

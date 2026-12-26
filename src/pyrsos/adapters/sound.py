@@ -4,12 +4,14 @@
 ``SoundAdapter`` has the queue of jobs, the job on the ``AudioDevice`` and the events.
 A modem's adapter says what a job sounds like and what the sound that arrives means.
 The transmit controller has keyed the radio before a job is submitted, so a job is
-played at once and reports no PTT event.
+played at once and reports no PTT event. What takes time is done before the key: the
+burst's sound can be made ready with ``prepare`` (decision 0140).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from abc import ABC, abstractmethod
 from collections import deque
 from collections.abc import AsyncIterator, Callable
@@ -95,6 +97,7 @@ class SoundAdapter(ABC):
         self._busy: bool | None = None  # as last reported
         self._next_id = 1
         self._queue: deque[tuple[int, TxJob]] = deque()
+        self._prepared: tuple[TxJob, bytes] | None = None  # the sound of the job to come
         self._playing: int | None = None  # the job on the device
         self._delivered: deque[tuple[int, int]] = deque()  # (time, bytes of frames)
         self._pending: deque[AdapterEvent] = deque()
@@ -136,6 +139,16 @@ class SoundAdapter(ABC):
         self._is_open, self._closed = False, True
         self._release()
         self._notify()
+
+    def prepare(self, job: TxJob) -> None:
+        """Makes the sound of the job that is submitted next, while the radio is not keyed
+        yet: a long burst takes a small computer a while. A job that is not submitted
+        after all counts as a burst that was lost on the way. One without a sound fails
+        when it is submitted."""
+        self._prepared = None
+        if self._is_open:
+            with contextlib.suppress(NoSound):
+                self._prepared = job, self._sound(job)
 
     async def submit(self, job: TxJob) -> int:
         if not self._is_open:
@@ -201,8 +214,9 @@ class SoundAdapter(ABC):
             return
         job_id, job = self._queue.popleft()
         self._job(job_id, S.ACCEPTED)
+        prepared, self._prepared = self._prepared, None
         try:
-            audio = self._sound(job)
+            audio = prepared[1] if prepared is not None and prepared[0] is job else self._sound(job)
         except NoSound as problem:
             self._job(job_id, S.FAILED, error=problem.error)
             self.defer(self._next)

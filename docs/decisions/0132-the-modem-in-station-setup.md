@@ -78,3 +78,5 @@ transmit level needs the modem's own sound (decision 0088).
 - A level that was set stays set in the card for other programs too.
 
 *Changed in 0134: the transmit level starts 36 dB below the card's loudest and the check climbs in decibels, into an antenna or a dummy load (points 11 to 13). The receive level is judged only where the station works, and is turned up with a margin (point 10).*
+
+*Changed in 0140: the check asks for the power in watts and ends where the radio begins to limit (point 12), and its burst is one block, on a narrow channel too (point 13).*

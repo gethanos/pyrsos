@@ -90,3 +90,34 @@ The transmit level, with the radio set to 10 W:
 - Between 10 and 15 percent the radio begins to limit its power. 10 percent was kept.
 - Not measured: the spectrum, PTT timing, decoding over the air, the radio's own input level during the test. The
   corrections of decision 0134 followed from this session and have not been tried on the radio.
+
+## SV1TEU, 2026-12-26: short bursts and the narrow signal
+
+- Station as on 2026-12-25, the interface on another USB port; PTT by RTS, the radio in U-D. Pyrsos: `main` at 925f5fb. The times
+  are the gateway's, from the key to the release; the powers were read by eye. An
+  antenna was connected.
+- CPU: 37 to 40 percent of one core of the Raspberry Pi 4, listening with six receivers.
+
+| Step | Keyed for | Result |
+|---|---|---|
+| A call without an answer on 14.113 MHz, bursts of 54 bytes | 5 times 2.7 to 2.8 s | 3 to 4 W, for moments 5 W; receive after each |
+| The same on 10.1295 MHz, the narrow signal | 5 times 5.7 s | 3 to 4 W, for moments 5 W; receive after each |
+| Tune, on both frequencies | | As before; the radio's refusal of the frequency command is the known one |
+| The longest transmission, 16.2 s on 10.1295 MHz, twice | 16.5 s | Cut by the watchdog; receive at once (decision 0140) |
+
+These with the radio set to 10 W and the card at 3 percent. The check of the transmit level, with the radio set to 20 W, each burst 3 dB louder:
+
+| Below the card's loudest | Power | ALC shown |
+|---|---|---|
+| 36 dB | 4 W | |
+| 33 dB | 7 W | |
+| 30 dB | 11 W | |
+| 27 dB | 15 W | |
+| 24 dB | 17 W | |
+| 21 dB | 20 W | 55 |
+| 18 dB | 20 W | 70 |
+
+- 4 W at the lowest of these levels with the radio set to 10 W and to 20 W alike: its power setting moves the point where it limits and not
+  the power below it.
+- The check kept 34 percent, 24 dB below the loudest, where the radio limits already. It was corrected afterwards (decision 0140).
+- Not done: Stop during the long transmission, and the bursts of 30 bytes.

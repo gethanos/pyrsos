@@ -124,6 +124,9 @@ class ModemPort(StationPort):
     def reserved_ms(self, job: TxJob) -> int:
         return self.adapter.airtime_ms(job) + DEVICE_MS
 
+    def prepare(self, job: TxJob) -> None:
+        self.adapter.prepare(job)
+
     def on_air_ms(self, frame: bytes, robust: bool) -> int:
         return self.adapter.airtime_ms(TxJob((frame,), robust=robust, pollable_last=False))
 
@@ -166,6 +169,7 @@ class ModemPort(StationPort):
             anyway=True,
         )
         grant = await self.controller.request(request)
+        self.prepare(job)
         async with grant:
             ended: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
             self._test = await self.adapter.submit(job), ended
@@ -303,7 +307,7 @@ class StationModem:
         self._lost: asyncio.Event = asyncio.Event()
 
     async def _send_test(self) -> bool:
-        return await self.port.send_test(burst_for_test(self._callsign, profile.MTU))
+        return await self.port.send_test(burst_for_test(self._callsign, self.adapter.block_max))
 
     def can_move(self, key: int) -> bool:
         """Whether this station may ask the peer of session ``key`` to move with it: it
