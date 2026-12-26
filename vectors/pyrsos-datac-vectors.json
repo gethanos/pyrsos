@@ -175,6 +175,78 @@
       "mode": 0,
       "block_hex": "51907BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
       "items": []
+    },
+    {
+      "id": "D-BEACON-4",
+      "description": "The same beacon in mode 4",
+      "mode": 4,
+      "block_hex": "5128010100000106005356315445550000020E1000010203800101030300010101044B4D313802E52A8C000000000000000000000000",
+      "items": [
+        {
+          "frame_hex": "010100000106005356315445550000020E1000010203800101030300010101044B4D313802E52A8C"
+        }
+      ]
+    },
+    {
+      "id": "D-FULL-4",
+      "description": "52 bytes fill mode 4",
+      "mode": 4,
+      "block_hex": "51340102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F202122232425262728292A2B2C2D2E2F3031323334",
+      "items": [
+        {
+          "frame_hex": "0102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F202122232425262728292A2B2C2D2E2F3031323334"
+        }
+      ]
+    },
+    {
+      "id": "D-FULL-5",
+      "description": "28 bytes fill mode 5",
+      "mode": 5,
+      "block_hex": "511C0102030405060708090A0B0C0D0E0F101112131415161718191A1B1C",
+      "items": [
+        {
+          "frame_hex": "0102030405060708090A0B0C0D0E0F101112131415161718191A1B1C"
+        }
+      ]
+    },
+    {
+      "id": "D-TWO-FRAMES-5",
+      "description": "Two short frames in mode 5",
+      "mode": 5,
+      "block_hex": "510A0102030405060708090A0C02030405060708090A0B0C0D0000000000",
+      "items": [
+        {
+          "frame_hex": "0102030405060708090A"
+        },
+        {
+          "frame_hex": "02030405060708090A0B0C0D"
+        }
+      ]
+    },
+    {
+      "id": "D-RATE-4",
+      "description": "A frame with a confirmation and a request in mode 4",
+      "mode": 4,
+      "block_hex": "511E0102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E82073A7C51E203000181073A7C51E204010000000000",
+      "items": [
+        {
+          "frame_hex": "0102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E"
+        },
+        {
+          "rate": "CONFIRM",
+          "session_id": "3A7C51E2",
+          "transaction": 3,
+          "current_mode": 0,
+          "requested_mode": 1
+        },
+        {
+          "rate": "REQUEST",
+          "session_id": "3A7C51E2",
+          "transaction": 4,
+          "current_mode": 1,
+          "requested_mode": 0
+        }
+      ]
     }
   ],
   "blocks_invalid": [
@@ -267,6 +339,36 @@
       "description": "Unknown requested mode behind a good frame",
       "mode": 0,
       "block_hex": "5128010100000106005356315445550000020E1000010203800101030300010101044B4D313802E52A8C81073A7C51E2010002000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "id": "DX-RATE-SHORT-MODE",
+      "description": "Mode 4 is not in the ladder",
+      "mode": 0,
+      "block_hex": "5181073A7C51E20100040000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "id": "DX-RATE-FROM-SHORT",
+      "description": "Mode 5 is not in the ladder",
+      "mode": 4,
+      "block_hex": "5182073A7C51E20105010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "id": "DX-SIZE-4",
+      "description": "A block of mode 5 in mode 4",
+      "mode": 4,
+      "block_hex": "511C0102030405060708090A0B0C0D0E0F101112131415161718191A1B1C"
+    },
+    {
+      "id": "DX-SIZE-5",
+      "description": "A block of mode 4 in mode 5",
+      "mode": 5,
+      "block_hex": "5128010100000106005356315445550000020E1000010203800101030300010101044B4D313802E52A8C000000000000000000000000"
+    },
+    {
+      "id": "DX-FRAME-CUT-5",
+      "description": "29 bytes do not fit mode 5",
+      "mode": 5,
+      "block_hex": "511D01010101010101010101010101010101010101010101010101010101"
     }
   ]
 }

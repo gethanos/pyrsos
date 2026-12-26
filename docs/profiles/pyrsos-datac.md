@@ -11,7 +11,7 @@ from measurement in the task named.
 | Parameter | Value |
 | --- | --- |
 | Profile ID, version | `0x8002`, 1 (experimental range) |
-| Waveform | DATAC3 and DATAC1, the raw data modes of the codec2 library, 1.2.0 or later (LGPL-2.1), with the library's default clipping and transmit filter |
+| Waveform | DATAC3 and DATAC1, raw data modes of codec2, and C54 and C30, shorter bursts on the carriers of DATAC3; all with codec2's default clipping and transmit filter |
 | MTU | 124 bytes |
 | Maximum discovery frame | 124 bytes |
 | Blocks per burst | 1 |
@@ -20,8 +20,9 @@ from measurement in the task named.
 | Link ARQ | None (record ARQ only) |
 | Soft combining | Not supported |
 
-The waveform is defined by the library's published source. The stored waveform of
-`tests/unit/adapters/datac_waveform.json` pins it (decision 0111).
+The waveforms are defined by the published source of codec2 1.3.0 and the settings of C54 and C30 in decision 0135,
+point 7, with the library of `native/modem` as their implementation. The stored waveforms of
+`tests/unit/adapters/datac_waveform.json` pin them (decision 0111).
 
 ## 2. Modes
 
@@ -29,15 +30,22 @@ The waveform is defined by the library's published source. The stored waveform o
 | --: | --- | --- | --: | --: | --: | --- | --- |
 | 0 | DATAC3 | OFDM, 9 carriers, QPSK, LDPC (2048,1024) | 126 bytes | 296 bit/s | 3.41 s | 1100 to 1900 Hz | Robust mode: discovery, session control, acknowledgements, recovery, QSY, link control; every session starts here |
 | 1 | DATAC1 | OFDM, 27 carriers, QPSK, LDPC (8192,4096) | 510 bytes | 927 bit/s | 4.40 s | 650 to 2350 Hz | Record and datagram frames |
+| 4 | C54 | As mode 0, 21 data frames in a burst | 54 bytes | 171 bit/s | 2.53 s | 1100 to 1900 Hz | In place of mode 0, for what fits |
+| 5 | C30 | As mode 0, 11 data frames in a burst, LDPC (768,256) | 30 bytes | 168 bit/s | 1.43 s | 1100 to 1900 Hz | In place of mode 0, for what fits |
 
 - The net rate counts the block's payload over the whole burst.
 - The audio is sent on upper sideband, so occupied audio is also the occupied bandwidth above the
   dial frequency. It is the band to plan with: it holds 99% of the power, measured on the waveform
   before a radio as 1140 to 1860 Hz and 660 to 2340 Hz and rounded outward to 50 Hz. The modes'
   nominal bandwidths are 500 and 1700 Hz.
-- A channel profile that permits less than 1700 Hz permits mode 0 only.
+- **Modes 4 and 5 stand for the robust mode,** as 11.2 permits: they are at least as reliable. On the bench,
+  over two paths 2 ms apart with a spread of 0.7 Hz, 300 bursts for each figure, 36, 54 and 53% of the
+  bursts of modes 0, 4 and 5 arrive at -2 dB, 73, 79 and 75% at 0 dB and 92, 92 and 93% at 2 dB. A sender uses the
+  shortest of the three whose block holds what it sends.
+- Modes 2 and 3 are not used. A receiver of this version does not listen for them.
+- A channel profile that permits less than 1700 Hz permits modes 0, 4 and 5 only.
 - A receiver accepts a frequency difference of up to 50 Hz between the two stations.
-- Mode 0 is the only mode a station may use before a session exists. A receiver listens for both
+- A station uses only modes 0, 4 and 5 before a session exists. A receiver listens for all four
   modes at all times.
 - DATAC4 is not part of this profile. A more robust mode would have to be the robust mode (11.2),
   so it belongs to a profile of its own.
@@ -71,23 +79,26 @@ The padding is absent when the items fill the block. A sender puts at least one 
 
 Multi-byte fields are big-endian. A receiver skips a link control item with a code it does not
 know. It discards the whole block if the format byte differs, an item is cut off by the end of
-the block, a length is invalid, a rate item's body is not 7 bytes or names an unknown mode, a
+the block, a length is invalid, a rate item's body is not 7 bytes or names another mode than 0 or 1, a
 padding byte is not zero, or there is no item. Each Pyrsos frame keeps its own CRC and is checked as in
 5.4.
 
 One 124-byte frame fits a DATAC3 block, and four fit a DATAC1 block, with a
-rate item beside them. Small frames share a block: a
-RECORD\_ACK and a LINK\_PROBE travel together in one DATAC3 burst.
+rate item beside them. The longest frame is 52 bytes in a C54 block and 28 bytes in a C30 block. Small frames
+share a block: a RECORD\_ACK and a LINK\_PROBE travel together in one burst.
 
 ## 4. Which mode carries what
 
 1. Discovery frames, session control, RECORD\_ACK, LINK\_PROBE, RESUME, QSY frames and all link
-   control items use mode 0 (11.2).
+   control items use mode 0, 4 or 5 (11.2).
 2. RECORD\_SINGLE, RECORD\_FRAGMENT and DATAGRAM frames use mode 0, or mode 1 once the receiver has
    asked for it (section 6) and if the channel profile permits it. Frames of several sessions share
    a mode 1 block only if all of those sessions send in mode 1.
 3. In mode 1, frames that would fit one DATAC3 block still go in mode 0: the burst is shorter and
    more robust.
+4. A burst in mode 0 goes in mode 5 or 4 instead when its frames, and the rate items sent with them, fit
+   that block: in the shorter of those they fit. Rate items that are due are counted first, so a short
+   frame with one may take the longer burst.
 
 ## 5. Half-duplex timing
 
@@ -98,7 +109,7 @@ RECORD\_ACK and a LINK\_PROBE travel together in one DATAC3 burst.
 | Turnaround guard | 300 ms (*provisional*, T7.10) |
 | Decoding | A block is delivered within 200 ms after its burst ends; mostly 50 to 70 ms, at most 101 ms, measured without a sound device |
 | Response after POLL | Within 1 s of reception, after the guard |
-| Airtime in the QSY transition delay (12.3) | A robust burst with PTT on, 3.5 s |
+| Airtime in the QSY transition delay (12.3) | The longest robust burst with PTT on, 3.5 s |
 | Initial record ACK timeout | 10 s, then adapted from measured round trips as in A.4 (decision 0123) |
 
 Timing events are the end of the burst's audio for transmission and the delivery of its block for
@@ -110,6 +121,7 @@ that has not declared it does not offer QSY.
 Each direction of a session has its own mode, and the station that receives it decides which. It
 says so with rate items in the mode 0 blocks it sends the peer anyway, such as its acknowledgements.
 A change of mode therefore takes no burst of its own. The numbers are first values, checked with many stations in simulation (decision 0123).
+The ladder is modes 0 and 1. In this section a block in mode 4 or 5 counts as one in mode 0.
 
 - **A rate item belongs to the session it names,** and is sent only in a block that also carries a
   frame of that session. A station ignores an item without such a frame of one of its open sessions.
@@ -135,7 +147,7 @@ A change of mode therefore takes no burst of its own. The numbers are first valu
   holds for a session when the channel profile no longer permits its mode.
 - Frames not yet sent when the mode changes are packed into blocks again. Their bytes never change.
 
-A receiver listens in both modes at all times, so mode 0 stays usable throughout.
+A receiver listens in every mode at all times, so mode 0 stays usable throughout.
 
 The ratios here and in section 7 are the modem's own estimate in 3 kHz. It reads low, the more so the
 stronger the signal: on the bench without fading, a true 3, 8 and 15 dB reads as about 1, 5 and 8 dB
@@ -154,5 +166,5 @@ No quality class is reported: it would be one for the whole station, while each 
 ## 8. Test data
 
 `vectors/pyrsos-datac-vectors.json` holds valid and invalid blocks, made by a generator that does
-not use the reference implementation. `python -m tests.datac_bench` measures both modes on the
+not use the reference implementation. `python -m tests.datac_bench` measures its modes on the
 audio channel of decision 0111.

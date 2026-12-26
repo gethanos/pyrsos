@@ -19,12 +19,16 @@ BLOCKS_PER_BURST: Final = 1
 ANTI_REPLAY_WINDOW: Final = 64
 ACK_INITIAL_MS: Final = 10_000  # until a round trip was measured
 ROBUST_MODE: Final = 0
+# What stands for the robust mode (spec 11.2), the shortest burst first: the same
+# carriers and at least as reliable, for fewer bytes (decision 0136).
+ROBUST_BURSTS: Final = (5, 4, ROBUST_MODE)
+LADDER: Final = (ROBUST_MODE, 1)  # what rate control chooses from (profile section 6)
 PTT_ON_MS: Final = 50  # silence before the burst, while the radio starts to transmit
 
 
 @dataclass(frozen=True, slots=True)
 class Mode:
-    """One mode of the ladder."""
+    """One mode: its waveform, and what a burst of it takes."""
 
     waveform: DatacMode
     burst_ms: int
@@ -39,4 +43,6 @@ class Mode:
 MODES: Final = {
     0: Mode(DatacMode.DATAC3, 3_410, (1_100, 1_900)),
     1: Mode(DatacMode.DATAC1, 4_400, (650, 2_350)),
+    4: Mode(DatacMode.C54, 2_530, (1_100, 1_900)),
+    5: Mode(DatacMode.C30, 1_430, (1_100, 1_900)),
 }

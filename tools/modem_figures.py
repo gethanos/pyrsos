@@ -3,9 +3,10 @@
 
 Bursts of both Pyrsos-DATAC modes go through the audio channel to the modem's receivers:
 one at a time over a range of signal-to-noise ratios, and two that overlap, over
-their order, their distance in time and the difference of their strength. Each is
-measured on a steady path and on one that fades (two paths 2 ms apart, 0.7 Hz). The counts
-go to a file that ``pyrsos.sim.modemmodel`` reads.
+their order, their distance in time and the difference of their strength. The adapter of
+a station that hears a burst says when its busy detector notices it. Each is
+measured on a steady path and on one that fades (two paths 2 ms apart, 0.7 Hz). The
+figures go to a file that ``pyrsos.sim.modemmodel`` reads.
 
     uv run python tools/modem_figures.py tests/data/datac-figures.json
 
@@ -26,9 +27,16 @@ from pathlib import Path
 from typing import Any
 
 from pyrsos.adapters.datac import profile
+from pyrsos.adapters.datac.adapter import DatacAdapter
 from pyrsos.adapters.datac.codec2 import SAMPLE_RATE, Codec2
 from pyrsos.adapters.datac.receiver import ModeReceiver
+from pyrsos.gateway.txcontrol import run_now
+from pyrsos.link_api import AdapterEvent, Health, HealthEvent
 from pyrsos.sim.audio import AudioChannel, AudioPath, Multipath
+from pyrsos.sim.audiobench import OUTPUT_LATENCY_MS, AudioBench
+from pyrsos.sim.clock import StationClock
+from pyrsos.sim.modemmodel import NEVER
+from pyrsos.sim.runner import Simulation
 
 FADES = Multipath(2.0, 0.7071)
 RATIOS_DB = (-6, -4, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30)
@@ -39,6 +47,8 @@ QUIET = 8_000  # samples before a burst
 PER_MS = SAMPLE_RATE // 1_000
 ALONE_TRIALS = {False: 40, True: 80}
 PAIR_TRIALS = {False: 8, True: 16}
+SENSED_DB = (0, 2, 5, 6, 8, 10, 12, 15, 20)
+SENSED_TRIALS = {False: 30, True: 120}  # a deep fade at the start is rare
 FIRST_DB = {False: 15.0, True: 12.0}  # the first burst's ratio when two overlap
 
 
@@ -102,12 +112,47 @@ def overlapped(
     return counts
 
 
+def noticed_after(library: Codec2, fading: bool, mode: int, ratio_db: int, seed: int) -> int:
+    """How long after its start one burst was reported as a busy channel, in ms."""
+    sim, channel = Simulation(seed), AudioChannel(seed)
+    channel.set_path("X", "R", AudioPath(ratio_db, FADES if fading else None))
+    bench, clock = AudioBench(sim, channel), StationClock(sim)
+    device = bench.device("R", clock)
+    adapter = DatacAdapter(
+        clock, device, lambda call: sim.schedule(sim.now_ms, call), library=lambda: library
+    )
+    busy: list[int] = []
+
+    def noted(event: AdapterEvent) -> None:
+        if isinstance(event, HealthEvent) and event.health is Health.BUSY:
+            busy.append(sim.now_ms)
+
+    device.listener, adapter.listener = adapter, noted
+    run_now(adapter.open(profile.PROFILE))
+    modem = library.modem(profile.MODES[mode].waveform)
+    block = random.Random(seed).randbytes(profile.MODES[mode].waveform.payload_bytes)
+    sim.run(until_ms=8_000 + 37 * seed)  # the detector knows its noise floor by then
+    start = sim.now_ms + OUTPUT_LATENCY_MS
+    bench.carry("X", start, modem.modulate(block))
+    modem.close()
+    sim.run(until_ms=start + profile.MODES[mode].burst_ms)
+    run_now(adapter.close())
+    return next((at - start for at in busy if at >= start), NEVER)
+
+
+def sensed(library: Codec2, fading: bool, mode: int, ratio_db: int) -> list[int]:
+    seeds = range(1, SENSED_TRIALS[fading] + 1)
+    return sorted(noticed_after(library, fading, mode, ratio_db, seed) for seed in seeds)
+
+
 def cells() -> Iterator[tuple[str, tuple[int, ...]]]:
     """Every measurement: its name in the file and its arguments."""
     for fading in (0, 1):
         for mode in profile.MODES:
             for ratio in RATIOS_DB:
                 yield f"alone {fading} {mode} {ratio}", (fading, mode, ratio)
+            for ratio in SENSED_DB:
+                yield f"sensed {fading} {mode} {ratio}", (fading, mode, ratio)
         for first in profile.MODES:
             for second in profile.MODES:
                 for later in LATER_MS:
@@ -121,6 +166,8 @@ def measure(library: Codec2, name: str, args: tuple[int, ...]) -> list[Any]:
     fading, *rest = args
     if name.startswith("alone"):
         return alone(library, bool(fading), *rest)
+    if name.startswith("sensed"):
+        return sensed(library, bool(fading), *rest)
     return overlapped(library, bool(fading), *rest)
 
 

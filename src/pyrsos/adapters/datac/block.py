@@ -13,7 +13,7 @@ import struct
 from dataclasses import dataclass
 from typing import TypeAlias
 
-from pyrsos.adapters.datac.profile import MODES, MTU
+from pyrsos.adapters.datac.profile import LADDER, MODES, MTU
 
 FORMAT = 0x51
 _CONTROL = 0x80  # codes from here on are link control items
@@ -121,5 +121,5 @@ def _decode_rate(code: RateCode, body: bytes) -> RateItem:
 
 
 def _check_modes(item: RateItem) -> None:
-    if item.current_mode not in MODES or item.requested_mode not in MODES:
-        raise BlockError(f"unknown mode in {item.current_mode} to {item.requested_mode}")
+    if item.current_mode not in LADDER or item.requested_mode not in LADDER:
+        raise BlockError(f"no mode of the ladder in {item.current_mode} to {item.requested_mode}")

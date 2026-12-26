@@ -110,7 +110,7 @@ def test_K04_the_first_fast_bursts_lost_then_a_change_of_channel() -> None:
     modes = [mode for _, mode in sent]
     first = modes.index(1)
     assert modes[first : first + UNANSWERED] == [1] * UNANSWERED and lost == UNANSWERED
-    assert modes[first + UNANSWERED] == 0  # back, and heard
+    assert modes[first + UNANSWERED] in profile.ROBUST_BURSTS  # back, and heard
     again = first + UNANSWERED + modes[first + UNANSWERED :].index(1)
     assert again < len(modes)
     assert any("confirmed" in what for _, what in a.adapter.rate.log)
@@ -128,7 +128,8 @@ def test_K04_the_first_fast_bursts_lost_then_a_change_of_channel() -> None:
     before = len(sent)
     send(sim, a, key, [600], lambda: len(outcomes(a)) == 3)
     assert outcomes(a)[-1] == "accepted"
-    assert {mode for _, mode in sent[before:]} == {0}
+    modes = [mode for _, mode in sent[before:]]
+    assert 0 in modes and set(modes) <= set(profile.ROBUST_BURSTS)  # the rest in a short one
     assert a.port.violations == b.port.violations == []
 
 
@@ -142,7 +143,7 @@ def test_an_uneven_link_is_fast_one_way_only() -> None:
     assert peer is not None
     send(sim, b, peer.key, [900], lambda: len(outcomes(b)) == 1)
     assert outcomes(a) == ["accepted"] * 2 and outcomes(b) == ["accepted"]
-    assert 1 in {mode for _, mode in from_a} and {mode for _, mode in from_b} == {0}
+    assert 1 in {mode for _, mode in from_a} and 1 not in {mode for _, mode in from_b}
 
 
 # ------------------------------------------------------------- the adapter alone
@@ -159,6 +160,7 @@ def test_rate_items_ride_on_a_robust_burst_and_count_only_with_their_session() -
     sim, a, b = linked()
     for transaction, expected in ((9, 1), (10, 0)):  # next to a frame of its session, or not
         request = RateItem(RateCode.REQUEST, SID, transaction, 0, 1)
+        a.adapter.rate.due = lambda session_id: 1  # type: ignore[method-assign]
         a.adapter.rate.take_items = lambda session_id, r=request: (r,)  # type: ignore[method-assign]
         a.submit(RECORD)
         sim.run(until_ms=sim.now_ms + 5_000)
@@ -168,8 +170,48 @@ def test_rate_items_ride_on_a_robust_burst_and_count_only_with_their_session() -
         b.adapter.link_of = lambda frame: LinkFrame(SID + 1, True, True)
 
 
+def test_a_short_burst_grows_for_a_rate_item_and_keeps_to_the_time_reserved() -> None:
+    # Decision 0136: what goes with the frame counts for the mode. What becomes due after
+    # the time was reserved waits, since the watchdog would end a longer burst.
+    sim, a, b = linked()
+    small = bytes([1]) * 24
+    job = TxJob((small,), robust=True, pollable_last=False)
+    asks = a.adapter.rate
+    assert a.adapter.airtime_ms(job) == 50 + profile.MODES[5].burst_ms
+    for _ in range(4):
+        asks.data(SID, 0, 9.0)
+    assert asks.due(SID) == 1
+    a.submit_job(job)  # reserved before
+    sim.run(until_ms=sim.now_ms + 5_000)
+    assert [f.mode for f in b.frames()] == [5]
+    assert asks.due(SID) == 1 and b.adapter.rate.mode(SID) == 0
+
+    again = TxJob((small,), robust=True, pollable_last=False)
+    assert a.adapter.airtime_ms(again) == 50 + profile.MODES[4].burst_ms
+    a.submit_job(again)
+    sim.run(until_ms=sim.now_ms + 5_000)
+    assert [f.mode for f in b.frames()] == [5, 4]
+    assert b.adapter.rate.mode(SID) == 1  # the request arrived
+
+
+def test_short_bursts_count_for_the_rate_as_the_robust_mode() -> None:
+    sim, a, b = linked()
+    for _ in range(4):
+        a.submit(bytes([1]) * 20)
+        sim.run(until_ms=sim.now_ms + 3_000)
+    assert {f.mode for f in b.frames()} == {5}
+    (item,) = b.adapter.rate.take_items(SID)
+    assert (item.code, item.current_mode, item.requested_mode) == (RateCode.REQUEST, 0, 1)
+    # One that does not decode says nothing about the fast mode.
+    b.adapter.rate.data(SID, 1, 9.0)
+    for _ in range(3):
+        b.adapter._burst(5, Received(None, 0, 9.0), sim.now_ms)
+    assert b.adapter.rate._links[SID].receiving.asked is None
+
+
 def test_rate_items_wait_when_the_block_is_full() -> None:
     sim, a, b = linked()
+    a.adapter.rate.due = lambda session_id: 1  # type: ignore[method-assign]
     asked = []
     a.adapter.rate.take_items = lambda session_id: asked.append(1) or ()  # type: ignore[method-assign]
     a.submit(bytes(124))

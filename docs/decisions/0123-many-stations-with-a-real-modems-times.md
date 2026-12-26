@@ -40,4 +40,5 @@ computing. That is enough to check something, and too slow for hundreds of runs.
    weak burst of one peer would hold back what the station has for another. The rate control already looks at each
    session by itself. Reporting it changed nothing in the runs.
 
-The results are in the [report](../reports/m7-many-stations.md).
+The results are in the [report](../reports/m7-many-stations.md). *Changed in 0136: the model draws the busy detector's
+delays from measured ones, and has the figures of four modes.*

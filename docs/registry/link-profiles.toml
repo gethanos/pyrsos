@@ -66,6 +66,20 @@ payload_bytes = 510
 burst_ms = 4400
 audio_hz = [650, 2350]
 
+[[profile.mode]]               # 4 and 5 stand for the robust mode (spec 11.2)
+mode = 4
+name = "C54"
+payload_bytes = 54
+burst_ms = 2530
+audio_hz = [1100, 1900]
+
+[[profile.mode]]
+mode = 5
+name = "C30"
+payload_bytes = 30
+burst_ms = 1430
+audio_hz = [1100, 1900]
+
 [[profile]]                    # for tests only: no document defines it for use on the air
 id = 0x8003
 version = 1

@@ -135,12 +135,12 @@ and has no modem yet. `main` has the first one.
 | **Protocol** | Sessions, reliable records, datagrams, flow control and recovery work, tested over thousands of simulated runs. Two independent codecs, in Python and Rust, agree on every golden vector |
 | **Pyrsos-IM** | Messaging between two gateways, with a web interface and an API. Each message is stored once, across lost links and restarts |
 | **Station setup** | In the browser or a terminal, on Linux: choose the radio, enter the callsign, press **Set up**. 23 radio profiles, and any other radio Hamlib supports by hand. Verified on hardware so far: the [Xiegu G90](docs/radios/xiegu-g90.md) |
-| **First modem** | [Pyrsos-DATAC](docs/profiles/pyrsos-datac.md), an open modem built on the codec2 data waveforms; experimental. Two gateways exchange messages through it in simulation, and it has transmitted through a real radio |
+| **First modem** | [Pyrsos-DATAC](docs/profiles/pyrsos-datac.md), an open modem built on the codec2 data waveforms, with short bursts for calls and acknowledgements; experimental. Two gateways exchange messages through it in simulation, and it has transmitted through a real radio |
 | **At the radio** | The gateway controls PTT and checks its release, pauses while the dial is elsewhere, and has Tune, Pause, Stop and Recover on its page. A lost sound card, a pulled USB cable and a killed gateway were tested on the G90 during a transmission |
-| **Many stations** | Twelve busy stations on one calling frequency, each pair moving to a frequency of its own: 97.1% of the records are accepted on steady paths and 94.2% on fading ones, in simulation. The target is 99% ([report](docs/reports/m7-many-stations.md)) |
+| **Many stations** | Twelve busy stations on one calling frequency, each pair moving to a frequency of its own: 99.8% of the records are accepted on steady paths and 99.4% on fading ones, in simulation; without a move, 91.2% and 83.7% ([report](docs/reports/m7-many-stations.md)) |
 
-**Next:** shorter bursts for calls and acknowledgements, a narrow mode, a message between two
-real radios, and Windows with a real radio. The [task
+**Next:** a narrow mode for the modem, a message between two real radios, and Windows with a
+real radio. The [task
 plan](docs/guide/pyrsos-guide-v1.0.md#8-task-plan) has the details, and the [decision
 notes](docs/decisions/) the reasons.
 

@@ -13,7 +13,7 @@ import numpy as np
 
 from pyrsos.adapters.datac import profile
 from pyrsos.adapters.datac.adapter import DatacAdapter
-from pyrsos.adapters.datac.block import FORMAT
+from pyrsos.adapters.datac.block import FORMAT, room
 from pyrsos.adapters.datac.busy import BusyDetector
 from pyrsos.adapters.datac.codec2 import Codec2, Codec2Error
 from pyrsos.codec import decode_envelope
@@ -48,6 +48,7 @@ S = JobState
 SENT = [S.ACCEPTED, S.QUEUED, S.TX_STARTED, S.TX_COMPLETED, S.COMPLETED]
 RECORD = frame(by_id("V-RECORD-SINGLE-IM-001"))
 BEACON = frame(by_id("V-BEACON-001"))
+LONGEST = bytes([7]) * profile.MTU  # which only the robust mode itself carries
 POOR = Multipath(delay_ms=2.0, spread_hz=0.7071)
 
 
@@ -76,7 +77,9 @@ class Station:
         self.log.append(event)
 
     def submit(self, *frames: bytes, robust: bool = True) -> int:
-        job = TxJob(frames, robust=robust, pollable_last=False)
+        return self.submit_job(TxJob(frames, robust=robust, pollable_last=False))
+
+    def submit_job(self, job: TxJob) -> int:
         job_id, violation = run_now(
             submit_job(self.adapter, self.tracker, job, self.clock.monotonic_ms())
         )
@@ -133,9 +136,31 @@ def test_a_faster_burst_carries_four_of_the_longest_frames() -> None:
     sim, a, b = two(data_mode=1)
     full = [bytes([i]) * profile.MTU for i in range(1, 5)]
     a.submit(*full, robust=False)
-    a.submit(RECORD, robust=True)  # control stays in the robust mode
+    a.submit(LONGEST, robust=True)  # control stays in the robust mode
     sim.run(until_ms=14_000)
-    assert [(f.data, f.mode) for f in b.frames()] == [*((f, 1) for f in full), (RECORD, 0)]
+    assert [(f.data, f.mode) for f in b.frames()] == [*((f, 1) for f in full), (LONGEST, 0)]
+
+
+@pytest.mark.parametrize(
+    ("sizes", "mode"),
+    [((28,), 5), ((29,), 4), ((52,), 4), ((53,), 0), ((10, 17), 5), ((10, 18), 4), ((124,), 0)],
+)
+def test_a_robust_burst_goes_in_the_shortest_mode_that_holds_it(
+    sizes: tuple[int, ...], mode: int
+) -> None:
+    # Decision 0136. The airtime and the band that are asked for are that mode's.
+    sim, a, b = two()
+    sent = [random.Random(n).randbytes(size) for n, size in enumerate(sizes)]
+    job = TxJob(tuple(sent), robust=True, pollable_last=False)
+    assert a.adapter.airtime_ms(job) == 50 + profile.MODES[mode].burst_ms
+    assert a.adapter.audio_hz(job) == profile.MODES[mode].audio_hz
+    job_id = a.submit(*sent)
+    sim.run(until_ms=8_000)
+    assert [(f.data, f.mode) for f in b.frames()] == [(data, mode) for data in sent]
+    started, completed = (e.at_ms for e in a.jobs(job_id)[2:4])
+    assert abs(completed - started - profile.MODES[mode].burst_ms) <= 10
+    # No other mode's receiver took the burst for one of its own.
+    assert not [e for e in b.log if isinstance(e, RxFailure)]
 
 
 def test_a_job_no_block_can_carry_fails_and_the_next_one_goes_out() -> None:
@@ -227,7 +252,7 @@ def test_a_burst_sent_while_the_receiver_sends_is_lost_and_later_ones_are_not() 
 def test_a_burst_that_does_not_decode_is_a_failure_with_its_mode() -> None:
     sim, a, b = two(snr_db=-4.5)
     for _ in range(4):
-        a.submit(RECORD)
+        a.submit(LONGEST)
     sim.run(until_ms=20_000)
     failures = [e for e in b.log if isinstance(e, RxFailure)]
     assert failures and all(f.mode == 0 for f in failures)
@@ -246,13 +271,13 @@ def test_a_block_that_breaks_the_profile_is_a_failure() -> None:
 
 def test_metrics_follow_each_burst() -> None:
     sim, a, b = two(snr_db=6.0)
-    a.submit(RECORD)
+    a.submit(LONGEST)
     sim.run(until_ms=8_000)
     (m,) = [e for e in b.log if isinstance(e, Metrics)]
     (f,) = b.frames()
     assert (m.at_ms, m.decode_ok, m.decode_fail, m.mode) == (f.at_ms, 1, 0, 0)
     assert m.bandwidth_hz == 800 and m.quality is None
-    assert m.goodput_bps == pytest.approx(len(RECORD) * 8 / 60)
+    assert m.goodput_bps == pytest.approx(len(LONGEST) * 8 / 60)
     # The modem's estimate for 6 dB is 3.6 in 3 kHz, so 4.4 in 2500 Hz (decision 0113).
     assert m.snr_db == f.snr_db == pytest.approx(4.4, abs=0.8) and not m.measured
     sim.run(until_ms=70_000)
@@ -363,6 +388,7 @@ def test_events_can_be_read_as_a_stream_that_ends_with_close() -> None:
 def test_received_frames_are_reported_within_the_declared_bound(
     mode: int, multipath: Multipath | None
 ) -> None:
+    data = RECORD[: min(len(RECORD), room(mode) - 1)]
     decl = two()[1].adapter.capabilities.timing
     assert decl.measured and decl.meets(2_000)
     late = []
@@ -370,7 +396,7 @@ def test_received_frames_are_reported_within_the_declared_bound(
         sim, a, b = two(10.0, multipath, seed, data_mode=mode)
         for i in range(3):
             sim.run(until_ms=2_000 + 9_000 * i + random.Random(seed * 10 + i).randrange(PIECE_MS))
-            job, before = a.submit(RECORD, robust=False), len(b.frames())
+            job, before = a.submit(data, robust=False), len(b.frames())
             sim.run(until_ms=sim.now_ms + 8_000)
             for f in b.frames()[before:]:  # none, if it faded
                 late.append(f.at_ms - a.jobs(job)[3].at_ms)

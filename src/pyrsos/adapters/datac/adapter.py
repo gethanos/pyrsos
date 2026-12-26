@@ -14,7 +14,8 @@ keeps the receivers' time.
 The mode of data frames is the rate control's choice for their session
 (``rate.py``; decision 0116). It needs ``link_of``, with which the station says
 what a frame is; without it data goes in ``data_mode``. The frames of one job
-share a burst, and rate items join a robust one where there is room.
+share a burst, and rate items join a robust one where there is room. A robust burst
+goes in the shortest mode that holds it (decision 0136).
 """
 
 from __future__ import annotations
@@ -118,6 +119,7 @@ class DatacAdapter(SoundAdapter):
         self._heard = 0  # samples given to the receivers
         self._deaf = False  # the last sound came while transmitting
         self._playing_data: tuple[int, list[LinkFrame]] = (0, [])  # its mode and data frames
+        self._reserved: tuple[TxJob, int] | None = None  # the job last asked about, its mode
         self._overlap = False  # bursts overlapped since the channel was last clear of them
         self._ok = self._failed = 0
 
@@ -161,12 +163,15 @@ class DatacAdapter(SoundAdapter):
 
     def airtime_ms(self, job: TxJob) -> int:
         """How long the job keeps the radio transmitting, in the mode it would go in
-        now."""
-        return profile.PTT_ON_MS + profile.MODES[self._mode(job)].burst_ms
+        now. If this job is played next it does go in that mode, whatever is heard
+        meanwhile: the watchdog ends the transmission after the time reserved for it."""
+        mode = self._burst_mode(job)
+        self._reserved = job, mode
+        return profile.PTT_ON_MS + profile.MODES[mode].burst_ms
 
     def audio_hz(self, job: TxJob) -> tuple[int, int]:
         """The band the job occupies above the dial, in the mode it would go in now."""
-        return profile.MODES[self._mode(job)].audio_hz
+        return profile.MODES[self._burst_mode(job)].audio_hz
 
     def _links(self, frames: Iterable[Item]) -> list[LinkFrame]:
         """The frames of this station's sessions. One whose link was lost starts from
@@ -180,6 +185,7 @@ class DatacAdapter(SoundAdapter):
         return links
 
     def _mode(self, job: TxJob) -> int:
+        """The mode of the ladder the job goes in."""
         if job.robust:
             return profile.ROBUST_MODE
         if self.link_of is None:
@@ -194,35 +200,51 @@ class DatacAdapter(SoundAdapter):
         return mode
 
     def _sound(self, job: TxJob) -> bytes:
-        mode = self._mode(job)
+        reserved, self._reserved = self._reserved, None
+        same = reserved is not None and reserved[0] is job
+        mode = reserved[1] if reserved is not None and same else self._burst_mode(job)
+        links = self._links(job.frames)
+        items: tuple[Item, ...] = job.frames
+        if mode in profile.ROBUST_BURSTS:
+            for session_id in self._speaks_for(job.frames, links, mode):
+                items += self.rate.take_items(session_id)
         try:
-            block = encode_block(mode, job.frames)
+            block = encode_block(mode, items)
         except BlockError:
             raise NoSound(ErrorCategory.CONFIG) from None
-        links = self._links(job.frames)
-        if mode == profile.ROBUST_MODE:
-            block = self._with_rate_items(job.frames, links) or block
         self._playing_data = (mode, [link for link in links if link.data])
         return self._modulators[mode].modulate(block)
 
-    def _with_rate_items(self, frames: tuple[bytes, ...], links: list[LinkFrame]) -> bytes | None:
-        """The robust block with what there is to say to these sessions' peers, as far
-        as there is room; None if nothing."""
-        items: tuple[Item, ...] = frames
-        free = room(profile.ROBUST_MODE) - sum(map(item_size, frames))
+    def _speaks_for(
+        self, frames: tuple[bytes, ...], links: list[LinkFrame], mode: int
+    ) -> list[int]:
+        """The sessions of these frames, as far as a block of ``mode`` has room for the rate
+        items due to their peers. One with nothing due is among them, since a request
+        without an answer is given up as its next block goes out."""
+        free = room(mode) - sum(map(item_size, frames))
+        sessions = []
         for session_id in dict.fromkeys(link.session_id for link in links):
-            if free < 2 * RATE_ITEM_SIZE:  # both kinds may be due at once
+            free -= RATE_ITEM_SIZE * self.rate.due(session_id)
+            if free < 0:
                 break
-            said = self.rate.take_items(session_id)
-            items += said
-            free -= sum(map(item_size, said))
-        return None if items is frames else encode_block(profile.ROBUST_MODE, items)
+            sessions.append(session_id)
+        return sessions
+
+    def _burst_mode(self, job: TxJob) -> int:
+        """The mode the job's burst goes in, with the rate items that go with it: for the
+        robust mode the shortest burst that holds them."""
+        mode = self._mode(job)
+        if mode != profile.ROBUST_MODE:
+            return mode
+        said = self._speaks_for(job.frames, self._links(job.frames), mode)
+        size = sum(map(item_size, job.frames)) + RATE_ITEM_SIZE * sum(map(self.rate.due, said))
+        return next((m for m in profile.ROBUST_BURSTS if size <= room(m)), mode)
 
     def _sent(self) -> None:
         mode, data = self._playing_data
         for session_id in {link.session_id for link in data}:
             polls = any(link.polls for link in data if link.session_id == session_id)
-            self.rate.sent(session_id, mode, polls)
+            self.rate.sent(session_id, _ladder(mode), polls)
 
     # --------------------------------------------------------------- receiving
 
@@ -279,7 +301,7 @@ class DatacAdapter(SoundAdapter):
             if isinstance(item, RateItem) and item.session_id in sessions:
                 self.rate.item(item)
         for session_id in {link.session_id for link in links if link.data}:
-            self.rate.data(session_id, mode, snr_db)
+            self.rate.data(session_id, _ladder(mode), snr_db)
 
     def _burst(self, mode: int, burst: Received, at_ms: int) -> None:
         snr_db = round(burst.snr_db + SNR_TO_2500_HZ_DB, 1)
@@ -289,7 +311,7 @@ class DatacAdapter(SoundAdapter):
             items = None
         if items is None:
             self._failed += 1
-            self.rate.failed(mode, self._overlap)
+            self.rate.failed(_ladder(mode), self._overlap)
             self._emit(RxFailure(mode, at_ms))
         else:
             self._ok += 1
@@ -343,6 +365,11 @@ class DatacAdapter(SoundAdapter):
             receiver.close()
         self._modulators.clear()
         self._receivers.clear()
+
+
+def _ladder(mode: int) -> int:
+    """The mode of rate control's ladder that a burst's mode stands for."""
+    return profile.ROBUST_MODE if mode in profile.ROBUST_BURSTS else mode
 
 
 def _fits(mode: int, frames: tuple[bytes, ...]) -> bool:

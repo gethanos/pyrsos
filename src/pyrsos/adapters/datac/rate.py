@@ -6,6 +6,9 @@ receives it. That station has two things to say, RATE_REQUEST and RATE_CONFIRM,
 and says them in the robust blocks it sends the peer anyway, so a change of mode
 costs no burst. The sender answers with its next data block, in the new mode.
 
+It knows the two modes of the ladder. A short robust burst counts as the robust mode
+here, whichever it was (decision 0136).
+
 One ``RateControl`` serves every session of a station. It knows no frames and no
 time: the adapter tells it what was sent and received.
 """
@@ -16,7 +19,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from pyrsos.adapters.datac.block import RateCode, RateItem
-from pyrsos.adapters.datac.profile import MODES, ROBUST_MODE
+from pyrsos.adapters.datac.profile import LADDER, ROBUST_MODE
 
 FAST_MODE = 1
 
@@ -68,7 +71,7 @@ class _Link:
 class RateControl:
     def __init__(self) -> None:
         self._links: dict[int, _Link] = {}
-        self._permitted = frozenset(MODES)
+        self._permitted = frozenset(LADDER)
         self.log: list[tuple[int, str]] = []  # (Session ID, what changed)
 
     def _link(self, session_id: int) -> _Link:
@@ -81,7 +84,7 @@ class RateControl:
     def permit(self, modes: frozenset[int]) -> None:
         """The modes the channel profile in use permits. Every session leaves the
         others at once, and starts again from the robust mode."""
-        self._permitted = modes | {ROBUST_MODE}
+        self._permitted = (modes | {ROBUST_MODE}) & set(LADDER)
         for session_id, link in self._links.items():
             if link.sending.mode not in self._permitted or link.receiving.asked is not None:
                 self.restart(session_id)
@@ -195,6 +198,14 @@ class RateControl:
     def _ask(r: _Receiving, mode: int) -> None:
         r.transaction = (r.transaction + 1) % 256
         r.asked, r.tries = mode, 0
+
+    def due(self, session_id: int) -> int:
+        """How many items ``take_items`` would give now."""
+        link = self._links.get(session_id)
+        if link is None:
+            return 0
+        r = link.receiving
+        return (r.confirms > 0) + (r.asked is not None and r.tries < TRIES)
 
     def take_items(self, session_id: int) -> tuple[RateItem, ...]:
         """What this station has to say to the peer in the robust block it is about to
