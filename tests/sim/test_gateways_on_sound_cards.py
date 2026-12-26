@@ -725,7 +725,7 @@ def test_the_levels_are_set_in_a_terminal(server: SoundServer, tmp_path: Path) -
         assert status == 0 and not answers, text
         assert radio.mode == "2" and radio.heard.count("TX") == 3, text
         assert not radio.transmitting
-    assert text.count("  Sent.") == 3 and "The level is set, for the power" in text, text
+    assert text.count("  Sent.") == 3 and "Done: 16 %, about 7.5 W." in text, text
     with Store(tmp_path / "a/gateway.sqlite3") as store:
         assert store.levels() == (Loudness().louder(Loudness().start, 3), None)
         assert store.working_frequency() == (14_074_000, "USB") and not store.paused()

@@ -139,13 +139,18 @@ class TransmitCheck:
         self.level = loudness.start
         self.state = "asking"  # "done", "too_loud", "no_power"
         self._silent = False  # the burst before the first power showed none
-        self._clean: list[int] = []  # the levels whose power rose as it should, in order
+        self._clean: dict[int, float] = {}  # the levels whose power rose as it should: watts
         self._gain_db = -math.inf  # the most power for a level, among those
 
     @property
     def first(self) -> bool:
         """No power was seen yet, so there is nothing to compare the next burst with."""
         return not self._clean
+
+    @property
+    def watts(self) -> float | None:
+        """What the operator read at the present level; None if that was not tried."""
+        return self._clean.get(self.level)
 
     def answer(self, watts: float) -> None:
         """The highest power the last burst showed; 0: none at all."""
@@ -157,7 +162,7 @@ class TransmitCheck:
                 self._limited()
                 return
             self._gain_db = max(self._gain_db, gain_db)
-            self._clean.append(self.level)
+            self._clean[self.level] = watts
         else:
             self._silent = self._silent or self.first
         if self.loudness.db[self.level] == 0:
@@ -166,14 +171,14 @@ class TransmitCheck:
             self.level = self.loudness.louder(self.level, SEARCH_DB if self.first else RISE_DB)
 
     def _limited(self) -> None:
-        lowest = self._clean[0]
+        lowest = min(self._clean)
         if len(self._clean) > 1:
-            self.level, self.state = self._clean[-1], "done"
+            self.level, self.state = max(self._clean), "done"
         elif self._silent:
             self.level, self.state = self.loudness.quieter(lowest, RISE_DB), "done"
         elif lowest > self.loudness.lowest:
             self.level = self.loudness.quieter(lowest, BACK_DB)
-            self._clean, self._gain_db = [], -math.inf
+            self._clean, self._gain_db = {}, -math.inf
         else:
             self.state = "too_loud"
 

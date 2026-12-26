@@ -624,14 +624,15 @@ def test_the_operator_moves_a_session_and_is_told_what_happened(demo) -> None:  
 
         a.evaluate("openPeer('QD1ABC')")
         assert a.is_hidden("#moveform") and a.is_hidden("#movestate")
+        assert a.inner_text("#movebutton") == "QSY"
         a.click("#movebutton")
         a.fill("#movekhz", "14116.5")
         a.click("#moveform button[type=submit]")
-        says("Asking QD1ABC to go to 14116.5 kHz")
+        says("Asking QD1ABC to QSY to 14116.5 kHz")
         assert asked == [{"frequencies_hz": [14_116_500]}]
         assert a.is_hidden("#movebutton") and a.is_hidden("#moveform")
         event("qsy_rendezvous_failed")
-        says("The move to 14116.5 kHz didn't work. Going back")
+        says("The QSY to 14116.5 kHz didn't work. Going back")
         assert a.is_hidden("#movebutton")
         event("link_lost")
         event("resumed")
@@ -681,7 +682,7 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
         {"state": "asking", "first": True, "sent": True, "level": 30},
         {"state": "asking", "first": False, "sent": False, "level": 40},
         {"state": "asking", "first": False, "sent": True, "level": 40},
-        {"state": "done", "first": False, "sent": None, "level": 30},
+        {"state": "done", "first": False, "sent": None, "level": 30, "power_w": 7.5},
     ]
 
     def status(route: Any) -> None:
@@ -770,8 +771,10 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
         a.locator("#checktext", has_text="What was the highest power?").wait_for(timeout=10_000)
         assert a.input_value("#power") == ""
         a.click("#powernone")
-        a.locator("#checktext", has_text="Done. The level is set").wait_for(timeout=10_000)
-        assert checks == [None, 4.5, "again", 0] and "%" not in a.inner_text("#check")
+        a.locator("#checktext", has_text="Done: 30 %, about 7.5 W. If you change").wait_for(
+            timeout=10_000
+        )
+        assert checks == [None, 4.5, "again", 0]
         assert a.evaluate("document.documentElement.scrollWidth") <= 400
         a.click("#checkclose")
         a.click("#statusbutton")

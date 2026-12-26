@@ -159,7 +159,9 @@ async def _asked(running: Running, levels: Levels, ui: _InThread) -> None:
             check.answer(watts)
     if check.state == "done":
         await levels.change(transmit=check.level)
-        ui.say("  The level is set, for the power the radio is set to now.")
+        power = "" if check.watts is None else f", about {check.watts:g} W"
+        ui.say(f"  Done: {check.level} %{power}. If you change the power on the radio, run")
+        ui.say("  this check again.")
     else:
         ui.say(f"  {CHECK_ENDS[check.state]}")
 

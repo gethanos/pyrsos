@@ -184,10 +184,14 @@ const RECEIVE = {
   too_quiet: "Too quiet: check the audio cable and raise the level of the radio's data output",
 };
 const CHECK_ENDS = {
-  done: "Done. The level is set, for the power the radio is set to now. With other power, check it again.",
   too_loud: "Even the lowest level is too loud for the radio. Lower the level of its data input, in the radio's menu, and check again.",
   no_power: "The radio shows no power. Check the audio cable, the radio's data mode and the level of its data input, then check again.",
 };
+
+function checkDone(found) {
+  const power = found.power_w === null ? "" : ", about " + found.power_w + " W";
+  return "Done: " + found.level + " %" + power + ". If you change the power on the radio, run this check again.";
+}
 
 function levelsRefused(result) {
   return !result ? "The gateway did not answer." : LEVELS_REFUSED[result.data.detail] || detail(result);
@@ -279,7 +283,8 @@ async function checkStep(answer) {
   }
   const again = !ok || result.data.state === "asking"; // the burst did not go out whole
   $("checktext").textContent = !ok ? levelsRefused(result)
-    : again ? "The burst broke off before its end." : CHECK_ENDS[result.data.state];
+    : again ? "The burst broke off before its end."
+    : result.data.state === "done" ? checkDone(result.data) : CHECK_ENDS[result.data.state];
   $("checkstart").textContent = again ? "Send it again" : "Check again";
   $("checkstart").dataset.answer = again && !(result && result.data && result.data.detail === "no_check") ? "again" : "";
   askPower(false);
@@ -922,14 +927,14 @@ function tellMove(id, change) {
 
 async function askToMove(session, hz) {
   $("moveform").hidden = true;
-  tellMove(session.id, { hz, under_way: true, text: "Asking " + session.peer + " to go to " + khz(hz) + "…" });
+  tellMove(session.id, { hz, under_way: true, text: "Asking " + session.peer + " to QSY to " + khz(hz) + "…" });
   const result = await api("POST", "/api/v1/sessions/" + session.id + "/move", { frequencies_hz: [hz] }).catch(() => null);
   if (result && result.status === 202) return; // the events say the rest
   const refused = result && result.data.detail;
   tellMove(session.id, {
     text: !result ? "The gateway did not answer." : refused === "paused" ? "The station is paused."
-      : refused === "moving" ? "The two stations are already changing frequency."
-      : refused === "cannot_move" ? "The session cannot change its frequency now." : detail(result),
+      : refused === "moving" ? "A QSY is under way already."
+      : refused === "cannot_move" ? "This session cannot QSY now." : detail(result),
   });
 }
 
@@ -937,7 +942,7 @@ function moveEvent(kind, data) {
   const { id, peer } = data;
   const told = state.moves.get(id);
   const there = told && told.hz ? khz(told.hz) : "the other frequency";
-  const failed = "The move to " + there + " didn't work. ";
+  const failed = "The QSY to " + there + " didn't work. ";
   const texts = {
     qsy_moved: "You are both on " + (told && told.hz ? there : "the new frequency") + " now.",
     qsy_no_answer: peer + " did not answer. You are both where you were.",

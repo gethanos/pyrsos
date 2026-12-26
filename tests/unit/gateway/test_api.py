@@ -657,13 +657,31 @@ def test_the_operator_sets_and_tests_the_levels(api: Api) -> None:
     assert step(4).json() == {"detail": "no_check"}
     assert step(load=False).status_code == 422 and not tried
     outcomes += [True, TxDenied("duty_cycle"), False, True, True]
-    assert step().json() == {"state": "asking", "first": True, "sent": True, "level": 9}
+    assert step().json() == {
+        "state": "asking",
+        "first": True,
+        "sent": True,
+        "level": 9,
+        "power_w": None,
+    }
     assert step(4).json() == {"detail": "duty_cycle"}  # the answer counted all the same
     assert step("again").json()["sent"] is False
-    assert step("again").json() == {"state": "asking", "first": False, "sent": True, "level": 16}
+    assert step("again").json() == {
+        "state": "asking",
+        "first": False,
+        "sent": True,
+        "level": 16,
+        "power_w": None,
+    }
     assert step(7.5).json()["level"] == 23
     assert step("more").status_code == step(-1).status_code == 422
-    assert step(8).json() == {"state": "done", "first": False, "sent": None, "level": 16}
+    assert step(8).json() == {
+        "state": "done",
+        "first": False,
+        "sent": None,
+        "level": 16,
+        "power_w": 7.5,
+    }
     assert tried == [9, 16, 16, 16, 23] and kept.row == (16, None)
     assert step("again").status_code == 409  # it is over
 
