@@ -26,7 +26,7 @@ store, and every problem is reported at once, not only the first.
 
     [modem]
     kind = "datac"                         # none, datac
-    accept_calls = false                   # answer every call without asking
+    accept_calls = false                   # true: answer every call without asking
     radio_mode = "auto"                    # auto, PKTUSB, USB, keep
 
     [limits]

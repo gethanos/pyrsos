@@ -133,7 +133,7 @@ and has no modem yet. `main` has the first one.
 | | |
 | --- | --- |
 | **Protocol** | Sessions, reliable records, datagrams, flow control and recovery work, tested over thousands of simulated runs. Two independent codecs, in Python and Rust, agree on every golden vector |
-| **Pyrsos-IM** | Messaging between two gateways, with a web interface and an API. Each message is stored once, across lost links and restarts |
+| **Pyrsos-IM** | Messaging between two gateways, with a web interface and an API. The operator answers calls, or lets the station do it. Each message is stored once, across lost links and restarts |
 | **Station setup** | In the browser or a terminal, on Linux: choose the radio, enter the callsign, press **Set up**. 23 radio profiles, and any other radio Hamlib supports by hand. Verified on hardware so far: the [Xiegu G90](docs/radios/xiegu-g90.md) |
 | **First modem** | [Pyrsos-DATAC](docs/profiles/pyrsos-datac.md), an open modem built on the codec2 data waveforms, with short bursts for calls and acknowledgements and a narrow signal of 300 Hz for bands such as 30 m; experimental. Two gateways exchange messages through it in simulation, and it has transmitted through a real radio |
 | **At the radio** | The gateway controls PTT and checks its release, pauses while the dial is elsewhere, and has Tune, Pause, Stop and Recover on its page. A lost sound card, a pulled USB cable and a killed gateway were tested on the G90 during a transmission |

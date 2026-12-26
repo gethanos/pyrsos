@@ -96,4 +96,18 @@ MIGRATIONS: dict[int, str] = {
     -- What the modem keeps to there are its narrow modes (decision 0137)
     ALTER TABLE working_frequency RENAME COLUMN robust_only TO narrow_only
     """,
+    9: """
+    -- How calls from other stations are answered (decision 0139); no row: never chosen
+    CREATE TABLE answering (
+        only        INTEGER PRIMARY KEY CHECK (only = 1),
+        automatic   INTEGER NOT NULL,
+        ring        INTEGER NOT NULL           -- the page sounds while a call waits
+    );
+    CREATE TABLE missed_call (
+        id          INTEGER PRIMARY KEY,       -- the newest has the highest
+        peer        TEXT    NOT NULL UNIQUE,
+        time        INTEGER,                   -- UTC Unix seconds of the last, NULL if unknown
+        calls       INTEGER NOT NULL           -- how many since it was last taken off
+    )
+    """,
 }

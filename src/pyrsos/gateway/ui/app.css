@@ -63,7 +63,7 @@ textarea{resize:vertical}
 .list li{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;border:1px solid var(--line);background:color-mix(in srgb,var(--panel) 55%,transparent)}
 .list li .who{font-family:var(--mono);font-weight:500;font-size:15px}
 .list li .what{font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
-#stations li .what{white-space:normal}
+#stations li .what,#missed li .what{white-space:normal}
 #stations li .grow.open{cursor:pointer}
 #stations li .grow.open:hover .who{text-decoration:underline}
 .list li .what.ok{color:var(--phosphor)} .list li .what.wait{color:var(--ember)}
@@ -76,6 +76,16 @@ textarea{resize:vertical}
 .empty{font-size:13px;color:var(--muted);margin:6px 4px 0}
 .callform{margin-top:8px;padding:10px;border:1px dashed var(--line);border-radius:10px;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
 .callform label{font-size:13px}
+.answering{margin:10px 4px 0;display:grid;gap:4px}
+.answering label.check{font-size:13px}
+.answering .error:empty{display:none}
+.calls{list-style:none;margin:0;padding:0;background:var(--ember);color:var(--on-ember)}
+.calls li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 18px}
+.calls li+li{border-top:1px solid color-mix(in srgb,var(--on-ember) 25%,transparent)}
+.calls .who{font-family:var(--mono);font-weight:500}
+.calls .say{flex:1;min-width:12em}
+.calls .btn{border-color:var(--on-ember);color:var(--on-ember)}
+.calls .btn.accept{background:var(--on-ember);color:var(--ember)}
 .inline{display:flex;gap:6px}
 .inline input{flex:1;width:0;font-family:var(--mono);text-transform:uppercase}
 .inline .btn,.list li .btn{flex:none}

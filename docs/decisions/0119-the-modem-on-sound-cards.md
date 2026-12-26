@@ -85,6 +85,7 @@ played on to the end, and the burst was reported to the transport as sent.
 20. **The gateway's modem.** `[modem] kind = "datac"` in the station file, which setup writes (decision 0132), on a
     radio reached through `rigctld`. It answers calls by itself only with `modem.accept_calls = true`,
     and sends no beacons.
+    *Changed in 0139: the page asks the operator, and has the choice to answer automatically.*
 21. **A card that cannot be opened leaves the gateway running** and the modem unavailable, with the reason
     in the log, the events and Status: missing, another one, in use and by which program, without a usable
     format, or lost. It is tried again after 1, 2, 4 and up to 30 s. A codec2 library that is missing

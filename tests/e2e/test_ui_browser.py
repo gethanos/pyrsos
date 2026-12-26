@@ -780,3 +780,79 @@ def test_a_browser_that_cannot_launch_skips_unless_one_is_required(
     monkeypatch.setenv("PYRSOS_REQUIRE_BROWSER", "1")
     with pytest.raises(sync_api.Error):
         launch(NoBrowser)
+
+
+def test_the_operator_answers_a_call(demo) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0139. DEMO1 calls; the operator of DEMO2 accepts, then declines.
+    port, (token_a, token_b) = demo
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a, b = browser.new_page(), browser.new_page(viewport={"width": 400, "height": 800})
+        errors: list[str] = []
+        b.on("pageerror", lambda e: errors.append(str(e)))
+        sign_in(a, port, token_a)
+        sign_in(b, port + 1, token_b)
+        assert b.is_checked("#automatic") and not b.is_checked("#ring")  # the demo's own choice
+        with b.expect_response("**/api/v1/calls"):
+            b.uncheck("#automatic")
+        with b.expect_response("**/api/v1/calls"):
+            b.check("#ring")
+        b.locator("#automatic:not(:checked)").wait_for(timeout=10_000)
+
+        def call() -> None:
+            a.fill("#connectpeer", "demo2")
+            a.click("#connectform button")
+            b.locator("#calls li", has_text="DEMO1 is calling").wait_for(timeout=60_000)
+
+        call()
+        assert b.title() == "DEMO1 is calling"
+        assert b.evaluate("document.documentElement.scrollWidth") <= 400
+        b.click("#calls button:text('Accept')")
+        b.locator("#peerstate", has_text="Connected").wait_for(timeout=60_000)
+        assert b.inner_text("#peer") == "DEMO1" and b.is_hidden("#calls")
+        assert b.title() == "Pyrsos-IM · DEMO2" and b.is_hidden("#missedpanel")
+        a.locator("#stations li", has_text="DEMO2").locator("button", has_text="Close").click()
+        a.locator("#stations li", has_text="DEMO2").locator("button", has_text="Connect").wait_for(
+            timeout=60_000
+        )
+        b.locator("#stations li", has_text="DEMO1").locator("button", has_text="Connect").wait_for(
+            timeout=60_000
+        )
+        call()
+        b.click("#calls button:text('Decline')")
+        b.locator("#calls").wait_for(state="hidden", timeout=30_000)
+        a.locator("#peerstate", has_text="The call was declined, or nobody answered.").wait_for(
+            timeout=30_000
+        )
+        assert b.is_hidden("#missedpanel") and not errors
+        browser.close()
+
+
+def test_missed_calls_are_listed_until_dismissed(demo) -> None:  # type: ignore[no-untyped-def]
+    port, (token, _) = demo
+    missed = [
+        {"peer": "SV1TEU/P", "time": 1_800_000_000, "calls": 2},
+        {"peer": "QD1ABC", "time": None, "calls": 1},
+    ]
+
+    def dismiss(route: Any) -> None:
+        assert route.request.url.endswith("/calls/missed/SV1TEU/P")
+        del missed[0]
+        route.fulfill(status=204)
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page()
+        a.route(
+            "**/api/v1/calls",
+            lambda r: r.fulfill(json={"automatic": False, "ring": False, "missed": missed}),
+        )
+        a.route("**/api/v1/calls/missed/**", dismiss)
+        sign_in(a, port, token)
+        row = a.locator("#missed li", has_text="SV1TEU/P")
+        row.wait_for(timeout=10_000)
+        assert "2 calls, last 2027-01-15 08:00 UTC" in row.inner_text()
+        row.get_by_label("Take SV1TEU/P off the list").click()
+        row.wait_for(state="detached", timeout=10_000)
+        assert a.locator("#missed li").count() == 1
+        browser.close()

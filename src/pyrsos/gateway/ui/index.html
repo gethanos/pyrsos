@@ -22,6 +22,7 @@
   <button class="link" id="signout" type="button" hidden>Sign out</button>
 </header>
 
+<ul class="calls" id="calls" role="alert" hidden></ul>
 <main>
   <section class="login" id="login" hidden>
     <h1>Sign in to this gateway</h1>
@@ -136,6 +137,10 @@
       <button class="link small" id="usebutton" type="button" hidden>Use the dial's frequency</button>
     </header>
     <aside class="side">
+      <section class="panel" id="missedpanel" hidden>
+        <header class="panelhead"><h2>Missed calls</h2></header>
+        <ul class="list" id="missed"></ul>
+      </section>
       <section class="panel">
         <header class="panelhead">
           <h2>Conversations</h2>
@@ -159,6 +164,11 @@
             <button class="btn ghost" type="submit">Connect</button>
           </div>
         </form>
+        <div class="answering" id="answering" hidden>
+          <label class="check"><input type="checkbox" id="automatic"> <span>Answer calls automatically</span></label>
+          <label class="check"><input type="checkbox" id="ring"> <span>Sound when a station calls</span></label>
+          <p class="error" id="answeringerror" role="alert"></p>
+        </div>
       </section>
     </aside>
 
@@ -183,7 +193,7 @@
         <ol>
           <li id="stepband" hidden><b>Choose a band.</b> The radio goes to its calling frequency, in the mode for data.</li>
           <li><b>Wait for stations.</b> Stations appear under <i>Stations</i> when this station hears them.</li>
-          <li><b>Connect.</b> Press <i>Connect</i> next to a station, or type a callsign under <i>Call a station</i>. Its conversation opens.</li>
+          <li><b>Connect.</b> Press <i>Connect</i> next to a station, or type a callsign under <i>Call a station</i>. Its conversation opens. When a station calls you, press <i>Accept</i>.</li>
           <li><b>Write.</b> Your message shows <i>Queued</i>, then <i>Sending</i>, then <i>Delivered</i> once the other station has stored it.</li>
         </ol>
         <p class="muted small">Messages written before a session opens wait for it, for up to a day.</p>
@@ -247,6 +257,8 @@
     <dt>Two-way contact</dt><dd>When a session with it was set up, or when it last answered something this station sent. Only an answer counts: it shows the other station hears you.</dd>
     <dt>SNR</dt><dd>The signal-to-noise ratio the modem measured on its last frame, and how old that measurement is. Over ten minutes old it is marked stale; with no measurement it says unknown.</dd>
   </dl>
+  <h3>Calls</h3>
+  <p>When a station calls, <i>Accept</i> opens the session and its conversation, and <i>Decline</i> tells the other station no. A call waits for a minute. One that nobody answered is listed under <i>Missed calls</i>. With <i>Answer calls automatically</i>, under the stations, this station accepts calls by itself, also while you are away from it.</p>
   <h3>Messages</h3>
   <dl>
     <dt>Queued</dt><dd>Stored here, waiting to be sent. If there is no session with the station, it waits for one.</dd>
