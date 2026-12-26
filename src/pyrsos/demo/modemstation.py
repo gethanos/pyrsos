@@ -43,6 +43,7 @@ from pyrsos.transport.halves import HalfStore
 from pyrsos.transport.runtime import RuntimeConfig
 
 SETTLE_MS = 500  # after a retune (decision 0099)
+MAX_KEYDOWN_MS = 30_000  # the gateway's own default
 
 
 class SoundModem(ModemAdapter, Protocol):
@@ -87,6 +88,7 @@ class ModemPort(SimPort):
 
     bench: ScenarioBench | ModelBench
     bands_hz: Mapping[int, tuple[int, int]]
+    narrow_only: bool = False  # the operator's setting (decision 0137)
     rx_late_ms: int = 0  # an undeclared timing error on received frames (Q04)
     frames: tuple[bytes, ...] = ()  # of the job under way, for the capture
 
@@ -103,15 +105,18 @@ class ModemPort(SimPort):
 
     def _permit(self) -> None:
         """The modes that fit the station's channel where the dial is (decision 0116
-        point 8)."""
+        point 8), of those the operator allows."""
         policy = self.controller.policy
         self.modem.permit(
             frozenset(
                 mode
                 for mode, band_hz in self.bands_hz.items()
                 if policy.in_band(CHANNEL_PROFILE, self.dial_hz, band_hz)
+                and (mode in profile.NARROW_BURSTS or not self.narrow_only)
             )
         )
+        assert self.runtime is not None
+        self.runtime.link_changed(self.modem.capabilities)
 
     def passband_hz(self, job: TxJob) -> tuple[int, int]:
         return self.modem.audio_hz(job)
@@ -209,10 +214,12 @@ def modem_station(
     link_profiles: tuple[ProfileRef, ...] | None = None,
     modem: Modem = DATAC,
     figures: ModemFigures | None = None,
+    narrow: bool = False,
 ) -> RuntimeStation:
     """As ``simstation.runtime_station``, with a real modem. ``multipath``: how every
     path of the simulation fades, as its first station has it. ``figures``: with the model
-    of Pyrsos-DATAC that has them, in place of the sound."""
+    of Pyrsos-DATAC that has them, in place of the sound. ``narrow``: Pyrsos-DATAC keeps to
+    its narrow modes."""
     name = config.station.callsign
     clock = StationClock(sim, offset_ms, drift_ppm, utc_base_s)
     sim.channel.attach(name)
@@ -239,9 +246,8 @@ def modem_station(
         adapter.capabilities = replace(adapter.capabilities, timing=timing)
     if link_profiles is not None:
         adapter.capabilities = replace(adapter.capabilities, profiles=link_profiles)
-    port = type(
-        "Port", (ModemPort,), {"bench": bench, "bands_hz": modem.bands_hz, "rx_late_ms": rx_late_ms}
-    )
+    about = {"bench": bench, "bands_hz": modem.bands_hz}
+    port = type("Port", (ModemPort,), {**about, "rx_late_ms": rx_late_ms, "narrow_only": narrow})
     return assemble(
         sim,
         config,
@@ -250,4 +256,5 @@ def modem_station(
         duty_fraction=duty_fraction,
         half_store=half_store,
         radio=radio,
+        max_keydown_ms=MAX_KEYDOWN_MS,
     )

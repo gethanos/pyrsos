@@ -147,7 +147,7 @@ def test_state_endpoints(api: Api) -> None:
         "mode": None,
         "works_in": None,
         "mode_fits": True,
-        "robust_only": False,
+        "narrow_only": False,
         "session_hz": None,
     }
     assert api.http.get("/api/v1/stations", headers=viewer).json() == []
@@ -842,13 +842,13 @@ def test_the_operator_chooses_the_frequency_and_a_session_stays_behind(api: Api)
 
     asked: list[tuple[int | None, bool]] = []
 
-    async def use(dial_hz: int | None, robust_only: bool) -> str:
+    async def use(dial_hz: int | None, narrow_only: bool) -> str:
         nonlocal dial
-        asked.append((dial_hz, robust_only))
+        asked.append((dial_hz, narrow_only))
         result = answers.pop(0)
         if result == "ok":
             at = dial_hz or 5_351_500
-            dial = Dial(at, at, False, False, "USB", "USB", robust_only=robust_only)
+            dial = Dial(at, at, False, False, "USB", "USB", narrow_only=narrow_only)
         return result
 
     api.gw.use_frequency, api.gw.dial = use, lambda: dial
@@ -865,7 +865,7 @@ def test_the_operator_chooses_the_frequency_and_a_session_stays_behind(api: Api)
         "works_on_hz": 5_351_500,
         "mode": "USB",
         "mode_fits": True,
-        "robust_only": False,
+        "narrow_only": False,
         "sessions_ended": 0,
     }
     key = api.http.post("/api/v1/sessions", headers=operator, json={"peer": B}).json()["id"]
@@ -882,9 +882,9 @@ def test_the_operator_chooses_the_frequency_and_a_session_stays_behind(api: Api)
     # A band of Pyrsos-IM: the frequency is given, and the radio goes there.
     bands = {b["band"]: b for b in api.http.get("/api/v1/im/frequencies", headers=user).json()}
     assert len(bands) == 10 and bands["20 m"]["frequency_hz"] == 14_113_000
-    assert [b for b in bands if bands[b]["robust_only"]] == ["30 m"]
+    assert [b for b in bands if bands[b]["narrow_only"]] == ["30 m"]
     answers.append("ok")
-    body = {k: bands["30 m"][k] for k in ("frequency_hz", "robust_only")}
+    body = {k: bands["30 m"][k] for k in ("frequency_hz", "narrow_only")}
     r = api.http.post(url, headers=operator, json=body).json()
-    assert r["works_on_hz"] == 10_129_500 and r["robust_only"]
+    assert r["works_on_hz"] == 10_129_500 and r["narrow_only"]
     assert asked[-1] == (10_129_500, True) and asked[0] == (None, False)

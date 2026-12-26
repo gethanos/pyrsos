@@ -13,7 +13,7 @@ pytest.importorskip("numpy")
 from pyrsos.adapters.datac import profile
 from pyrsos.link_api import AdapterEvent, Health, HealthEvent, RxFrame
 from pyrsos.sim import PathModel, Simulation
-from pyrsos.sim.modemmodel import ModemFigures
+from pyrsos.sim.modemmodel import MODES, ModemFigures
 from tests.codec2 import needs_codec2
 from tests.datac_figures import FADING, FILE, STEADY
 from tests.scenarios_many import run
@@ -53,7 +53,7 @@ def test_a_measurement_can_be_repeated() -> None:
 @pytest.mark.parametrize("figures", [STEADY, FADING], ids=["steady", "fading"])
 def test_what_the_figures_say(figures: ModemFigures) -> None:
     # A strong burst alone arrives, a hopeless one hardly ever; the faster mode needs more.
-    for mode in profile.MODES:
+    for mode in MODES:
         assert figures.alone(mode, 20.0) == 1.0 and figures.alone(mode, -6.0) < 0.05
     assert figures.alone(ROBUST, 1.0) > figures.alone(FAST, 1.0)
     # Of two that overlap the much stronger one arrives, and the much weaker one never.
@@ -71,7 +71,7 @@ def test_a_weak_burst_is_noticed_later(figures: ModemFigures) -> None:
         rng = random.Random(1)
         return sum(figures.sensed(mode, ratio_db, rng) for _ in range(200)) / 200
 
-    for mode in profile.MODES:
+    for mode in MODES:
         assert average(mode, 25.0) < 150 < average(mode, 2.0)
 
 

@@ -35,7 +35,7 @@ from pyrsos.link_api import AdapterEvent, Health, HealthEvent
 from pyrsos.sim.audio import AudioChannel, AudioPath, Multipath
 from pyrsos.sim.audiobench import OUTPUT_LATENCY_MS, AudioBench
 from pyrsos.sim.clock import StationClock
-from pyrsos.sim.modemmodel import NEVER
+from pyrsos.sim.modemmodel import MODES, NEVER
 from pyrsos.sim.runner import Simulation
 
 FADES = Multipath(2.0, 0.7071)
@@ -148,13 +148,13 @@ def sensed(library: Codec2, fading: bool, mode: int, ratio_db: int) -> list[int]
 def cells() -> Iterator[tuple[str, tuple[int, ...]]]:
     """Every measurement: its name in the file and its arguments."""
     for fading in (0, 1):
-        for mode in profile.MODES:
+        for mode in MODES:
             for ratio in RATIOS_DB:
                 yield f"alone {fading} {mode} {ratio}", (fading, mode, ratio)
             for ratio in SENSED_DB:
                 yield f"sensed {fading} {mode} {ratio}", (fading, mode, ratio)
-        for first in profile.MODES:
-            for second in profile.MODES:
+        for first in MODES:
+            for second in MODES:
                 for later in LATER_MS:
                     if later < profile.MODES[first].burst_ms:
                         for stronger in STRONGER_DB:

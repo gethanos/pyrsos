@@ -17,7 +17,6 @@ import pytest
 
 pytest.importorskip("numpy")
 
-from pyrsos.adapters.datac.rate import ROBUST_MODE
 from pyrsos.gateway.__main__ import Running, open_station
 from pyrsos.gateway.api.app import Dial, create_app
 from pyrsos.gateway.api.auth import new_token, token_hash
@@ -400,7 +399,7 @@ def test_a_moved_dial_is_never_transmitted_on_and_pauses(
             "works_on_hz": 5_351_500,
             "mode": "USB",
             "mode_fits": True,
-            "robust_only": False,
+            "narrow_only": False,
             "sessions_ended": 1,
         }
         await calling(a)  # there, on a frequency of no list
@@ -662,22 +661,23 @@ def test_no_test_burst_before_a_frequency_was_chosen(server: SoundServer, tmp_pa
 def test_a_band_of_pyrsos_im_is_kept_with_its_narrow_signal(
     server: SoundServer, tmp_path: Path
 ) -> None:
-    # Decision 0132: on 30 m the modem keeps to its robust mode, also after a restart.
+    # Decision 0132: on 30 m the modem keeps to its narrow modes, also after a restart.
     async def go(radio: KenwoodRadio) -> None:
         path = station_file(tmp_path, "a", radio)
         async with gateway(path, radio, choose=False) as a:
             bands = (await a.http.get("/api/v1/im/frequencies")).json()
             [band] = [b for b in bands if b["band"] == "30 m"]
-            body = {"frequency_hz": band["frequency_hz"], "robust_only": band["robust_only"]}
+            body = {"frequency_hz": band["frequency_hz"], "narrow_only": band["narrow_only"]}
             answer = (await a.http.post("/api/v1/radio/use-frequency", json=body)).json()
-            assert answer["works_on_hz"] == 10_129_500 and answer["robust_only"], answer
+            assert answer["works_on_hz"] == 10_129_500 and answer["narrow_only"], answer
             assert radio.frequency == "00010129500"
-            assert a.modem.adapter.rate._permitted == {ROBUST_MODE}
+            assert a.modem.adapter.narrow and a.modem.runtime.cfg.fragment_max == 103
         async with gateway(path, radio, choose=False) as a:
             assert not a.running.radio.paused
-            assert a.modem.adapter.rate._permitted == {ROBUST_MODE}
+            assert a.modem.adapter.narrow and a.modem.runtime.cfg.fragment_max == 103
             assert (await a.http.post("/api/v1/radio/use-frequency", json={})).is_success
-            assert a.modem.adapter.rate._permitted > {ROBUST_MODE}  # the dial's: any mode
+            assert not a.modem.adapter.narrow  # the dial's: the normal signal
+            assert a.modem.runtime.cfg.fragment_max is None
 
     with KenwoodRadio() as radio:
         asyncio.run(go(radio))

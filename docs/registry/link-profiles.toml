@@ -46,7 +46,7 @@ rf = false                     # not tested on RF yet: for testing there until M
 mtu = 124                      # section 1
 discovery_max = 124            # section 1
 blocks_per_burst = 1           # section 1
-max_burst_s = 4.4              # section 1
+max_burst_s = 5.39             # section 1
 anti_replay_window = 64        # section 1
 link_arq = "none"              # section 1
 soft_combining = false         # section 1
@@ -65,6 +65,20 @@ name = "DATAC1"
 payload_bytes = 510
 burst_ms = 4400
 audio_hz = [650, 2350]
+
+[[profile.mode]]               # 2 and 3: the robust modes of a narrow channel
+mode = 2
+name = "DATAC4"
+payload_bytes = 54
+burst_ms = 5390
+audio_hz = [1300, 1650]
+
+[[profile.mode]]
+mode = 3
+name = "N30"
+payload_bytes = 30
+burst_ms = 2970
+audio_hz = [1300, 1650]
 
 [[profile.mode]]               # 4 and 5 stand for the robust mode (spec 11.2)
 mode = 4

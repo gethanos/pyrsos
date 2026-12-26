@@ -22,7 +22,13 @@ ROBUST_MODE: Final = 0
 # What stands for the robust mode (spec 11.2), the shortest burst first: the same
 # carriers and at least as reliable, for fewer bytes (decision 0136).
 ROBUST_BURSTS: Final = (5, 4, ROBUST_MODE)
+# The same where only a narrow signal is permitted (decision 0137). A frame that the last
+# of them does not hold goes in parts, in bursts that follow one another.
+NARROW_BURSTS: Final = (3, 2)
+NARROW_MODE: Final = 2
+NARROW_FRAGMENT: Final = 103  # the longest frame in two parts, which records are cut to there
 LADDER: Final = (ROBUST_MODE, 1)  # what rate control chooses from (profile section 6)
+MAX_PARTS: Final = 3  # of a frame of the MTU
 PTT_ON_MS: Final = 50  # silence before the burst, while the radio starts to transmit
 
 
@@ -43,6 +49,8 @@ class Mode:
 MODES: Final = {
     0: Mode(DatacMode.DATAC3, 3_410, (1_100, 1_900)),
     1: Mode(DatacMode.DATAC1, 4_400, (650, 2_350)),
+    2: Mode(DatacMode.DATAC4, 5_390, (1_300, 1_650)),
+    3: Mode(DatacMode.N30, 2_970, (1_300, 1_650)),
     4: Mode(DatacMode.C54, 2_530, (1_100, 1_900)),
     5: Mode(DatacMode.C30, 1_430, (1_100, 1_900)),
 }

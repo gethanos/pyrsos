@@ -4,9 +4,11 @@
 import dataclasses
 
 from pyrsos.adapters.sim import profile as sim_profile
+from pyrsos.sim import Simulation
 from pyrsos.state.records import Rtt
 from tests.sim.test_qsy_runtime import QSY, A
 from tests.sim.test_runtime_in_simulation import cfg
+from tests.sim_runtime import runtime_station
 
 
 def test_the_timers_are_reckoned_with_the_adapters_airtimes() -> None:
@@ -26,6 +28,18 @@ def test_the_timers_are_reckoned_with_the_adapters_airtimes() -> None:
     assert used.qsy.delay_ms >= QSY.commit_retries * each + 3_460 + QSY.retune_margin_ms
     assert config.for_adapter(slower).context.mtu == slower.mtu
     assert cfg(A).for_adapter(slower).qsy is None  # a station that offers no QSY
+
+
+def test_the_station_follows_a_link_that_changes() -> None:
+    # Decision 0137: on a narrow channel bursts last longer and fragments are shorter.
+    normal = sim_profile.capabilities()
+    narrow = dataclasses.replace(normal, robust_burst_ms=5_440, fragment_max=103)
+    sim = Simulation(0)
+    runtime = runtime_station(sim, cfg(A)).runtime
+    runtime.link_changed(narrow)
+    assert (runtime.cfg.fragment_max, runtime.cfg.poll_floor_ms) == (103, 6_940)
+    runtime.link_changed(normal)
+    assert (runtime.cfg.fragment_max, runtime.cfg.poll_floor_ms) == (None, 4_000)
 
 
 def test_the_first_ack_wait_lasts_until_a_round_trip_is_measured() -> None:

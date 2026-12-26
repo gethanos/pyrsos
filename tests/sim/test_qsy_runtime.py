@@ -251,7 +251,8 @@ def test_a_station_silent_after_a_failed_return_goes_on_where_the_operator_works
     sim, a, b, key = pair()
     a.port.fail_retune = lambda dial_hz: True  # neither the move nor the return
     a.runtime.move(key, TO_WORKING)
-    sim.run(until_ms=sim.now_ms + MOVE_MS)
+    # He comes back before the session is given up, whatever the modem's bursts take.
+    sim.run(until_ms=sim.now_ms + waits(80_000))
     assert a.runtime.stranded and not a.runtime.moving
     a.runtime.calls_on(DIAL_HZ)
     assert not a.runtime.stranded and a.runtime.dial_hz == DIAL_HZ

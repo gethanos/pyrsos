@@ -356,7 +356,7 @@ def test_ready_means_the_gateway_the_radio_and_the_modem(demo) -> None:  # type:
     now: dict[str, Any] = {"radio": "rigctld", "modem_unavailable": "the sound card is missing"}
     radio: dict[str, Any] = {"kind": "rigctld", "name": "Xiegu G90", "ptt": "cat"}
     radio.update(works_on_hz=14_113_000, dial_hz=14_113_000, mode="CW", works_in="PKTUSB")
-    radio.update(paused=True, mode_fits=False, robust_only=False)
+    radio.update(paused=True, mode_fits=False, narrow_only=False)
     with sync_api.sync_playwright() as p:
         browser = launch(p)
         a = browser.new_page()
@@ -465,7 +465,7 @@ def test_tune_is_a_button_beside_the_band(demo) -> None:  # type: ignore[no-unty
     port, (token, _) = demo
     radio: dict[str, Any] = {"kind": "rigctld", "name": "Xiegu G90", "ptt": "cat"}
     radio.update(works_on_hz=14_113_000, dial_hz=14_113_000, mode="PKTUSB", works_in="PKTUSB")
-    radio.update(paused=False, mode_fits=True, robust_only=False, tuner="none", tune_w=5)
+    radio.update(paused=False, mode_fits=True, narrow_only=False, tuner="none", tune_w=5)
     asked: list[Any] = []
     answers: list[dict[str, Any]] = [
         {"status": 409, "json": {"detail": "channel_busy"}},
@@ -659,7 +659,7 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
         "mode": "CW",
         "works_in": None,
         "mode_fits": False,
-        "robust_only": False,
+        "narrow_only": False,
     }
     levels: dict[str, Any] = {
         "open": True,
@@ -734,7 +734,7 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
         assert a.input_value("#band") == "20 m"
         assert posted[-1] == {
             "frequency_hz": 14_113_000,
-            "robust_only": False,
+            "narrow_only": False,
             "end_sessions": False,
         }
 

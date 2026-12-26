@@ -32,6 +32,9 @@ from pyrsos.sim.channel import Delivery
 from pyrsos.sim.runner import Simulation
 
 FIRST_ASSESSMENT_MS = 1_200  # the detector's first second, and its average
+# The modes it has figures of: those of a channel that permits them all. The narrow ones
+# are not among them (decision 0137).
+MODES = tuple(sorted({*profile.LADDER, *profile.ROBUST_BURSTS}))
 NEVER = 9_999
 CLEAR_MS = 650  # and the channel as clear this long after its end
 CLEAR_AFTER_OWN_MS = 250  # or after the station's own burst, unless another is there
@@ -340,7 +343,7 @@ class ModelAdapter(DatacAdapter):
 
     async def open(self, profile_ref: ProfileRef) -> AdapterCapabilities:
         assert profile_ref in self.capabilities.profiles
-        self._modulators = {mode: _Modulator(mode) for mode in profile.MODES}  # type: ignore[misc]
+        self._modulators = {mode: _Modulator(mode) for mode in MODES}  # type: ignore[misc]
         self._is_open, self._closed, self._busy = True, False, None
         self.device._look(FIRST_ASSESSMENT_MS)
         return self.capabilities

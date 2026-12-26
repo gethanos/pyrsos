@@ -371,19 +371,19 @@ class Store:
         return (None, None) if row is None else (int(row[0]), row[1])
 
     @_serialized
-    def robust_only(self) -> bool:
-        """The modem keeps to its robust mode on that frequency (decision 0132)."""
-        row = self.db.execute("SELECT robust_only FROM working_frequency").fetchone()
+    def narrow_only(self) -> bool:
+        """The modem keeps to its narrow modes on that frequency (decisions 0132, 0137)."""
+        row = self.db.execute("SELECT narrow_only FROM working_frequency").fetchone()
         return row is not None and bool(row[0])
 
     @_serialized
     def set_working_frequency(
-        self, dial_hz: int, mode: str | None, robust_only: bool = False
+        self, dial_hz: int, mode: str | None, narrow_only: bool = False
     ) -> None:
         self.db.execute(
-            "INSERT OR REPLACE INTO working_frequency (only, dial_hz, mode, robust_only)"
+            "INSERT OR REPLACE INTO working_frequency (only, dial_hz, mode, narrow_only)"
             " VALUES (1, ?, ?, ?)",
-            (dial_hz, mode, int(robust_only)),
+            (dial_hz, mode, int(narrow_only)),
         )
 
     @_serialized
