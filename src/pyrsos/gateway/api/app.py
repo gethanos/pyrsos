@@ -56,6 +56,7 @@ from pyrsos.codec.callsign import is_canonical
 from pyrsos.codec.clock import Clock
 from pyrsos.codec.constants import QSY_MAX_CANDIDATES
 from pyrsos.gateway.api.auth import Client, token_hash
+from pyrsos.gateway.calls import Calls
 from pyrsos.gateway.config import GatewayConfig
 from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import PYRSOS_IM, ImService
@@ -153,7 +154,17 @@ class Gateway:
     # (decision 0133), and whether it may; "ok" or why not.
     move: Callable[[int, tuple[int, ...]], str] | None = None
     can_move: Callable[[int], bool] = lambda key: False
+    calls: Calls | None = field(init=False, default=None)  # None without a modem
     _recent: dict[int, deque[int]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if self.runtime is not None:
+            self.calls = Calls(self.runtime, self.store)
+
+    def answering(self) -> Calls:
+        if self.calls is None:
+            raise HTTPException(503, NO_MODEM)
+        return self.calls
 
     def now(self) -> int:
         clock = self.runtime.clock if self.runtime is not None else self.clock
@@ -220,6 +231,14 @@ class MoveIn(BaseModel):
     frequencies_hz: list[Annotated[int, Field(gt=0, le=0xFFFFFFFF, strict=True)]] = Field(
         min_length=1, max_length=QSY_MAX_CANDIDATES
     )
+
+
+class CallsIn(BaseModel):
+    """What is left out stays as it is."""
+
+    model_config = ConfigDict(extra="forbid")
+    automatic: bool | None = Field(default=None, strict=True)
+    ring: bool | None = Field(default=None, strict=True)
 
 
 class SessionIn(BaseModel):
@@ -738,7 +757,48 @@ def create_app(gw: Gateway) -> FastAPI:
         runtime, _ = gw.modem()
         if key not in runtime.sessions:
             raise HTTPException(404, "no such session")
-        runtime.disconnect(key)
+        gw.answering().end(key)
+
+    @app.post("/api/v1/sessions/{key}/accept", status_code=202)
+    async def accept(key: int, c: Operator) -> dict[str, Any]:
+        """The operator answers the call that session ``key`` is (decision 0139). To
+        decline it, he deletes the session."""
+        runtime, _ = gw.modem()
+        if key not in runtime.sessions:
+            raise HTTPException(404, "no such session")
+        if not gw.answering().waits(key):
+            raise HTTPException(409, "not_waiting")
+        if gw.dial().paused or gw.dial().paused_by_operator:
+            raise HTTPException(409, "paused")
+        gw.answering().accept(key)
+        session = runtime.sessions[key]
+        log.info("%s answers the call from %s", c.name, session.peer)
+        return {"id": key, "peer": session.peer, "state": session.state.phase.value}
+
+    @app.get("/api/v1/calls")
+    async def calls(c: Viewer) -> dict[str, Any]:
+        """How calls are answered, and the missed ones, newest first."""
+        answering = gw.answering()
+        return {
+            "automatic": answering.automatic,
+            "ring": answering.ring,
+            "missed": [m._asdict() for m in answering.missed()],
+        }
+
+    @app.post("/api/v1/calls")
+    async def answer_calls(body: CallsIn, c: Operator) -> dict[str, Any]:
+        answering = gw.answering()
+        before = answering.automatic
+        answering.choose(body.automatic, body.ring)
+        if answering.automatic != before:
+            how = "by itself" if answering.automatic else "when the operator accepts them"
+            log.info("%s: the station answers calls %s", c.name, how)
+        return {"automatic": answering.automatic, "ring": answering.ring}
+
+    @app.delete("/api/v1/calls/missed/{peer:path}", status_code=204)
+    async def dismiss(peer: str, c: Operator) -> None:
+        if not gw.answering().dismiss(peer):
+            raise HTTPException(404, "no missed call from this station")
 
     @app.post("/api/v1/sessions/{key}/send-anyway", status_code=202)
     async def send_anyway(key: int, c: Operator) -> dict[str, Any]:

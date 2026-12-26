@@ -16,6 +16,7 @@ import sqlite3
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 from pyrsos.apps.im import InboxUnavailable, Message
 from pyrsos.apps.im.outbox import OutboxEntry, State
@@ -23,9 +24,16 @@ from pyrsos.gateway.store.migrations import MIGRATIONS
 from pyrsos.transport.halves import StoreUnavailable, UsedHalf
 
 BUSY_TIMEOUT_MS = 5_000
+MISSED_CALLS = 50  # stations on the list of missed calls
 
 
 _PAGE_TOP = 2**63 - 1  # above every SQLite row ID: the first page
+
+
+class MissedCall(NamedTuple):
+    peer: str
+    time: int | None  # UTC Unix seconds of the last one; None: the clock was not set
+    calls: int
 
 
 class StoreError(Exception):
@@ -411,6 +419,47 @@ class Store:
             "INSERT OR REPLACE INTO levels (only, transmit, receive) VALUES (1, ?, ?)",
             (transmit, receive),
         )
+
+    # ------------------------------- calls from other stations (decision 0139)
+
+    @_serialized
+    def answering(self) -> tuple[bool | None, bool]:
+        """Whether the station answers calls by itself, None: the operator never chose;
+        and whether the page sounds while a call waits."""
+        row = self.db.execute("SELECT automatic, ring FROM answering").fetchone()
+        return (None, False) if row is None else (bool(row[0]), bool(row[1]))
+
+    @_serialized
+    def set_answering(self, automatic: bool, ring: bool) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO answering (only, automatic, ring) VALUES (1, ?, ?)",
+            (int(automatic), int(ring)),
+        )
+
+    @_serialized
+    def add_missed_call(self, peer: str, time: int | None) -> None:
+        """One entry for each station, with its last call; the oldest make room."""
+        self.db.execute(
+            "INSERT OR REPLACE INTO missed_call (id, peer, time, calls)"
+            " SELECT coalesce(max(id), 0) + 1, :peer, :time,"
+            " coalesce(max(CASE WHEN peer = :peer THEN calls END), 0) + 1 FROM missed_call",
+            {"peer": peer, "time": time},
+        )
+        self.db.execute(
+            "DELETE FROM missed_call WHERE id NOT IN"
+            " (SELECT id FROM missed_call ORDER BY id DESC LIMIT ?)",
+            (MISSED_CALLS,),
+        )
+
+    @_serialized
+    def missed_calls(self) -> list[MissedCall]:
+        """Newest first."""
+        rows = self.db.execute("SELECT peer, time, calls FROM missed_call ORDER BY id DESC")
+        return [MissedCall(*row) for row in rows]
+
+    @_serialized
+    def forget_missed_call(self, peer: str) -> bool:
+        return self.db.execute("DELETE FROM missed_call WHERE peer = ?", (peer,)).rowcount == 1
 
     # ------------------------------------------- Session ID halves (spec 4.2)
 

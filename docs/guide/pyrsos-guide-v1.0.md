@@ -907,8 +907,9 @@ Rules for every task:
 | T7.14 | Short bursts in Pyrsos-DATAC: 54 and 30 bytes on the carriers of DATAC3, for calls, beacons and acknowledgements (decision 0136) | K04 and K05 with them, and the twelve-station runs of T7.7 repeated |
 | T7.15 | A narrow mode in Pyrsos-DATAC: DATAC4 and a short burst on its carriers, used where only a narrow signal is allowed; every station listens for it (decision 0137) | K04 and K05 in the narrow mode; a normal station hears a call in it |
 | T7.16 | A band filter and a limiter before the receivers of Pyrsos-DATAC, against strong neighbours and static | More bursts received with either beside the signal and none fewer without, with the static of a real receiver too; the figures of the model and the rate control measured with it |
+| T7.17 | Answering calls: the operator accepts or declines a call on the page, or lets the station answer by itself, and sees the calls he missed (decision 0139) | Two gateways in the browser: a call accepted, one declined and one missed; the choice holds over a restart |
 
-T7.12 needs no radio and does not wait for T7.10 or T7.11. T7.13 to T7.16 come before T7.11, in
+T7.12 and T7.17 need no radio and do not wait for T7.10 or T7.11. T7.13 to T7.16 come before T7.11, in
 their order: the registered profile has every mode a station has to listen for, with the receivers as they stay.
 
 T7.1 and T7.2 can change the tasks that follow; the change is made here, with its reason. T7.7 can run beside T7.8 to T7.10.

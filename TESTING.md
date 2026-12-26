@@ -53,6 +53,9 @@ Note what you expected and what happened; both matter.
 7. **Signed out.** Sign out of DEMO1 and write to it from DEMO2. Sign in again: the message should
    be there.
 8. **Text.** Greek, emoji, long lines, empty lines: what you send should arrive exactly.
+9. **Answering.** On DEMO2, untick *Answer calls automatically*, close the session and connect from
+   DEMO1 again. DEMO2 should say *DEMO1 is calling*. Accept once, decline once, and once do nothing
+   for a minute: that call should then be under *Missed calls*.
 
 ## Station setup with your radio (Linux)
 
@@ -126,7 +129,8 @@ Each prints what to open and how.
 Setup turns it on when the radio's sound card is connected. The modem library comes with Pyrsos for 64-bit
 Linux, on x86-64 and ARM; on another computer, build it as [native/modem](native/modem/README.md) says. On
 the page, choose a **band**: the radio goes to its calling frequency, in the data mode, and the gateway
-finds the receive level.
+finds the receive level. When a station calls yours, the page asks you to accept or decline, or answers
+by itself if you tick *Answer calls automatically*.
 The transmit level starts very low. **Status**, then **Check the transmit level**, finds the right one
 for your radio, cable and sound card with some short bursts, into an antenna or a dummy load. Listen
 first, since the bursts do not wait for a clear channel. The level belongs to the power the radio is set

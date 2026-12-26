@@ -637,6 +637,11 @@ class StationRuntime:
         self._drain()
         self._frequency_check()
 
+    def answer_calls(self, by_itself: bool) -> None:
+        """Whether the station accepts the calls that come from now on without asking the
+        operator (decision 0139)."""
+        self.cfg = replace(self.cfg, auto_accept=by_itself)
+
     def decide(self, key: int, accept: bool, reason: int = 4) -> None:
         """The operator's answer to a pending request (Guide 4: no auto-accept)."""
         session = self.sessions.get(key)
