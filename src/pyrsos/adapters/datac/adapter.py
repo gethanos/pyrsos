@@ -51,6 +51,7 @@ from pyrsos.adapters.datac.codec2 import (
     Received,
     silence,
 )
+from pyrsos.adapters.datac.frontend import DELAY, FrontEnd
 from pyrsos.adapters.datac.rate import RateControl
 from pyrsos.adapters.datac.receiver import ModeReceiver
 from pyrsos.adapters.sound import AudioDevice, NoSound, SoundAdapter
@@ -123,6 +124,7 @@ class DatacAdapter(SoundAdapter):
         self._library = library
         self._modulators: dict[int, DatacModem] = {}
         self._receivers: dict[int, ModeReceiver] = {}
+        self._fronts: dict[int, FrontEnd] = {}  # by bandwidth, before the receivers
         self._detector = BusyDetector()
         self._heard = 0  # samples given to the receivers
         self._deaf = False  # the last sound came while transmitting
@@ -151,6 +153,7 @@ class DatacAdapter(SoundAdapter):
             self._release()
             self._emit(HealthEvent(Health.FAILED, ErrorCategory.MODEM))
             return self.capabilities
+        self._fronts = _fronts()
         self._detector = BusyDetector(self.narrow)
         self._busy, self._heard, self._deaf = None, 0, False
         self._is_open, self._closed = True, False
@@ -301,11 +304,13 @@ class DatacAdapter(SoundAdapter):
         self._heard += len(audio) // SAMPLE_BYTES
         ended = []
         self._note_overlap()
+        sound = {width: front.hear(audio) for width, front in self._fronts.items()}
         for mode, receiver in self._receivers.items():
-            ended += [(r.end_sample, mode, r) for r in receiver.receive(audio)]
+            piece = sound[profile.MODES[mode].waveform.bandwidth_hz]
+            ended += [(r.end_sample, mode, r) for r in receiver.receive(piece)]
         self._note_overlap(clears=not ended)
         for end, mode, burst in sorted(ended, key=lambda e: e[:2]):
-            self._burst(mode, burst, at_ms - (self._heard - end) // _PER_MS)
+            self._burst(mode, burst, at_ms - (self._heard - end + DELAY) // _PER_MS)
 
     def missed(self, samples: int, at_ms: int) -> None:
         """The receivers get silence, which keeps their time; the busy detector does not,
@@ -397,6 +402,7 @@ class DatacAdapter(SoundAdapter):
         self._receivers = {
             mode: ModeReceiver(library, m.waveform) for mode, m in profile.MODES.items()
         }
+        self._fronts = _fronts()
         self._detector, self._busy, self._heard = BusyDetector(self.narrow), None, 0
         self._overlap, self._joiner = False, Joiner()
 
@@ -436,3 +442,10 @@ if TYPE_CHECKING:
 
     def _conforms(adapter: DatacAdapter) -> ModemAdapter:
         return adapter  # mypy proves the adapter implements Guide 6.4
+
+
+def _fronts() -> dict[int, FrontEnd]:
+    return {
+        width: FrontEnd(width)
+        for width in {mode.waveform.bandwidth_hz for mode in profile.MODES.values()}
+    }

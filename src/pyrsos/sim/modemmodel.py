@@ -38,7 +38,7 @@ MODES = tuple(sorted({*profile.LADDER, *profile.ROBUST_BURSTS}))
 NEVER = 9_999
 CLEAR_MS = 650  # and the channel as clear this long after its end
 CLEAR_AFTER_OWN_MS = 250  # or after the station's own burst, unless another is there
-DECODED_MS = 55  # a block is reported this long after its burst
+DECODED_MS = 70  # a block is reported this long after its burst
 OVERLAP_NOTICED = 0.85  # a collision is known as one this often (decision 0116)
 _PER_MS = SAMPLE_RATE // 1_000
 
