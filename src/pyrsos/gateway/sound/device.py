@@ -32,7 +32,6 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Protocol
 
 import numpy as np
@@ -45,6 +44,7 @@ from pyrsos.gateway.sound.convert import MODEM_RATE, Resampler
 UNCERTAINTY_MS = 20  # provisional until T7.10
 POLL_S = 0.010
 PIECE_MS = 50  # what the modem hears at a time
+CONVERTED = 400  # samples of a burst at a time
 STALL_MS = 200  # longer than the sound kept ahead of the card
 SILENT_MS = 1_000
 WATCH_S = 0.05
@@ -77,16 +77,50 @@ class Stream(Protocol):
     def close(self) -> None: ...
 
 
-@dataclass(slots=True)
 class _Burst:
-    sound: np.ndarray  # at the card's rate, the lead first
-    lead: int  # frames of silence before the first sample
-    samples: int  # of the modem's
-    on_start: Callable[[int], None]
-    on_end: Callable[[int], None]
-    written: int = 0
-    first: int | None = None  # the position of its first frame
-    started: bool = False
+    """What is played, at the card's rate. It is converted as the card takes it, so that a
+    long burst starts as soon as a short one (decision 0140)."""
+
+    def __init__(
+        self,
+        audio: bytes,
+        lead_samples: int,
+        rate: int,  # the card's
+        gain: float,
+        on_start: Callable[[int], None],
+        on_end: Callable[[int], None],
+    ) -> None:
+        self.on_start, self.on_end = on_start, on_end
+        self.lead = lead_samples * rate // MODEM_RATE  # frames of silence before the first sample
+        samples = np.frombuffer(audio, np.int16)
+        self.samples = len(samples)  # of the modem's
+        self.first: int | None = None  # the position of its first frame
+        self.started = False
+        self._up = Resampler(MODEM_RATE, rate)
+        self._gain = gain
+        # The filter's own delay is made up for at the front and played out at the end.
+        self._late = round(self._up.delay * rate / MODEM_RATE)
+        self._left = np.concatenate([samples, np.zeros(2 * round(self._up.delay), np.int16)])
+        self._ready = np.zeros(self.lead, np.int16)
+
+    def next(self, frames: int) -> np.ndarray:
+        """The next frames, at most so many; none once all were taken."""
+        while len(self._ready) < frames and len(self._left):
+            sound = self._up.convert(self._left[:CONVERTED])
+            self._left = self._left[CONVERTED:]
+            late, self._late = self._late, max(0, self._late - len(sound))
+            sound = sound[late:]
+            if self._gain != 1.0:
+                sound = np.rint(sound * self._gain).astype(np.int16)
+            self._ready = np.concatenate([self._ready, sound])
+        return self._ready[:frames]
+
+    def taken(self, frames: int) -> None:
+        self._ready = self._ready[frames:]
+
+    @property
+    def over(self) -> bool:
+        return not len(self._ready) and not len(self._left)
 
 
 class SoundDevice:
@@ -219,17 +253,7 @@ class SoundDevice:
         started: Callable[[int], None],
         ended: Callable[[int], None],
     ) -> None:
-        up = Resampler(MODEM_RATE, self._out.rate)
-        samples = np.frombuffer(audio, np.int16)
-        # The filter's own delay is made up for at the front and played out at the end.
-        sound = up.convert(np.concatenate([samples, np.zeros(2 * round(up.delay), np.int16)]))
-        sound = sound[round(up.delay * self._out.rate / MODEM_RATE) :]
-        if self.gain != 1.0:
-            sound = np.rint(sound * self.gain).astype(np.int16)
-        lead = lead_samples * self._out.rate // MODEM_RATE
-        burst = _Burst(
-            np.concatenate([np.zeros(lead, np.int16), sound]), lead, len(samples), started, ended
-        )
+        burst = _Burst(audio, lead_samples, self._out.rate, self.gain, started, ended)
         self._moved_at = self.clock.monotonic_ms()
         self._burst = burst
 
@@ -301,15 +325,15 @@ class SoundDevice:
         room = self.playback.available()
         while room > 0:
             burst = self._burst
-            if burst is not None and burst.written < len(burst.sound):
+            if burst is not None and not burst.over:
                 if burst.first is None:
                     burst.first = self._written
-                piece = burst.sound[burst.written : burst.written + room]
+                piece = burst.next(room)
             else:
                 burst, piece = None, np.zeros(room, np.int16)
             taken = self.playback.write(np.repeat(piece, self._out.channels).tobytes())
             if burst is not None:
-                burst.written += taken
+                burst.taken(taken)
             self._written += taken
             room -= taken
             if taken == 0:
@@ -328,7 +352,7 @@ class SoundDevice:
             burst.started = True
             self._tell(burst.on_start, now - past * 1_000 // rate)
         past -= burst.samples * rate // MODEM_RATE  # the end of the last one
-        if past >= UNCERTAINTY_MS * rate // 1_000 and burst.written == len(burst.sound):
+        if past >= UNCERTAINTY_MS * rate // 1_000 and burst.over:
             self._burst = None
             self._tell(burst.on_end, now - past * 1_000 // rate)
 

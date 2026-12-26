@@ -124,6 +124,9 @@ class ModemPort(StationPort):
     def reserved_ms(self, job: TxJob) -> int:
         return self.adapter.airtime_ms(job) + DEVICE_MS
 
+    def prepare(self, job: TxJob) -> None:
+        self.adapter.prepare(job)
+
     def on_air_ms(self, frame: bytes, robust: bool) -> int:
         return self.adapter.airtime_ms(TxJob((frame,), robust=robust, pollable_last=False))
 
@@ -166,6 +169,7 @@ class ModemPort(StationPort):
             anyway=True,
         )
         grant = await self.controller.request(request)
+        self.prepare(job)
         async with grant:
             ended: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
             self._test = await self.adapter.submit(job), ended

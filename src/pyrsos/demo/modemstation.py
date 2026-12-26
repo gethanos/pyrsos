@@ -62,6 +62,7 @@ class SoundModem(ModemAdapter, Protocol):
     def airtime_ms(self, job: TxJob) -> int: ...
     def heard(self, audio: bytes, at_ms: int) -> None: ...
     def retuned(self) -> None: ...
+    def prepare(self, job: TxJob) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +96,9 @@ class ModemPort(SimPort):
     @property
     def modem(self) -> SoundModem:
         return cast(SoundModem, self.adapter)
+
+    def prepare(self, job: TxJob) -> None:
+        self.modem.prepare(job)
 
     def attached(self) -> None:
         """The modem says for itself whether the channel is busy, once it has listened."""
