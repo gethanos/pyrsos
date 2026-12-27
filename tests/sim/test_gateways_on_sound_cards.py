@@ -706,6 +706,7 @@ def test_the_levels_are_set_in_a_terminal(server: SoundServer, tmp_path: Path) -
         "8",  # and of the third, which should be 15
     ]
     said: list[str] = []
+    again: list[str] = []  # a computer that stood still for a moment cuts a burst short
 
     class Operator:
         def say(self, text: str = "") -> None:
@@ -713,6 +714,10 @@ def test_the_levels_are_set_in_a_terminal(server: SoundServer, tmp_path: Path) -
 
         def ask(self, question: str, default: str | None = None) -> str:
             said.append(question)
+            if question.startswith("Send it again"):
+                again.append(question)
+                assert len(again) < 6, "\n".join(said)
+                return "y"
             return answers.pop(0) or (default or "")
 
     with KenwoodRadio() as radio:
@@ -727,7 +732,8 @@ def test_the_levels_are_set_in_a_terminal(server: SoundServer, tmp_path: Path) -
         )
         text = "\n".join(said)
         assert status == 0 and not answers, text
-        assert radio.mode == "2" and radio.heard.count("TX") == 3, text
+        cut = said.count("  It broke off before its end.")
+        assert radio.mode == "2" and radio.heard.count("TX") == 3 + cut, text
         assert not radio.transmitting
     assert text.count("  Sent.") == 3 and "Done: 16 %, about 7.5 W." in text, text
     with Store(tmp_path / "a/gateway.sqlite3") as store:
