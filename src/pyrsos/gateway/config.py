@@ -41,6 +41,7 @@ store, and every problem is reported at once, not only the first.
     json = false
     max_bytes = 10485760
     backups = 5
+    record = true                          # sent and heard, beside the store
 
     [im]
     max_text = 4096
@@ -162,6 +163,7 @@ class LogConfig:
     json: bool = False
     max_bytes: int = 10 * 1024 * 1024
     backups: int = 5
+    record: bool = True  # what the station sends and hears, beside its store (decision 0147)
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,7 +209,7 @@ _KEYS: dict[str, set[str]] = {
     "modem": {"kind", "accept_calls", "radio_mode", "qsy", "qsy_ranges"},
     "limits": {"duty_fraction", "max_key_down_s"},
     "store": {"path"},
-    "log": {"path", "json", "max_bytes", "backups"},
+    "log": {"path", "json", "max_bytes", "backups", "record"},
     "im": {"max_text"},
     "api": {"listen", "port", "tls_cert", "tls_key", "submissions_per_minute", "max_queued"},
 }
@@ -324,6 +326,7 @@ def load_config(
         r.get("log", "json", bool, False),
         r.number("log", "max_bytes", int, 65_536, 1 << 31, 10 * 1024 * 1024),
         r.number("log", "backups", int, 0, 100, 5),
+        r.get("log", "record", bool, True),
     )
     max_text = r.number("im", "max_text", int, 1, 4096, 4096)
     api = ApiConfig(

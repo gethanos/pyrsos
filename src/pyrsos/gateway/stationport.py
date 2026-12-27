@@ -72,6 +72,9 @@ class StationPort:
     violations: list[object] = field(default_factory=list)
     # hears what the modem reports with each received frame: (SNR in dB, mode)
     on_link: Callable[[float | None, int], None] | None = None
+    # hear each burst given to the modem and each frame it received (decision 0147)
+    on_sent: Callable[[tuple[bytes, ...], bool, int], None] | None = None
+    on_heard: Callable[[bytes, int, float | None], None] | None = None
     degraded: tuple[str, ...] = ()  # what the adapter last said is reduced (DEGRADED)
     channel_profile: int = 0  # what the operator authorized the station's bursts under
     dial_hz: int = 0  # where the radio is: the controller checks each burst there
@@ -233,6 +236,8 @@ class StationPort:
                 self.runtime.transmitted(False)
             return
         self._grant, self._job, self._left = grant, job_id, False
+        if self.on_sent is not None:
+            self.on_sent(job.frames, job.robust, request.dial_hz)
         violation = self.tracker.submitted(job_id, self.adapter.clock.monotonic_ms())
         if violation is not None:
             self.violations.append(violation)
@@ -284,6 +289,8 @@ class StationPort:
         elif isinstance(event, RxFrame):
             if self.paused:
                 return
+            if self.on_heard is not None:
+                self.on_heard(event.data, event.mode, event.snr_db)
             if self.on_link is not None:
                 self.on_link(event.snr_db, event.mode)
             self.runtime.receive(event.data, event.snr_db, event.mode, event.at_ms)

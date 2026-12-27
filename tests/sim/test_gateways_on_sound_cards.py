@@ -5,6 +5,7 @@ modem's sound through a sound server of the test's own. Nothing here is a real
 radio or a real card: that is T7.10's."""
 
 import asyncio
+import json
 import re
 import sys
 import time
@@ -206,6 +207,17 @@ def test_two_gateways_exchange_messages_through_sound_cards(
 
     with KenwoodRadio() as radio_a, KenwoodRadio() as radio_b:
         asyncio.run(go(radio_a, radio_b))
+    for me, other in (("a", "QD1ABC"), ("b", "SV1TEU")):  # each kept its record (0147)
+        text = (tmp_path / me / "gateway.record.jsonl").read_text(encoding="utf-8")
+        record = [json.loads(line) for line in text.splitlines()]
+        heard = [r for r in record if r["kind"] == "heard"]
+        assert any(f" {other} to " in r["what"] and r["snr_db"] is not None for r in heard)
+        sent = [f["what"] for r in record if r["kind"] == "sent" for f in r["frames"]]
+        assert any(what.startswith("RECORD_SINGLE") for what in sent)
+        for said in ("καλημέρα από την Αθήνα", "good morning to you"):  # not what they wrote
+            assert said not in text and said.encode().hex() not in text
+        events = {r["type"] for r in record if r["kind"] == "event"}
+        assert {"message.sending", "message.received"} <= events
 
 
 QSY = "qsy = true\nqsy_ranges = [[14070000, 14090000]]"

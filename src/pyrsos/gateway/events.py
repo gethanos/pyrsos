@@ -126,6 +126,7 @@ class EventBus:
         self.seq = 0
         self.kept: deque[Event] = deque(maxlen=keep)
         self.subscriptions: list[Subscription] = []
+        self.listeners: list[Callable[[Event], None]] = []  # hear every event at once
 
     def publish(self, type_: str, data: dict[str, Any]) -> Event:
         if type_.split(".", 1)[0] not in NEEDS:
@@ -133,6 +134,8 @@ class EventBus:
         self.seq += 1
         event = Event(self.seq, type_, data, self._utc())
         self.kept.append(event)
+        for listener in self.listeners:
+            listener(event)
         for sub in list(self.subscriptions):
             # The subscription may live on another thread's loop: hand it over there.
             try:

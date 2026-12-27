@@ -174,6 +174,61 @@ curl -s -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: applicat
 The radio tunes as with its TUNE key, at its tuning power, which may be more than its power
 setting.
 
+## A contact between two stations
+
+For two operators who are both at their radios and can reach each other another way, such as by phone. No message has
+passed between two real radios yet, so expect surprises, and write them down.
+
+**Before.** Both stations:
+
+- install the same version: run the one line of [Station setup](#station-setup-with-your-radio-linux) again, and compare
+  `git -C ~/pyrsos rev-parse --short HEAD`;
+- set the power you will use, then **Status**, **Check the transmit level**;
+- have the computer's clock right: the two records are compared by it. `timedatectl` should say
+  `System clock synchronized: yes`;
+- choose a frequency that your licence and the band plan allow for this signal, and listen to it first. **Use the dial's
+  frequency** makes any frequency the one Pyrsos works on. Both dials have to agree within 50 Hz.
+
+**The contact.** Note the time in UTC at each step, and what each page says.
+
+1. One station calls: **Connect**, with the other's callsign. The other accepts.
+2. One short message each way. Each should become *Delivered*, and arrive once.
+3. A long message, then three short ones in a row.
+4. **Close**. Then the other station calls.
+5. On 30 m, the same again with the narrow signal.
+
+If a call is not answered, let it end by itself: the record shows whether the other station heard any of it.
+
+## Sending what happened
+
+The gateway keeps a record beside the station's store: every burst it sent, every frame it heard with its mode and
+signal-to-noise ratio, each event and each line of its log, up to 25 MB. **The text of messages is not in it,** yours or anyone's:
+of a message it says only when it went, in how many parts, how large they were and what became of them. After a test, on each
+station's computer:
+
+```bash
+cd ~/pyrsos && uv run python -m pyrsos.gateway.report ~/pyrsos-station.toml
+```
+
+It packs the record, the log if you keep one, the station file and the versions into one file beside the station file, and prints
+its name: `pyrsos-report-CALLSIGN-DATE-TIME.zip`. The gateway may go on running. No text of a message, no token and no key is in it. The callsigns that
+were heard are. To bring it from a
+Raspberry Pi to the computer you are at:
+
+```bash
+scp USER@ADDRESS:pyrsos-report-*.zip .
+```
+
+Send the files of both stations together, with a few lines about each: the radio and how it is connected, the power, the antenna,
+where the station was, and the times you noted. To look into a record yourself, with the newest lines last:
+
+```bash
+tail -n 40 ~/gateway.record.jsonl                      # everything
+grep '"kind": "heard"' ~/gateway.record.jsonl | tail   # what was heard
+```
+
+`record = false` under `[log]` in the station file turns the record off.
+
 ## Verifying your radio
 
 This checks one radio model on real hardware, once, so that operators after you do not have to.
@@ -285,7 +340,7 @@ Open an issue and choose **Test report** or **Bug report**, with:
 - the version (`git rev-parse --short HEAD`), your system and Python version (`uv run python -V`);
 - the command you started with;
 - what you did, what you expected, what happened, and the terminal output;
-- with a radio: the radio, how it is connected and `rigctl --version`.
+- with a radio: the radio, how it is connected, and [the station's report](#sending-what-happened).
 
 Security problems go privately as [SECURITY.md](SECURITY.md) describes.
 
