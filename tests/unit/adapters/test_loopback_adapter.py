@@ -180,7 +180,7 @@ def test_open_and_close() -> None:
 
         task = asyncio.create_task(consume())
         assert await b.open(profile.PROFILE) == b.capabilities
-        await b.open(ProfileRef(0x8002, 1))
+        await b.open(ProfileRef(0x0001, 1))
         await send(a, job(b"\x01x"))
         await asyncio.sleep(0)
         await b.close()

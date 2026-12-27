@@ -2,6 +2,7 @@
 """The Pyrsos-DATAC link profile: parameters and blocks (T7.3, spec 11.8)."""
 
 import json
+import re
 import tomllib
 from array import array
 from collections.abc import Sequence
@@ -70,7 +71,7 @@ def test_the_registry_the_code_and_the_document_agree() -> None:
     ]
 
     stated = {r["Parameter"]: r["Value"] for r in table(DOCUMENT, "1. Parameters")}
-    assert stated["Profile ID, version"] == "`0x8002`, 1 (experimental range)"
+    assert stated["Profile ID, version"] == "`0x0001`, 1 (interoperable range)"
     assert stated["MTU"] == f"{entry['mtu']} bytes"
     assert stated["Maximum discovery frame"] == f"{entry['discovery_max']} bytes"
     assert stated["Blocks per burst"] == str(entry["blocks_per_burst"])
@@ -231,6 +232,27 @@ def test_parts_that_do_not_belong_together_make_no_frame() -> None:
     joiner.take(first, 0)
     came = [joiner.take(part, 300 + n * ms) for n, part in enumerate((first, middle, last))]
     assert came == [None, None, bytes(range(124))]
+
+
+@pytest.mark.parametrize("vector", VECTORS["parts"], ids=lambda v: v["id"])
+def test_part_vectors(vector: dict[str, Any]) -> None:
+    joiner, frames = Joiner(), []
+    for burst in vector["bursts"]:
+        (part,) = decode_block(2, bytes.fromhex(burst["block_hex"]))
+        assert isinstance(part, Part)
+        frames.append(joiner.take(part, burst["end_ms"]))
+    given = [bytes.fromhex(f) for f in vector["frames_hex"]]
+    assert [f for f in frames if f is not None] == given
+
+
+def test_the_registration_names_what_is_there() -> None:
+    # Spec 11.8: every item is defined in a section of the document, and has its tests.
+    sections = set(re.findall(r"^## (\d+)\.", DOCUMENT, re.M))
+    for row in table(DOCUMENT, "9. Registration"):
+        assert set(re.findall(r"\d+", row["Where"])) <= sections, row
+    for path in re.findall(r"`((?:tests|vectors|native)/[^`]*)`", DOCUMENT):
+        assert (ROOT / path).exists(), path
+    assert registered()["range"] == "interoperable" and "Status: registered" in DOCUMENT
 
 
 rates = st.builds(

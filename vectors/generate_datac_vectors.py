@@ -203,8 +203,52 @@ invalid = [
     ("DX-FRAME-CUT-5", "29 bytes do not fit mode 5", 5, b"\x51\x1d" + b"\x01" * 28),
 ]
 
+# Frames in parts (section 3): each part in a burst of mode 2, and when that burst ended.
+BURST_MS = 5390
+LONG = FULL[0]
+FIRST, MIDDLE, LAST = (0x7D, LONG[:52]), (0x7E, LONG[52:104]), (0x7F, LONG[104:])
+OTHER = FULL[1]
+parts = [
+    ("DP-THREE", "A frame of 124 bytes", [(FIRST, 0), (MIDDLE, 1), (LAST, 2)], [LONG]),
+    ("DP-TWO", "A frame of 80 bytes", [(FIRST, 0), ((0x7F, LONG[52:80]), 1)], [LONG[:80]]),
+    (
+        "DP-SLACK",
+        "The second burst is reported 300 ms late",
+        [(FIRST, 0), ((0x7F, LONG[52:80]), 1, 300)],
+        [LONG[:80]],
+    ),
+    (
+        "DP-AGAIN",
+        "The last part was lost, and the frame comes again",
+        [(FIRST, 0), (MIDDLE, 1), (FIRST, 4), (MIDDLE, 5), (LAST, 6)],
+        [LONG],
+    ),
+    (
+        "DP-ONE-AFTER-ANOTHER",
+        "Two frames, one after the other",
+        [(FIRST, 0), ((0x7F, LONG[52:80]), 1), ((0x7D, OTHER[:52]), 2), ((0x7F, OTHER[52:90]), 3)],
+        [LONG[:80], OTHER[:90]],
+    ),
+    ("DPX-FIRST-LOST", "The first burst was lost", [(MIDDLE, 1), (LAST, 2)], []),
+    ("DPX-MIDDLE-LOST", "The middle one was lost", [(FIRST, 0), (LAST, 2)], []),
+    ("DPX-LAST-LOST", "The last one was lost", [(FIRST, 0), (MIDDLE, 1)], []),
+    ("DPX-PAUSE", "A pause before the last", [(FIRST, 0), (MIDDLE, 1), (LAST, 2, 1000)], []),
+    ("DPX-LAST-ALONE", "A last part alone", [(LAST, 0)], []),
+    (
+        "DPX-FOUR",
+        "More parts than a frame can have",
+        [(FIRST, 0), (MIDDLE, 1), (MIDDLE, 2), (LAST, 3)],
+        [],
+    ),
+]
+
+
+def burst(sent, number, late_ms=0):
+    return {"block_hex": shown(block(2, part(*sent))), "end_ms": (number + 1) * BURST_MS + late_ms}
+
+
 doc = {
-    "profile": "Pyrsos-DATAC 0x8002 v1",
+    "profile": "Pyrsos-DATAC 0x0001 v1",
     "licence": "CC BY-SA 4.0",
     "generated_by": "vectors/generate_datac_vectors.py (independent of the pyrsos package)",
     "blocks_valid": [
@@ -214,8 +258,17 @@ doc = {
     "blocks_invalid": [
         {"id": i, "description": d, "mode": m, "block_hex": shown(b)} for i, d, m, b in invalid
     ],
+    "parts": [
+        {
+            "id": i,
+            "description": d,
+            "bursts": [burst(*b) for b in bursts],
+            "frames_hex": [shown(x) for x in frames],
+        }
+        for i, d, bursts, frames in parts
+    ],
 }
 with open(HERE / "pyrsos-datac-vectors.json", "w", encoding="utf-8") as out:
     json.dump(doc, out, indent=2, ensure_ascii=False)
     out.write("\n")
-print(len(valid), "valid,", len(invalid), "invalid blocks")
+print(len(valid), "valid,", len(invalid), "invalid blocks;", len(parts), "cases of parts")

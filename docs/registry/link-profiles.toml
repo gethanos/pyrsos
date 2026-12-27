@@ -37,10 +37,10 @@ name = "FAST"
 rate_bps = 2400
 
 [[profile]]
-id = 0x8002
+id = 0x0001
 version = 1
 name = "Pyrsos-DATAC"
-range = "experimental"
+range = "interoperable"        # registered with decision 0142
 definition = "docs/profiles/pyrsos-datac.md"
 rf = false                     # not tested on RF yet: for testing there until M8 is complete
 mtu = 124                      # section 1
@@ -93,6 +93,8 @@ name = "C30"
 payload_bytes = 30
 burst_ms = 1430
 audio_hz = [1100, 1900]
+
+# 0x8002 was Pyrsos-DATAC's until it was registered, and is not used again (decision 0142).
 
 [[profile]]                    # for tests only: no document defines it for use on the air
 id = 0x8003

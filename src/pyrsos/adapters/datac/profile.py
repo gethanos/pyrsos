@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Pyrsos-DATAC link profile 0x8002 v1 (docs/profiles/pyrsos-datac.md; T7.3).
+"""Pyrsos-DATAC link profile 0x0001 v1 (docs/profiles/pyrsos-datac.md; T7.3).
 
 The values mirror docs/registry/link-profiles.toml, and tests check that they
-agree with it, with the document and with the waveform. The profile is not
+agree with it, with the document and with the waveform. The profile is registered
+(decision 0142), and its version 1 is settled with the field tests. It is not
 tested on RF: until field testing is complete, its use there is for testing.
 """
 
@@ -12,7 +13,7 @@ from typing import Final
 from pyrsos.adapters.datac.codec2 import DatacMode
 from pyrsos.link_api import ProfileRef
 
-PROFILE: Final = ProfileRef(0x8002, 1)
+PROFILE: Final = ProfileRef(0x0001, 1)
 MTU: Final = 124
 DISCOVERY_MAX: Final = 124
 BLOCKS_PER_BURST: Final = 1
