@@ -699,7 +699,7 @@ What M5 built around the runtime, each part with the decision that records it:
 | `gateway/store/` | SQLite in WAL mode with full sync; numbered migrations; one transaction per received message and its duplicate entry; the outbox; Session ID halves held for a full horizon of running time; every call under one lock | 0050, 0053, 0057 |
 | `apps/im/` | Pyrsos-IM codec, calling frequencies, inbox and outbox: the UID stored before any send, states as spec 10.4, one conditional update per change | 0049, 0051, 0064, 0132 |
 | `gateway/im.py` | Joins inbox, outbox, runtime and store; sends through the scheduler, never from inside the runtime's event handling | 0051, 0063 |
-| `gateway/api/` | REST API: bearer tokens, roles, idempotency keys, rate limits, localhost unless configured with TLS | 0054, 0055 |
+| `gateway/api/` | REST API: bearer tokens, roles, idempotency keys, rate limits, localhost unless configured with TLS; no token on the gateway's own computer | 0054, 0055, 0145 |
 | `gateway/events.py` | The event stream of spec 13.2 over WebSocket, resumable within a gateway run | 0056, 0058 |
 | `gateway/ui/` | The web interface: one page of the gateway with an area for Pyrsos-IM, no external resources, in English and Greek, strict content policy, help that the tests hold to the code; per station, last heard, two-way contact and the modem's last measurement with its age | 0059, 0060, 0062, 0068, 0132, 0143 |
 | `demo/` | Two gateways linked by the simulator in real time, and the simulated-station glue the tests share | 0059, 0060, 0065 |

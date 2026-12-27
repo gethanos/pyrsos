@@ -16,7 +16,8 @@
 2. **Every request needs a bearer token,** whatever the client's address (G03). The store keeps
    only the token's SHA-256; a token is printed once when issued
    (`python -m pyrsos.gateway.tokens STATION_FILE add NAME ROLE`) and can be revoked, which
-   keeps the client's past submissions attributed.
+   keeps the client's past submissions attributed. *Changed in 0145: the page on the gateway's own
+   computer gets a token by itself, and an operator makes and revokes tokens on the page.*
 3. **Roles** (spec 13.2): viewer reads state; user also submits and reads messages; operator also
    opens and closes sessions. No endpoint exposes PTT or raw radio control, so no role can key
    the radio; a refused session (no Session ID half history) is 503 with Retry-After.

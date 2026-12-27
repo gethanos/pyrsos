@@ -41,10 +41,9 @@ def launch(p: Any) -> Any:
         pytest.skip(f"no browser to launch: {str(e).splitlines()[0]}")
 
 
-def sign_in(page: Any, port: int, token: str) -> None:
+def sign_in(page: Any, port: int) -> None:
+    """On the gateway's own computer, by itself (decision 0145)."""
     page.goto(f"http://127.0.0.1:{port}/")
-    page.fill("#token", token)
-    page.click("#loginform button")
     page.locator("#stream.ok").wait_for(timeout=10_000)
 
 
@@ -98,16 +97,14 @@ def demo(tmp_path: Path):  # type: ignore[no-untyped-def]
 
 
 def test_two_operators_talk_through_the_interface(demo) -> None:  # type: ignore[no-untyped-def]
-    port, (token_a, token_b) = demo
+    port, _ = demo
     errors: list[str] = []
     with sync_api.sync_playwright() as p:
         browser = launch(p)
         a = browser.new_page()
         a.on("pageerror", lambda e: errors.append(str(e)))
-        a.goto(f"http://127.0.0.1:{port}/")
-        a.fill("#token", token_a)
-        a.click("#loginform button")
-        a.locator("#stream.ok").wait_for(timeout=10_000)
+        sign_in(a, port)
+        assert a.is_hidden("#login") and a.is_hidden("#signout")
         # The demo is Pyrsos-IM on the simulator, and says so.
         assert a.inner_text("#brandname") == "Pyrsos-IM" and a.title() == "Pyrsos-IM · DEMO1"
         assert "Simulation" in a.inner_text("#foot")
@@ -137,10 +134,7 @@ def test_two_operators_talk_through_the_interface(demo) -> None:  # type: ignore
         a.locator("#msgs li", has_text="Delivered").wait_for(timeout=60_000)
         b = browser.new_page()
         b.on("pageerror", lambda e: errors.append(str(e)))
-        b.goto(f"http://127.0.0.1:{port + 1}/")
-        b.fill("#token", token_b)
-        b.click("#loginform button")
-        b.locator("#stream.ok").wait_for(timeout=10_000)
+        sign_in(b, port + 1)
         b.click("#peers li")
         b.locator("#msgs li", has_text="Copy?").wait_for(timeout=10_000)
         b.fill("#text", "Copy fine, 73")
@@ -153,11 +147,62 @@ def test_two_operators_talk_through_the_interface(demo) -> None:  # type: ignore
 
 
 @pytest.mark.timeout(600)  # eight messages over the simulated channel, one after another
+def test_another_device_signs_in_with_a_token_made_here(demo) -> None:  # type: ignore[no-untyped-def]
+    port, _ = demo
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        here = browser.new_page()
+        sign_in(here, port)
+        here.click("#statusbutton")
+        here.locator("#status[open]").wait_for(timeout=10_000)
+        here.click("#statusadvanced summary")
+        # The demo has no levels: the other devices are all there is.
+        assert here.is_visible("#devicesclosed") and here.is_hidden("#levelstab")
+        here.fill("#devicename", "phone")
+        here.click("#deviceform button")
+        here.locator("#devicetoken").wait_for(timeout=10_000)
+        token = here.inner_text("#devicetokenvalue")
+        here.click("#statusclose")
+        here.locator("#devicetokenvalue", has_text="pyr_").wait_for(state="detached")
+
+        # The gateway tells another device that it is not on its computer.
+        away = browser.new_context()
+        away.route("**/api/v1/local", lambda route: route.fulfill(status=403, json={}))
+        device = away.new_page()
+        device.goto(f"http://127.0.0.1:{port}/")
+        device.locator("#login").wait_for(timeout=10_000)
+        device.fill("#token", token)
+        device.click("#loginform button")
+        device.locator("#stream.ok").wait_for(timeout=10_000)
+        assert device.is_visible("#signout")
+        device.close()
+        device = away.new_page()  # opened again, it is still signed in
+        sign_in(device, port)
+
+        here.click("#statusbutton")
+        here.locator("#devices li", has_text="phone").locator("button").click(timeout=10_000)
+        here.locator("#deviceresult", has_text="phone is signed out").wait_for(timeout=10_000)
+        device.locator("#loginerror", has_text="not valid any more").wait_for(timeout=10_000)
+        device.reload()
+        device.locator("#login").wait_for(timeout=10_000)
+
+        # Without the box, a token is the tab's only.
+        here.fill("#devicename", "phone")
+        here.click("#deviceform button")
+        here.locator("#devicetoken").wait_for(timeout=10_000)
+        device.uncheck("#staysignedin")
+        device.fill("#token", here.inner_text("#devicetokenvalue"))
+        device.click("#loginform button")
+        device.locator("#stream.ok").wait_for(timeout=10_000)
+        assert "pyr_" not in str(away.storage_state())
+        browser.close()
+
+
 def test_the_interface_walks_every_page_of_the_messages(demo) -> None:  # type: ignore[no-untyped-def]
     # Decision 0081: the API answers a page of each list at a time, and the interface
     # walks the inbox's and the outbox's pages, each until it ends, and shows every
     # message in order. Pages of two messages make both lists span several pages.
-    port, (token_a, token_b) = demo
+    port, _ = demo
     errors: list[str] = []
     asked: list[str] = []
 
@@ -173,7 +218,7 @@ def test_the_interface_walks_every_page_of_the_messages(demo) -> None:  # type: 
         a = browser.new_page()
         a.on("pageerror", lambda e: errors.append(str(e)))
         a.route("**/api/v1/messages*", two_per_page)
-        sign_in(a, port, token_a)
+        sign_in(a, port)
         a.locator("#stations li", has_text="DEMO2").wait_for(timeout=60_000)
         a.fill("#connectpeer", "demo2")
         a.click("#connectform button")
@@ -188,7 +233,7 @@ def test_the_interface_walks_every_page_of_the_messages(demo) -> None:  # type: 
             )
         b = browser.new_page()
         b.on("pageerror", lambda e: errors.append(str(e)))
-        sign_in(b, port + 1, token_b)
+        sign_in(b, port + 1)
         b.click("#peers li")
         received = [f"In {n}" for n in range(1, 4)]
         for text in received:
@@ -215,7 +260,7 @@ def test_a_send_the_store_failed_goes_again_with_the_same_key(demo) -> None:  # 
     # Decision 0093: a submission answered store_unavailable may be stored already.
     # Here the gateway stores it and the answer says the store failed; sending again
     # uses the same Idempotency-Key, so the message is queued once.
-    port, (token_a, _) = demo
+    port, _ = demo
     errors: list[str] = []
     keys: list[str] = []
 
@@ -235,7 +280,7 @@ def test_a_send_the_store_failed_goes_again_with_the_same_key(demo) -> None:  # 
         a = browser.new_page()
         a.on("pageerror", lambda e: errors.append(str(e)))
         a.route("**/api/v1/messages*", first_answer_fails)
-        sign_in(a, port, token_a)
+        sign_in(a, port)
         a.click("#newmsg")
         a.fill("#to", "DEMO2")
         a.fill("#text", "QRV?")
@@ -266,7 +311,7 @@ class NoBrowser:
 
 def test_the_operator_sees_the_pause_and_chooses_the_frequency(demo) -> None:  # type: ignore[no-untyped-def]
     # Decision 0119, with the answers of a gateway on a real radio in place of the demo's.
-    port, (token, _) = demo
+    port, _ = demo
     radio = {"kind": "rigctld", "dial_hz": 5_351_500, "works_on_hz": 14_100_000, "paused": True}
     posted: list[Any] = []
 
@@ -291,7 +336,7 @@ def test_the_operator_sees_the_pause_and_chooses_the_frequency(demo) -> None:  #
         for path in ("status", "radio"):
             a.route(f"**/api/v1/{path}", changed)
         a.route("**/api/v1/radio/use-frequency", use)
-        sign_in(a, port, token)
+        sign_in(a, port)
         assert a.inner_text("#transmit") == "Paused"
         assert "the dial is at 5351.5 kHz. Set it back to 14100.0 kHz" in a.inner_text(
             "#bandresult"
@@ -316,7 +361,7 @@ def test_the_operator_sees_the_pause_and_chooses_the_frequency(demo) -> None:  #
 def test_the_operator_pauses_and_the_page_waits_for_the_burst(demo) -> None:  # type: ignore[no-untyped-def]
     # Decision 0130, with the answers of a gateway on a real radio in place of the demo's:
     # the page says Paused only once the gateway has answered.
-    port, (token, _) = demo
+    port, _ = demo
     now = {"paused": False, "paused_by_operator": False}
     waiting: list[Any] = []
 
@@ -335,7 +380,7 @@ def test_the_operator_pauses_and_the_page_waits_for_the_burst(demo) -> None:  # 
         a.route("**/api/v1/status", status)
         a.route("**/api/v1/radio/pause", waiting.append)
         a.route("**/api/v1/radio/continue", go_on)
-        sign_in(a, port, token)
+        sign_in(a, port)
         assert a.inner_text("#pausebutton") == "Pause"
         assert a.evaluate("document.documentElement.scrollWidth") <= 400  # on a phone, too
         a.click("#pausebutton")
@@ -353,7 +398,7 @@ def test_the_operator_pauses_and_the_page_waits_for_the_burst(demo) -> None:  # 
 
 def test_ready_means_the_gateway_the_radio_and_the_modem(demo) -> None:  # type: ignore[no-untyped-def]
     # Decision 0134: "Transmit ready" is not said while one of them is missing.
-    port, (token, _) = demo
+    port, _ = demo
     now: dict[str, Any] = {"radio": "rigctld", "modem_unavailable": "the sound card is missing"}
     radio: dict[str, Any] = {"kind": "rigctld", "name": "Xiegu G90", "ptt": "cat"}
     radio.update(works_on_hz=14_113_000, dial_hz=14_113_000, mode="CW", works_in="PKTUSB")
@@ -378,7 +423,7 @@ def test_ready_means_the_gateway_the_radio_and_the_modem(demo) -> None:  # type:
             ws.on_message(lambda _: None if silent[0] else ws.send(hello))
 
         a.route_web_socket("**/api/v1/events", events)
-        sign_in(a, port, token)
+        sign_in(a, port)
         a.locator("#transmit", has_text="Modem unavailable").wait_for(timeout=10_000)
         a.click("#statusbutton")
         a.locator("#status[open]").wait_for(timeout=10_000)
@@ -417,7 +462,7 @@ def test_ready_means_the_gateway_the_radio_and_the_modem(demo) -> None:  # type:
 @pytest.mark.parametrize("role", ["operator", "user"])
 def test_a_sound_card_in_another_port_is_offered(demo, role: str) -> None:  # type: ignore[no-untyped-def]
     # Decision 0141: the operator says whether it is the one; anyone else only reads it.
-    port, (token, _) = demo
+    port, _ = demo
     status: dict[str, Any] = {"radio": "rigctld", "modem_unavailable": "the sound card is missing"}
     status["you"] = {"name": "x", "role": role}
     card = {"id": "usb-1-1.2.1", "name": "Device", "product": "USB Audio Device"}
@@ -449,7 +494,7 @@ def test_a_sound_card_in_another_port_is_offered(demo, role: str) -> None:  # ty
             ws.on_message(lambda _: ws.send(hello))
 
         a.route_web_socket("**/api/v1/events", events)
-        sign_in(a, port, token)
+        sign_in(a, port)
         a.click("#statusbutton")
         a.locator("#cardtext", has_text="USB Audio Device, at usb-1-1.2.1.").wait_for(
             timeout=10_000
@@ -474,7 +519,7 @@ def test_a_sound_card_in_another_port_is_offered(demo, role: str) -> None:  # ty
 def test_stop_leads_to_recover(demo, role: str) -> None:  # type: ignore[no-untyped-def]
     # Decision 0096: Recover is the operator's, so Status opens for him alone. A stop
     # during the transmit level check leads there too.
-    port, (token, _) = demo
+    port, _ = demo
     transmit = {"transmit": "ok"}
 
     def status(route: Any) -> None:
@@ -501,7 +546,7 @@ def test_stop_leads_to_recover(demo, role: str) -> None:  # type: ignore[no-unty
         a.route("**/api/v1/status", status)
         a.route("**/api/v1/radio", radio)
         a.route("**/api/v1/radio/stop", stop)
-        sign_in(a, port, token)
+        sign_in(a, port)
         a.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
         if role == "operator":
             a.evaluate("openCheck()")
@@ -519,7 +564,7 @@ def test_stop_leads_to_recover(demo, role: str) -> None:  # type: ignore[no-unty
 
 def test_tune_is_a_button_beside_the_band(demo) -> None:  # type: ignore[no-untyped-def]
     # Decision 0134, with the answers and events of a gateway on a real radio.
-    port, (token, _) = demo
+    port, _ = demo
     radio: dict[str, Any] = {"kind": "rigctld", "name": "Xiegu G90", "ptt": "cat"}
     radio.update(works_on_hz=14_113_000, dial_hz=14_113_000, mode="PKTUSB", works_in="PKTUSB")
     radio.update(paused=False, mode_fits=True, narrow_only=False, tuner="none", tune_w=5)
@@ -562,7 +607,7 @@ def test_tune_is_a_button_beside_the_band(demo) -> None:  # type: ignore[no-unty
         def says(text: str) -> None:
             a.locator("#bandresult", has_text=text).wait_for(timeout=10_000)
 
-        sign_in(a, port, token)
+        sign_in(a, port)
         a.locator("#band option:checked", has_text="20 m").wait_for(
             state="attached", timeout=10_000
         )
@@ -603,7 +648,7 @@ def test_tune_is_a_button_beside_the_band(demo) -> None:  # type: ignore[no-unty
 
 def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-untyped-def]
     # Decision 0130: offered only while a call waits on a busy channel.
-    port, (token, _) = demo
+    port, _ = demo
     channel = {"channel_busy": False, "transmitting": False}
     posted: list[str] = []
 
@@ -622,7 +667,7 @@ def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-unty
             lambda route: route.fulfill(json={**route.fetch().json(), **channel}),
         )
         a.route("**/api/v1/sessions/*/send-anyway", anyway)
-        sign_in(a, port, token)
+        sign_in(a, port)
         a.fill("#connectform input", "QK1A")
         a.click("#connectform button")
         a.locator("#peerstate", has_text="Calling").wait_for(timeout=10_000)
@@ -646,7 +691,7 @@ def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-unty
 
 def test_the_operator_moves_a_session_and_is_told_what_happened(demo) -> None:  # type: ignore[no-untyped-def]
     # Decision 0133, with the answers and events of a gateway on a real radio.
-    port, (token, _) = demo
+    port, _ = demo
     asked: list[Any] = []
     session = {"id": 7, "peer": "QD1ABC", "state": "connected", "responder": False}
 
@@ -668,7 +713,7 @@ def test_the_operator_moves_a_session_and_is_told_what_happened(demo) -> None:  
             ws.on_message(lambda _: ws.send(json.dumps({"type": "hello", "run": "r", "seq": 0})))
 
         a.route_web_socket("**/api/v1/events", events)
-        sign_in(a, port, token)
+        sign_in(a, port)
 
         def event(kind: str) -> None:
             data = {"id": 7, "peer": "QD1ABC"}
@@ -711,7 +756,7 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
     # Decision 0132, with the answers of a gateway on a real radio in place of the demo's.
     # The page is the gateway's, and Pyrsos-IM an area of its own on it; nothing about
     # levels is asked, and the sliders are under Advanced in the gateway's Status.
-    port, (token, _) = demo
+    port, _ = demo
     radio: dict[str, Any] = {
         "kind": "rigctld",
         "name": "Xiegu G90",
@@ -779,7 +824,7 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
         a.route("**/api/v1/radio/use-frequency", use)
         a.route("**/api/v1/levels", level)
         a.route("**/api/v1/levels/check", check)
-        sign_in(a, port, token)
+        sign_in(a, port)
         a.locator("#band option", has_text="20 m, 14113.0 kHz").wait_for(
             state="attached", timeout=10_000
         )
@@ -806,10 +851,14 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
         assert "Transmit level\nLow, not checked yet" in a.inner_text("#statuslist")
         assert "Receive level\nSet" in a.inner_text("#statuslist")
         assert not a.is_visible("#transmitlevel")  # Advanced is closed
-        a.click("#leveladvanced summary")
+        a.click("#statusadvanced summary")
         a.fill("#receive", "70")
         a.locator("#receiveauto:not(:checked)").wait_for(timeout=10_000)
         assert posted[-1] == {"receive": 70}
+        a.click("#devicestab")  # one thing at a time
+        assert a.is_visible("#deviceform") and a.is_hidden("#receive")
+        a.click("#levelstab")
+        assert a.is_hidden("#deviceform") and a.is_visible("#receive")
 
         # The check: one question after each burst, and no percentage.
         a.click("#checkbutton")
@@ -852,14 +901,14 @@ def test_a_browser_that_cannot_launch_skips_unless_one_is_required(
 
 def test_the_operator_answers_a_call(demo) -> None:  # type: ignore[no-untyped-def]
     # Decision 0139. DEMO1 calls; the operator of DEMO2 accepts, then declines.
-    port, (token_a, token_b) = demo
+    port, _ = demo
     with sync_api.sync_playwright() as p:
         browser = launch(p)
         a, b = browser.new_page(), browser.new_page(viewport={"width": 400, "height": 800})
         errors: list[str] = []
         b.on("pageerror", lambda e: errors.append(str(e)))
-        sign_in(a, port, token_a)
-        sign_in(b, port + 1, token_b)
+        sign_in(a, port)
+        sign_in(b, port + 1)
         assert b.is_checked("#automatic") and not b.is_checked("#ring")  # the demo's own choice
         with b.expect_response("**/api/v1/calls"):
             b.uncheck("#automatic")
@@ -897,7 +946,7 @@ def test_the_operator_answers_a_call(demo) -> None:  # type: ignore[no-untyped-d
 
 
 def test_missed_calls_are_listed_until_dismissed(demo) -> None:  # type: ignore[no-untyped-def]
-    port, (token, _) = demo
+    port, _ = demo
     missed = [
         {"peer": "SV1TEU/P", "time": 1_800_000_000, "calls": 2},
         {"peer": "QD1ABC", "time": None, "calls": 1},
@@ -916,7 +965,7 @@ def test_missed_calls_are_listed_until_dismissed(demo) -> None:  # type: ignore[
             lambda r: r.fulfill(json={"automatic": False, "ring": False, "missed": missed}),
         )
         a.route("**/api/v1/calls/missed/**", dismiss)
-        sign_in(a, port, token)
+        sign_in(a, port)
         row = a.locator("#missed li", has_text="SV1TEU/P")
         row.wait_for(timeout=10_000)
         assert "2 calls, last 2027-01-15 08:00 UTC" in row.inner_text()

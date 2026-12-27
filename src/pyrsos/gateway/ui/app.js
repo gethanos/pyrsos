@@ -3,8 +3,10 @@
 // external resources. It names itself for what it serves: Pyrsos-IM in the demo,
 // two stations talking through the simulator; the Pyrsos gateway on a real radio
 // and in setup mode, where it is the station's own page. Rules it keeps:
-// - the access token lives in sessionStorage for this tab only, and never in a
-//   URL, the page, a log line or the event state;
+// - the access token is kept for this tab, or for this device if its user wants to stay
+//   signed in, and never in a URL, a log line or the event state; on the gateway's own
+//   computer the page asks the gateway for one by itself (decision 0145). A token made
+//   for another device is on the page once, to be copied;
 // - everything a user or another station wrote is shown with textContent, never
 //   as HTML;
 // - every message keeps one idempotency key until the gateway has answered, so a
@@ -67,6 +69,7 @@ const state = {
   channelTimer: null,
   moves: new Map(), // session -> what became of its last change of frequency
   pausedByOperator: false,
+  advanced: "level", // what Status, Advanced shows: this or "device"
   pausing: false, // asked, and the transmission under way is not over yet
   mode: "station", // or "setup", while the gateway has no station file
 };
@@ -84,18 +87,52 @@ function named(name, callsign) {
 }
 
 function token() {
-  return sessionStorage.getItem(TOKEN_KEY);
+  return sessionStorage.getItem(TOKEN_KEY) || onDevice((kept) => kept.getItem(TOKEN_KEY));
+}
+
+// The browser may refuse a page its lasting store: the token is then the tab's only.
+function onDevice(use) {
+  try {
+    return use(localStorage);
+  } catch {
+    return null;
+  }
+}
+
+function forgetToken() {
+  sessionStorage.removeItem(TOKEN_KEY);
+  onDevice((kept) => kept.removeItem(TOKEN_KEY));
+}
+
+// Whether this page is on the gateway's own computer: the gateway then gives it a token,
+// which is good until the gateway stops.
+async function signInHere() {
+  const response = await fetch("/api/v1/local", { method: "POST", cache: "no-store" }).catch(() => null);
+  if (!response || response.status !== 200) return false;
+  forgetToken();
+  sessionStorage.setItem(TOKEN_KEY, (await response.json()).token);
+  return true;
 }
 
 async function api(method, path, body, extraHeaders) {
+  const response = await request(method, path, body, extraHeaders);
+  // Another run of the gateway: a page on its own computer gets a new token.
+  return response.status === 401 && state.mode !== "setup" && await signInHere()
+    ? replyOf(await request(method, path, body, extraHeaders)) : replyOf(response);
+}
+
+function request(method, path, body, extraHeaders) {
   const headers = { Authorization: "Bearer " + token(), ...(extraHeaders || {}) };
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const response = await fetch(path, {
+  return fetch(path, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
     cache: "no-store",
   });
+}
+
+async function replyOf(response) {
   if (response.status === 401) {
     signOut(t("Your access token is not valid any more."));
     throw new Error("unauthorised");
@@ -136,7 +173,7 @@ function showLogin(message) {
 }
 
 function signOut(message) {
-  sessionStorage.removeItem(TOKEN_KEY);
+  forgetToken();
   if (state.socket) state.socket.close();
   state.socket = null;
   state.sessions = [];
@@ -154,7 +191,7 @@ async function start() {
   state.reconnecting = false;
   $("login").hidden = true;
   $("app").hidden = false;
-  $("signout").hidden = false;
+  $("signout").hidden = result.data.you.here; // it would be signed in again at once
   $("helpbutton").hidden = false;
   $("statusbutton").hidden = false;
   await reloadAll(result);
@@ -227,7 +264,7 @@ function renderLevels(v) {
 function watchLevels() {
   clearTimeout(state.levelsTimer);
   state.levelsTimer = setTimeout(async () => {
-    if (!$("status").open || !$("leveladvanced").open) return;
+    if (!$("status").open || !$("statusadvanced").open || $("leveladvanced").hidden) return;
     const levels = await readLevels();
     if (levels) renderLevels(levels);
     watchLevels();
@@ -327,7 +364,10 @@ async function showStatus() {
   rows.push([t("Gateway"), s.version + (s.commit ? " (" + s.commit + ")" : "")]);
   $("statusactions").hidden = r.kind === "sim" || r.transmit === "ok" || s.you.role !== "operator";
   renderMovedCard(r.audio_moved, s.you.role === "operator");
-  $("checkactions").hidden = $("leveladvanced").hidden = !levels || s.you.role !== "operator";
+  $("checkactions").hidden = $("levelstab").hidden = !levels || s.you.role !== "operator";
+  $("statusadvanced").hidden = s.you.role !== "operator";
+  showAdvanced(levels ? state.advanced : "device");
+  if (s.you.role === "operator") await showDevices();
   if (levels) renderLevels(levels);
   $("statuslist").replaceChildren(
     ...rows.flatMap(([term, text]) => {
@@ -339,6 +379,70 @@ async function showStatus() {
     }),
   );
   if (!$("status").open) $("status").showModal();
+}
+
+// Advanced shows one thing at a time.
+function showAdvanced(tab) {
+  for (const name of ["level", "device"]) {
+    $(name + "advanced").hidden = name !== tab;
+    $(name + "stab").setAttribute("aria-pressed", name === tab);
+  }
+}
+
+function chooseAdvanced(tab) {
+  state.advanced = tab;
+  showAdvanced(tab);
+  watchLevels();
+}
+
+// -------------------------------------------------- other devices (decision 0145)
+
+const MAY = { operator: t("do everything"), user: t("read and write messages"), viewer: t("see the station only") };
+
+async function showDevices() {
+  const result = await api("GET", "/api/v1/clients").catch(() => null);
+  if (!result || result.status !== 200) return;
+  $("devicesclosed").hidden = result.data.reachable;
+  $("devices").replaceChildren(...result.data.clients.map((device) => {
+    const revoke = button(t("Revoke"), () => revokeDevice(device.name));
+    return item([span(device.name, ""), span(MAY[device.role], "muted"), revoke]);
+  }));
+}
+
+function hideDeviceToken() {
+  $("devicetoken").hidden = true;
+  $("devicetokenvalue").textContent = $("deviceresult").textContent = "";
+}
+
+async function addDevice(event) {
+  event.preventDefault();
+  hideDeviceToken();
+  const name = $("devicename").value.trim();
+  const result = await api("POST", "/api/v1/clients", { name, role: $("devicerole").value }).catch(() => null);
+  if (!result || result.status !== 201) {
+    $("deviceresult").textContent = !result ? t("The gateway did not answer.")
+      : result.status === 409 ? t("There is a device of that name. Choose another name, or revoke it first.")
+      : detail(result);
+    return;
+  }
+  $("devicename").value = "";
+  $("devicetokentext").textContent = t("The token for {name}. Copy it to the device now: it is not shown again.", { name });
+  $("devicetokenvalue").textContent = result.data.token;
+  $("devicetoken").hidden = false;
+  await showDevices();
+}
+
+async function copyToken() {
+  const copied = await navigator.clipboard.writeText($("devicetokenvalue").textContent).then(() => true, () => false);
+  $("deviceresult").textContent = copied ? t("Copied.") : t("The browser did not copy it: select it and copy it by hand.");
+}
+
+async function revokeDevice(name) {
+  hideDeviceToken();
+  const result = await api("POST", "/api/v1/clients/revoke", { name }).catch(() => null);
+  $("deviceresult").textContent = !result ? t("The gateway did not answer.")
+    : result.status === 204 ? t("{name} is signed out, and its token does not work any more.", { name }) : detail(result);
+  await showDevices();
 }
 
 // The station's sound card in another USB port: the gateway finds it by its name, and
@@ -760,7 +864,11 @@ function openStream() {
   socket.onclose = (closed) => {
     if (state.socket !== socket) return; // signed out
     if (closed.code === 4401) {
-      signOut(t("Your access token is not valid any more."));
+      signInHere().then((here) => {
+        if (state.socket !== socket) return;
+        if (here) openStream();
+        else signOut(t("Your access token is not valid any more."));
+      });
       return;
     }
     setStream(t("Reconnecting"), "bad");
@@ -1876,7 +1984,7 @@ async function begin() {
     else showClaim("");
     return;
   }
-  if (token()) start();
+  if (token() || await signInHere()) start();
   else showLogin("");
 }
 
@@ -1886,7 +1994,9 @@ document.addEventListener("DOMContentLoaded", () => {
   showLanguage();
   $("loginform").addEventListener("submit", (event) => {
     event.preventDefault();
-    sessionStorage.setItem(TOKEN_KEY, $("token").value.trim());
+    const given = $("token").value.trim();
+    sessionStorage.setItem(TOKEN_KEY, given);
+    if ($("staysignedin").checked) onDevice((kept) => kept.setItem(TOKEN_KEY, given));
     $("token").value = "";
     start();
   });
@@ -1916,7 +2026,12 @@ document.addEventListener("DOMContentLoaded", () => {
   $("movebutton").addEventListener("click", openMove);
   $("moveform").addEventListener("submit", submitMove);
   $("movecancel").addEventListener("click", () => { $("moveform").hidden = true; renderMove(); });
-  $("leveladvanced").addEventListener("toggle", watchLevels);
+  $("statusadvanced").addEventListener("toggle", watchLevels);
+  $("levelstab").addEventListener("click", () => chooseAdvanced("level"));
+  $("devicestab").addEventListener("click", () => chooseAdvanced("device"));
+  $("deviceform").addEventListener("submit", addDevice);
+  $("devicecopy").addEventListener("click", copyToken);
+  $("status").addEventListener("close", hideDeviceToken);
   $("receive").addEventListener("input", () => levelMoved("receive", "receivetext"));
   $("receive").addEventListener("change", () => setLevel("receive", Number($("receive").value)));
   $("receiveauto").addEventListener("change", () => setLevel("receive", $("receiveauto").checked ? "auto" : Number($("receive").value)));

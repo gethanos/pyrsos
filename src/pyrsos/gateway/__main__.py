@@ -418,12 +418,12 @@ async def until_signal(
 
 def running_note(config: GatewayConfig, hostname: str) -> str:
     """What the gateway prints on standard output once it serves: where its page
-    is, and how to get a sign-in token. Printed, never logged."""
+    is, and how to get a token where it needs one. Printed, never logged."""
     station_file = str(config.source) if config.source is not None else "STATION_FILE"
     lines = [
         f"The Pyrsos gateway for {config.callsign} is running.",
         *(f"  {line}" for line in reach(config.api, hostname)),
-        "  Sign in with your token. No token yet? In another terminal:",
+        "  If the page asks for a token, make one in another terminal:",
         f"    {token_command(station_file)}",
         "  Stop the gateway with Ctrl+C.",
     ]

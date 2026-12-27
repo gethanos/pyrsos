@@ -177,6 +177,16 @@ label.check small{display:block;color:var(--muted);font-size:13px}
 details{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:10px 14px}
 details[open]{display:grid;gap:8px}
 summary{cursor:pointer;color:var(--muted)}
+.tabs{display:flex;gap:8px;margin:6px 0}
+.tabs [aria-pressed=true]{border-color:var(--ember);color:var(--ember)}
+.devices{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.devices li{display:flex;gap:10px;align-items:center;overflow-wrap:anywhere}
+.devices .btn{margin-left:auto}
+.deviceform{display:grid;grid-template-columns:auto 1fr;gap:8px 12px;align-items:center;font-size:14px}
+.deviceform .btn{grid-column:2;justify-self:start}
+#devicetoken{display:grid;gap:8px;justify-items:start}
+#devicetoken[hidden]{display:none}
+#devicetoken p{margin:0}
 pre.file{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--night);font:13px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 .bar select{font-size:13px;padding:2px 8px;border-radius:8px;color:var(--muted)}
 #advanced label:not(.check){display:block;margin:10px 0 4px}

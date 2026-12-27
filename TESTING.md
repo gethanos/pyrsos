@@ -29,8 +29,7 @@ uv sync --extra gateway
 uv run python -m pyrsos.demo --fresh
 ```
 
-It prints two addresses (DEMO1 and DEMO2) and a sign-in token for each. Open each address in its
-own browser tab and sign in. **Help** in the interface explains everything on the page.
+It prints two addresses (DEMO1 and DEMO2). Open each one in its own browser tab. **Help** in the interface explains everything on the page.
 The page is in English and in Greek: it follows your browser, and the list at its top changes it.
 
 ## Things to try
@@ -117,14 +116,36 @@ program ends, however it ends, and the radio returns to receive. With PTT by CAT
 computer can unkey the radio once the program is gone; only its time-out timer or its power switch
 ends it. If your cable keys the radio on RTS, prefer `ptt = "rts"` in the station file.
 
-To make a sign-in token, and to run the gateway again later (it runs until Ctrl-C):
+To run the gateway again later (it runs until Ctrl-C):
 
 ```bash
-uv run python -m pyrsos.gateway.tokens ~/pyrsos-station.toml add me operator
 uv run python -m pyrsos.gateway ~/pyrsos-station.toml
 ```
 
-Each prints what to open and how.
+It prints what to open and how. On that computer, or through an SSH tunnel to it, the page needs no sign-in.
+
+### Other devices
+
+A phone or another computer signs in with a token, and the gateway has to be open to your network, which needs a
+certificate. Make one, with your computer's name in place of `shack`:
+
+```bash
+cd ~ && openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=shack" \
+  -addext "subjectAltName=DNS:shack,DNS:shack.local" -keyout pyrsos.key -out pyrsos.crt
+```
+
+Add this to the station file, or change its `[api]` section if it has one, and start the gateway again:
+
+```toml
+[api]
+listen = "0.0.0.0"
+tls_cert = "pyrsos.crt"
+tls_key = "pyrsos.key"
+```
+
+The addresses now begin with `https`. The browser warns once, since you made the certificate yourself. On the
+gateway's computer open **Status**, **Advanced**, name the device, press **Make a token** and copy it to the device.
+There you can also revoke it. Do not open the gateway to the internet.
 
 **Modem.** It is experimental. It has keyed one radio, the Xiegu G90
 ([results](docs/radios/xiegu-g90.md)), and has not yet carried a message between two radios.
@@ -233,10 +254,10 @@ back:
 echo 1 | sudo tee $DEV/authorized; sleep 2; ls -l /dev/serial/by-id/
 ```
 
-**5. The gateway.** Make a token, then start the gateway in terminal 1. In terminal 2:
+**5. The gateway.** Start the gateway in terminal 1. In terminal 2:
 
 ```bash
-T=YOUR_TOKEN; H="Authorization: Bearer $T"; U=http://127.0.0.1:8080/api/v1
+U=http://127.0.0.1:8080/api/v1; T=$(curl -s -X POST $U/local | cut -d'"' -f4); H="Authorization: Bearer $T"
 curl -s -H "$H" $U/radio; echo
 echo 0 | sudo tee $DEV/authorized; sleep 3; curl -s -H "$H" $U/radio; echo
 echo 1 | sudo tee $DEV/authorized

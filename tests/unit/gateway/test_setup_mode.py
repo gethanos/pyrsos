@@ -15,14 +15,13 @@ from fastapi.testclient import TestClient
 
 from pyrsos.gateway.__main__ import main, run
 from pyrsos.gateway.api.auth import token_hash
+from pyrsos.gateway.api.local import is_loopback, refusal
 from pyrsos.gateway.api.setup_mode import (
     WRONG_CODES_ALLOWED,
     SetupCode,
     SetupMode,
     announce,
     create_setup_app,
-    is_loopback,
-    refusal,
 )
 from pyrsos.gateway.logs import LOGGER
 from pyrsos.gateway.store import Store

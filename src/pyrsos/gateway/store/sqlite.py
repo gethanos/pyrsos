@@ -346,6 +346,27 @@ class Store:
         return cur.lastrowid
 
     @_serialized
+    def client_issue(self, name: str, role: str, token_hash: str) -> bool:
+        """A new client, or a new token for one whose token was revoked; False if the
+        name's token works."""
+        cur = self.db.execute(
+            "INSERT INTO api_client (name, role, token_hash) VALUES (?, ?, ?)"
+            " ON CONFLICT (name) DO UPDATE SET role = excluded.role,"
+            " token_hash = excluded.token_hash WHERE token_hash LIKE 'revoked:%'",
+            (name, role, token_hash),
+        )
+        return cur.rowcount == 1
+
+    @_serialized
+    def clients(self) -> list[tuple[int, str, str]]:
+        """(id, name, role) of every client whose token was not revoked, oldest first."""
+        rows = self.db.execute(
+            "SELECT id, name, role FROM api_client"
+            " WHERE token_hash NOT LIKE 'revoked:%' ORDER BY id"
+        )
+        return [(int(i), str(name), str(role)) for i, name, role in rows]
+
+    @_serialized
     def client_by_token(self, token_hash: str) -> tuple[int, str, str] | None:
         """(id, name, role) of the client with this token hash, or None."""
         row = self.db.execute(

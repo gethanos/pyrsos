@@ -3,26 +3,22 @@
 
 import re
 
-from tests.e2e.test_ui_browser import demo, launch, sync_api
+from tests.e2e.test_ui_browser import demo, launch, sign_in, sync_api
 
 __all__ = ["demo"]
 
 
 def test_two_stations_talk_in_greek(demo) -> None:  # type: ignore[no-untyped-def]
-    port, (token_a, token_b) = demo
+    port, _ = demo
     errors: list[str] = []
     with sync_api.sync_playwright() as p:
         browser = launch(p)
         pages = []
-        for token, at in ((token_a, port), (token_b, port + 1)):
+        for at in (port, port + 1):
             page = browser.new_context(locale="el-GR").new_page()
             page.on("pageerror", lambda e: errors.append(str(e)))
-            page.goto(f"http://127.0.0.1:{at}/")
+            sign_in(page, at)
             assert page.locator("html").get_attribute("lang") == "el"
-            assert page.locator("#login h1").inner_text() == "Σύνδεση σε αυτό το Gateway"
-            page.fill("#token", token)
-            page.click("#loginform button")
-            page.locator("#stream.ok").wait_for(timeout=10_000)
             pages.append(page)
         a, b = pages
         other = b.locator("#call").inner_text()
@@ -55,7 +51,9 @@ def test_the_language_is_chosen_and_kept(demo) -> None:  # type: ignore[no-untyp
     port, (token, _) = demo
     with sync_api.sync_playwright() as p:
         browser = launch(p)
-        page = browser.new_context(locale="de-DE").new_page()
+        away = browser.new_context(locale="de-DE")  # as another device, which has to sign in
+        away.route("**/api/v1/local", lambda route: route.fulfill(status=403, json={}))
+        page = away.new_page()
         page.goto(f"http://127.0.0.1:{port}/")
         heading = page.locator("#login h1")
         assert heading.inner_text() == "Sign in to this gateway"  # no German: English
@@ -67,6 +65,11 @@ def test_the_language_is_chosen_and_kept(demo) -> None:  # type: ignore[no-untyp
         assert page.locator("#signout").inner_text() == "Αποσύνδεση"  # still signed in
         page.reload()
         page.locator("#stream.ok", has_text="Συνδεδεμένο").wait_for(timeout=10_000)
+        page.click("#signout")
+        assert heading.inner_text() == "Σύνδεση σε αυτό το Gateway"
+        page.fill("#token", token)
+        page.click("#loginform button")
+        page.locator("#stream.ok").wait_for(timeout=10_000)
         page.select_option("#language", "en")
         page.locator("#stream.ok", has_text="Live").wait_for(timeout=10_000)
         browser.close()

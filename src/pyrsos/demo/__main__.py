@@ -173,8 +173,9 @@ async def main(argv: list[str] | None = None) -> None:
             create_app(s.gateway), host="127.0.0.1", port=port, log_level="warning"
         )
         servers.append(uvicorn.Server(config))
-    print("Open both addresses, sign in with each token, connect one station to the other")
-    print("and send a message. Messages written before a session opens wait for it.\n")
+    print("Open both addresses in a browser here, connect one station to the other")
+    print("and send a message. Messages written before a session opens wait for it.")
+    print("If a page asks for a token, it is the one above.\n")
     stop = asyncio.Event()
     ticking = asyncio.create_task(run_realtime(sim, stop, clock))
     try:

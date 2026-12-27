@@ -60,12 +60,8 @@ on.
 frequency and data mode and finds the receive level. The transmit level starts very low: check it
 under **Status**. The modem is experimental: make your first tests at low power into a dummy load.
 
-To sign in again later, or from another browser, make a sign-in token, with a name of your
-choice:
-
-```bash
-cd ~/pyrsos && uv run python -m pyrsos.gateway.tokens ~/pyrsos-station.toml add laptop operator
-```
+On that computer the page needs no sign-in. For a phone or another computer, make a token on the page, under
+**Status**, **Advanced**; [TESTING.md](TESTING.md#other-devices) says how to open the gateway to your network.
 
 ### Without a radio: two stations on one computer
 
@@ -85,7 +81,7 @@ On Windows, in PowerShell:
 powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.ps1 | iex"
 ```
 
-Open the two addresses it prints, sign in with each token, press **Connect** and write. The
+Open the two addresses it prints, press **Connect** and write. The
 interface's **Help** explains the rest.
 
 Both lines install [uv](https://docs.astral.sh/uv/) if it is missing (on Windows also git, with

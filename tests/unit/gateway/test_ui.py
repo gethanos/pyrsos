@@ -52,8 +52,10 @@ def test_the_interface_loads_nothing_from_elsewhere() -> None:
         text = ui.joinpath(name).read_text(encoding="utf-8")
         assert not re.search(r"https?://", text), name  # no CDN, no fonts, no trackers
     script = ui.joinpath("app.js").read_text(encoding="utf-8")
-    assert "localStorage" not in script and "innerHTML" not in script and "eval(" not in script
-    assert "sessionStorage.setItem(TOKEN_KEY" in script
+    assert "innerHTML" not in script and "eval(" not in script
+    # In the browser's lasting store: the token of a device that stays signed in.
+    assert script.count("localStorage") == 1 and "return use(localStorage);" in script
+    assert re.findall(r"kept\.\w+\((\w+)", script) == ["TOKEN_KEY"] * 3
     language = ui.joinpath("language.js").read_text(encoding="utf-8")  # it keeps the language only
     assert re.findall(r"localStorage\.\w+\((\w+)", language) == ["LANGUAGE_KEY"] * 2
     assert "innerHTML" not in language and "eval(" not in language
@@ -65,6 +67,14 @@ def test_the_script_parses(name: str) -> None:
     path = Path(str(resources.files("pyrsos.gateway.ui").joinpath(name)))
     done = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+def test_no_two_functions_of_the_page_have_one_name() -> None:
+    """The later one would take the place of the other without a word."""
+    ui = resources.files("pyrsos.gateway.ui")
+    text = "\n".join(ui.joinpath(n).read_text("utf-8") for n in ("language.js", "app.js"))
+    names = re.findall(r"^(?:async )?function (\w+)", text, flags=re.M)
+    assert len(names) > 100 and sorted(names) == sorted(set(names))
 
 
 def test_the_page_carries_its_own_help() -> None:
