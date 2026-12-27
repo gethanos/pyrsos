@@ -414,6 +414,8 @@ async def serve_app(
     """Serves ``app`` until one of ``ends`` is set: on ``sockets``, or where ``api`` says."""
     import uvicorn  # part of the gateway extra
 
+    from pyrsos.gateway.api.app import MAX_BODY
+
     class Server(uvicorn.Server):
         @contextlib.contextmanager
         def capture_signals(self) -> Iterator[None]:
@@ -429,6 +431,7 @@ async def serve_app(
             ssl_keyfile=None if api.tls_key is None else str(api.tls_key),
             proxy_headers=False,  # who calls is who the socket says
             timeout_graceful_shutdown=GRACE_S,
+            ws_max_size=MAX_BODY,
         )
     )
 

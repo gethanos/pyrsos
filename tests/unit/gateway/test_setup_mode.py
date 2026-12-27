@@ -14,7 +14,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from pyrsos.gateway.__main__ import main, run
-from pyrsos.gateway.api.auth import token_hash
+from pyrsos.gateway.api.auth import HERE, token_hash
 from pyrsos.gateway.api.local import is_loopback, refusal
 from pyrsos.gateway.api.setup_mode import (
     WRONG_CODES_ALLOWED,
@@ -236,6 +236,12 @@ def test_a_right_code_issues_the_first_operator_token(setup: SetupMode, store: S
     assert store.client_by_token(token_hash(token))[1:] == ("laptop", "operator")
     raw = store.db.execute("SELECT token_hash FROM api_client").fetchall()
     assert raw == [(token_hash(token),)]  # the hash only, never the token
+
+
+def test_the_name_of_this_computer_cannot_be_claimed(setup: SetupMode, store: Store) -> None:
+    r = claim(http(setup), setup.code.value, name=HERE)  # it could never be revoked
+    assert r.status_code == 409 and store.client_by_name(HERE) is None
+    assert claim(http(setup), setup.code.value, name="laptop").status_code == 200
 
 
 def test_a_claimed_code_cannot_be_claimed_again(setup: SetupMode) -> None:

@@ -63,7 +63,7 @@ from pyrsos.gateway.api.local import of_this_user, refusal
 from pyrsos.gateway.calls import Calls
 from pyrsos.gateway.config import GatewayConfig
 from pyrsos.gateway.devices import DeviceRef
-from pyrsos.gateway.events import EventBus
+from pyrsos.gateway.events import Event, EventBus
 from pyrsos.gateway.im import PYRSOS_IM, ImService
 from pyrsos.gateway.levels import (
     Levels,
@@ -402,7 +402,8 @@ MAX_BODY = 65_536  # bytes of any request body; a message is at most 4,096 (deci
 class BodyLimit:
     """Refuses a request body over MAX_BODY with 413 before anything parses it, and
     before authentication, so no client can make the gateway read or parse an
-    arbitrarily large body (decision 0071)."""
+    arbitrarily large body (decision 0071). The server holds a message on the event
+    stream to the same size."""
 
     def __init__(self, app: Any, limit: int = MAX_BODY) -> None:
         self.app, self.limit = app, limit
@@ -447,7 +448,7 @@ def _ui_file(name: str) -> bytes:
 
 
 def create_app(gw: Gateway) -> FastAPI:
-    app = FastAPI(title="Pyrsos gateway", version=gw.version, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Pyrsos gateway", version=gw.version, openapi_url=None)
     app.add_middleware(BodyLimit)
 
     @app.exception_handler(RequestValidationError)
@@ -545,10 +546,8 @@ def create_app(gw: Gateway) -> FastAPI:
 
     @app.post("/api/v1/clients/revoke", status_code=204)
     async def revoke_client(body: RevokeIn, c: Operator) -> None:
-        number = gw.clients.revoke(body.name)
-        if number is None:
+        if not gw.clients.revoke(body.name):
             raise HTTPException(404, "no client of that name has a token")
-        gw.events.revoke(number)
         log.info("token of %r revoked by %r", body.name, c.name)
 
     @app.get("/api/v1/status")
@@ -1044,9 +1043,10 @@ def create_app(gw: Gateway) -> FastAPI:
         except Exception:  # timeout, not JSON, or gone: no stream
             await _close(ws, CLOSE_UNAUTHORIZED, "the first message must carry a token")
             return
-        token = first.get("token") if isinstance(first, dict) else None
+        given = first.get("token") if isinstance(first, dict) else None
+        token = given if isinstance(given, str) else ""
         try:
-            client = gw.clients.known(token) if isinstance(token, str) else None
+            client = gw.clients.known(token)
         except StoreFailed as e:
             log.error("store failed on the event stream: %s", e)
             await _close(ws, CLOSE_TRY_AGAIN, STORE_UNAVAILABLE)
@@ -1087,19 +1087,25 @@ def create_app(gw: Gateway) -> FastAPI:
                     for event in missed:
                         if event.seq <= base:
                             await ws.send_json(event.json())
+            coming: Event | None
             while not closed.is_set():
-                if sub.revoked:
+                try:
+                    coming = await asyncio.wait_for(sub.queue.get(), 0.5)
+                except TimeoutError:
+                    coming = None
+                # Asked of the store before every event: the command that revokes a token
+                # is another process, which cannot tell this one (decision 0145).
+                if gw.clients.known(token) is None:
                     await _close(ws, CLOSE_UNAUTHORIZED, "the token was revoked")
                     break
                 if sub.too_slow:
                     await _close(ws, CLOSE_TOO_SLOW, "too slow: reconnect with since")
                     break
-                try:
-                    event = await asyncio.wait_for(sub.queue.get(), 0.5)
-                except TimeoutError:
-                    continue
-                if event.seq > base:
-                    await ws.send_json(event.json())
+                if coming is not None and coming.seq > base:
+                    await ws.send_json(coming.json())
+        except StoreFailed as e:
+            log.error("store failed on the event stream: %s", e)
+            await _close(ws, CLOSE_TRY_AGAIN, STORE_UNAVAILABLE)
         except Exception:  # the client went away mid-send
             pass
         finally:

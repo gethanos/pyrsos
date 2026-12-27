@@ -15,8 +15,9 @@ from starlette.websockets import WebSocketDisconnect
 
 from pyrsos.gateway.api import app as app_module
 from pyrsos.gateway.api.app import create_app
-from pyrsos.gateway.api.auth import HERE
+from pyrsos.gateway.api.auth import HERE, Clients
 from pyrsos.gateway.api.local import of_this_user
+from pyrsos.gateway.store import Store, StoreFailed
 from tests.unit.gateway.test_api import Api
 
 HOME = "http://127.0.0.1:8080"
@@ -143,6 +144,49 @@ def test_an_operator_makes_and_revokes_the_tokens_of_other_devices(api: Api) -> 
     assert api.http.get("/api/v1/status", headers=bearer(token)).status_code == 401
     again = api.http.post("/api/v1/clients", headers=operator, json=add)
     assert again.status_code == 201 and again.json()["token"] != token
+
+
+def test_a_token_revoked_by_the_command_ends_its_stream(api: Api) -> None:
+    token = api.gw.clients.issue("phone", "user")
+    assert token is not None
+    with api.http.websocket_connect("/api/v1/events") as ws:
+        ws.send_json({"token": token})
+        assert ws.receive_json()["type"] == "hello"
+        # The command is another process: it changes the store and tells the gateway nothing.
+        with Store(api.gw.config.store_path) as of_the_command:
+            assert Clients(of_the_command).revoke("phone")
+        api.gw.events.publish("message.received", {"text": "not for the phone"})
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+    assert closed.value.code == 4401
+
+
+def test_a_store_that_fails_ends_the_stream(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    token = api.gw.clients.issue("phone", "user")
+
+    def fails(token: str) -> None:
+        raise StoreFailed("client_by_token: disk I/O error")
+
+    with api.http.websocket_connect("/api/v1/events") as ws:
+        ws.send_json({"token": token})
+        assert ws.receive_json()["type"] == "hello"
+        monkeypatch.setattr(api.gw.clients, "known", fails)
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+    assert closed.value.code == 1013
+
+
+def test_a_token_that_is_no_text_is_no_token(api: Api) -> None:
+    with api.http.websocket_connect("/api/v1/events") as ws:
+        ws.send_text('{"token": "\\ud800"}')
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_json()
+    assert closed.value.code == 4401
+
+
+def test_nothing_describes_the_api_to_a_stranger(api: Api) -> None:
+    for path in ("/openapi.json", "/docs", "/redoc"):
+        assert api.http.get(path).status_code == 404
 
 
 def test_this_computer_is_no_device_to_revoke(api: Api) -> None:

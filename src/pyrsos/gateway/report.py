@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import platform
+import re
 import sys
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
@@ -62,7 +63,10 @@ def files(config: GatewayConfig) -> Iterator[Path]:
     """The record and the log, each with its older parts."""
     for path in (record_path(config.store_path), config.log.path):
         if path is not None:
-            yield from sorted(p for p in path.parent.glob(path.name + "*") if p.is_file())
+            older = re.compile(re.escape(path.name) + r"(\.\d+)?")  # as the handlers name them
+            yield from sorted(
+                p for p in path.parent.glob("*") if older.fullmatch(p.name) and p.is_file()
+            )
 
 
 def write(config: GatewayConfig, folder: Path, hamlib: Callable[[], str] = _hamlib) -> Path:

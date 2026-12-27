@@ -147,7 +147,7 @@ def test_the_report_has_the_record_and_no_secret(
 ) -> None:
     monkeypatch.setattr(report, "about", lambda c, h: "about\n")
     path = station(tmp_path)
-    for name in ("g.record.jsonl", "g.record.jsonl.1", "g.log", "k.pem", "c.pem", "g.sqlite3"):
+    for name in ("g.record.jsonl", "g.record.jsonl.1", "g.log", "k.pem", "c.pem", "g.sqlite3", "g"):
         (tmp_path / name).write_text(name, encoding="utf-8")
     assert report.main([str(path)]) == 0
     printed = capsys.readouterr()
@@ -162,6 +162,15 @@ def test_the_report_has_the_record_and_no_secret(
             "station.toml",
         ]
     assert "No text of a message and no token is in it." in printed.err
+
+
+def test_a_log_named_like_the_store_does_not_bring_it_along(tmp_path: Path) -> None:
+    for name in ("g", "g.1", "g.12", "g.sqlite3", "g.sqlite3-wal", "g.record.jsonl"):
+        (tmp_path / name).write_text(name, encoding="utf-8")
+    config = load_config(station(tmp_path))
+    config = replace(config, log=replace(config.log, path=tmp_path / "g"))
+    packed = [p.name for p in report.files(config)]
+    assert packed == ["g.record.jsonl", "g", "g.1", "g.12"]
 
 
 def test_what_the_station_runs_on(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
