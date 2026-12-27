@@ -415,6 +415,62 @@ def test_ready_means_the_gateway_the_radio_and_the_modem(demo) -> None:  # type:
 
 
 @pytest.mark.parametrize("role", ["operator", "user"])
+def test_a_sound_card_in_another_port_is_offered(demo, role: str) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0141: the operator says whether it is the one; anyone else only reads it.
+    port, (token, _) = demo
+    status: dict[str, Any] = {"radio": "rigctld", "modem_unavailable": "the sound card is missing"}
+    status["you"] = {"name": "x", "role": role}
+    card = {"id": "usb-1-1.2.1", "name": "Device", "product": "USB Audio Device"}
+    radio: dict[str, Any] = {"kind": "rigctld", "name": "Xiegu G90", "ptt": "rts"}
+    radio.update(audio="Device", audio_moved=card)
+    asked: list[Any] = []
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page()
+        errors: list[str] = []
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        a.route(
+            "**/api/v1/status", lambda route: route.fulfill(json={**route.fetch().json(), **status})
+        )
+        a.route(
+            "**/api/v1/radio", lambda route: route.fulfill(json={**route.fetch().json(), **radio})
+        )
+
+        def use(route: Any) -> None:
+            asked.append(route.request.post_data_json)
+            route.fulfill(json=asked[-1])
+
+        a.route("**/api/v1/radio/use-card", use)
+        sockets: list[Any] = []
+
+        def events(ws: Any) -> None:
+            sockets.append(ws)
+            hello = json.dumps({"type": "hello", "run": "r", "seq": 0})
+            ws.on_message(lambda _: ws.send(hello))
+
+        a.route_web_socket("**/api/v1/events", events)
+        sign_in(a, port, token)
+        a.click("#statusbutton")
+        a.locator("#cardtext", has_text="USB Audio Device, at usb-1-1.2.1.").wait_for(
+            timeout=10_000
+        )
+        assert "Modem\nWaits: its sound card is in another USB port" in a.inner_text("#statuslist")
+        assert a.is_visible("#cardbutton") is (role == "operator")
+        if role == "operator":
+            a.click("#cardbutton")
+            a.locator("#statusresult", has_text="uses it from now on").wait_for(timeout=10_000)
+            assert asked == [{"id": "usb-1-1.2.1"}] and a.is_hidden("#cardactions")
+            radio.update(audio="USB Audio Device", audio_moved=None)
+            status.update(modem_unavailable=None)
+            ready = {"seq": 1, "type": "radio.modem_ready", "time": None, "data": {}}
+            sockets[-1].send(json.dumps(ready))
+            a.locator("#statusresult", has_text="The modem is ready.").wait_for(timeout=10_000)
+            assert "Modem\nReady" in a.inner_text("#statuslist") and a.is_hidden("#cardactions")
+        assert not errors
+        browser.close()
+
+
+@pytest.mark.parametrize("role", ["operator", "user"])
 def test_stop_leads_to_recover(demo, role: str) -> None:  # type: ignore[no-untyped-def]
     # Decision 0096: Recover is the operator's, so Status opens for him alone. A stop
     # during the transmit level check leads there too.

@@ -215,6 +215,10 @@
 <dialog class="help" id="status" aria-labelledby="statustitle">
   <header><h2 id="statustitle">Gateway status</h2><button class="link" id="statusclose" type="button">Close</button></header>
   <dl id="statuslist"></dl>
+  <p class="statusactions" id="cardactions" hidden>
+    <button class="btn primary small" id="cardbutton" type="button">Use it</button>
+    <span class="small" id="cardtext"></span>
+  </p>
   <p class="statusactions" id="statusactions" hidden>
     <button class="btn ghost small" id="recoverbutton" type="button">Recover</button>
     <span class="muted small">Check the radio first. Transmitting is allowed again once PTT reads back released.</span>

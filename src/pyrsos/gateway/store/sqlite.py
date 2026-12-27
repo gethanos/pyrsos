@@ -420,6 +420,20 @@ class Store:
             (transmit, receive),
         )
 
+    @_serialized
+    def card_place(self, saved: str) -> str | None:
+        """Where the sound card that the station file has at ``saved`` is now, if the
+        operator said so (decision 0141)."""
+        row = self.db.execute("SELECT place FROM card_place WHERE saved = ?", (saved,)).fetchone()
+        return None if row is None else str(row[0])
+
+    @_serialized
+    def set_card_place(self, saved: str, place: str) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO card_place (only, saved, place) VALUES (1, ?, ?)",
+            (saved, place),
+        )
+
     # ------------------------------- calls from other stations (decision 0139)
 
     @_serialized

@@ -302,6 +302,9 @@ def _assembled(
         test_levels=None if modem is None else test_levels,
         use_frequency=None if modem is None else use_frequency,
         modem_unavailable=lambda: None if modem is None else modem.unavailable,
+        sound_card=(lambda: started.config.audio.input) if modem is None else lambda: modem.card,
+        moved_card=lambda: None if modem is None else modem.moved_card,
+        use_card=None if modem is None else modem.use_card,
     )
 
     def told(what: str, data: dict[str, Any]) -> None:

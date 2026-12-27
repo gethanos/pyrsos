@@ -18,6 +18,7 @@ from starlette.websockets import WebSocketDisconnect
 from pyrsos.gateway.api.app import Dial, Gateway, create_app
 from pyrsos.gateway.api.auth import Client, new_token, token_hash
 from pyrsos.gateway.config import ApiConfig, GatewayConfig, RadioConfig
+from pyrsos.gateway.devices import DeviceRef
 from pyrsos.gateway.im import ImService
 from pyrsos.gateway.levels import Heard, Levels, Mixers, NoCard
 from pyrsos.gateway.radio.discovery import (
@@ -140,6 +141,7 @@ def test_state_endpoints(api: Api) -> None:
         "serial_speed": None,
         "ptt": "cat",
         "audio": None,
+        "audio_moved": None,
         "answers": None,  # a simulated station: no radio is watched
         "transmit": "ptt_stuck",
         "tuner": "none",
@@ -911,3 +913,26 @@ def test_the_operator_chooses_the_frequency_and_a_session_stays_behind(api: Api)
     r = api.http.post(url, headers=operator, json=body).json()
     assert r["works_on_hz"] == 10_129_500 and r["narrow_only"]
     assert asked[-1] == (10_129_500, True) and asked[0] == (None, False)
+
+
+def test_the_operator_says_that_a_card_in_another_port_is_the_stations(api: Api) -> None:
+    # Decision 0141.
+    usb = UsbDevice("1-2.2", "08bb", "2901", None, None, "USB Audio CODEC")
+    found = SoundCard("usb-1-2.2", "CODEC", 1, usb, True, True)
+    path, card = "/api/v1/radio/use-card", {"id": found.id}
+    assert api.http.post(path, headers=api.h("user"), json=card).status_code == 403
+    r = api.http.post(path, headers=api.h("operator"), json=card)
+    assert (r.status_code, r.json()) == (409, {"detail": "card_not_there"})  # no real card
+    chosen: list[str] = []
+
+    def use(card_id: str) -> bool:
+        chosen.append(card_id)
+        return card_id == found.id
+
+    api.gw.use_card, api.gw.moved_card = use, lambda: found
+    api.gw.sound_card = lambda: DeviceRef("usb-9-9", "CODEC")
+    radio = api.http.get("/api/v1/radio", headers=api.h("viewer")).json()
+    assert radio["audio"] == "CODEC" and radio["audio_moved"]["id"] == found.id
+    assert api.http.post(path, headers=api.h("operator"), json=card).json() == card
+    other = api.http.post(path, headers=api.h("operator"), json={"id": "usb-1-1"})
+    assert other.status_code == 409 and chosen == [found.id, "usb-1-1"]

@@ -83,7 +83,8 @@ address in a browser and type the code. Choose your radio and enter your callsig
 behind a USB serial adapter or interface cable, type its model under *Which radio?*, and for one
 not found at all, use *My radio isn't listed*. Press **Set up**. The gateway tests the radio,
 writes the station file (`~/pyrsos-station.toml`) and starts the station; **Status** shows what
-it uses. If the radio does not answer, nothing is saved and the page says what to check.
+it uses. If the radio does not answer, nothing is saved and the page says what to check. If you
+later plug the radio's sound card into another USB port, **Status** shows it there: press **Use it**.
 
 Without a browser, the terminal wizard does the same:
 `uv run python -m pyrsos.gateway.setup ~/pyrsos-station.toml`, from the `pyrsos` directory.

@@ -3,8 +3,10 @@
 (decision 0119)."""
 
 import asyncio
+import contextlib
 import errno
 import logging
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -19,8 +21,9 @@ from pyrsos.gateway.devices import DeviceRef
 from pyrsos.gateway.levels import Mixers
 from pyrsos.gateway.logs import FaultLog
 from pyrsos.gateway.modem import FAULT, StationModem, Streams, open_card
+from pyrsos.gateway.radio.discovery import SoundCard, UsbDevice
 from pyrsos.gateway.sound.alsa import AlsaError, Format, UnusableDevice
-from pyrsos.gateway.sound.cards import CardError
+from pyrsos.gateway.sound.cards import CardError, CardMoved
 from pyrsos.gateway.store import Store
 from tests.codec2 import needs_codec2
 from tests.unit.gateway.test_txcontrol import SlowRadio, loop_controller
@@ -197,5 +200,123 @@ def test_a_card_that_does_not_start_is_closed_and_tried_again(tmp_path: Path, br
         says = "does not start: start: Input/output error" if breaks == "start" else "odd"
         assert says in str(modem.unavailable) and FAULT in faults.active
         assert breaks == "odd" or len(closed) >= 4
+
+    asyncio.run(go())
+
+
+class Socket:
+    """The USB ports of the computer: the one card is at ``place``, or nowhere."""
+
+    def __init__(self, place: str | None) -> None:
+        self.place = place
+        self.opened: list[str] = []
+
+    def find(self, output: DeviceRef, input_: DeviceRef) -> Streams:
+        assert output == input_
+        if self.place is None:
+            raise CardError("the sound card is missing")
+        if output.id != self.place:
+            usb = UsbDevice(self.place, "0d8c", "0014", None, None, "USB Audio Device")
+            card = SoundCard(self.place, "Device", 1, usb, True, True)
+            raise CardMoved("the sound card is missing", card)
+        self.opened.append(self.place)
+        raise CardError("found")  # what follows is not of interest here
+
+
+@contextlib.asynccontextmanager
+async def searching(
+    path: Path, usb: Socket, output: DeviceRef = CARD, pause_s: float = 0.02
+) -> AsyncIterator[tuple[StationModem, Callable[[Callable[[], bool]], Any]]]:
+    clock = SystemClock()
+    config = GatewayConfig(
+        "SV1TEU",
+        RadioConfig("rigctld"),
+        path / "s.sqlite3",
+        AudioConfig(input=CARD, output=output),
+        modem=ModemConfig("datac"),
+    )
+
+    async def until(condition: Callable[[], bool]) -> None:
+        async with asyncio.timeout(5):
+            while not condition():
+                await asyncio.sleep(0.005)
+
+    with Store(config.store_path) as store:
+        faults = FaultLog(logging.getLogger("test.modem"), clock.monotonic_ms)
+        options: Any = {
+            "find_card": usb.find,
+            "find_mixers": lambda *_: Mixers(),
+            "first_pause_s": pause_s,
+        }
+        controller = loop_controller(SlowRadio())
+        modem = StationModem(config, clock, controller, faults, cast(Any, store), **options)
+        running = asyncio.create_task(modem.run())
+        try:
+            yield modem, until
+        finally:
+            running.cancel()
+            await asyncio.gather(running, return_exceptions=True)
+
+
+@needs_codec2
+def test_a_card_in_another_port_is_used_once_the_operator_says_so(tmp_path: Path) -> None:
+    # Decision 0141: at once, whatever the pause between two tries has grown to.
+    usb = Socket("usb-1-3")
+
+    async def first() -> None:
+        async with searching(tmp_path, usb, pause_s=30) as (modem, until):
+            await until(lambda: modem.moved_card is not None)
+            assert modem.moved_card is not None and modem.moved_card.id == "usb-1-3"
+            assert not modem.use_card("usb-1-9") and modem.card == CARD
+            assert usb.opened == []  # nothing by itself
+            assert modem.use_card("usb-1-3") and modem.moved_card is None
+            await until(lambda: usb.opened == ["usb-1-3"])
+            assert modem.card == DeviceRef("usb-1-3", "Device")
+            assert not modem.use_card("usb-1-3")  # there is nothing to say any more
+
+    async def after_a_restart() -> None:
+        async with searching(tmp_path, usb) as (modem, until):
+            await until(lambda: len(usb.opened) > 1)
+            assert modem.moved_card is None
+
+    asyncio.run(first())
+    asyncio.run(after_a_restart())
+
+
+@needs_codec2
+def test_a_card_back_in_the_port_of_the_station_file_needs_no_word(tmp_path: Path) -> None:
+    usb = Socket("usb-1-3")
+
+    async def go() -> None:
+        async with searching(tmp_path, usb) as (modem, until):
+            await until(lambda: modem.moved_card is not None)
+            modem.use_card("usb-1-3")
+            await until(lambda: "usb-1-3" in usb.opened)
+            usb.place = "usb-1-2.2"
+            await until(lambda: "usb-1-2.2" in usb.opened)
+            assert modem.card == CARD
+            usb.place = "usb-1-3"  # and it is asked about again, not followed
+            await until(lambda: modem.moved_card is not None)
+            assert modem.card == CARD
+
+    asyncio.run(go())
+
+
+@needs_codec2
+def test_a_station_with_two_cards_is_not_asked_about_one_of_them(tmp_path: Path) -> None:
+    looks: list[int] = []
+
+    class Two(Socket):
+        def find(self, output: DeviceRef, input_: DeviceRef) -> Streams:
+            looks.append(1)
+            return super().find(input_, input_)
+
+    async def go() -> None:
+        async with searching(tmp_path, Two("usb-1-3"), DeviceRef("usb-1-7", "Device")) as (
+            m,
+            until,
+        ):
+            await until(lambda: len(looks) > 2)
+            assert m.moved_card is None and not m.use_card("usb-1-3")
 
     asyncio.run(go())

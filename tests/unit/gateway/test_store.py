@@ -418,3 +418,14 @@ def test_the_sound_levels_are_kept(tmp_path: Path) -> None:
         store.set_levels(35, 60)
     with Store(tmp_path / "s.sqlite3") as store:
         assert store.levels() == (35, 60)
+
+
+def test_where_the_sound_card_is_now_is_kept_for_the_place_it_was_at(tmp_path: Path) -> None:
+    # Decision 0141: a station file with another card starts from its own place again.
+    with Store(tmp_path / "s.sqlite3") as store:
+        assert store.card_place("usb-1-2.2") is None
+        store.set_card_place("usb-1-2.2", "usb-1-3")
+        store.set_card_place("usb-1-2.2", "usb-1-4")
+    with Store(tmp_path / "s.sqlite3") as store:
+        assert store.card_place("usb-1-2.2") == "usb-1-4"
+        assert store.card_place("usb-1-1") is None

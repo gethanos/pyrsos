@@ -501,6 +501,10 @@ def test_a_missing_card_leaves_the_gateway_running_and_the_modem_unavailable(
         async with gateway(path, radio) as a:
             await until(lambda: "missing" in str(a.modem.unavailable), 10, "the reason")
             assert "Device at usb-9-9 is missing" in str(a.modem.unavailable)
+            state = (await a.http.get("/api/v1/radio")).json()
+            assert (state["audio"], state["audio_moved"]) == ("alsa:a_in", None)
+            r = await a.http.post("/api/v1/radio/use-card", json={"id": "usb-1-1"})
+            assert (r.status_code, r.json()) == (409, {"detail": "card_not_there"})
             assert (await a.http.post("/api/v1/sessions", json={"peer": "QK1A"})).is_success
             await asyncio.sleep(3)
             assert "TX" not in radio.heard
