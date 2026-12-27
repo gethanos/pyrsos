@@ -32,7 +32,12 @@ def test_the_interface_is_served_with_a_strict_policy(api: Api) -> None:
         assert rule in csp
     assert page.headers["x-content-type-options"] == "nosniff"
     assert page.headers["referrer-policy"] == "no-referrer"
-    for name, kind in (("app.js", "text/javascript"), ("app.css", "text/css")):
+    for name, kind in (
+        ("app.js", "text/javascript"),
+        ("language.js", "text/javascript"),
+        ("text-el.js", "text/javascript"),
+        ("app.css", "text/css"),
+    ):
         asset = api.http.get(f"/ui/{name}")
         assert asset.status_code == 200 and asset.headers["content-type"].startswith(kind)
     for name in ("index.html", "../store.py", "other.js"):
@@ -43,17 +48,21 @@ def test_the_interface_is_served_with_a_strict_policy(api: Api) -> None:
 
 def test_the_interface_loads_nothing_from_elsewhere() -> None:
     ui = resources.files("pyrsos.gateway.ui")
-    for name in ("index.html", "app.css", "app.js"):
+    for name in ("index.html", "app.css", "app.js", "language.js", "text-el.js"):
         text = ui.joinpath(name).read_text(encoding="utf-8")
         assert not re.search(r"https?://", text), name  # no CDN, no fonts, no trackers
     script = ui.joinpath("app.js").read_text(encoding="utf-8")
     assert "localStorage" not in script and "innerHTML" not in script and "eval(" not in script
     assert "sessionStorage.setItem(TOKEN_KEY" in script
+    language = ui.joinpath("language.js").read_text(encoding="utf-8")  # it keeps the language only
+    assert re.findall(r"localStorage\.\w+\((\w+)", language) == ["LANGUAGE_KEY"] * 2
+    assert "innerHTML" not in language and "eval(" not in language
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
-def test_the_script_parses() -> None:
-    path = Path(str(resources.files("pyrsos.gateway.ui").joinpath("app.js")))
+@pytest.mark.parametrize("name", ["app.js", "language.js", "text-el.js"])
+def test_the_script_parses(name: str) -> None:
+    path = Path(str(resources.files("pyrsos.gateway.ui").joinpath(name)))
     done = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
 

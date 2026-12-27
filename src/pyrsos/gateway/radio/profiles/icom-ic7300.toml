@@ -12,7 +12,7 @@ checklist = [
     "SET > Connectors > DATA MOD: USB",
     "SET > Connectors > USB SEND: RTS",
     "SET > Connectors > Inhibit Timer at USB Connection: ON (the default)",
-    "Enable the radio's transmit time-out timer if it has one: the last PTT release path that needs no software",
+    "Turn on the radio's transmit time-out timer, if it has one: it ends a transmission even if the computer stops working",
 ]
 
 [usb]

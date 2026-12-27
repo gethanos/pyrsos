@@ -14,8 +14,8 @@ checklist = [
     "Set the radio's CAT rate to 38400 bps",
     "Menu 070 DATA IN SELECT: REAR",
     "Menu 072 DATA PORT SELECT: USB",
-    "The radio shows two serial ports: CAT uses the Enhanced port",
-    "Enable the radio's transmit time-out timer if it has one: the last PTT release path that needs no software",
+    "The radio shows two serial ports: the gateway uses the one named Enhanced",
+    "Turn on the radio's transmit time-out timer, if it has one: it ends a transmission even if the computer stops working",
 ]
 
 [usb]

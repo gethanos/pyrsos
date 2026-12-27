@@ -193,7 +193,7 @@ def test_the_g90_through_its_interface(tmp_path: Path) -> None:
         False,
     )
     assert any("AUX LINE IN" in line for line in c.checklist)
-    assert any("PTT method rts" in line for line in c.checklist)
+    assert any("RTS as the PTT method" in line for line in c.checklist)
     # The interface's card shares a hub with its serial port: the wizard says so.
     assert any("shares a USB hub" in line for line in op.said)
     # Verified, with where its results are: docs/radios/xiegu-g90.md.
@@ -386,7 +386,9 @@ def test_declining_the_antenna_question_leaves_the_port_closed(tmp_path: Path) -
     with pytest.raises(SetupError, match="before the connection test; nothing was written"):
         wizard(op, tester).run(path, args())
     assert tester.settings == [] and not path.exists()  # rigctld never started
-    assert "Opening the radio's port can key it for a moment." in [x.strip() for x in op.said]
+    assert "The radio may transmit for a moment when the gateway connects to it." in [
+        x.strip() for x in op.said
+    ]
     op = Operator(["1", "1", "", "", "", "SV1TEU", "n", "y"])
     wizard(op, tester).run(path, args())
     assert tester.settings == [] and path.exists()

@@ -40,7 +40,7 @@
 9. **Evidence.** In CI: the demo's two gateways exchange a Greek message through their APIs over
    a band losing 10% of bursts, queued before the session and delivered after; the page and its
    files are served with the policy, and nothing else is; the script parses and uses no
-   `localStorage`, `innerHTML` or `eval`. In a real browser (Chromium, `tests/e2e`, run where
+   `localStorage`, `innerHTML` or `eval` *(Changed in 0143: the language chosen is kept in `localStorage`, nothing else)*. In a real browser (Chromium, `tests/e2e`, run where
    Playwright is installed): two operators sign in, connect, exchange messages both ways and see
    them delivered, with no page errors, the token in no lasting storage and never in the
    address.
