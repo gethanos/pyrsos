@@ -61,8 +61,8 @@ VOX_NOTE = (
     " choose PTT by CAT, RTS or DTR for messages."
 )
 NO_PROFILE_CHECKLIST = (
-    "Enable the radio's transmit time-out timer if it has one: the last PTT release path that"
-    " needs no software"
+    "Turn on the radio's transmit time-out timer, if it has one: it ends a transmission even if"
+    " the computer stops working"
 )
 
 
@@ -280,7 +280,7 @@ LOAD_CONFIRMATION = Confirmation(
     "load_connected",
     "Is an antenna or a dummy load connected",
     "Antenna or dummy load connected",
-    "Opening the radio's port can key it for a moment.",
+    "The radio may transmit for a moment when the gateway connects to it.",
 )
 RTS_CONFIRMATION = Confirmation(
     "rts_does_not_key",

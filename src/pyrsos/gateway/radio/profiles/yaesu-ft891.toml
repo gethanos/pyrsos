@@ -10,6 +10,6 @@ duty_fraction = 0.5
 verified_by = []
 checklist = [
     "Set the radio's CAT rate to 38400 bps",
-    "Set the data-mode audio input to USB",
-    "Enable the radio's transmit time-out timer if it has one: the last PTT release path that needs no software",
+    "In the radio's menu, set the audio input of the data modes to USB",
+    "Turn on the radio's transmit time-out timer, if it has one: it ends a transmission even if the computer stops working",
 ]

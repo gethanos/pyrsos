@@ -12,7 +12,7 @@ checklist = [
     "SET > Connectors > MOD Input > DATA MOD: USB (the default)",
     "SET > Connectors > USB SEND/Keying > USB SEND: USB (A) RTS",
     "The radio shows two serial ports; the gateway uses USB (A), the CI-V port",
-    "Enable the radio's transmit time-out timer if it has one: the last PTT release path that needs no software",
+    "Turn on the radio's transmit time-out timer, if it has one: it ends a transmission even if the computer stops working",
 ]
 
 [usb]

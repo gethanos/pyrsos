@@ -148,7 +148,7 @@ def test_station_information_means_what_the_help_says(two: Two) -> None:
 
     assert "Hearing a station does not mean it hears you" in HELP
     assert "Over ten minutes old it is marked stale" in HELP and LINK_STALE_S == 600
-    assert '"Link quality unknown"' in SCRIPT and '" (stale)"' in SCRIPT
+    assert '"Link quality unknown"' in SCRIPT and '"{text} (stale)"' in SCRIPT
     two.run(120_000)  # beacons only
     [heard] = two.api(two.a, "GET", "/api/v1/stations").json()
     assert heard["heard_age_s"] is not None and heard["two_way_age_s"] is None  # heard, not reached

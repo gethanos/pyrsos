@@ -20,11 +20,11 @@
 const TOKEN_KEY = "pyrsos.token";
 const $ = (id) => document.getElementById(id);
 const STATES = {
-  queued: "Queued",
-  sending: "Sending",
-  pending_retry: "Waiting to retry",
-  delivered: "Delivered",
-  failed: "Not delivered",
+  queued: t("Queued"),
+  sending: t("Sending"),
+  pending_retry: t("Waiting to retry"),
+  delivered: t("Delivered"),
+  failed: t("Not delivered"),
 };
 
 const state = {
@@ -58,6 +58,7 @@ const state = {
   place: null, // the frequency Pyrsos works on, for a tune
   tuneW: null, // the power of the radio's tune, where it is known
   tuning: false, // asked, or under way
+  tuneAnyway: false, // the button offers it although the channel is busy
   tuneText: "", // what became of the last tune, for a while
   tuneTimer: null,
   channelBusy: false, // as last asked, while a call waits
@@ -74,10 +75,11 @@ const state = {
 // radio and in setup; the footer and the help's last line say the demo only there.
 function named(name, callsign) {
   const demo = name === "Pyrsos-IM";
-  $("brandname").textContent = name;
-  state.title = callsign ? name + " · " + callsign : name; // two stations, two tabs: tell them apart
+  const shown = { "Pyrsos gateway": t("Pyrsos gateway"), "Pyrsos gateway setup": t("Pyrsos gateway setup") }[name] || name;
+  $("brandname").textContent = shown;
+  state.title = callsign ? shown + " · " + callsign : shown; // two stations, two tabs: tell them apart
   renderTitle();
-  $("foot").textContent = demo ? "Simulation and local use. Not on the air." : "Local use. Not on the air.";
+  $("foot").textContent = demo ? t("Simulation and local use. Not on the air.") : t("Local use. Not on the air.");
   $("helpdemo").hidden = !demo;
 }
 
@@ -95,7 +97,7 @@ async function api(method, path, body, extraHeaders) {
     cache: "no-store",
   });
   if (response.status === 401) {
-    signOut("Your access token is not valid any more.");
+    signOut(t("Your access token is not valid any more."));
     throw new Error("unauthorised");
   }
   let data = null;
@@ -111,9 +113,9 @@ async function api(method, path, body, extraHeaders) {
 
 function detail(result) {
   const d = result.data && result.data.detail;
-  if (d === "store_unavailable") return "The gateway cannot use its store just now. Try again later.";
-  if (typeof d === "string") return d;
-  return "The gateway refused it (" + result.status + ").";
+  if (d === "store_unavailable") return t("The gateway cannot use its store just now. Try again later.");
+  if (typeof d === "string") return said(d);
+  return t("The gateway refused it ({status}).", { status: result.status });
 }
 
 // ------------------------------------------------------------------ sign in
@@ -146,7 +148,7 @@ function signOut(message) {
 async function start() {
   const result = await api("GET", "/api/v1/status").catch(() => null);
   if (!result || result.status !== 200) {
-    if (result) signOut("The gateway did not accept this token.");
+    if (result) signOut(t("The gateway did not accept this token."));
     return;
   }
   state.reconnecting = false;
@@ -167,34 +169,35 @@ async function start() {
 // transmit level starts low (decision 0134).
 // The check asks one thing, the power the radio showed; the gateway decides.
 const LEVELS_REFUSED = {
-  no_sound_card: "The sound card is not open: see the modem under Status.",
-  paused: "Paused: choose a band first.",
-  channel_unknown: "The modem has not heard the channel yet. Try again in a moment.",
-  duty_cycle: "The radio has transmitted for long enough. Wait a minute, then send it again.",
-  busy: "The radio is busy. Try again.",
-  load_connected: "Connect an antenna or a dummy load and say so first.",
+  no_sound_card: t("The sound card is not open: see the modem under Status."),
+  paused: t("Paused: choose a band first."),
+  channel_unknown: t("The modem has not heard the channel yet. Try again in a moment."),
+  duty_cycle: t("The radio has transmitted for long enough. Wait a minute, then send it again."),
+  busy: t("The radio is busy. Try again."),
+  load_connected: t("Connect an antenna or a dummy load and say so first."),
 };
-const ADVICE = { good: "good", too_loud: "too loud", too_quiet: "too quiet" };
+const ADVICE = { good: t("good"), too_loud: t("too loud"), too_quiet: t("too quiet") };
 const RECEIVE = {
-  finding: "The gateway is setting it",
-  waiting: "Set by the gateway once the radio is on the band you choose",
-  good: "Set",
-  operator: "Set by the operator",
-  too_loud: "Too loud: lower the level of the radio's data output",
-  too_quiet: "Too quiet: check the audio cable and raise the level of the radio's data output",
+  finding: t("The gateway is setting it"),
+  waiting: t("Set by the gateway once the radio is on the band you choose"),
+  good: t("Set"),
+  operator: t("Set by the operator"),
+  too_loud: t("Too loud: lower the level of the radio's data output"),
+  too_quiet: t("Too quiet: check the audio cable and raise the level of the radio's data output"),
 };
 const CHECK_ENDS = {
-  too_loud: "Even the lowest level is too loud for the radio. Lower the level of its data input, in the radio's menu, and check again.",
-  no_power: "The radio shows no power. Check the audio cable, the radio's data mode and the level of its data input, then check again.",
+  too_loud: t("Even the lowest level is too loud for the radio. Lower the level of its data input, in the radio's menu, and check again."),
+  no_power: t("The radio shows no power. Check the audio cable, the radio's data mode and the level of its data input, then check again."),
 };
 
 function checkDone(found) {
-  const power = found.power_w === null ? "" : ", about " + found.power_w + " W";
-  return "Done: " + found.level + " %" + power + ". If you change the power on the radio, run this check again.";
+  const values = { level: found.level, power: found.power_w };
+  return (found.power_w === null ? t("Done: {level} %.", values) : t("Done: {level} %, about {power} W.", values))
+    + " " + t("If you change the power on the radio, run this check again.");
 }
 
 function levelsRefused(result) {
-  return !result ? "The gateway did not answer." : LEVELS_REFUSED[result.data.detail] || detail(result);
+  return !result ? t("The gateway did not answer.") : LEVELS_REFUSED[result.data.detail] || detail(result);
 }
 
 async function readLevels() {
@@ -204,13 +207,13 @@ async function readLevels() {
 
 // A card without a volume of its own leaves only the radio's to change.
 function receiveText(v) {
-  if (!v.open) return "No sound card open";
+  if (!v.open) return t("No sound card open");
   if (v.receive_state !== "radio") return RECEIVE[v.receive_state];
-  return v.heard && v.heard.advice !== "good" ? RECEIVE[v.heard.advice] : "Good, as the radio gives it";
+  return v.heard && v.heard.advice !== "good" ? RECEIVE[v.heard.advice] : t("Good, as the radio gives it");
 }
 
 function renderLevels(v) {
-  $("heardtext").textContent = !v.heard ? "Nothing heard yet" : v.heard.rms_dbfs + " dB, " + ADVICE[v.heard.advice];
+  $("heardtext").textContent = !v.heard ? t("Nothing heard yet") : v.heard.rms_dbfs + " dB, " + ADVICE[v.heard.advice];
   $("heard").value = v.heard ? v.heard.rms_dbfs : -90;
   $("receiverow").hidden = $("autorow").hidden = v.receive === null;
   $("receiveauto").checked = v.receive_state !== "operator";
@@ -247,7 +250,7 @@ function openCheck() {
   $("status").close();
   $("checkload").checked = false;
   $("checktext").textContent = "";
-  $("checkstart").textContent = "Start";
+  $("checkstart").textContent = t("Start");
   $("checkstart").dataset.answer = "";
   askPower(false);
   $("check").showModal();
@@ -272,20 +275,20 @@ function answerPower() {
 async function checkStep(answer) {
   askPower(false);
   $("checkstart").disabled = true;
-  $("checktext").textContent = "Sending: watch for the highest power.";
+  $("checktext").textContent = t("Sending: watch for the highest power.");
   const body = { load_connected: $("checkload").checked, ...(answer === undefined ? {} : { answer }) };
   const result = await api("POST", "/api/v1/levels/check", body).catch(() => null);
   const ok = result && result.status === 200;
   if (ok && result.data.state === "asking" && result.data.sent) {
-    $("checktext").textContent = "What was the highest power?";
+    $("checktext").textContent = t("What was the highest power?");
     askPower(true);
     return;
   }
   const again = !ok || result.data.state === "asking"; // the burst did not go out whole
   $("checktext").textContent = !ok ? levelsRefused(result)
-    : again ? "The burst broke off before its end."
+    : again ? t("The burst broke off before its end.")
     : result.data.state === "done" ? checkDone(result.data) : CHECK_ENDS[result.data.state];
-  $("checkstart").textContent = again ? "Send it again" : "Check again";
+  $("checkstart").textContent = again ? t("Send it again") : t("Check again");
   $("checkstart").dataset.answer = again && !(result && result.data && result.data.detail === "no_check") ? "again" : "";
   askPower(false);
 }
@@ -299,29 +302,29 @@ async function showStatus() {
   const levels = r.kind !== "sim" && s.modem && s.you.role !== "viewer" ? await readLevels() : null;
   const rows = [];
   if (r.kind === "sim") {
-    rows.push(["Radio", "Simulated: nothing is transmitted"]);
+    rows.push([t("Radio"), t("Simulated: nothing is transmitted")]);
   } else {
-    const verified = r.verified ? "verified by " + r.verified_by.join(", ") : "unverified profile";
-    rows.push(["Radio", r.name ? r.name + " (" + verified + ")" : "Hamlib model " + r.hamlib_model]);
-    rows.push(["CAT", r.answers === null ? "Not checked yet" : r.answers ? "The radio answers" : "The radio does not answer"]);
-    rows.push(["CAT port", (r.port || "none") + (r.serial_speed ? ", " + r.serial_speed + " bps" : "")]);
+    const verified = r.verified ? t("verified by {who}", { who: r.verified_by.join(", ") }) : t("unverified profile");
+    rows.push([t("Radio"), r.name ? r.name + " (" + verified + ")" : t("Hamlib model {number}", { number: r.hamlib_model })]);
+    rows.push(["CAT", r.answers === null ? t("Not checked yet") : r.answers ? t("The radio answers") : t("The radio does not answer")]);
+    rows.push([t("CAT port"), (r.port || t("none")) + (r.serial_speed ? ", " + r.serial_speed + " bps" : "")]);
     rows.push(["PTT", r.ptt.toUpperCase()]);
-    rows.push(["Sound card", r.audio || "None yet"]);
-    rows.push(["Tuner", r.tuner === "builtin" ? "The radio's own: Tune, beside the band" : "None that Pyrsos can start"]);
+    rows.push([t("Sound card"), r.audio || t("None yet")]);
+    rows.push([t("Tuner"), r.tuner === "builtin" ? t("The radio's own: Tune, beside the band") : t("None that Pyrsos can start")]);
   }
-  rows.push(["Modem", !s.modem ? "None yet: no messages over the radio"
-    : r.audio_moved ? "Waits: its sound card is in another USB port"
-    : s.modem_unavailable ? "Unavailable: " + s.modem_unavailable : "Ready"]);
-  if (s.modem && r.kind !== "sim") rows.push(["Frequency", frequencyText(r)]);
+  rows.push([t("Modem"), !s.modem ? t("None yet: no messages over the radio")
+    : r.audio_moved ? t("Waits: its sound card is in another USB port")
+    : s.modem_unavailable ? t("Unavailable: {why}", { why: said(s.modem_unavailable) }) : t("Ready")]);
+  if (s.modem && r.kind !== "sim") rows.push([t("Frequency"), frequencyText(r)]);
   if (levels) {
-    rows.push(["Receive level", receiveText(levels)]);
-    rows.push(["Transmit level", levels.transmit_checked ? "Set for this station" : "Low, not checked yet"]);
+    rows.push([t("Receive level"), receiveText(levels)]);
+    rows.push([t("Transmit level"), levels.transmit_checked ? t("Set for this station") : t("Low, not checked yet")]);
   }
-  if (r.paused_by_operator) rows.push(["Paused", "By the operator: nothing is sent by itself until Continue is pressed"]);
-  rows.push(["Transmit", r.transmit === "emergency_stop" ? "Stopped: nothing is sent until an operator presses Recover"
-    : r.transmit !== "ok" ? "Inhibited: " + r.transmit
-    : s.modem_unavailable ? "Not ready: the modem is unavailable" : s.paused ? "Paused" : "Ready"]);
-  rows.push(["Gateway", s.version + (s.commit ? " (" + s.commit + ")" : "")]);
+  if (r.paused_by_operator) rows.push([t("Paused"), t("By the operator: nothing is sent by itself until Continue is pressed")]);
+  rows.push([t("Transmit"), r.transmit === "emergency_stop" ? t("Stopped: nothing is sent until an operator presses Recover")
+    : r.transmit !== "ok" ? t("Inhibited: {why}", { why: r.transmit })
+    : s.modem_unavailable ? t("Not ready: the modem is unavailable") : s.paused ? t("Paused") : t("Ready")]);
+  rows.push([t("Gateway"), s.version + (s.commit ? " (" + s.commit + ")" : "")]);
   $("statusactions").hidden = r.kind === "sim" || r.transmit === "ok" || s.you.role !== "operator";
   renderMovedCard(r.audio_moved, s.you.role === "operator");
   $("checkactions").hidden = $("leveladvanced").hidden = !levels || s.you.role !== "operator";
@@ -343,22 +346,22 @@ async function showStatus() {
 function renderMovedCard(card, operator) {
   $("cardactions").hidden = !card;
   if (!card) return;
-  $("cardtext").textContent = "Found in another USB port: " + (card.product || card.name) + ", at " + card.id + "."
-    + (operator ? " Is it your radio's sound card?" : " An operator can choose it.");
+  $("cardtext").textContent = t("Found in another USB port: {card}, at {place}.", { card: card.product || card.name, place: card.id })
+    + " " + (operator ? t("Is it your radio's sound card?") : t("An operator can choose it."));
   $("cardbutton").hidden = !operator;
   $("cardbutton").dataset.card = card.id;
 }
 
 async function useCard() {
   $("cardbutton").disabled = true;
-  $("statusresult").textContent = "Opening the sound card...";
+  $("statusresult").textContent = t("Opening the sound card...");
   try {
     const result = await api("POST", "/api/v1/radio/use-card", { id: $("cardbutton").dataset.card }).catch(() => null);
     const chosen = result && result.status === 200;
     // The rest of Status follows when the modem is ready, or with the next look.
-    $("statusresult").textContent = !result ? "The gateway did not answer."
-      : chosen ? "The station uses it from now on. The modem starts in a moment."
-      : result.data && result.data.detail === "card_not_there" ? "It is no longer there. Look at Status again."
+    $("statusresult").textContent = !result ? t("The gateway did not answer.")
+      : chosen ? t("The station uses it from now on. The modem starts in a moment.")
+      : result.data && result.data.detail === "card_not_there" ? t("It is no longer there. Look at Status again.")
       : detail(result);
     if (chosen) $("cardactions").hidden = true;
   } finally {
@@ -368,7 +371,7 @@ async function useCard() {
 
 async function modemReady() {
   await showStatus();
-  $("statusresult").textContent = "The modem is ready.";
+  $("statusresult").textContent = t("The modem is ready.");
 }
 
 function khz(hz) {
@@ -377,39 +380,43 @@ function khz(hz) {
 
 // Hamlib's name for a mode, in the operator's words.
 function modeName(mode) {
-  return mode === "PKTUSB" ? "USB data mode" : mode;
+  return mode === "PKTUSB" ? t("USB data mode") : mode;
 }
 
 // The operator owns the radio: a dial elsewhere is no fault, and Pyrsos waits
 // (decision 0119).
 function frequencyText(r) {
   const place = r.session_hz === null ? r.works_on_hz : r.session_hz;
-  if (!r.paused) return "Pyrsos works on " + khz(place) + (r.session_hz === null ? "" : " for this session") + (r.mode ? ", " + modeName(r.mode) : "")
-    + (r.narrow_only ? ", with the narrow signal only" : "");
-  if (r.dial_hz !== null && r.dial_hz === place) {
-    const back = r.works_in === "PKTUSB" ? "its " + modeName(r.works_in) : modeName(r.works_in);
-    return "Paused: the radio is in " + modeName(r.mode) + ". Set it back to " + back + " to go on.";
+  if (!r.paused) {
+    const where = r.session_hz === null ? t("Pyrsos works on {place}", { place: khz(place) })
+      : t("Pyrsos works on {place} for this session", { place: khz(place) });
+    return [where, r.mode && modeName(r.mode), r.narrow_only && t("with the narrow signal only")].filter(Boolean).join(", ");
   }
-  const dial = r.dial_hz === null ? "the dial was not read yet." : "the dial is at " + khz(r.dial_hz) + ".";
-  return "Paused: " + dial + (r.works_on_hz === null ? " No frequency was chosen yet."
-    : " Set it back to " + khz(place) + " to go on.");
+  if (r.dial_hz !== null && r.dial_hz === place) {
+    const back = r.works_in === "PKTUSB" ? t("its {mode}", { mode: modeName(r.works_in) }) : modeName(r.works_in);
+    return t("Paused: the radio is in {mode}. Set it back to {back} to go on.", { mode: modeName(r.mode), back });
+  }
+  const dial = r.dial_hz === null ? t("Paused: the dial was not read yet.") : t("Paused: the dial is at {place}.", { place: khz(r.dial_hz) });
+  return dial + " " + (r.works_on_hz === null ? t("No frequency was chosen yet.")
+    : t("Set it back to {place} to go on.", { place: khz(place) }));
 }
 
 // The band is Pyrsos-IM's choice of a calling frequency; the gateway sets the radio.
 function renderBand(r) {
   const known = state.calling.find((c) => c.frequency_hz === r.works_on_hz);
   const options = state.calling.map((c) => new Option(c.band + ", " + khz(c.frequency_hz), c.band));
-  if (!known) options.unshift(new Option(r.works_on_hz === null ? "Choose a band" : "Other: " + khz(r.works_on_hz), ""));
+  if (!known) options.unshift(new Option(r.works_on_hz === null ? t("Choose a band") : t("Other: {place}", { place: khz(r.works_on_hz) }), ""));
   $("band").replaceChildren(...options);
   $("band").value = known ? known.band : "";
   $("band").disabled = state.role !== "operator" || state.settingRadio;
   $("stepband").hidden = r.works_on_hz !== null;
   state.place = r.session_hz === null || r.session_hz === undefined ? r.works_on_hz : r.session_hz;
   state.tuneW = r.tune_w;
-  const power = r.tune_w ? " of about " + r.tune_w + " W" : "";
   $("tunebutton").hidden = state.role !== "operator" || r.tuner !== "builtin";
   $("tunebutton").disabled = r.paused || state.tuning || state.settingRadio;
-  $("tunebutton").title = "Start the radio's antenna tuner here: it transmits a carrier" + power;
+  $("tunebutton").title = r.tune_w
+    ? t("Start the radio's antenna tuner here: it transmits a carrier of about {power} W", { power: r.tune_w })
+    : t("Start the radio's antenna tuner here: it transmits a carrier");
   $("usebutton").hidden = state.role !== "operator" || r.dial_hz === null || !(r.paused || !r.mode_fits);
   if (state.asked || state.settingRadio) return; // the question stays until it is answered
   $("endbutton").hidden = true;
@@ -420,18 +427,19 @@ function renderBand(r) {
 // A tune starts here and nowhere else (decision 0134). The gateway waits for its turn,
 // and events say what becomes of it.
 const TUNE_REFUSED = {
-  busy: "The radio is busy. Try again.",
-  duty_cycle: "The radio has transmitted for long enough. Wait a minute, then tune.",
-  inhibited: "Transmitting is stopped: see Status.",
-  adapter_unavailable: "The modem is unavailable: see Status.",
-  radio_unhealthy: "The radio does not answer: see Status.",
+  busy: t("The radio is busy. Try again."),
+  duty_cycle: t("The radio has transmitted for long enough. Wait a minute, then tune."),
+  inhibited: t("Transmitting is stopped: see Status."),
+  adapter_unavailable: t("The modem is unavailable: see Status."),
+  radio_unhealthy: t("The radio does not answer: see Status."),
 };
 
 // ``anyway``: the button offers the tune once more, although the channel is busy.
 function sayTune(text, tuning, anyway) {
   state.tuneText = $("bandresult").textContent = text;
   state.tuning = $("tunebutton").disabled = tuning;
-  $("tunebutton").textContent = anyway ? "Tune anyway" : "Tune";
+  state.tuneAnyway = !!anyway;
+  $("tunebutton").textContent = anyway ? t("Tune anyway") : t("Tune");
   clearTimeout(state.tuneTimer);
   if (!tuning) state.tuneTimer = setTimeout(() => {
     sayTune("", false);
@@ -440,25 +448,25 @@ function sayTune(text, tuning, anyway) {
 }
 
 async function tune() {
-  const anyway = $("tunebutton").textContent === "Tune anyway";
-  sayTune("Waiting to tune...", true);
+  const anyway = state.tuneAnyway;
+  sayTune(t("Waiting to tune..."), true);
   const body = { frequency_hz: state.place, anyway };
   const result = await api("POST", "/api/v1/radio/tune", body).catch(() => null);
   if (result && result.status === 202) return;
   const reason = result && result.data && result.data.detail;
-  if (reason === "channel_busy") sayTune("The channel is busy.", false, true);
-  else sayTune(!result ? "The gateway did not answer." : TUNE_REFUSED[reason] || "Not tuned: " + detail(result), false);
+  if (reason === "channel_busy") sayTune(t("The channel is busy."), false, true);
+  else sayTune(!result ? t("The gateway did not answer.") : TUNE_REFUSED[reason] || t("Not tuned: {why}", { why: detail(result) }), false);
 }
 
 function tuneEvent(kind, data) {
-  if (kind === "started") sayTune("Tuning" + (state.tuneW ? ", with about " + state.tuneW + " W" : "") + "...", true);
-  else if (kind === "completed") sayTune("Tuned in " + data.seconds + " s.", false);
-  else if (kind === "failed") sayTune("The tune failed: " + (data.detail || data.reason) + ".", false);
+  if (kind === "started") sayTune(state.tuneW ? t("Tuning, with about {power} W...", { power: state.tuneW }) : t("Tuning..."), true);
+  else if (kind === "completed") sayTune(t("Tuned in {seconds} s.", { seconds: data.seconds }), false);
+  else if (kind === "failed") sayTune(t("The tune failed: {why}.", { why: data.detail || data.reason }), false);
 }
 
 function modeText(r) {
-  if (!r.mode_fits) return "The radio did not take a mode for data: it is in " + modeName(r.mode) + ". Set it on the radio, then use the dial's frequency.";
-  return r.mode ? "" : "The radio cannot say its mode: set it to upper sideband for data.";
+  if (!r.mode_fits) return t("The radio did not take a mode for data: it is in {mode}. Set it on the radio, then use the dial's frequency.", { mode: modeName(r.mode) });
+  return r.mode ? "" : t("The radio cannot say its mode: set it to upper sideband for data.");
 }
 
 async function loadBand() {
@@ -477,7 +485,7 @@ async function useFrequency(wanted, end) {
   if (!state.tuning) sayTune("", false);
   $("endbutton").hidden = true;
   $("band").disabled = $("usebutton").disabled = true;
-  $("bandresult").textContent = "Setting the radio...";
+  $("bandresult").textContent = t("Setting the radio...");
   state.settingRadio = true;
   const body = { ...wanted, end_sessions: !!end };
   const result = await api("POST", "/api/v1/radio/use-frequency", body).catch(() => null);
@@ -487,10 +495,10 @@ async function useFrequency(wanted, end) {
   if (refused === "session_active") state.asked = wanted;
   await reloadAll().catch(() => null);
   if (refused === "session_active") {
-    $("bandresult").textContent = "A session is open here. Changing the frequency ends it.";
+    $("bandresult").textContent = t("A session is open here. Changing the frequency ends it.");
     $("endbutton").hidden = false;
   } else if (!result || result.status !== 200) {
-    $("bandresult").textContent = !result ? "The gateway did not answer." : RECOVERY_REFUSED[refused] || detail(result);
+    $("bandresult").textContent = !result ? t("The gateway did not answer.") : RECOVERY_REFUSED[refused] || detail(result);
   }
 }
 
@@ -500,20 +508,20 @@ function chooseBand() {
 }
 
 const RECOVERY_REFUSED = {
-  not_inhibited: "Nothing to recover: transmitting is allowed.",
-  radio_busy: "The radio is busy. Try again in a moment.",
-  frequency_refused: "The radio did not go to that frequency.",
-  radio_unhealthy: "The radio does not answer. Check it and its cable first.",
-  ptt_stuck: "PTT still reads keyed. Check the radio, then recover again.",
-  tune_in_progress: "The radio is still finishing its tune. Transmitting is allowed again once it ends.",
-  ptt_unverified: "PTT could not be read back. Try again.",
+  not_inhibited: t("Nothing to recover: transmitting is allowed."),
+  radio_busy: t("The radio is busy. Try again in a moment."),
+  frequency_refused: t("The radio did not go to that frequency."),
+  radio_unhealthy: t("The radio does not answer. Check it and its cable first."),
+  ptt_stuck: t("PTT still reads keyed. Check the radio, then recover again."),
+  tune_in_progress: t("The radio is still finishing its tune. Transmitting is allowed again once it ends."),
+  ptt_unverified: t("PTT could not be read back. Try again."),
 };
 
 // The station then sends nothing until it is recovered, so Status opens with Recover.
 async function stopTransmitting() {
   const result = await api("POST", "/api/v1/radio/stop").catch(() => null);
   if (!result || result.status !== 200) {
-    $("transmit").textContent = "Stop refused: " + (result ? detail(result) : "the gateway did not answer");
+    $("transmit").textContent = t("Stop refused: {why}", { why: result ? detail(result) : t("the gateway did not answer") });
     $("transmit").className = "pill bad";
     return;
   }
@@ -530,27 +538,28 @@ async function pauseOrContinue() {
   const button = $("pausebutton");
   const wanted = !state.pausedByOperator;
   button.disabled = true;
-  if (wanted) $("transmit").textContent = "Pausing...";
+  if (wanted) $("transmit").textContent = t("Pausing...");
   state.pausing = wanted;
   const result = await api("POST", "/api/v1/radio/" + (wanted ? "pause" : "continue")).catch(() => null);
   state.pausing = false;
   button.disabled = false;
   await reloadAll().catch(() => null);
   if (!result || result.status !== 200) {
-    $("transmit").textContent = (wanted ? "Pause" : "Continue") + " refused: " + (result ? detail(result) : "the gateway did not answer");
+    const why = result ? detail(result) : t("the gateway did not answer");
+    $("transmit").textContent = wanted ? t("Pause refused: {why}", { why }) : t("Continue refused: {why}", { why });
     $("transmit").className = "pill bad";
   }
 }
 
 async function recoverTransmit() {
   $("recoverbutton").disabled = true;
-  $("statusresult").textContent = "Reading PTT back from the radio...";
+  $("statusresult").textContent = t("Reading PTT back from the radio...");
   try {
     const result = await api("POST", "/api/v1/radio/recover").catch(() => null);
     const d = result && result.data && result.data.detail;
     $("statusresult").textContent =
-      result && result.status === 200 ? "Recovered: transmitting is allowed again."
-      : !result ? "The gateway did not answer."
+      result && result.status === 200 ? t("Recovered: transmitting is allowed again.")
+      : !result ? t("The gateway did not answer.")
       : RECOVERY_REFUSED[d] || detail(result);
     await Promise.all([reloadAll(), showStatus()]); // the header's transmit state too
   } finally {
@@ -577,20 +586,21 @@ async function reloadAll(status) {
   $("stopbutton").hidden = s.radio !== "rigctld" || state.role === "viewer";
   state.pausedByOperator = s.paused_by_operator;
   $("pausebutton").hidden = s.radio !== "rigctld" || !s.modem || state.role !== "operator";
+  // Its two names are the same in every language, as on a radio (decision 0143).
   $("pausebutton").textContent = s.paused_by_operator && !state.pausing ? "Continue" : "Pause";
   // Ready means all of it: the gateway, the radio and the modem (decision 0134). A radio
   // that does not answer inhibits transmitting.
   const transmit = $("transmit");
-  const missing = s.transmit === "emergency_stop" ? "Stopped: see Status"
-    : s.transmit !== "ok" ? "Transmit inhibited: " + s.transmit : s.modem_unavailable ? "Modem unavailable" : "";
+  const missing = s.transmit === "emergency_stop" ? t("Stopped: see Status")
+    : s.transmit !== "ok" ? t("Transmit inhibited: {why}", { why: s.transmit }) : s.modem_unavailable ? t("Modem unavailable") : "";
   transmit.hidden = state.reconnecting;
-  transmit.textContent = missing || (state.pausing ? "Pausing..." : s.paused ? "Paused" : "Transmit ready");
+  transmit.textContent = missing || (state.pausing ? t("Pausing...") : s.paused ? t("Paused") : t("Transmit ready"));
   transmit.className = "pill " + (missing ? "bad" : s.paused ? "" : "ok");
   $("connectform").hidden = state.role !== "operator" || !s.modem;
   // The page is the gateway's, and Pyrsos-IM an area on it; the demo is Pyrsos-IM alone.
   $("appbar").hidden = s.radio !== "rigctld" || !s.modem;
   $("helpradio").hidden = $("appbar").hidden;
-  if (!$("appbar").hidden) $("foot").textContent = "Experimental: no message has gone over the air yet.";
+  if (!$("appbar").hidden) $("foot").textContent = t("Experimental: no message has gone over the air yet.");
   await Promise.all([loadStations(), loadSessions(), loadMessages(), $("appbar").hidden ? null : loadBand()]);
 }
 
@@ -606,27 +616,32 @@ async function loadStations() {
 // "4 min ago" from an age in seconds at fetch time, kept current between fetches.
 function ago(ageS) {
   const s = ageS + Math.floor((Date.now() - state.stationsAt) / 1000);
-  if (s < 60) return "just now";
-  if (s < 3600) return Math.floor(s / 60) + " min ago";
-  if (s < 86400) return Math.floor(s / 3600) + " h ago";
-  return Math.floor(s / 86400) + " d ago";
+  if (s < 60) return t("just now");
+  if (s < 3600) return t("{n} min ago", { n: Math.floor(s / 60) });
+  if (s < 86400) return t("{n} h ago", { n: Math.floor(s / 3600) });
+  return t("{n} d ago", { n: Math.floor(s / 86400) });
 }
 
 // What we know about a station, and only that (decision 0068): heard is not
 // reachable, and an old or missing measurement is never shown as a good link.
 function stationLines(station) {
-  if (!station) return ["Never heard"];
+  if (!station) return [{ text: t("Never heard"), dim: true }];
   const lines = [];
-  lines.push((station.presence === "recent" ? "Heard " : "Not heard lately: last ") + ago(station.heard_age_s));
-  lines.push(station.two_way_age_s === null ? "No two-way contact yet" : "Two-way contact " + ago(station.two_way_age_s));
+  const heard = { ago: ago(station.heard_age_s) };
+  lines.push({ text: station.presence === "recent" ? t("Heard {ago}", heard) : t("Not heard lately: last {ago}", heard) });
+  lines.push({
+    text: station.two_way_age_s === null ? t("No two-way contact yet")
+      : t("Two-way contact {ago}", { ago: ago(station.two_way_age_s) }),
+  });
   const link = station.link;
   if (!link || link.snr_db === null) {
-    lines.push("Link quality unknown");
+    lines.push({ text: t("Link quality unknown"), dim: true });
   } else {
-    let text = "SNR " + link.snr_db.toFixed(1) + " dB";
-    if (link.mode !== null) text += ", mode " + link.mode;
-    text += ", " + ago(link.age_s);
-    lines.push(link.stale ? text + " (stale)" : text);
+    const parts = ["SNR " + link.snr_db.toFixed(1) + " dB"];
+    if (link.mode !== null) parts.push(t("mode {mode}", { mode: link.mode }));
+    parts.push(ago(link.age_s));
+    const text = parts.join(", ");
+    lines.push({ text: link.stale ? t("{text} (stale)", { text }) : text, dim: link.stale });
   }
   return lines;
 }
@@ -699,7 +714,7 @@ function openStream() {
   const scheme = location.protocol === "https:" ? "wss://" : "ws://";
   const socket = new WebSocket(scheme + location.host + "/api/v1/events");
   state.socket = socket;
-  setStream("Connecting", "");
+  setStream(t("Connecting"), "");
   socket.onopen = () => {
     const first = { token: token() };
     if (state.run !== null && state.seq !== null) {
@@ -720,7 +735,7 @@ function openStream() {
       state.run = event.run;
       if (!resumed || state.seq === null) state.seq = event.seq;
       state.retryMs = 1000;
-      setStream("Live", "ok");
+      setStream(t("Live"), "ok");
       if (state.reconnecting) {
         state.reconnecting = false;
         reloadAll();
@@ -745,10 +760,10 @@ function openStream() {
   socket.onclose = (closed) => {
     if (state.socket !== socket) return; // signed out
     if (closed.code === 4401) {
-      signOut("Your access token is not valid any more.");
+      signOut(t("Your access token is not valid any more."));
       return;
     }
-    setStream("Reconnecting", "bad");
+    setStream(t("Reconnecting"), "bad");
     state.reconnecting = $("transmit").hidden = true;
     setTimeout(() => {
       if (state.socket === socket) openStream();
@@ -808,19 +823,18 @@ function renderStations() {
     text.append(span(call, "who"));
     if (session) text.append(span(sessionLabel(session), "what" + (session.state === "connected" ? " ok" : "")));
     for (const line of stationLines(station)) {
-      const kind = line.endsWith("(stale)") || line.startsWith("Never") || line.endsWith("unknown") ? " dim" : "";
-      text.append(span(line, "what small" + kind));
+      text.append(span(line.text, "what small" + (line.dim ? " dim" : "")));
     }
     const parts = [span("", "dot " + presence), text];
     if (state.role !== "viewer") {
       text.classList.add("open");
-      text.title = "Open the conversation with " + call;
+      text.title = t("Open the conversation with {call}", { call });
       text.addEventListener("click", () => openPeer(call));
     }
     if (state.role === "operator" && state.modem) {
       const calls = session && session.state === "request_received"; // it has its own buttons
-      if (session && !calls) parts.push(button("Close", (b) => closeSession(session.id, b)));
-      else if (!session) parts.push(button("Connect", () => connect(call)));
+      if (session && !calls) parts.push(button(t("Close"), (b) => closeSession(session.id, b)));
+      else if (!session) parts.push(button(t("Connect"), () => connect(call)));
     }
     list.append(item(parts));
   }
@@ -832,14 +846,14 @@ function renderStations() {
 
 function sessionLabel(s) {
   const labels = {
-    request_sent: "Calling",
-    request_received: "Calling you",
-    accepted: "Answering",
-    connected: "Connected",
-    link_recovery: "Recovering",
-    qsy: "Changing frequency",
-    disconnecting: "Closing",
-    closed: "Closed",
+    request_sent: t("Calling"),
+    request_received: t("Calling you"),
+    accepted: t("Answering"),
+    connected: t("Connected"),
+    link_recovery: t("Recovering"),
+    qsy: t("Changing frequency"),
+    disconnecting: t("Closing"),
+    closed: t("Closed"),
   };
   return labels[s.state] || s.state;
 }
@@ -877,10 +891,10 @@ function renderPeers() {
       (m) => m.to === peer && (m.state === "queued" || m.state === "sending" || m.state === "pending_retry"),
     ).length;
     const last = lastMessage(peer);
-    let preview = last ? (last.dir === "out" ? "You: " : "") + last.text : "";
+    let preview = last ? last.dir === "out" ? t("You: {text}", { text: last.text }) : last.text : "";
     let kind = "what";
     if (waiting) {
-      preview = waiting + (waiting === 1 ? " message" : " messages") + " waiting";
+      preview = waiting === 1 ? t("1 message waiting") : t("{n} messages waiting", { n: waiting });
       kind = "what wait";
     }
     const text = document.createElement("div");
@@ -924,19 +938,19 @@ function renderPeerState() {
   }
   const session = sessionWith(state.peer);
   if (session && session.state === "connected") {
-    $("peerstate").textContent = "Connected";
+    $("peerstate").textContent = t("Connected");
   } else if (session) {
     const waits = calling(session) && state.channelBusy;
     $("peerstate").textContent = sessionLabel(session) + "…" + (calling(session) ? " " + callText(session.call) : "");
     $("sendanyway").hidden = !waits || state.role !== "operator";
   } else if (!state.modem) {
-    $("peerstate").textContent = "No modem: no session can open";
+    $("peerstate").textContent = t("No modem: no session can open");
   } else {
     // A message waits for a session; only an operator opens one (decision 0060).
     const ended = state.ended.get(state.peer);
-    $("peerstate").textContent = (ended ? ended + " " : "") + "No session: messages wait until one opens";
+    $("peerstate").textContent = (ended ? ended + " " : "") + t("No session: messages wait until one opens");
     if (state.role === "operator") {
-      connectButton.textContent = "Connect to " + state.peer;
+      connectButton.textContent = t("Connect to {peer}", { peer: state.peer });
       connectButton.hidden = false;
     }
   }
@@ -953,7 +967,7 @@ function renderMove() {
   $("movestate").hidden = !told;
   if (!told) return;
   $("movestate").replaceChildren(told.text);
-  if (may && told.again) $("movestate").append(" ", button("Try again", () => askToMove(session, told.hz)));
+  if (may && told.again) $("movestate").append(" ", button(t("Try again"), () => askToMove(session, told.hz)));
 }
 
 function tellMove(id, change) {
@@ -963,34 +977,34 @@ function tellMove(id, change) {
 
 async function askToMove(session, hz) {
   $("moveform").hidden = true;
-  tellMove(session.id, { hz, under_way: true, text: "Asking " + session.peer + " to QSY to " + khz(hz) + "…" });
+  tellMove(session.id, { hz, under_way: true, text: t("Asking {peer} to QSY to {place}…", { peer: session.peer, place: khz(hz) }) });
   const result = await api("POST", "/api/v1/sessions/" + session.id + "/move", { frequencies_hz: [hz] }).catch(() => null);
   if (result && result.status === 202) return; // the events say the rest
   const refused = result && result.data.detail;
   tellMove(session.id, {
-    text: !result ? "The gateway did not answer." : refused === "paused" ? "The station is paused."
-      : refused === "moving" ? "A QSY is under way already."
-      : refused === "cannot_move" ? "This session cannot QSY now." : detail(result),
+    text: !result ? t("The gateway did not answer.") : refused === "paused" ? t("The station is paused.")
+      : refused === "moving" ? t("A QSY is under way already.")
+      : refused === "cannot_move" ? t("This session cannot QSY now.") : detail(result),
   });
 }
 
 function moveEvent(kind, data) {
   const { id, peer } = data;
   const told = state.moves.get(id);
-  const there = told && told.hz ? khz(told.hz) : "the other frequency";
-  const failed = "The QSY to " + there + " didn't work. ";
+  const there = told && told.hz ? khz(told.hz) : t("the other frequency");
+  const failed = t("The QSY to {there} didn't work.", { there }) + " ";
   const texts = {
-    qsy_moved: "You are both on " + (told && told.hz ? there : "the new frequency") + " now.",
-    qsy_no_answer: peer + " did not answer. You are both where you were.",
-    qsy_not_committed: peer + " did not answer. You are where you were.",
-    qsy_rejected: peer + " cannot go to " + there + ". You are both where you were.",
-    qsy_refused: "Close the other sessions first.",
-    qsy_retune_failed: failed + "Going back…",
-    qsy_rendezvous_failed: failed + "Going back…",
-    qsy_stranded: failed + "The radio is not where Pyrsos had it, so the station is paused. Choose a frequency to go on.",
+    qsy_moved: told && told.hz ? t("You are both on {there} now.", { there }) : t("You are both on the new frequency now."),
+    qsy_no_answer: t("{peer} did not answer. You are both where you were.", { peer }),
+    qsy_not_committed: t("{peer} did not answer. You are where you were.", { peer }),
+    qsy_rejected: t("{peer} cannot go to {there}. You are both where you were.", { peer, there }),
+    qsy_refused: t("Close the other sessions first."),
+    qsy_retune_failed: failed + t("Going back…"),
+    qsy_rendezvous_failed: failed + t("Going back…"),
+    qsy_stranded: failed + t("The radio is not where Pyrsos had it, so the station is paused. Choose a frequency to go on."),
   };
   if (kind === "resumed" && told && told.returning) {
-    tellMove(id, { returning: false, again: !!told.hz, text: failed + "You are both back." });
+    tellMove(id, { returning: false, again: !!told.hz, text: failed + t("You are both back.") });
   } else if (kind === "closed" || kind === "cancelled") {
     state.moves.delete(id);
   } else if (texts[kind]) {
@@ -1019,11 +1033,12 @@ function calling(session) {
 // What a call does now, and what comes next (decision 0140).
 function callText(call) {
   if (!call) return "";
-  const which = "try " + call.try + " of " + call.tries;
-  if (state.transmitting) return "Transmitting, " + which + ".";
-  if (state.channelBusy) return "The channel is busy: " + which + " waits.";
-  if (call.waits || !call.left_s) return "Waiting for a free channel, " + which + ".";
-  return "Listening for an answer. " + (call.try < call.tries ? "Next try in " : "Gives up in ") + call.left_s + " s.";
+  const which = { n: call.try, of: call.tries };
+  if (state.transmitting) return t("Transmitting, try {n} of {of}.", which);
+  if (state.channelBusy) return t("The channel is busy: try {n} of {of} waits.", which);
+  if (call.waits || !call.left_s) return t("Waiting for a free channel, try {n} of {of}.", which);
+  const left = { seconds: call.left_s };
+  return t("Listening for an answer.") + " " + (call.try < call.tries ? t("Next try in {seconds} s.", left) : t("Gives up in {seconds} s.", left));
 }
 
 // While a call waits, the page asks every second how it goes, and whether the channel is
@@ -1050,7 +1065,7 @@ function watchChannel() {
 
 function renderTitle() {
   const caller = state.sessions.find((s) => s.state === "request_received");
-  document.title = caller ? caller.peer + " is calling" : state.title;
+  document.title = caller ? t("{peer} is calling", { peer: caller.peer }) : state.title;
 }
 
 function renderCalls() {
@@ -1078,12 +1093,12 @@ function renderCalls() {
 
 function callRow(session) {
   const say = span("", "say");
-  say.append(span(session.peer, "who"), " is calling");
+  say.append(span(session.peer, "who"), " " + t("is calling"));
   const parts = [say];
   if (state.role === "operator") {
-    const accept = button("Accept", (b) => answer(session, b));
+    const accept = button(t("Accept"), (b) => answer(session, b));
     accept.classList.add("accept");
-    parts.push(accept, button("Decline", (b) => closeSession(session.id, b)));
+    parts.push(accept, button(t("Decline"), (b) => closeSession(session.id, b)));
   }
   return item(parts);
 }
@@ -1091,18 +1106,19 @@ function callRow(session) {
 function missedRow(call) {
   const text = document.createElement("div");
   text.className = "grow";
-  const times = call.calls > 1 ? call.calls + " calls" : "";
-  const last = call.time ? (times ? "last " : "") + new Date(call.time * 1000).toISOString().slice(0, 10) + " " + when(call.time) : "";
+  const times = call.calls > 1 ? t("{n} calls", { n: call.calls }) : "";
+  const at = call.time ? new Date(call.time * 1000).toISOString().slice(0, 10) + " " + when(call.time) : "";
+  const last = at && times ? t("last {when}", { when: at }) : at;
   text.append(span(call.peer, "who"), span([times, last].filter(Boolean).join(", "), "what"));
   const parts = [text];
   if (state.role === "operator") {
-    parts.push(button("Call", () => connect(call.peer)));
+    parts.push(button(t("Call"), () => connect(call.peer)));
     const dismiss = button("×", async (b) => {
       b.disabled = true;
       await api("DELETE", "/api/v1/calls/missed/" + call.peer);
       await loadSessions();
     });
-    dismiss.title = "Take " + call.peer + " off the list";
+    dismiss.title = t("Take {peer} off the list", { peer: call.peer });
     dismiss.setAttribute("aria-label", dismiss.title);
     parts.push(dismiss);
   }
@@ -1111,8 +1127,8 @@ function missedRow(call) {
 
 // What became of a call of this station's own.
 function callEvent(kind, data) {
-  if (kind === "rejected") state.ended.set(data.peer, "The call was declined, or nobody answered.");
-  else if (kind === "failed") state.ended.set(data.peer, "No answer from the station.");
+  if (kind === "rejected") state.ended.set(data.peer, t("The call was declined, or nobody answered."));
+  else if (kind === "failed") state.ended.set(data.peer, t("No answer from the station."));
   else if (kind === "connected" || kind === "cancelled") state.ended.delete(data.peer);
 }
 
@@ -1123,9 +1139,9 @@ async function answer(session, b) {
     openPeer(session.peer);
   } else {
     b.disabled = false;
-    const why = !result ? "The gateway did not answer." : result.data.detail === "paused"
-      ? "The station is paused. Let it go on first, then accept the call."
-      : result.data.detail === "not_waiting" ? "The call is over." : detail(result);
+    const why = !result ? t("The gateway did not answer.") : result.data.detail === "paused"
+      ? t("The station is paused. Let it go on first, then accept the call.")
+      : result.data.detail === "not_waiting" ? t("The call is over.") : detail(result);
     alert(why);
   }
   await loadSessions();
@@ -1133,7 +1149,7 @@ async function answer(session, b) {
 
 async function chooseAnswering(what) {
   const result = await api("POST", "/api/v1/calls", what).catch(() => null);
-  $("answeringerror").textContent = result && result.status === 200 ? "" : result ? detail(result) : "The gateway did not answer.";
+  $("answeringerror").textContent = result && result.status === 200 ? "" : result ? detail(result) : t("The gateway did not answer.");
   await loadSessions();
 }
 
@@ -1171,10 +1187,10 @@ async function sendAnyway() {
   const result = await api("POST", "/api/v1/sessions/" + session.id + "/send-anyway").catch(() => null);
   $("sendanyway").disabled = false;
   $("sendanyway").hidden = true;
-  $("peerstate").textContent = !result ? "The gateway did not answer."
-    : result.status === 202 ? "Calling… The call goes out in a moment."
-    : result.data.detail === "not_calling" ? "The call is over."
-    : result.data.detail === "paused" ? "The station is paused." : detail(result);
+  $("peerstate").textContent = !result ? t("The gateway did not answer.")
+    : result.status === 202 ? t("Calling… The call goes out in a moment.")
+    : result.data.detail === "not_calling" ? t("The call is over.")
+    : result.data.detail === "paused" ? t("The station is paused.") : detail(result);
 }
 
 function when(seconds) {
@@ -1190,7 +1206,7 @@ function renderThread() {
   $("start").hidden = state.peer !== null || !$("to").hidden || state.role === "viewer" || !state.modem;
   $("peer").classList.toggle("plain", !state.peer);
   if (!state.peer) {
-    $("peer").textContent = $("to").hidden ? "Choose a conversation" : "New message";
+    $("peer").textContent = $("to").hidden ? t("Choose a conversation") : t("New message");
     $("nomsgs").hidden = true;
     renderPeerState();
     return;
@@ -1208,13 +1224,13 @@ function renderThread() {
     text.textContent = m.text;
     let status;
     if (m.dir === "in") {
-      status = span("Received " + when(m.arrived || m.created), "st");
+      status = span(t("Received {when}", { when: when(m.arrived || m.created) }), "st");
     } else {
       let label = STATES[m.state] || m.state;
-      if (m.state === "failed" && m.reason) label += " (" + m.reason + ")";
+      if (m.state === "failed" && m.reason) label += " (" + said(m.reason) + ")";
       const waiting = m.state === "queued" || m.state === "pending_retry";
       const session = sessionWith(state.peer);
-      if (waiting && !(session && session.state === "connected")) label += ", waiting for a session";
+      if (waiting && !(session && session.state === "connected")) label = t("{state}, waiting for a session", { state: label });
       status = span(label + (m.created ? " · " + when(m.created) : ""), "st " + m.state);
     }
     li.append(text, status);
@@ -1270,14 +1286,14 @@ async function send(event) {
     } else if (result.data && result.data.detail === "store_unavailable") {
       // The message may be stored already: sent again with the same key, it is
       // queued once (G01; decision 0093).
-      $("senderror").textContent = "The gateway cannot use its store just now. Send again later: it will not be sent twice.";
+      $("senderror").textContent = t("The gateway cannot use its store just now. Send again later: it will not be sent twice.");
     } else {
       $("senderror").textContent = detail(result);
       if (result.status !== 429) state.draftKey = null; // refused: a new attempt is a new message
     }
   } catch (e) {
     if (e.message !== "unauthorised") {
-      $("senderror").textContent = "Not sure it reached the gateway. Send again: it will not be sent twice.";
+      $("senderror").textContent = t("Not sure it reached the gateway. Send again: it will not be sent twice.");
     }
   } finally {
     submit.disabled = false;
@@ -1327,23 +1343,24 @@ const setup = {
 };
 
 const SETUP_ERRORS = {
-  setup_code_wrong: "That code is not right. Type it as the gateway printed it.",
-  setup_code_unavailable: "That code was used, or discarded after wrong ones: restart the gateway for a new code.",
-  client_name_taken: "That name is in use: choose another.",
-  setup_local_only: "Setup works only from the station itself, or through an SSH tunnel to it.",
-  setup_finished: "The station file is saved; setup is over.",
-  radio_busy: "The radio is busy with another test. Wait for it to end.",
+  setup_code_wrong: t("That code is not right. Type it as the gateway printed it."),
+  setup_code_unavailable: t("That code was used, or discarded after wrong ones: restart the gateway for a new code."),
+  client_name_taken: t("That name is in use: choose another."),
+  setup_local_only: t("Setup works only from the station itself, or through an SSH tunnel to it."),
+  setup_finished: t("The station file is saved; setup is over."),
+  radio_busy: t("The radio is busy with another test. Wait for it to end."),
 };
 
 function setupDetail(result) {
   const d = result.data && result.data.detail;
   if (typeof d === "string" && SETUP_ERRORS[d]) return SETUP_ERRORS[d];
-  if (d && d.error === "confirmations_required") return "Tick the statement above first.";
-  if (Array.isArray(d)) return "Some values are missing or not valid.";
+  if (d && d.error === "confirmations_required") return t("Tick the statement above first.");
+  if (Array.isArray(d)) return t("Some values are missing or not valid.");
   return detail(result);
 }
 
 function hideAll() {
+  $("language").disabled = false;
   for (const id of ["login", "app", "claim", "setup"]) $(id).hidden = true;
   for (const id of ["signout", "helpbutton", "statusbutton", "stopbutton", "transmit", "stream"]) $(id).hidden = true;
 }
@@ -1384,7 +1401,7 @@ async function claim(event) {
   const body = { code: $("code").value.trim(), name: $("clientname").value.trim() };
   const result = await api("POST", "/api/v1/setup/claim", body).catch(() => null);
   if (!result) {
-    $("claimerror").textContent = "The gateway did not answer.";
+    $("claimerror").textContent = t("The gateway did not answer.");
     return;
   }
   if (result.status !== 200) {
@@ -1412,7 +1429,7 @@ async function showSetup() {
   setup.profiles = {};
   for (const p of profiles.status === 200 ? profiles.data : []) setup.profiles[p.id] = p;
   options($("ptt"), setup.options.ptt_methods.map((m) => [m, m.toUpperCase()]), "cat");
-  options($("rate"), [["", "Found by the gateway"], ...setup.options.serial_speeds.map((r) => [String(r), r + " bps"])], "");
+  options($("rate"), [["", t("Found by the gateway")], ...setup.options.serial_speeds.map((r) => [String(r), r + " bps"])], "");
   await loadRadios();
   $("callsign").focus();
 }
@@ -1421,7 +1438,7 @@ async function loadRadios() {
   const result = await api("GET", "/api/v1/setup/radios").catch(() => null);
   setup.radios = result && result.status === 200 ? result.data.radios : [];
   setup.cards = result && result.status === 200 ? result.data.cards : [];
-  options($("card"), [["", "None for now"], ...setup.cards.map((c) => [c.id, cardName(c) + " (" + c.id + ")"])], "");
+  options($("card"), [["", t("None for now")], ...setup.cards.map((c) => [c.id, cardName(c) + " (" + c.id + ")"])], "");
   renderRadios();
 }
 
@@ -1437,14 +1454,14 @@ function renderRadios() {
   const found = setup.radios.length > 0;
   options($("radio"), setup.radios.map((r) => [r.usb_path, radioName(r)]), found ? setup.radios[0].usb_path : "");
   const ports = setup.radios.flatMap((r) => r.ports.map((p) => [p.id, p.device + " (" + r.product + ")"]));
-  options($("port"), [...ports, ["", "Another device: type its path"]], ports.length ? ports[0][0] : "");
+  options($("port"), [...ports, ["", t("Another device: type its path")]], ports.length ? ports[0][0] : "");
   $("radio").hidden = setup.manual || !found;
   $("noradio").hidden = setup.manual || found;
   $("manual").hidden = !setup.manual;
-  $("radiolabel").textContent = setup.manual ? "Serial port" : "Radio";
+  $("radiolabel").textContent = setup.manual ? t("Serial port") : t("Radio");
   $("radiolabel").htmlFor = setup.manual ? "port" : "radio";
   $("notlisted").hidden = setup.manual && !found;
-  $("notlisted").textContent = setup.manual ? "Use a radio the gateway found" : "My radio isn't listed";
+  $("notlisted").textContent = setup.manual ? t("Use a radio the gateway found") : t("My radio isn't listed");
   radioChanged();
 }
 
@@ -1473,7 +1490,7 @@ function identified() {
 function radioChanged() {
   const radio = chosenRadio();
   const ports = !setup.manual && radio ? radio.ports : [];
-  options($("radioport"), ports.map((p) => [p.id, p.device + (p.stable ? "" : " (its name may change)")]), ports.length ? ports[0].id : "");
+  options($("radioport"), ports.map((p) => [p.id, p.stable ? p.device : t("{device} (its name may change)", { device: p.device })]), ports.length ? ports[0].id : "");
   $("radioport").hidden = $("radioportlabel").hidden = ports.length < 2;
   $("device").hidden = !setup.manual || $("port").value !== "";
   $("modelpick").hidden = identified() || (!setup.manual && !radio);
@@ -1519,8 +1536,8 @@ async function search() {
   setup.models = result.status === 200 ? result.data.models : [];
   renderModels(
     result.status !== 200 ? setupDetail(result)
-    : !setup.models.length ? "No radio matches."
-    : result.data.matches > setup.models.length ? result.data.matches + " match; the first " + setup.models.length + " are shown."
+    : !setup.models.length ? t("No radio matches.")
+    : result.data.matches > setup.models.length ? t("{n} match; the first {shown} are shown.", { n: result.data.matches, shown: setup.models.length })
     : "",
   );
   modelChanged();
@@ -1556,10 +1573,15 @@ function collect(extra) {
   return { ...body, ...(extra || {}) };
 }
 
+// The button gives way to the checklist, and another language would load the page anew.
+function settingUp(on) {
+  $("setupbutton").hidden = $("language").disabled = on;
+}
+
 function clearOutcome() {
   $("setuperror").textContent = "";
   listInto("progress", []);
-  $("setupbutton").hidden = false;
+  settingUp(false);
 }
 
 // A change to any choice: the gateway is asked again, a little later, for the
@@ -1593,8 +1615,8 @@ function statement(c, checked, onChange) {
   input.addEventListener("change", onChange);
   const text = document.createElement("span");
   const why = document.createElement("small");
-  why.textContent = c.why;
-  text.append(c.statement, why);
+  why.textContent = said(c.why);
+  text.append(said(c.statement), why);
   label.append(input, text);
   return label;
 }
@@ -1604,11 +1626,11 @@ function show(view) {
   const ticked = {};
   for (const box of $("statements").querySelectorAll("input[data-key]")) ticked[box.dataset.key] = box.checked;
   $("statements").replaceChildren(...view.confirmations.map((c) => statement(c, !!ticked[c.key], refreshFile)));
-  listInto("checklist", view.checklist);
+  listInto("checklist", view.checklist.map(said));
   $("onradio").hidden = !view.checklist.length;
-  listInto("notes", view.notes);
-  $("pttnote").textContent = view.ptt_confirmation.why;
-  $("dummyloadtext").textContent = view.ptt_confirmation.statement;
+  listInto("notes", view.notes.map(said));
+  $("pttnote").textContent = said(view.ptt_confirmation.why);
+  $("dummyloadtext").textContent = said(view.ptt_confirmation.statement);
   $("file").textContent = view.file;
 }
 
@@ -1632,13 +1654,13 @@ function done(item, text, className) {
 
 // What must be in place before anything opens the port; an error, or null.
 async function ready() {
-  if (!setup.manual && !setup.radios.length) return "No radio found. Check the USB cable and that the radio is on.";
-  if (setup.manual && !chosenPort()) return "Choose the serial port, or type its path.";
-  if (!$("modelpick").hidden && !chosenModel()) return "Choose which radio it is.";
+  if (!setup.manual && !setup.radios.length) return t("No radio found. Check the USB cable and that the radio is on.");
+  if (setup.manual && !chosenPort()) return t("Choose the serial port, or type its path.");
+  if (!$("modelpick").hidden && !chosenModel()) return t("Choose which radio it is.");
   const checked = await refresh();
-  if (!checked || checked.status !== 200) return checked ? setupDetail(checked) : "The gateway did not answer.";
+  if (!checked || checked.status !== 200) return checked ? setupDetail(checked) : t("The gateway did not answer.");
   const given = collect().confirmations;
-  if (setup.view.confirmations.some((c) => !given[c.key])) return "Tick the statement above first.";
+  if (setup.view.confirmations.some((c) => !given[c.key])) return t("Tick the statement above first.");
   return null;
 }
 
@@ -1652,29 +1674,29 @@ async function setUp(event) {
     return;
   }
   // The button gives way to the checklist; it comes back if a step fails.
-  $("setupbutton").hidden = true;
-  const cat = step("Finding the radio on CAT; its rate can take a minute...");
+  settingUp(true);
+  const cat = step(t("Finding the radio on CAT; its rate can take a minute..."));
   const result = await api("POST", "/api/v1/setup/connection-test", collect()).catch(() => null);
   if (!result || result.status !== 200) {
-    done(cat, result ? setupDetail(result) : "The gateway did not answer.", "bad");
-    $("setupbutton").hidden = false;
+    done(cat, result ? setupDetail(result) : t("The gateway did not answer."), "bad");
+    settingUp(false);
     return;
   }
   const r = result.data;
   if (!r.ok) {
-    done(cat, "Radio does not answer on CAT", "bad");
+    done(cat, t("Radio does not answer on CAT"), "bad");
     cat.title = r.lines.join("; ");
-    const more = setup.view.checklist.length ? " The radio's instructions are under Advanced." : "";
-    $("setuperror").textContent = r.hint + more;
-    $("setupbutton").hidden = false;
+    const more = setup.view.checklist.length ? " " + t("The radio's instructions are under Advanced.") : "";
+    $("setuperror").textContent = said(r.hint) + more;
+    settingUp(false);
     return;
   }
   setup.report = r;
   setup.rate = r.serial_speed;
   pttFrequency();
-  done(cat, "Radio answers on CAT" + (r.serial_speed ? " (" + r.serial_speed + " bps)" : ""), "ok");
+  done(cat, r.serial_speed ? t("Radio answers on CAT ({rate} bps)", { rate: r.serial_speed }) : t("Radio answers on CAT"), "ok");
   await refreshFile(); // with the rate found: the file the save writes
-  if (!(await saveAndStart())) $("setupbutton").hidden = false;
+  if (!(await saveAndStart())) settingUp(false);
 }
 
 // ALSA's name for a USB card is often only "Device".
@@ -1689,42 +1711,43 @@ function cardName(card) {
 function chosenLines(body) {
   const radio = chosenRadio();
   const profile = chosenProfile();
-  const own = profile && profile.ptt === body.ptt ? "" : ", set under Advanced";
-  step("PTT method selected (" + body.ptt.toUpperCase() + own + ")").className = "ok";
+  const method = { method: body.ptt.toUpperCase() };
+  const own = profile && profile.ptt === body.ptt;
+  step(own ? t("PTT method selected ({method})", method) : t("PTT method selected ({method}, set under Advanced)", method)).className = "ok";
   const card = setup.cards.find((c) => c.id === body.audio);
   const named = !!(card && profile && profile.audio_name && card.product === profile.audio_name);
-  if (!card) step("No matching USB audio device found: choose one under Advanced").className = "warn";
-  else if (!radio || radio.audio !== card.id) step("Sound card selected (" + cardName(card) + ", set under Advanced)").className = "ok";
-  else if (radio.audio_note && !named) step("Sound card " + cardName(card) + " shares a USB hub with the radio: check it under Advanced").className = "warn";
-  else step("Matching USB audio device found (" + cardName(card) + ")").className = "ok";
-  if (card && setup.view && !setup.view.modem) step("No modem yet: see the notes under Advanced").className = "warn";
+  if (!card) step(t("No matching USB audio device found: choose one under Advanced")).className = "warn";
+  else if (!radio || radio.audio !== card.id) step(t("Sound card selected ({card}, set under Advanced)", { card: cardName(card) })).className = "ok";
+  else if (radio.audio_note && !named) step(t("Sound card {card} shares a USB hub with the radio: check it under Advanced", { card: cardName(card) })).className = "warn";
+  else step(t("Matching USB audio device found ({card})", { card: cardName(card) })).className = "ok";
+  if (card && setup.view && !setup.view.modem) step(t("No modem yet: see the notes under Advanced")).className = "warn";
 }
 
 // Saves and starts; true once the station runs.
 async function saveAndStart() {
   const body = collect();
   chosenLines(body);
-  const saving = step("Saving the station...");
+  const saving = step(t("Saving the station..."));
   const result = await api("POST", "/api/v1/setup/save", body).catch(() => null);
   if (!result || result.status !== 200) {
     const r = (result && result.data) || {};
     if (r.started === false) {
-      done(saving, "Station saved (" + r.station_file + ")", "ok");
+      done(saving, t("Station saved ({file})", { file: r.station_file }), "ok");
       $("setuperror").textContent =
-        "The gateway did not start from it: " + r.detail +
-        " It has stopped. Correct or remove the file, and start the gateway again.";
+        t("The gateway did not start from it: {why}", { why: r.detail }) +
+        " " + t("It has stopped. Correct or remove the file, and start the gateway again.");
     } else {
-      done(saving, result ? setupDetail(result) : "The gateway did not answer.", "bad");
+      done(saving, result ? setupDetail(result) : t("The gateway did not answer."), "bad");
     }
     return false;
   }
-  done(saving, "Station saved (" + result.data.station_file + ")", "ok");
-  const running = step("Starting...");
+  done(saving, t("Station saved ({file})", { file: result.data.station_file }), "ok");
+  const running = step(t("Starting..."));
   if (!(await untilStation())) {
-    done(running, "The station did not answer. Reload this page.", "bad");
+    done(running, t("The station did not answer. Reload this page."), "bad");
     return false;
   }
-  done(running, "Station running", "ok");
+  done(running, t("Station running"), "ok");
   state.mode = "station";
   const modem = !!(setup.view && setup.view.modem);
   if (modem) await modemLines();
@@ -1749,20 +1772,20 @@ async function read() {
 const SETTLE_MS = 40000;
 async function modemLines() {
   const until = Date.now() + SETTLE_MS;
-  const modem = step("Starting the modem...");
+  const modem = step(t("Starting the modem..."));
   while (Date.now() < until) {
     const levels = await readLevels();
     if (levels && levels.open) {
-      done(modem, "Modem ready", "ok");
-      step("The receive level is set once you choose a band").className = "ok";
-      if (!levels.transmit_checked) step("The transmit level starts low: check it under Status").className = "ok";
+      done(modem, t("Modem ready"), "ok");
+      step(t("The receive level is set once you choose a band")).className = "ok";
+      if (!levels.transmit_checked) step(t("The transmit level starts low: check it under Status")).className = "ok";
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   const status = await api("GET", "/api/v1/status").catch(() => null);
   const why = status && status.data && status.data.modem_unavailable;
-  done(modem, "Modem not ready" + (why ? ": " + why : ""), "warn");
+  done(modem, why ? t("Modem not ready: {why}", { why: said(why) }) : t("Modem not ready"), "warn");
 }
 
 async function saveAnyway() {
@@ -1772,10 +1795,10 @@ async function saveAnyway() {
     $("setuperror").textContent = problem;
     return;
   }
-  $("setupbutton").hidden = true;
+  settingUp(true);
   $("saveanyway").disabled = true;
   try {
-    if (!(await saveAndStart())) $("setupbutton").hidden = false;
+    if (!(await saveAndStart())) settingUp(false);
   } finally {
     $("saveanyway").disabled = false;
   }
@@ -1798,8 +1821,8 @@ function pttFrequency() {
   $("frequencyok").checked = false;
   $("frequencyok").disabled = $("pttbutton").disabled = !report;
   $("frequencytext").textContent = report
-    ? "Transmit on " + (report.frequency_hz / 1e6).toFixed(6) + " MHz into the dummy load for " + $("seconds").value + " s"
-    : "Read the radio's frequency first.";
+    ? t("Transmit on {mhz} MHz into the dummy load for {seconds} s", { mhz: (report.frequency_hz / 1e6).toFixed(6), seconds: $("seconds").value })
+    : t("Read the radio's frequency first.");
 }
 
 async function readFrequency() {
@@ -1822,13 +1845,13 @@ async function readFrequency() {
 
 async function pttTest() {
   if (!$("frequencyok").checked) {
-    listInto("pttresult", ["Tick that the radio may transmit on its frequency first."], "bad");
+    listInto("pttresult", [t("Tick that the radio may transmit on its frequency first.")], "bad");
     return;
   }
   const body = collect({ seconds: Number($("seconds").value), frequency_hz: setup.report.frequency_hz });
   body.confirmations[setup.view.ptt_confirmation.key] = $("dummyload").checked;
   $("pttbutton").disabled = true;
-  listInto("pttresult", ["The radio transmits now: watch its transmit indicator."]);
+  listInto("pttresult", [t("The radio transmits now: watch its transmit indicator.")]);
   try {
     const result = await api("POST", "/api/v1/setup/ptt-test", body);
     if (result.status !== 200) {
@@ -1860,6 +1883,7 @@ async function begin() {
 // --------------------------------------------------------------------- wire
 
 document.addEventListener("DOMContentLoaded", () => {
+  showLanguage();
   $("loginform").addEventListener("submit", (event) => {
     event.preventDefault();
     sessionStorage.setItem(TOKEN_KEY, $("token").value.trim());

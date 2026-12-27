@@ -323,7 +323,7 @@ def test_an_interface_needs_the_statement_whatever_the_ptt(store: Store) -> None
         {
             "key": "load_connected",
             "statement": "Antenna or dummy load connected",
-            "why": "Opening the radio's port can key it for a moment.",
+            "why": "The radio may transmit for a moment when the gateway connects to it.",
         }
     ]
     for endpoint in ("connection-test", "save"):

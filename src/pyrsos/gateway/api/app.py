@@ -342,11 +342,13 @@ def _outbound(e: OutboxEntry) -> dict[str, Any]:
     }
 
 
-# The web interface (T5.7): three files shipped with the package, no others.
+# The web interface (T5.7): the files shipped with the package, no others.
 UI_FILES = {
     "index.html": "text/html; charset=utf-8",
     "app.css": "text/css; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
+    "language.js": "text/javascript; charset=utf-8",
+    "text-el.js": "text/javascript; charset=utf-8",
 }
 # Only this gateway's own files and connections; no frames, no plugins, no
 # third-party anything (decision 0059).

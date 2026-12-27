@@ -31,6 +31,7 @@ uv run python -m pyrsos.demo --fresh
 
 It prints two addresses (DEMO1 and DEMO2) and a sign-in token for each. Open each address in its
 own browser tab and sign in. **Help** in the interface explains everything on the page.
+The page is in English and in Greek: it follows your browser, and the list at its top changes it.
 
 ## Things to try
 

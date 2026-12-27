@@ -8,5 +8,5 @@ turnaround_ms = 300
 duty_fraction = 0.5
 verified_by = []
 checklist = [
-    "Enable the radio's transmit time-out timer if it has one: the last PTT release path that needs no software",
+    "Turn on the radio's transmit time-out timer, if it has one: it ends a transmission even if the computer stops working",
 ]

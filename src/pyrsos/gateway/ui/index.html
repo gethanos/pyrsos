@@ -7,6 +7,8 @@
 <meta name="referrer" content="no-referrer">
 <title>Pyrsos-IM</title>
 <link rel="stylesheet" href="/ui/app.css">
+<script src="/ui/language.js" defer></script>
+<script src="/ui/text-el.js" defer></script>
 <script src="/ui/app.js" defer></script>
 </head>
 <body>
@@ -20,6 +22,7 @@
   <button class="link" id="statusbutton" type="button" hidden>Status</button>
   <button class="link" id="helpbutton" type="button" hidden>Help</button>
   <button class="link" id="signout" type="button" hidden>Sign out</button>
+  <select id="language" aria-label="Language"></select>
 </header>
 
 <ul class="calls" id="calls" role="alert" hidden></ul>
@@ -105,7 +108,8 @@
         <label for="card">Sound card</label>
         <select id="card"></select>
         <div id="onradio" hidden>
-          <h3>Radio instructions</h3>
+          <h3>Settings on the radio</h3>
+          <p class="muted small">Check these once on the radio itself. The names are those of its own menu.</p>
           <ul class="notes" id="checklist"></ul>
         </div>
         <ul class="notes" id="notes"></ul>
