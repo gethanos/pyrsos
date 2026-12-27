@@ -913,7 +913,7 @@ Rules for every task:
 T7.12 and T7.17 need no radio and do not wait for T7.10 or T7.11. T7.13 to T7.16 come before T7.11, in
 their order: the registered profile has every mode a station has to listen for.
 
-T7.1 and T7.2 can change the tasks that follow; the change is made here, with its reason. T7.7 can run beside T7.8 to T7.10.
+M7 is closed, by decision 0144. The spectrum, PTT timing and the Windows measurements of T7.10 stay open until before the field tests of M8.
 
 ### M8 onward
 
