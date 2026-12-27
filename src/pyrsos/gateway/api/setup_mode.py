@@ -42,7 +42,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hmac
-import ipaddress
 import logging
 import secrets
 import tempfile
@@ -76,6 +75,7 @@ from pyrsos.gateway.api.app import (
     _ui_file,
 )
 from pyrsos.gateway.api.auth import Client, new_token, token_hash
+from pyrsos.gateway.api.local import refusal
 from pyrsos.gateway.config import ConfigError, GatewayConfig, load_config
 from pyrsos.gateway.logs import LOGGER
 from pyrsos.gateway.ptt_test import ptt_test
@@ -122,54 +122,8 @@ SETUP_FINISHED = "setup_finished"
 MODELS_SHOWN = 50
 PTT_TEST_MAX_S = 10
 WRONG_CODES_ALLOWED = 5
-LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
-PROXY_HEADERS = ("forwarded", "x-forwarded-for", "x-real-ip")
 
 log = logging.getLogger(LOGGER)
-
-
-def is_loopback(address: str) -> bool:
-    """127.0.0.0/8 or ::1, either also written as an IPv4-mapped IPv6 address."""
-    try:
-        ip = ipaddress.ip_address(address)
-    except ValueError:
-        return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
-    return ip.is_loopback
-
-
-def _loopback_host(host: str, port: int | None) -> bool:
-    """A loopback host name, with or without a port; with ``port``, only that one."""
-    host = host.lower()
-    for name in LOOPBACK_NAMES:
-        if host == name and port is None:
-            return True
-        if host.startswith(name + ":"):
-            given = host[len(name) + 1 :]
-            if given.isdigit() and (port is None or int(given) == port):
-                return True
-    return False
-
-
-def refusal(scope_client: Any, headers: dict[str, str], port: int) -> str | None:
-    """Why a setup request fails decision 0094's checks, or None when all hold.
-    ``headers`` has lower-case names; ``port`` is the one the gateway serves."""
-    peer = scope_client[0] if scope_client else None
-    if peer is None or not is_loopback(peer):
-        return f"the connection comes from {peer}, not from this machine"
-    host = headers.get("host", "")
-    if not _loopback_host(host, None):
-        return f"the Host header names {host!r}, not this machine"
-    for name in PROXY_HEADERS:
-        if name in headers:
-            return f"the request carries {name}, so a proxy relayed it"
-    origin = headers.get("origin")
-    if origin is not None:
-        scheme, sep, rest = origin.partition("://")
-        if scheme != "http" or not sep or not _loopback_host(rest, port):
-            return f"the Origin {origin!r} is not this gateway's"
-    return None
 
 
 @dataclass

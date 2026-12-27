@@ -29,10 +29,11 @@
 <main>
   <section class="login" id="login" hidden>
     <h1>Sign in to this gateway</h1>
-    <p class="muted">Paste the access token the station operator gave you. It stays in this browser tab only, and is forgotten when the tab closes.</p>
+    <p class="muted">On the computer where the gateway runs, this page opens without a token. Another device needs one: the station's operator makes it on that computer's page, under <i>Status</i>, <i>Advanced</i>.</p>
     <form id="loginform" autocomplete="off">
       <label for="token">Access token</label>
       <input id="token" type="password" spellcheck="false" required>
+      <label class="check"><input type="checkbox" id="staysignedin" checked> <span>Stay signed in on this device</span></label>
       <button class="btn primary" type="submit">Sign in</button>
       <p class="error" id="loginerror" role="alert"></p>
     </form>
@@ -232,14 +233,42 @@
     <span class="muted small">In a minute or two, for the power your radio is set to.</span>
   </p>
   <p class="small" id="statusresult" role="status"></p>
-  <details id="leveladvanced" hidden>
+  <details id="statusadvanced" hidden>
     <summary>Advanced</summary>
+    <p class="tabs">
+      <button class="btn ghost small" id="levelstab" type="button">Levels</button>
+      <button class="btn ghost small" id="devicestab" type="button">Other devices</button>
+    </p>
+    <div id="leveladvanced">
     <p class="muted small">The gateway sets the receive level itself. Change these only if your station differs.</p>
     <p class="level"><meter id="heard" min="-90" max="0" low="-60" high="-10" optimum="-30" value="-90" aria-label="Level heard"></meter> <span class="small" id="heardtext"></span></p>
     <p class="level" id="receiverow"><label for="receive">Receive</label> <input id="receive" type="range" min="0" max="100"> <output id="receivetext" for="receive"></output></p>
     <label class="check" id="autorow"><input type="checkbox" id="receiveauto"> <span>The gateway sets the receive level</span></label>
     <p class="level"><label for="transmitlevel">Transmit</label> <input id="transmitlevel" type="range" min="0" max="100"> <output id="transmittext" for="transmitlevel"></output></p>
     <p class="small" id="levelresult" role="status"></p>
+    </div>
+    <div id="deviceadvanced">
+    <p class="muted small">This computer needs no token. A phone or another computer signs in with a token of its own.</p>
+    <p class="small" id="devicesclosed" hidden>For now the gateway answers on this computer only. TESTING.md says how to open it to your network.</p>
+    <ul class="devices small" id="devices"></ul>
+    <form class="deviceform" id="deviceform" autocomplete="off">
+      <label for="devicename">Name of the device</label>
+      <input id="devicename" maxlength="64" spellcheck="false" required>
+      <label for="devicerole">It may</label>
+      <select id="devicerole">
+        <option value="operator">do everything</option>
+        <option value="user">read and write messages</option>
+        <option value="viewer">see the station only</option>
+      </select>
+      <button class="btn ghost small" type="submit">Make a token</button>
+    </form>
+    <div id="devicetoken" hidden>
+      <p class="small" id="devicetokentext"></p>
+      <pre class="file" id="devicetokenvalue"></pre>
+      <button class="btn ghost small" id="devicecopy" type="button">Copy</button>
+    </div>
+    <p class="small" id="deviceresult" role="status"></p>
+    </div>
   </details>
 </dialog>
 <dialog class="help" id="check" aria-labelledby="checktitle">
@@ -290,6 +319,8 @@
   <p><i>Pause</i> lets the transmission under way finish and then sends nothing until you press <i>Continue</i>, for example while you change the antenna. Sessions and messages wait. <i>Stop</i> ends a transmission at once, and nothing is sent until an operator presses <i>Recover</i> in <i>Status</i>, which opens by itself for the operator who pressed Stop.</p>
   <h3>A busy channel</h3>
   <p>A station sends only when it hears nothing. If your call waits on a busy channel and you can tell that nobody is using it, for example because it is a steady noise, <i>Send anyway</i> sends the call once.</p>
+  <h3>Other devices</h3>
+  <p>On the computer where the gateway runs, this page needs no token. For a phone or another computer an operator makes one under <i>Status</i>, <i>Advanced</i>, and can revoke it there. The device then stays signed in.</p>
   <h3>Signing out</h3>
   <p>Signing out closes this page only. The station keeps running: its sessions stay open and it keeps receiving messages, which are here when you sign in again.</p>
   <p class="muted small" id="helpdemo">This is the Pyrsos-IM demo, running on the Pyrsos simulator: both stations run on this computer, and nothing is transmitted.</p>

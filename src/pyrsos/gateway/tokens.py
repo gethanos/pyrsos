@@ -12,7 +12,7 @@ from __future__ import annotations
 import socket
 import sys
 
-from pyrsos.gateway.api.auth import ROLES, new_token, token_hash
+from pyrsos.gateway.api.auth import ROLES, Clients
 from pyrsos.gateway.config import ConfigError, GatewayConfig, load_config
 from pyrsos.gateway.reach import reach
 from pyrsos.gateway.store import Store
@@ -36,12 +36,13 @@ def main(argv: list[str]) -> int:
         return 1
     with Store(config.store_path) as store:
         if command == "add":
-            return _add(store, config, path, name, argv[3])
-        return _revoke(store, name)
+            return _add(Clients(store), config, path, name, argv[3])
+        return _revoke(Clients(store), name)
 
 
-def _add(store: Store, config: GatewayConfig, path: str, name: str, role: str) -> int:
-    if store.client_by_name(name) is not None:
+def _add(clients: Clients, config: GatewayConfig, path: str, name: str, role: str) -> int:
+    token = clients.issue(name, role)
+    if token is None:
         print(
             f"tokens: a sign-in named {name} exists already. Choose another name, or"
             f" revoke it first:\n  uv run python -m pyrsos.gateway.tokens {path}"
@@ -49,8 +50,6 @@ def _add(store: Store, config: GatewayConfig, path: str, name: str, role: str) -
             file=sys.stderr,
         )
         return 1
-    token = new_token()
-    store.client_add(name, role, token_hash(token), None)
     print(token, flush=True)
     told = [
         f"The sign-in token for {name} ({role}) at {config.callsign}, above, is shown"
@@ -64,8 +63,8 @@ def _add(store: Store, config: GatewayConfig, path: str, name: str, role: str) -
     return 0
 
 
-def _revoke(store: Store, name: str) -> int:
-    if not store.client_revoke(name):
+def _revoke(clients: Clients, name: str) -> int:
+    if clients.revoke(name) is None:
         print(f"tokens: no sign-in named {name}", file=sys.stderr)
         return 1
     print(f"Revoked the sign-in token for {name}.", file=sys.stderr)

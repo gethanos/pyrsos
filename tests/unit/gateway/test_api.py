@@ -111,6 +111,7 @@ def test_roles(api: Api) -> None:
     assert api.http.get("/api/v1/status", headers=viewer).json()["you"] == {
         "name": "viewer",
         "role": "viewer",
+        "here": False,
     }
     assert api.http.get("/api/v1/messages", headers=viewer).status_code == 403
     assert api.http.post("/api/v1/sessions", headers=user, json={"peer": B}).status_code == 403
@@ -248,6 +249,11 @@ def test_the_token_tool(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
     assert "Revoked the sign-in token for browser." in capsys.readouterr().err
     with Store(tmp_path / "a.sqlite3") as store:
         assert store.client_by_token(token_hash(token)) is None
+    # A name that was revoked can be used again, as the tool says.
+    assert tokens([str(station), "add", "browser", "operator"]) == 0
+    again = capsys.readouterr().out.strip()
+    with Store(tmp_path / "a.sqlite3") as store:
+        assert store.client_by_token(token_hash(again))[1:] == ("browser", "operator")  # type: ignore[index]
     assert tokens([str(station), "revoke", "nobody"]) == 1
     assert tokens([str(station), "add", "x", "root"]) == 2
     assert tokens([str(station)]) == 2

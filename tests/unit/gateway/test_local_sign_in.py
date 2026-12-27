@@ -1,0 +1,180 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The page on the gateway's own computer needs no token, and makes those of the other
+devices (decision 0145)."""
+
+import os
+import socket
+import sys
+import threading
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from pyrsos.gateway.api import app as app_module
+from pyrsos.gateway.api.app import create_app
+from pyrsos.gateway.api.auth import HERE
+from pyrsos.gateway.api.local import of_this_user
+from pyrsos.gateway.config import ApiConfig
+from tests.unit.gateway.test_api import Api
+
+HOME = "http://127.0.0.1:8080"
+
+
+@pytest.fixture
+def api(tmp_path: Path):  # type: ignore[no-untyped-def]
+    a = Api(tmp_path)
+    yield a
+    a.store.close()
+
+
+def page(
+    api: Api, monkeypatch: pytest.MonkeyPatch, peer: str = "127.0.0.1", mine: bool = True
+) -> TestClient:
+    monkeypatch.setattr(app_module, "of_this_user", lambda caller, port: mine)
+    return TestClient(create_app(api.gw), base_url=HOME, client=(peer, 50000))
+
+
+def test_the_page_on_this_computer_over_tls(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    page(api, monkeypatch)
+    home = "https://127.0.0.1:8443"
+    here = TestClient(create_app(api.gw), base_url=home, client=("127.0.0.1", 50000))
+    assert here.post("/api/v1/local", headers={"Origin": home}).status_code == 200
+    other = home.replace("https", "http")
+    assert here.post("/api/v1/local", headers={"Origin": other}).status_code == 403
+
+
+def bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_the_page_on_this_computer_is_an_operators(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here = page(api, monkeypatch)
+    answer = here.post("/api/v1/local", headers={"Origin": HOME})
+    token = answer.json()["token"]
+    assert answer.status_code == 200 and here.post("/api/v1/local").json()["token"] == token
+    you = here.get("/api/v1/status", headers=bearer(token)).json()["you"]
+    assert you == {"name": HERE, "role": "operator", "here": True}
+    sent = here.post(
+        "/api/v1/messages",
+        headers=bearer(token) | {"Idempotency-Key": "k"},
+        json={"to": "SV1BBB", "text": "hi"},
+    )
+    assert sent.status_code == 202
+    # The token is good for this run alone, and the store does not have it.
+    assert api.store.client_by_token(token) is None
+    another_run = type(api.gw.clients)(api.store)
+    assert another_run.known(token) is None and another_run.here() != token
+    assert another_run.known(another_run.here()) == api.gw.clients.known(token)  # one client
+
+
+@pytest.mark.parametrize(
+    ("peer", "headers", "mine"),
+    [
+        ("192.168.1.7", {}, True),  # another machine
+        ("127.0.0.1", {"Host": "radio.example"}, True),  # a site that points its name here
+        ("127.0.0.1", {"Origin": "https://radio.example"}, True),  # another site's page
+        ("127.0.0.1", {"Origin": "null"}, True),
+        ("127.0.0.1", {"Origin": "http://127.0.0.1:9000"}, True),  # another program's page
+        ("127.0.0.1", {"X-Forwarded-For": "10.0.0.1"}, True),  # a proxy that says so
+        ("127.0.0.1", {}, False),  # a proxy or a person that is another user here
+    ],
+)
+def test_nobody_else_gets_in_without_a_token(
+    api: Api, monkeypatch: pytest.MonkeyPatch, peer: str, headers: dict[str, str], mine: bool
+) -> None:
+    refused = page(api, monkeypatch, peer, mine).post("/api/v1/local", headers=headers)
+    assert (refused.status_code, refused.json()) == (403, {"detail": "not_this_computer"})
+    assert api.store.client_by_name(HERE) is None
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux names a connection's owner")
+def test_whose_a_connection_is(monkeypatch: pytest.MonkeyPatch) -> None:
+    families: list[tuple[Any, str]] = [(socket.AF_INET, "127.0.0.1")]
+    if Path("/proc/net/tcp6").exists() and socket.has_ipv6:
+        families.append((socket.AF_INET6, "::1"))
+    for family, address in families:
+        with socket.socket(family) as server, socket.socket(family) as caller:
+            try:
+                server.bind((address, 0))
+            except OSError:  # IPv6 is there and has no address
+                continue
+            server.listen()
+            caller.connect(server.getsockname()[:2])
+            port, end = server.getsockname()[1], caller.getsockname()[:2]
+            assert of_this_user(end, port)
+            assert not of_this_user((address, port), port)  # no such connection
+            with monkeypatch.context() as m:
+                m.setattr(os, "getuid", lambda: 4242)
+                assert not of_this_user(end, port)
+
+
+def test_an_operator_makes_and_revokes_the_tokens_of_other_devices(api: Api) -> None:
+    operator = api.h("operator")
+    add = {"name": " phone ", "role": "operator"}
+    made = api.http.post("/api/v1/clients", headers=operator, json=add)
+    token = made.json()["token"]
+    assert made.status_code == 201 and token.startswith("pyr_")
+    assert api.http.post("/api/v1/clients", headers=operator, json=add).status_code == 409
+    listed = api.http.get("/api/v1/clients", headers=operator).json()
+    assert listed["clients"][-1] == {"name": "phone", "role": "operator"}
+    assert listed["reachable"] is False and token not in str(listed)
+    ended: list[int] = []
+
+    def watch() -> None:
+        with api.http.websocket_connect("/api/v1/events") as ws:
+            ws.send_json({"token": token})
+            assert ws.receive_json()["type"] == "hello"
+            ready.set()
+            try:
+                ws.receive_json()
+            except WebSocketDisconnect as e:
+                ended.append(e.code)
+
+    ready, watcher = threading.Event(), threading.Thread(target=watch)
+    watcher.start()
+    assert ready.wait(10)
+    gone = api.http.post("/api/v1/clients/revoke", headers=operator, json={"name": "phone"})
+    watcher.join(10)
+    assert gone.status_code == 204 and ended == [4401]  # it hears nothing more
+    assert api.http.get("/api/v1/status", headers=bearer(token)).status_code == 401
+    again = api.http.post("/api/v1/clients", headers=operator, json=add)
+    assert again.status_code == 201 and again.json()["token"] != token
+
+
+def test_this_computer_is_no_device_to_revoke(api: Api) -> None:
+    operator = api.h("operator")
+    api.gw.clients.here()
+    names = [c["name"] for c in api.http.get("/api/v1/clients", headers=operator).json()["clients"]]
+    assert HERE not in names
+    revoked = api.http.post("/api/v1/clients/revoke", headers=operator, json={"name": HERE})
+    added = api.http.post(
+        "/api/v1/clients", headers=operator, json={"name": HERE, "role": "viewer"}
+    )
+    assert (revoked.status_code, added.status_code) == (404, 409)
+
+
+def test_only_an_operator_sees_or_makes_tokens(api: Api) -> None:
+    for role, status in (("viewer", 403), ("user", 403), (None, 401)):
+        headers = {} if role is None else api.h(role)
+        body = {"name": "x", "role": "viewer"}
+        assert api.http.get("/api/v1/clients", headers=headers).status_code == status
+        for path, sent in (("", body), ("/revoke", {"name": "viewer"})):
+            answer = api.http.post("/api/v1/clients" + path, headers=headers, json=sent)
+            assert answer.status_code == status
+    for bad in ({"name": "  ", "role": "user"}, {"name": "x", "role": "root"}):
+        assert (
+            api.http.post("/api/v1/clients", headers=api.h("operator"), json=bad).status_code == 422
+        )
+
+
+def test_a_gateway_open_to_the_network_says_so(tmp_path: Path) -> None:
+    tls = Path("cert.pem")
+    api = Api(tmp_path, ApiConfig(listen="0.0.0.0", tls_cert=tls, tls_key=tls))
+    told = api.http.get("/api/v1/clients", headers=api.h("operator")).json()
+    api.store.close()
+    assert told["reachable"] is True

@@ -1,20 +1,26 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""API clients, bearer tokens and roles (spec 13.2; decision 0054).
+"""API clients, bearer tokens and roles (spec 13.2; decisions 0054 and 0145).
 
 A client has a name, a role and a bearer token. The store keeps only the
 token's SHA-256; the token itself is shown once, when it is issued. Roles are
 ordered: viewer reads state, user also submits and reads messages, operator
 also controls sessions and reads station setup. No role can key the radio: there
 is no such endpoint.
+
+The person at the computer the gateway runs on needs no token of his own: the page gets
+one for this run of the gateway, which is in memory only (``Clients.here``).
 """
 
 from __future__ import annotations
 
 import hashlib
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+from pyrsos.gateway.store import Store
 
 ROLES = ("viewer", "user", "operator")
+HERE = "this computer"  # the client whose token is not stored
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,3 +39,46 @@ def token_hash(token: str) -> str:
 
 def new_token() -> str:
     return "pyr_" + secrets.token_urlsafe(32)
+
+
+@dataclass
+class Clients:
+    """Who may use the gateway, and with which token."""
+
+    store: Store
+    _token: str = field(default_factory=new_token, repr=False)  # of this computer's page
+    _here: Client | None = None
+
+    def known(self, token: str) -> Client | None:
+        if self._here is not None and secrets.compare_digest(token.encode(), self._token.encode()):
+            return self._here
+        found = self.store.client_by_token(token_hash(token)) if token else None
+        return None if found is None else Client(*found)
+
+    def here(self) -> str:
+        """The token of this run for the page on this computer, an operator's. Its client is
+        in the store, for the messages it sends; its token is not."""
+        if self._here is None:
+            found = self.store.client_by_name(HERE)
+            number = found[0] if found else self.store.client_add(HERE, "operator", HERE, None)
+            self._here = Client(number, HERE, "operator")
+        return self._token
+
+    def issue(self, name: str, role: str) -> str | None:
+        """A new token, returned once; None if the name is in use. A name whose token was
+        revoked can be used again."""
+        token = new_token()
+        done = name != HERE and self.store.client_issue(name, role, token_hash(token))
+        return token if done else None
+
+    def revoke(self, name: str) -> int | None:
+        """The number of the client whose token stops working; None if there is none."""
+        found = next((c for c in self.others() if c.name == name), None)
+        if found is None:
+            return None
+        self.store.client_revoke(name)
+        return found.id
+
+    def others(self) -> list[Client]:
+        """The clients with a token of their own that works."""
+        return [Client(*c) for c in self.store.clients() if c[1] != HERE]

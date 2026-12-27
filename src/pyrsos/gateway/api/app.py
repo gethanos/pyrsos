@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The gateway's REST API (spec 13.2; Guide 3; decision 0054; T5.5).
 
-Every endpoint needs a bearer token, whatever the client's address, so an
-unauthenticated client gets nothing (G03). The gateway listens on localhost
-unless the station file says otherwise, and then only with TLS (config.py).
+Every endpoint needs a bearer token, so an unauthenticated client gets nothing (G03),
+but for the one that gives the page on this computer its own (decision 0145): asked by
+the user the gateway runs as, over this computer's own address and not through a proxy.
+The gateway listens on localhost unless the station file says otherwise, and then only
+with TLS (config.py).
 Roles: viewer reads state, user submits and reads messages, operator controls
 sessions and reads station setup: the radio profiles and the devices found
 (Guide 4.1; decision 0084), and asks for a tune of the radio's built-in tuner,
@@ -49,16 +51,17 @@ from typing import Annotated, Any, Literal, NamedTuple
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from pyrsos.apps.im.calling import CALLING
 from pyrsos.apps.im.outbox import OutboxEntry
 from pyrsos.codec.callsign import is_canonical
 from pyrsos.codec.clock import Clock
 from pyrsos.codec.constants import QSY_MAX_CANDIDATES
-from pyrsos.gateway.api.auth import Client, token_hash
+from pyrsos.gateway.api.auth import HERE, Client, Clients
+from pyrsos.gateway.api.local import of_this_user, refusal
 from pyrsos.gateway.calls import Calls
-from pyrsos.gateway.config import GatewayConfig
+from pyrsos.gateway.config import GatewayConfig, loopback
 from pyrsos.gateway.devices import DeviceRef
 from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import PYRSOS_IM, ImService
@@ -88,6 +91,8 @@ CLOSE_UNAUTHORIZED = 4401  # no valid token in the first message
 CLOSE_TOO_SLOW = 4008  # could not keep up: reconnect with "since"
 CLOSE_TRY_AGAIN = 1013  # the store failed while checking the token
 NO_MODEM = "no_modem_configured"
+NOT_HERE = "not_this_computer"
+NAME_TAKEN = "client_name_taken"
 STORE_UNAVAILABLE = "store_unavailable"
 
 log = logging.getLogger(LOGGER)
@@ -163,9 +168,11 @@ class Gateway:
     move: Callable[[int, tuple[int, ...]], str] | None = None
     can_move: Callable[[int], bool] = lambda key: False
     calls: Calls | None = field(init=False, default=None)  # None without a modem
+    clients: Clients = field(init=False)
     _recent: dict[int, deque[int]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        self.clients = Clients(self.store)
         if self.runtime is not None:
             self.calls = Calls(self.runtime, self.store)
 
@@ -270,6 +277,20 @@ def _call(progress: CallProgress | None) -> dict[str, Any] | None:
         "left_s": math.ceil(progress.left_ms / 1000),
         "waits": progress.waits,
     }
+
+
+ClientName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+
+
+class ClientIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: ClientName
+    role: Literal["viewer", "user", "operator"]
+
+
+class RevokeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: ClientName
 
 
 class SessionIn(BaseModel):
@@ -457,16 +478,12 @@ def create_app(gw: Gateway) -> FastAPI:
 
     async def client(authorization: Annotated[str | None, Header()] = None) -> Client:
         scheme, _, token = (authorization or "").partition(" ")
-        found = (
-            gw.store.client_by_token(token_hash(token))
-            if scheme.lower() == "bearer" and token
-            else None
-        )
+        found = gw.clients.known(token) if scheme.lower() == "bearer" else None
         if found is None:
             raise HTTPException(
                 401, "a valid bearer token is required", {"WWW-Authenticate": "Bearer"}
             )
-        return Client(*found)
+        return found
 
     def role(needed: str) -> Callable[[Client], Awaitable[Client]]:
         async def check(c: Annotated[Client, Depends(client)]) -> Client:
@@ -479,6 +496,43 @@ def create_app(gw: Gateway) -> FastAPI:
     Viewer = Annotated[Client, Depends(role("viewer"))]
     User = Annotated[Client, Depends(role("user"))]
     Operator = Annotated[Client, Depends(role("operator"))]
+
+    @app.post("/api/v1/local")
+    async def local(request: Request) -> dict[str, str]:
+        """The token of the page on this computer (decision 0145)."""
+        caller, port = request.scope["client"], request.scope["server"][1]
+        why = refusal(caller, dict(request.headers), port, request.url.scheme)
+        if why is None and not of_this_user(caller, port):
+            why = "the connection belongs to another user of this computer"
+        if why is not None:
+            log.debug("no sign-in without a token: %s", why)
+            raise HTTPException(403, NOT_HERE)
+        return {"token": gw.clients.here()}
+
+    @app.get("/api/v1/clients")
+    async def clients(c: Operator) -> dict[str, Any]:
+        """The devices with a token of their own, and whether they can reach the gateway."""
+        return {
+            "reachable": not loopback(gw.config.api.listen),
+            "clients": [{"name": o.name, "role": o.role} for o in gw.clients.others()],
+        }
+
+    @app.post("/api/v1/clients", status_code=201)
+    async def add_client(body: ClientIn, c: Operator) -> dict[str, str]:
+        """A token for another device; it is in this answer and nowhere else."""
+        token = gw.clients.issue(body.name, body.role)
+        if token is None:
+            raise HTTPException(409, NAME_TAKEN)
+        log.info("token made for %r (%s) by %r", body.name, body.role, c.name)
+        return {"token": token}
+
+    @app.post("/api/v1/clients/revoke", status_code=204)
+    async def revoke_client(body: RevokeIn, c: Operator) -> None:
+        number = gw.clients.revoke(body.name)
+        if number is None:
+            raise HTTPException(404, "no client of that name has a token")
+        gw.events.revoke(number)
+        log.info("token of %r revoked by %r", body.name, c.name)
 
     @app.get("/api/v1/status")
     async def status(c: Viewer) -> dict[str, Any]:
@@ -498,7 +552,7 @@ def create_app(gw: Gateway) -> FastAPI:
             "transmitting": gw.transmitting(),
             "radio": gw.config.radio.kind,  # "sim" in the demo, "rigctld" on a real radio
             "sessions": len(open_sessions),
-            "you": {"name": c.name, "role": c.role},
+            "you": {"name": c.name, "role": c.role, "here": c.name == HERE},
         }
 
     @app.get("/api/v1/radio")
@@ -975,19 +1029,14 @@ def create_app(gw: Gateway) -> FastAPI:
             return
         token = first.get("token") if isinstance(first, dict) else None
         try:
-            found = (
-                gw.store.client_by_token(token_hash(token))
-                if isinstance(token, str) and token
-                else None
-            )
+            client = gw.clients.known(token) if isinstance(token, str) else None
         except StoreFailed as e:
             log.error("store failed on the event stream: %s", e)
             await _close(ws, CLOSE_TRY_AGAIN, STORE_UNAVAILABLE)
             return
-        if found is None:
+        if client is None:
             await _close(ws, CLOSE_UNAUTHORIZED, "a valid token is required")
             return
-        client = Client(*found)
         bus = gw.events
         sub = bus.subscribe(client, asyncio.get_running_loop())
         closed = asyncio.Event()
@@ -1022,6 +1071,9 @@ def create_app(gw: Gateway) -> FastAPI:
                         if event.seq <= base:
                             await ws.send_json(event.json())
             while not closed.is_set():
+                if sub.revoked:
+                    await _close(ws, CLOSE_UNAUTHORIZED, "the token was revoked")
+                    break
                 if sub.too_slow:
                     await _close(ws, CLOSE_TOO_SLOW, "too slow: reconnect with since")
                     break

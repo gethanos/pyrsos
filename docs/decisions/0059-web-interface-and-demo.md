@@ -17,7 +17,8 @@
    outbox records it (Queued, Sending, Waiting to retry, Delivered, Not delivered with the
    reason) and received messages with their time. A viewer sees stations and sessions only.
 3. **The token** lives in `sessionStorage` for the tab, and never in a URL, the page, a log line
-   or the event state; a 401 or a stream closed with 4401 signs the user out.
+   or the event state; a 401 or a stream closed with 4401 signs the user out. *Changed in 0145: a
+   device may stay signed in, and the gateway's own computer needs no token.*
 4. **Nothing written by others is ever HTML:** message texts and callsigns are set with
    `textContent`. The gateway sends a Content-Security-Policy that allows only its own scripts,
    styles and connections, no frames and no inline code, with `nosniff`, `no-referrer` and
