@@ -133,3 +133,7 @@ These with the radio set to 10 W and the card at 3 percent. The check of the tra
 | The same on 10.1295 MHz, each burst 16.2 s | From 7 to 12 W; every transmission whole; ended by itself |
 
 - Not done: Stop during the long transmission, and the bursts of 30 bytes.
+
+## SV1TEU, 2026-12-27: received with an SDR
+
+- The G90's calls, in C54 on 14.113 MHz and in DATAC4 on 10.1295 MHz, were decoded with an RTL-SDR V4 near the antenna.
