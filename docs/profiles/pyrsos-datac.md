@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # Link profile 0x0001 v1: Pyrsos-DATAC
 
-Status: registered (decision 0142). It is not tested on RF. Until field testing is complete, its use there
+Status: registered (decision 0142). Signals of a real radio were decoded near its antenna; it is not field-tested. Until
+field testing is complete, its use on the air
 is for testing, at the operator's responsibility. Section numbers without a document name
 refer to the Pyrsos Protocol Specification v1.0. Items marked *provisional* are first values, set again
 from measurement in the field tests (15.2, M8).

@@ -34,6 +34,7 @@ uv run ruff check . && uv run ruff format --check .        # 1
 uv run mypy --strict src/ tools/                           # 2
 uv run lint-imports                                        # 3
 uv run --no-project python vectors/generate_vectors.py \
+  && uv run --no-project python vectors/generate_datac_vectors.py \
   && git diff --exit-code -- vectors/                      # 4
 uv run pytest --cov --cov-report=json:coverage.json \
   --conformance-report=conformance-report.json             # 5

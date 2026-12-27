@@ -700,6 +700,7 @@ What M5 built around the runtime, each part with the decision that records it:
 | `apps/im/` | Pyrsos-IM codec, calling frequencies, inbox and outbox: the UID stored before any send, states as spec 10.4, one conditional update per change | 0049, 0051, 0064, 0132 |
 | `gateway/im.py` | Joins inbox, outbox, runtime and store; sends through the scheduler, never from inside the runtime's event handling | 0051, 0063 |
 | `gateway/api/` | REST API: bearer tokens, roles, idempotency keys, rate limits, localhost unless opened to the local network, TLS beyond it; no token on the gateway's own computer | 0054, 0055, 0145, 0146 |
+| `gateway/network.py` | Where the gateway listens: its own computer, or the local network by the operator's choice, which starts the listening again and not the radio | 0146 |
 | `gateway/record.py`, `report.py` | The station's record of what it sent, heard and did, and the command that packs it for sending | 0147 |
 | `gateway/events.py` | The event stream of spec 13.2 over WebSocket, resumable within a gateway run | 0056, 0058 |
 | `gateway/ui/` | The web interface: one page of the gateway with an area for Pyrsos-IM, no external resources, in English and Greek, strict content policy, help that the tests hold to the code; per station, last heard, two-way contact and the modem's last measurement with its age | 0059, 0060, 0062, 0068, 0132, 0143 |
@@ -744,7 +745,7 @@ A scenario is a Python function of a seed: it builds the stations and their conf
 4. `python vectors/generate_vectors.py`, then `python vectors/generate_datac_vectors.py`, and a check that the committed JSON is unchanged.
 5. `pytest` on Python 3.12 and 3.13, with the scenario seeds of section 7.2; every test has a 120 s limit, so a test that hangs fails by name (decision 0058).
 6. Coverage at least 95% for `codec` and `state`, 90% for `transport` and `apps`, 80% overall.
-7. Every conformance ID required by the enforced milestone (now M5) has a passing test.
+7. Every conformance ID required by the enforced milestone (now M7) has a passing test.
 8. DCO sign-off on every commit.
 9. The Rust codec (`rust/pyrsos-codec`, T0.4): `cargo fmt --check`, `cargo clippy -D warnings`, every golden vector, and agreement with the Python codec on 20,000 mutated frames (`tools/codec_diff.py`).
 10. The `gateway` extra installs on its own in a clean environment and its modules import (decision 0055).

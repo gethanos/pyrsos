@@ -29,7 +29,8 @@ uv sync --extra gateway
 uv run python -m pyrsos.demo --fresh
 ```
 
-It prints two addresses (DEMO1 and DEMO2). Open each one in its own browser tab. **Help** in the interface explains everything on the page.
+It prints two addresses (DEMO1 and DEMO2). Open each one in its own browser tab. **Help** in the
+interface explains everything on the page.
 The page is in English and in Greek: it follows your browser, and the list at its top changes it.
 
 ## Things to try
@@ -50,8 +51,8 @@ Note what you expected and what happened; both matter.
 6. **A station that is not there.** Under *Call a station*, connect to `Q9ZZ`. It should say
    *Never heard* and *Calling*, and end in a reported failure, while other sessions keep
    working.
-7. **Signed out.** Sign out of DEMO1 and write to it from DEMO2. Sign in again: the message should
-   be there.
+7. **The page closed.** Close DEMO1's tab and write to it from DEMO2. Open its address again: the
+   message should be there.
 8. **Text.** Greek, emoji, long lines, empty lines: what you send should arrive exactly.
 9. **Answering.** On DEMO2, untick *Answer calls automatically*, close the session and connect from
    DEMO1 again. DEMO2 should say *DEMO1 is calling*. Accept once, decline once, and once do nothing
@@ -167,8 +168,9 @@ band. `kind = "none"` under `[tuner]` in the station file takes it away. Without
 running and an antenna or a dummy load connected:
 
 ```bash
-curl -s -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Type: application/json" \
-  -d '{"frequency_hz": 14200000}' http://127.0.0.1:8080/api/v1/radio/tune
+U=http://127.0.0.1:8080/api/v1; T=$(curl -s -X POST $U/local | cut -d'"' -f4)
+curl -s -X POST -H "Authorization: Bearer $T" -H "Content-Type: application/json" \
+  -d '{"frequency_hz": 14200000}' $U/radio/tune
 ```
 
 The radio tunes as with its TUNE key, at its tuning power, which may be more than its power
