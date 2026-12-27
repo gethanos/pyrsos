@@ -75,8 +75,10 @@ from pyrsos.gateway.radio.station import (
     station_policy,
 )
 from pyrsos.gateway.reach import reach, token_command
+from pyrsos.gateway.record import Record, record_path
 from pyrsos.gateway.startup import Started, StartupError, start
 from pyrsos.gateway.station_setup import STORE_NAME, remove_stale_temporaries
+from pyrsos.gateway.stationport import StationPort
 from pyrsos.gateway.store import Store
 from pyrsos.gateway.txcontrol import Grant, TxDenied
 
@@ -124,6 +126,20 @@ class Running:
     async def close(self) -> None:
         await self.radio.close()  # closing the port drops its lines
         self.started.store.close()
+
+
+def keep_record(started: Started, events: EventBus, port: StationPort | None) -> None:
+    """The station's record, beside its store (decision 0147)."""
+    path = record_path(started.config.store_path)
+    try:
+        record = Record(path, started.config.callsign)
+    except OSError as e:
+        started.logger.warning("no record of the station: %s", e)
+        return
+    started.logger.addHandler(record)  # closed with the logger's others
+    events.listeners.append(record.event)
+    if port is not None:
+        port.on_sent, port.on_heard = record.sent, record.heard
 
 
 async def open_station(
@@ -220,9 +236,11 @@ def _assembled(
             log.warning("%s", modem.qsy_off)
         modem.on_ready = lambda: events.publish("radio.modem_ready", {})
         started.logger.warning(
-            "the modem is experimental: it was tried on one radio and never decoded over the air"
+            "the modem is experimental: no message has passed between two real radios with it yet"
         )
     events.attach(None if modem is None else modem.runtime, im, started.faults)
+    if started.config.log.record:
+        keep_record(started, events, None if modem is None else modem.port)
 
     async def use_frequency(dial_hz: int | None, narrow_only: bool) -> str:
         assert modem is not None
