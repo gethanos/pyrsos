@@ -151,7 +151,8 @@ def test_G03_an_unauthenticated_remote_client_gets_no_access(tmp_path: Path) -> 
     from fastapi.testclient import TestClient
 
     from pyrsos.gateway.api.app import Gateway, create_app
-    from pyrsos.gateway.config import ConfigError, GatewayConfig, RadioConfig, load_config
+    from pyrsos.gateway.config import GatewayConfig, RadioConfig, load_config
+    from pyrsos.gateway.network import LocalOnly
 
     sim = Simulation(84)
     a = runtime_station(sim, config(A))
@@ -180,15 +181,19 @@ def test_G03_an_unauthenticated_remote_client_gets_no_access(tmp_path: Path) -> 
     )
     assert remote.post("/api/v1/sessions", json={"peer": B}).status_code == 401
     assert store.outbox_all() == [] and a.runtime.sessions == {}
-    # And it cannot be reached at all unless the operator chose so, with TLS.
+    # And it cannot be reached at all unless the operator chose so; without TLS, only from
+    # a local network.
     station = tmp_path / "station.toml"
     station.write_text(
         f'[station]\ncallsign = "{A}"\n[radio]\nkind = "sim"\n[store]\npath = "a.sqlite3"\n'
         '[api]\nlisten = "0.0.0.0"\n',
         encoding="utf-8",
     )
-    with pytest.raises(ConfigError, match="tls_cert and api.tls_key are required"):
-        load_config(station)
+    assert load_config(station).api.tls_cert is None  # explicit, and then
+    path = "/api/v1/status"
+    beyond = TestClient(LocalOnly(create_app(gw)), client=("203.0.113.7", 50123))
+    near = TestClient(LocalOnly(create_app(gw)), client=("192.168.1.7", 50123))
+    assert (beyond.get(path).status_code, near.get(path).status_code) == (403, 401)
     station.write_text(
         f'[station]\ncallsign = "{A}"\n[radio]\nkind = "sim"\n[store]\npath = "a.sqlite3"\n'
         '[api]\nlisten = "0.0.0.0"\ntls_cert = "cert.pem"\ntls_key = "key.pem"\n',

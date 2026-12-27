@@ -119,4 +119,8 @@ MIGRATIONS: dict[int, str] = {
         place       TEXT    NOT NULL
     )
     """,
+    11: """
+    -- The operator opened the gateway to the local network (decision 0146); one row while it is
+    CREATE TABLE on_network (only INTEGER PRIMARY KEY CHECK (only = 1))
+    """,
 }

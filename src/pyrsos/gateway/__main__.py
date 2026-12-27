@@ -57,10 +57,11 @@ from pyrsos.codec.frames import QsyCandidate
 from pyrsos.gateway.api.app import Dial, Gateway, create_app
 from pyrsos.gateway.api.setup_mode import SetupMode, announce, create_setup_app
 from pyrsos.gateway.clock import SystemClock
-from pyrsos.gateway.config import GatewayConfig, LogConfig
+from pyrsos.gateway.config import ApiConfig, GatewayConfig, LogConfig
 from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import ImService
 from pyrsos.gateway.logs import build_info, setup_logging
+from pyrsos.gateway.network import LocalOnly, Network
 from pyrsos.gateway.radio.discovery import Discovery, discover
 from pyrsos.gateway.radio.hamlib import Hamlib
 from pyrsos.gateway.radio.profiles import load_profiles
@@ -83,6 +84,7 @@ if TYPE_CHECKING:
     from pyrsos.gateway.modem import StationModem
 
 SETUP_PORT = 8080
+GRACE_S = 3  # for what is under way on the page when the listening ends
 SHUTDOWN_S = 5.0  # for a transmission's early end and its readback
 
 
@@ -305,6 +307,7 @@ def _assembled(
         sound_card=(lambda: started.config.audio.input) if modem is None else lambda: modem.card,
         moved_card=lambda: None if modem is None else modem.moved_card,
         use_card=None if modem is None else modem.use_card,
+        network=Network(started.config.api, started.store),
     )
 
     def told(what: str, data: dict[str, Any]) -> None:
@@ -369,60 +372,69 @@ def _assembled(
     return Running(started, station, gateway, modem)
 
 
-async def until_signal(
+@contextlib.contextmanager
+def on_signal(ended: asyncio.Event) -> Iterator[None]:
+    """SIGINT and SIGTERM set ``ended`` meanwhile. The gateway takes the signals itself, so
+    that its own shutdown always runs: the web server's handling of them differs between
+    its versions."""
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, ended.set)
+    try:
+        yield
+    finally:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.remove_signal_handler(sig)
+
+
+async def serve_app(
     app: Any,
-    host: str,
-    port: int,
-    cert: Path | None = None,
-    key: Path | None = None,
-    stop: asyncio.Event | None = None,
+    api: ApiConfig,
+    ends: Sequence[asyncio.Event],
+    sockets: list[socket.socket] | None = None,
 ) -> None:
-    """Serves ``app`` until SIGINT or SIGTERM, or until ``stop`` is set. The
-    gateway takes the signals itself, so that its own shutdown always runs: the
-    web server's handling of them differs between its versions."""
+    """Serves ``app`` until one of ``ends`` is set: on ``sockets``, or where ``api`` says."""
     import uvicorn  # part of the gateway extra
 
     class Server(uvicorn.Server):
         @contextlib.contextmanager
         def capture_signals(self) -> Iterator[None]:
-            yield  # the signals are the gateway's (below)
+            yield  # the signals are the gateway's
 
     server = Server(
         uvicorn.Config(
-            app,
-            host=host,
-            port=port,
+            LocalOnly(app),
+            host=api.listen,
+            port=api.port,
             log_level="warning",
-            ssl_certfile=None if cert is None else str(cert),
-            ssl_keyfile=None if key is None else str(key),
+            ssl_certfile=None if api.tls_cert is None else str(api.tls_cert),
+            ssl_keyfile=None if api.tls_key is None else str(api.tls_key),
+            proxy_headers=False,  # who calls is who the socket says
+            timeout_graceful_shutdown=GRACE_S,
         )
     )
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, lambda: setattr(server, "should_exit", True))
 
     async def stopped(event: asyncio.Event) -> None:
         await event.wait()
         server.should_exit = True
 
-    watch = None if stop is None else asyncio.create_task(stopped(stop))
+    watches = [asyncio.create_task(stopped(event)) for event in ends]
     try:
-        await server.serve()  # returns once asked to stop
+        await server.serve(sockets)  # returns once asked to stop
     finally:
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.remove_signal_handler(sig)
-        if watch is not None:
+        for watch in watches:
             watch.cancel()
-            await asyncio.gather(watch, return_exceptions=True)
+        await asyncio.gather(*watches, return_exceptions=True)
 
 
-def running_note(config: GatewayConfig, hostname: str) -> str:
+def running_note(config: GatewayConfig, hostname: str, urls: Sequence[str] = ()) -> str:
     """What the gateway prints on standard output once it serves: where its page
     is, and how to get a token where it needs one. Printed, never logged."""
     station_file = str(config.source) if config.source is not None else "STATION_FILE"
     lines = [
         f"The Pyrsos gateway for {config.callsign} is running.",
         *(f"  {line}" for line in reach(config.api, hostname)),
+        *(f"  On the local network: {url}" for url in urls),
         "  If the page asks for a token, make one in another terminal:",
         f"    {token_command(station_file)}",
         "  Stop the gateway with Ctrl+C.",
@@ -431,9 +443,11 @@ def running_note(config: GatewayConfig, hostname: str) -> str:
 
 
 async def serve(running: Running) -> None:
-    """The connection manager and the API, until SIGINT or SIGTERM."""
-    api = running.started.config.api
-    log = running.started.logger
+    """The connection manager and the API, until SIGINT or SIGTERM. When the operator opens
+    the gateway to the local network, or closes it, only the listening starts again."""
+    config, log = running.started.config, running.started.logger
+    api, network = config.api, running.gateway.network
+    assert network is not None
     manager = asyncio.create_task(running.run())
     log.info(
         "serving on %s:%d; %s",
@@ -443,11 +457,22 @@ async def serve(running: Running) -> None:
         if running.modem is None
         else f"modem {running.started.config.modem.kind}",
     )
-    print(running_note(running.started.config, socket.gethostname()), flush=True)
+    app, ended, told = create_app(running.gateway), asyncio.Event(), False
     try:
-        await until_signal(
-            create_app(running.gateway), api.listen, api.port, api.tls_cert, api.tls_key
-        )
+        with on_signal(ended):
+            while not ended.is_set():
+                try:
+                    sockets = network.sockets()
+                except OSError as e:
+                    log.error("not opened to the local network: port %d: %s", api.port, e)
+                    network.give_up()
+                    continue
+                log.info("open to the local network: %s", "yes" if network.open else "no")
+                if not told:
+                    note = running_note(config, socket.gethostname(), network.urls())
+                    print(note, flush=True)
+                    told = True
+                await serve_app(app, api, (ended, network.changed), sockets)
     finally:
         manager.cancel()
         await asyncio.gather(manager, return_exceptions=True)
@@ -471,7 +496,10 @@ async def setup_mode(path: Path, port: int) -> int:
     try:
         log.info("setup mode on 127.0.0.1:%d: no station file at %s (decision 0094)", port, path)
         print(announce(setup, socket.gethostname(), str(path)), flush=True)
-        await until_signal(create_setup_app(setup), "127.0.0.1", port, stop=setup.finished)
+        ended = asyncio.Event()
+        with on_signal(ended):
+            api = ApiConfig("127.0.0.1", port)
+            await serve_app(create_setup_app(setup), api, (ended, setup.finished))
     finally:
         store.close()
     if setup.running is not None:

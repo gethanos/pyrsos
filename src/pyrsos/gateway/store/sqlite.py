@@ -428,6 +428,18 @@ class Store:
             self.db.execute("DELETE FROM paused")
 
     @_serialized
+    def on_network(self) -> bool:
+        """The operator opened the gateway to the local network (decision 0146)."""
+        return self.db.execute("SELECT 1 FROM on_network").fetchone() is not None
+
+    @_serialized
+    def set_on_network(self, open_: bool) -> None:
+        if open_:
+            self.db.execute("INSERT OR IGNORE INTO on_network (only) VALUES (1)")
+        else:
+            self.db.execute("DELETE FROM on_network")
+
+    @_serialized
     def levels(self) -> tuple[int | None, int | None]:
         """The sound card's transmit and receive levels in percent (decision 0132);
         None: the operator never set it."""

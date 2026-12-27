@@ -32,6 +32,7 @@ from typing import Any
 
 import pytest
 
+from pyrsos.gateway.network import own_addresses
 from pyrsos.gateway.radio.discovery import Discovery
 from tests.e2e.test_ui_browser import launch, sync_api
 from tests.hamlib import needs_hamlib
@@ -62,6 +63,34 @@ def setup_code(gateway: subprocess.Popen[str]) -> str:
         if "Setup code:" in line:
             return line.split("Setup code:")[1].strip()
     raise AssertionError("the gateway printed no setup code")
+
+
+def another_device_comes_in(browser: Any, page: Any) -> None:
+    """The operator opens the gateway to the local network, without a certificate, and
+    another device signs in there (decision 0146)."""
+    page.click("#statusbutton")
+    page.locator("#status[open]").wait_for(timeout=10_000)
+    page.click("#statusadvanced summary")
+    page.check("#network")
+    page.locator("#networktext", has_text="On the other device open http://").wait_for(
+        timeout=20_000
+    )
+    address = page.inner_text("#networktext").split(" open ")[1].split(",")[0]
+    page.fill("#devicename", "phone")
+    page.click("#deviceform button")
+    page.locator("#devicetoken").wait_for(timeout=10_000)
+    device = browser.new_context().new_page()
+    device.goto(address)
+    device.locator("#login").wait_for(timeout=10_000)  # not this computer, by its address
+    device.fill("#token", page.inner_text("#devicetokenvalue"))
+    device.click("#loginform button")
+    device.locator("#stream.ok").wait_for(timeout=10_000)
+    # What a browser keeps for https is not needed for a message's key.
+    assert device.evaluate("!window.isSecureContext && newKey() !== newKey()")
+    page.uncheck("#network")
+    page.locator("#networktext", has_text="this computer only").wait_for(timeout=20_000)
+    device.locator("#stream", has_text="Reconnecting").wait_for(timeout=10_000)
+    page.click("#statusclose")
 
 
 def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
@@ -200,6 +229,8 @@ def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
                 assert page.is_visible("#nostationsmodem")
                 assert page.is_hidden("#setup")
                 assert "pyr_" not in str(page.context.storage_state())
+                if own_addresses():
+                    another_device_comes_in(browser, page)
                 browser.close()
             saved = path.read_text(encoding="utf-8")
             assert saved.strip() == shown.strip()

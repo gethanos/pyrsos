@@ -30,4 +30,5 @@ was made with a command in a terminal. Most operators use the gateway on its own
 - On Windows and macOS, where only the demo runs, every user of the computer counts as the operator.
 - A proxy that runs as the gateway's own user and says nothing of itself in its headers is taken for this computer.
 - Another device reaches the gateway only when the station file opens it to the network, with TLS (specification 13.2).
+  *Changed in 0146: on the page, and TLS is needed beyond the local network only.*
 - Setup still asks for the code that the gateway prints (decision 0094).

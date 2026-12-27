@@ -4,8 +4,8 @@
 Every endpoint needs a bearer token, so an unauthenticated client gets nothing (G03),
 but for the one that gives the page on this computer its own (decision 0145): asked by
 the user the gateway runs as, over this computer's own address and not through a proxy.
-The gateway listens on localhost unless the station file says otherwise, and then only
-with TLS (config.py).
+The gateway listens on localhost unless the operator opens it to the local network
+(network.py).
 Roles: viewer reads state, user submits and reads messages, operator controls
 sessions and reads station setup: the radio profiles and the devices found
 (Guide 4.1; decision 0084), and asks for a tune of the radio's built-in tuner,
@@ -61,7 +61,7 @@ from pyrsos.codec.constants import QSY_MAX_CANDIDATES
 from pyrsos.gateway.api.auth import HERE, Client, Clients
 from pyrsos.gateway.api.local import of_this_user, refusal
 from pyrsos.gateway.calls import Calls
-from pyrsos.gateway.config import GatewayConfig, loopback
+from pyrsos.gateway.config import GatewayConfig
 from pyrsos.gateway.devices import DeviceRef
 from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import PYRSOS_IM, ImService
@@ -71,6 +71,7 @@ from pyrsos.gateway.levels import (
     TransmitCheck,
 )
 from pyrsos.gateway.logs import LOGGER
+from pyrsos.gateway.network import Network
 from pyrsos.gateway.radio.discovery import (
     Discovery,
     RadioCandidate,
@@ -143,6 +144,8 @@ class Gateway:
     sound_card: Callable[[], DeviceRef | None] = lambda: None
     moved_card: Callable[[], SoundCard | None] = lambda: None
     use_card: Callable[[str], bool] | None = None
+    # Where the gateway listens (decision 0146); None: on this computer, and nothing else.
+    network: Network | None = None
     dial: Callable[[], Dial] = lambda: Dial(None, None, False)
     # The operator's choice: Pyrsos works on this frequency, or for None where the dial is
     # now; and whether the modem keeps to its narrow modes there. None without a modem on
@@ -286,6 +289,11 @@ class ClientIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: ClientName
     role: Literal["viewer", "user", "operator"]
+
+
+class NetworkIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    open: bool = Field(strict=True)
 
 
 class RevokeIn(BaseModel):
@@ -511,9 +519,9 @@ def create_app(gw: Gateway) -> FastAPI:
 
     @app.get("/api/v1/clients")
     async def clients(c: Operator) -> dict[str, Any]:
-        """The devices with a token of their own, and whether they can reach the gateway."""
+        """The devices with a token of their own, and how they reach the gateway."""
         return {
-            "reachable": not loopback(gw.config.api.listen),
+            "network": None if gw.network is None else gw.network.view(),
             "clients": [{"name": o.name, "role": o.role} for o in gw.clients.others()],
         }
 
@@ -525,6 +533,15 @@ def create_app(gw: Gateway) -> FastAPI:
             raise HTTPException(409, NAME_TAKEN)
         log.info("token made for %r (%s) by %r", body.name, body.role, c.name)
         return {"token": token}
+
+    @app.post("/api/v1/network", status_code=202)
+    async def network(body: NetworkIn, c: Operator) -> None:
+        """Opens the gateway to the local network, or closes it to all but this computer.
+        It then listens anew, so every connection ends and is made again."""
+        if gw.network is None or gw.network.by_file:
+            raise HTTPException(409, "the page cannot change where this gateway listens")
+        log.info("%s the local network by %r", "opened to" if body.open else "closed to", c.name)
+        gw.network.choose(body.open)
 
     @app.post("/api/v1/clients/revoke", status_code=204)
     async def revoke_client(body: RevokeIn, c: Operator) -> None:
