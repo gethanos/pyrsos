@@ -442,6 +442,7 @@ def test_the_check_ends_where_a_real_radio_begins_to_limit(read: tuple[int, ...]
         check.answer(read[bursts])
         bursts += 1
     assert check.state == "done" and STEPS.db[check.level] == -33 and bursts == 3
+    assert check.watts == read[1]
 
 
 def test_a_check_that_starts_at_the_limit_starts_again_from_below() -> None:
@@ -456,3 +457,4 @@ def test_a_check_that_starts_at_the_limit_starts_again_from_below() -> None:
     check.answer(5)
     check.answer(5)  # the burst before it showed no power: the limit is between
     assert check.state == "done" and card.db[check.level] < card.db[first] - 6
+    assert check.watts is None  # that level itself was not tried

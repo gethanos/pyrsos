@@ -28,9 +28,10 @@ Pyrsos sits in the middle of three layers:
 The [specification](docs/spec/pyrsos-spec-v1.0.md) defines the middle layer and its contracts
 with the other two; the [homepage](https://pyrsos.sv1teu.me) explains the ideas behind it.
 
-![Pyrsos-IM, the first application on Pyrsos, in the simulation demo: two stations exchanging messages](docs/images/demo.png)
+![The gateway's page with Pyrsos-IM: the band, Tune, Pause and Stop, a conversation with another station, and QSY](docs/images/gateway.png)
 
-*Pyrsos-IM, the first application built on Pyrsos, in the simulation demo. Nothing is transmitted.*
+*The gateway's page with Pyrsos-IM, the first application built on Pyrsos, as it looks beside a radio. The two
+stations and the radio in this picture are simulated.*
 
 ## Try it
 

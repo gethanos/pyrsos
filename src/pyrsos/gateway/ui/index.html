@@ -178,10 +178,10 @@
         <span class="muted small" id="peerstate"></span>
         <button class="btn ghost small" id="peerconnect" type="button" hidden></button>
         <button class="btn ghost small" id="sendanyway" type="button" hidden title="Send this call once although something is heard on the channel">Send anyway</button>
-        <button class="btn ghost small" id="movebutton" type="button" hidden title="Go to another frequency together with the other station">Change frequency</button>
+        <button class="btn ghost small" id="movebutton" type="button" hidden title="Both stations move to another frequency">QSY</button>
       </header>
       <form class="moveform" id="moveform" hidden>
-        <label for="movekhz">Go together to</label>
+        <label for="movekhz">QSY to</label>
         <input id="movekhz" type="number" min="1" step="any" required> kHz
         <button class="btn primary small" type="submit">Go</button>
         <button class="btn ghost small" id="movecancel" type="button">Cancel</button>
@@ -273,8 +273,8 @@
     <h3>Band</h3>
     <p>Each band has a calling frequency where Pyrsos-IM stations meet. Choosing one sets the radio's dial and its mode for data. To work elsewhere, turn the dial there and press <i>Use the dial's frequency</i>. If the dial is moved, the station pauses until it is back.</p>
     <p><i>Tune</i>, for a radio whose antenna tuner Pyrsos can start, tunes on this frequency. The radio transmits a carrier for some seconds, with its own tuning power. A session waits and goes on after it. Pyrsos never tunes by itself.</p>
-    <h3>Another frequency for a session</h3>
-    <p><i>Change frequency</i>, in an open conversation, asks the other station to go to another frequency with you, so that the calling frequency stays free. It takes a minute or two. If the two stations don't find each other there, both come back by themselves. When the session ends, your radio returns to the calling frequency. The station that opened the session can ask, and both stations need this turned on in their station files.</p>
+    <h3>QSY</h3>
+    <p><i>QSY</i>, in an open conversation, asks the other station to go to another frequency with you, so that the calling frequency stays free. It takes a minute or two. If the two stations don't find each other there, both come back by themselves. When the session ends, your radio returns to the calling frequency. The station that opened the session can ask, and both stations need this turned on in their station files.</p>
     <h3>Levels</h3>
     <p>The gateway sets how loud it hears the radio. What it sends to the radio starts low. <i>Check the transmit level</i>, under <i>Status</i>, finds the right level for the power your radio is set to.</p>
   </div>

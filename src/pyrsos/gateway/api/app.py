@@ -641,7 +641,13 @@ def create_app(gw: Gateway) -> FastAPI:
                 await held.change(transmit=check.level)
             except NoCard:
                 raise HTTPException(409, "no_sound_card") from None
-        return {"state": check.state, "first": check.first, "sent": sent, "level": check.level}
+        return {
+            "state": check.state,
+            "first": check.first,
+            "sent": sent,
+            "level": check.level,
+            "power_w": check.watts,
+        }
 
     @app.post("/api/v1/radio/use-frequency")
     async def use_frequency(body: UseFrequencyIn, c: Operator) -> dict[str, Any]:

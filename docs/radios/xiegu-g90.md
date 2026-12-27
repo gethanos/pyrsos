@@ -121,3 +121,15 @@ These with the radio set to 10 W and the card at 3 percent. The check of the tra
   the power below it.
 - The check kept 34 percent, 24 dB below the loudest, where the radio limits already. It was corrected afterwards (decision 0140).
 - Not done: Stop during the long transmission, and the bursts of 30 bytes.
+
+## SV1TEU, 2026-12-26, evening: with the corrections of decision 0140
+
+- The same station, the interface on another USB port; PTT by RTS, the radio in U-D and set to 10 W. Pyrsos: `main` at 6e81627, with the
+  level check's burst made as long as the longest transmission. The powers were read by eye.
+
+| Step | Result |
+|---|---|
+| Check of the transmit level on 14.113 MHz | From 4 to 10 W; ended by itself at 10 percent |
+| The same on 10.1295 MHz, each burst 16.2 s | From 7 to 12 W; every transmission whole; ended by itself |
+
+- Not done: Stop during the long transmission, and the bursts of 30 bytes.
