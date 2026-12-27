@@ -301,7 +301,7 @@ def test_missed_sound_keeps_the_time_and_later_bursts_are_heard() -> None:
 def test_open_refuses_another_profile_and_a_missing_library() -> None:
     _, a, _ = two()
     before = len(a.log)
-    run_now(a.adapter.open(ProfileRef(0x8002, 1)))
+    run_now(a.adapter.open(ProfileRef(0x0001, 1)))
     assert a.log[before:] == [HealthEvent(Health.FAILED, ErrorCategory.CONFIG)]
 
     def missing() -> ArdopModem:

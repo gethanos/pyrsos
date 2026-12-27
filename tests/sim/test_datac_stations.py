@@ -13,7 +13,7 @@ from pyrsos.adapters.datac.codec2 import Received
 from pyrsos.adapters.datac.rate import UNANSWERED
 from pyrsos.link_api import LinkFrame, TxJob
 from pyrsos.sim import Simulation
-from pyrsos.sim.audio import AudioChannel, AudioPath
+from pyrsos.sim.audio import MODERATE, AudioChannel, AudioPath, Multipath
 from pyrsos.sim.audiobench import AudioBench
 from pyrsos.state import Phase
 from pyrsos.state.records import RecordDone
@@ -29,11 +29,11 @@ SID = 0x3A7C51E2
 
 
 def connected(
-    there_db: float, back_db: float
+    there_db: float, back_db: float, fading: Multipath | None = None
 ) -> tuple[Simulation, DatacStation, DatacStation, int]:
     sim, channel = Simulation(1), AudioChannel(1)
-    channel.set_path(A, B, AudioPath(there_db))
-    channel.set_path(B, A, AudioPath(back_db))
+    channel.set_path(A, B, AudioPath(there_db, multipath=fading))
+    channel.set_path(B, A, AudioPath(back_db, multipath=fading))
     bench = AudioBench(sim, channel)
     a, b = datac_station(bench, cfg(A)), datac_station(bench, cfg(B))
     # Nothing is sent in the start-up silence, so the modems need not listen to it.
@@ -86,10 +86,11 @@ def outcomes(station: DatacStation) -> list[str]:
 
 
 @pytest.mark.timeout(600)  # whole stations on the real modem
-def test_K04_the_first_fast_bursts_lost_then_a_change_of_channel() -> None:
+@pytest.mark.parametrize("fading", [None, MODERATE], ids=["steady", "fading"])
+def test_K04_the_first_fast_bursts_lost_then_a_change_of_channel(fading: Multipath | None) -> None:
     # B asks A for the fast mode, and the first bursts in it are lost: A goes back
     # by itself, the records go on in the robust mode, and a later change works.
-    sim, a, b, key = connected(15.0, 15.0)
+    sim, a, b, key = connected(15.0, 15.0, fading)
     sent = watch(a)
     lost = 0
     burst = b.adapter._burst

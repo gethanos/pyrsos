@@ -57,7 +57,7 @@ def the_modem(**options: Any) -> Iterator[None]:
 
 
 SIM = ProfileRef(0x8001, 1)
-DATAC = ProfileRef(0x8002, 1)
+DATAC = ProfileRef(0x0001, 1)
 SIM_BURST_MS = sim_capabilities().robust_burst_ms
 
 

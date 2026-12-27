@@ -298,7 +298,7 @@ def test_open_close_and_events() -> None:
 
         task = asyncio.create_task(consume())
         await b.open(sim_profile.PROFILE)
-        await b.open(ProfileRef(0x8002, 1))
+        await b.open(ProfileRef(0x0001, 1))
         await a.submit(job(b"\x01x"))
         sim.run()
         await asyncio.sleep(0)

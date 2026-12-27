@@ -208,7 +208,7 @@ def test_open_reports_health() -> None:
     assert asyncio.run(a.open(SIM)) == a.capabilities and a.opened == SIM
     (ready,) = a.drain()
     assert ready == HealthEvent(Health.READY, at_ms=ready.at_ms) and ready.at_ms is not None
-    asyncio.run(a.open(ProfileRef(0x8002, 1)))
+    asyncio.run(a.open(ProfileRef(0x0001, 1)))
     assert a.drain() == [HealthEvent(Health.FAILED, ErrorCategory.CONFIG)]
 
 

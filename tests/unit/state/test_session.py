@@ -174,7 +174,7 @@ def test_9_1_row02_valid_accept_connects_and_sends_first_session_frame() -> None
     [
         {"session_id": 0x12345678},  # initiator half not echoed
         {"session_id": 0x3A7C0000},  # responder half zero (X-SESSION-HALF-001)
-        {"link": ProfileRef(0x8002, 1)},  # not offered (S05)
+        {"link": ProfileRef(0x0001, 1)},  # not offered (S05)
         {"capabilities": Capability.DATAGRAM | Capability.UTC_SYNCHRONIZED},  # not a subset
         {"channels": ()},  # channel count differs
     ],
@@ -368,7 +368,7 @@ def test_9_2_row01_idle_request_validates_and_asks_policy() -> None:
     other = RESP.step(SessionState(), disc(ME, "QK1A", FrameType.SESSION_REQUEST, state.request), 0)
     assert other.state.phase is Phase.IDLE
     # No common link profile: REJECT reason 2 at once (S04).
-    none = Responder(config(PEER, links=(ProfileRef(0x8002, 1),)))
+    none = Responder(config(PEER, links=(ProfileRef(0x0001, 1),)))
     rejected = none.step(
         SessionState(), disc(ME, PEER, FrameType.SESSION_REQUEST, state.request), 0
     )

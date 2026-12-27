@@ -37,7 +37,7 @@ every path had 5 dB or more, so DATAC4's reach counted for nothing.
 ## Decisions
 
 1. **The profile is `docs/profiles/pyrsos-datac.md`,** ID `0x8002`, version 1, in the experimental
-   range. It gets an interoperable ID when T7.11 registers it.
+   range. It gets an interoperable ID when T7.11 registers it. *Changed in 0142: it is `0x0001`.*
 2. **DATAC3 is the robust mode.** On a shared calling frequency the time control traffic takes
    decides how many stations fit. The cost is reach: on a poor channel little arrives below 0 dB,
    where DATAC4 works about 4 dB lower. *Changed in 0136: two shorter bursts on its carriers stand for it where

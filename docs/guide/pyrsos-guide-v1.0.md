@@ -880,7 +880,7 @@ M6 is closed with two parts of its gate not met, by decision 0109: the reliabili
 
 ### M7 First real link profile
 
-M7 evaluates open modems, writes the first link profile meant for the air and runs Pyrsos-IM over it: first through a simulated radio channel, then through sound cards and a radio into a dummy load. Its gate is that of spec 15.2: one registered profile passes K04 and K05 in a Watterson simulation. Nothing is sent on the air in M7; that waits for the review of M8.
+M7 evaluates open modems, writes the first link profile meant for the air and runs Pyrsos-IM over it: first through a simulated radio channel, then through sound cards and a radio into a dummy load. Its gate is that of spec 15.2: one registered profile passes K04 and K05 in a Watterson simulation. Pyrsos-DATAC meets it (decision 0142). Nothing is sent on the air in M7; that waits for the review of M8.
 
 Rules for every task:
 
@@ -901,7 +901,7 @@ Rules for every task:
 | T7.8 | The modem on sound cards in the gateway: the devices station setup found, playback and capture, and the order of PTT, audio and release under the transmit controller. Before anything else, a station offers and accepts only link profiles its adapter has (decision 0117) | A station with a link profile its adapter does not have is refused at start, with a test; two gateways on one computer exchange messages through sound devices; losing the sound device during a transmission releases PTT |
 | T7.9 | Station setup for the modem: the radio's data mode set and read back, the receive level found by the gateway, a guided check of the transmit level, and the bands of Pyrsos-IM (decisions 0088, 0132) | It works in the browser and in the terminal, and the levels are stored with the station |
 | T7.10 | Hardware session on the maintainer's station: levels, spectrum, PTT timing, and faults during a transmission; in the same sitting, the Windows measurements of decision 0095 point 3. A test between two radios through attenuators is made when a second radio is available; it is not part of the gate | The results are in `docs/radios/` and in decision notes, and what was not tested is said to be unverified. The session on the radio was on 2026-12-25 (decision 0134); the spectrum, PTT timing and the Windows measurements are open |
-| T7.11 | Registration: the profile's definition, golden vectors and failure tests published, with an ID in the interoperable range | Gate M7: the registered profile passes K04 and K05 in the Watterson bench |
+| T7.11 | Registration: the profile's definition, golden vectors and failure tests published, with an ID in the interoperable range (decision 0142) | Gate M7: the registered profile passes K04 and K05 in the Watterson bench, and every item of spec 11.8 is defined |
 | T7.12 | QSY in the gateway: the radio's dial moved and brought back for a session, the operator's request on the page and what became of it, and a dial turned by hand meanwhile (decision 0133). Off unless the operator turns it on | Two gateways on emulated radios move, exchange a message and return; a move that one radio cannot make brings both back; the dial is never taken from the operator |
 | T7.13 | A codec2 library of our own: 1.3.0 pinned, with a faster search for bursts, and the settings of every mode of Pyrsos-DATAC | The same samples as codec2, but for rounding, and the same decisions for the modes it has; an operator gets it without a compiler |
 | T7.14 | Short bursts in Pyrsos-DATAC: 54 and 30 bytes on the carriers of DATAC3, for calls, beacons and acknowledgements (decision 0136) | K04 and K05 with them, and the twelve-station runs of T7.7 repeated |
@@ -910,10 +910,10 @@ Rules for every task:
 | T7.17 | Answering calls: the operator accepts or declines a call on the page, or lets the station answer by itself, and sees the calls he missed (decision 0139) | Two gateways in the browser: a call accepted, one declined and one missed; the choice holds over a restart |
 
 T7.12 and T7.17 need no radio and do not wait for T7.10 or T7.11. T7.13 to T7.16 come before T7.11, in
-their order: the registered profile has every mode a station has to listen for, with the receivers as they stay.
+their order: the registered profile has every mode a station has to listen for.
 
 T7.1 and T7.2 can change the tasks that follow; the change is made here, with its reason. T7.7 can run beside T7.8 to T7.10.
 
 ### M8 onward
 
-Between M7 and M8 the station parts come to Windows, measured on the maintainer's station during M7's hardware session and verified on Linux and Windows in one session before the field tests (decision 0095). M8 is RF trials after the regulatory review; M9 to M11 follow spec 15.2. Tasks for those milestones are written when the milestone before them closes.
+Between M7 and M8 the station parts come to Windows, measured on the maintainer's station during M7's hardware session and verified on Linux and Windows in one session before the field tests (decision 0095). M8 is RF trials after the regulatory review, which also settle version 1 of the first link profile (decision 0142); M9 to M11 follow spec 15.2. Tasks for those milestones are written when the milestone before them closes.

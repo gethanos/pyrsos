@@ -1,16 +1,21 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
-# Link profile 0x8002 v1: Pyrsos-DATAC
+# Link profile 0x0001 v1: Pyrsos-DATAC
 
-Status: experimental (decision 0112). It is not tested on RF. Until field testing is complete, its use there
+Status: registered (decision 0142). It is not tested on RF. Until field testing is complete, its use there
 is for testing, at the operator's responsibility. Section numbers without a document name
 refer to the Pyrsos Protocol Specification v1.0. Items marked *provisional* are first values, set again
-from measurement in the task named.
+from measurement in the field tests (15.2, M8).
+
+Version 1 is settled with the field tests. Until then a release may change what goes over the air: the waveforms, the
+blocks, which modes a station listens for and which mode carries what. The version stays 1 meanwhile, so two stations need
+the same release of the software, unless the release notes say that nothing of this has changed. After that, such a change
+takes a new version.
 
 ## 1. Parameters
 
 | Parameter | Value |
 | --- | --- |
-| Profile ID, version | `0x8002`, 1 (experimental range) |
+| Profile ID, version | `0x0001`, 1 (interoperable range) |
 | Waveform | DATAC3, DATAC1 and DATAC4, raw data modes of codec2; C54 and C30, shorter bursts on the carriers of DATAC3; N30, a shorter burst on those of DATAC4; all with codec2's default clipping and transmit filter |
 | MTU | 124 bytes |
 | Maximum discovery frame | 124 bytes |
@@ -22,7 +27,7 @@ from measurement in the task named.
 | Soft combining | Not supported |
 
 The waveforms are defined by the published source of codec2 1.3.0 and the settings of C54, C30 and N30 in decision 0135,
-point 7, with the library of `native/modem` as their implementation. The stored waveforms of
+point 7. Their implementation is the library of `native/modem`, with its source, under codec2's licence, LGPL-2.1. The stored waveforms of
 `tests/unit/adapters/datac_waveform.json` pin them (decision 0111).
 
 ## 2. Modes
@@ -120,9 +125,9 @@ share a block: a RECORD\_ACK and a LINK\_PROBE travel together in one burst.
 
 | Item | Value |
 | --- | --- |
-| PTT on latency allowance | 50 ms (*provisional*, T7.10) |
-| PTT off latency allowance | 20 ms (*provisional*, T7.10) |
-| Turnaround guard | 300 ms (*provisional*, T7.10) |
+| PTT on latency allowance | 50 ms (*provisional*) |
+| PTT off latency allowance | 20 ms (*provisional*) |
+| Turnaround guard | 300 ms (*provisional*) |
 | Decoding | A block is delivered within 200 ms after its burst ends; mostly 70 to 115 ms, at most 119 ms in 144 bursts, measured without a sound device |
 | Response after POLL | Within 1 s of reception, after the guard |
 | Airtime in the QSY transition delay (12.3) | The longest robust burst with PTT on, 3.5 s; on a narrow channel 5.4 s |
@@ -181,6 +186,31 @@ No quality class is reported: it would be one for the whole station, while each 
 
 ## 8. Test data
 
-`vectors/pyrsos-datac-vectors.json` holds valid and invalid blocks, made by a generator that does
-not use the reference implementation. `python -m tests.datac_bench` measures its modes on the
-audio channel of decision 0111.
+`vectors/pyrsos-datac-vectors.json` holds valid and invalid blocks, and the bursts of frames in parts with what a
+receiver makes of them: the frame, or nothing. It is made by a generator that does not use the reference implementation.
+`python -m tests.datac_bench` measures the modes on the audio channel of decision 0111.
+
+What an implementation has to stand is in these tests of the reference implementation:
+
+| Failure | Test |
+| --- | --- |
+| A block that is damaged, cut off, or names what the profile does not have | The invalid blocks of the vectors |
+| A burst lost, late or doubled among the parts of a frame | The `parts` of the vectors |
+| The first bursts in the faster mode lost, a channel that no longer permits it, and going back (K04 of 14.4) | `tests/sim/test_datac_stations.py`, `tests/unit/adapters/test_datac_rate.py` |
+| Lost bursts, a link lost for six minutes and restarts, over fading paths (K05 of 14.4) | `tests/conformance/test_conformance_adapter_swap.py` |
+| Bursts of several stations at once, and stations of which only one keeps to a narrow signal | `tests/sim/test_datac_narrow.py`, `tests/sim/test_datac_adapter.py` |
+
+## 9. Registration
+
+Where each item of the checklist in 11.8 is defined:
+
+| Item | Where |
+| --- | --- |
+| ID and version; MTU; discovery maximum; link ARQ; soft combining | Section 1 |
+| Waveform reference and licence | Section 1 |
+| Robust mode; modes; occupied bandwidth above the dial | Section 2 |
+| Framing, padding and segmentation | Section 3 |
+| Ladder and rate control | Sections 2 and 6 |
+| Half-duplex timing; timing quality | Section 5 |
+| Metrics | Section 7 |
+| Golden vectors and failure tests | Section 8 |
