@@ -40,6 +40,7 @@ played on to the end, and the burst was reported to the transport as sent.
 8. **The card is found by its identity,** its place in the USB tree and its name as setup saved them. Its
    number is looked up each time. A card that is missing, that is another one, or that cannot be told
    from a second one is not used, and nothing takes its place. `alsa:NAME` names any other device.
+   *Changed in 0141: when the only card of its name is in another USB port, the operator is asked.*
 9. **Formats.** 16-bit sound in one or two channels at 48 or 44.1 kHz, without conversion by ALSA. Both
    channels of a stereo card play the same, and the left one is heard. A card without such a format is
    refused, with what it offers. One filter in NumPy converts both rates to the modem's 8 kHz and back:

@@ -310,6 +310,7 @@ async function showStatus() {
     rows.push(["Tuner", r.tuner === "builtin" ? "The radio's own: Tune, beside the band" : "None that Pyrsos can start"]);
   }
   rows.push(["Modem", !s.modem ? "None yet: no messages over the radio"
+    : r.audio_moved ? "Waits: its sound card is in another USB port"
     : s.modem_unavailable ? "Unavailable: " + s.modem_unavailable : "Ready"]);
   if (s.modem && r.kind !== "sim") rows.push(["Frequency", frequencyText(r)]);
   if (levels) {
@@ -322,6 +323,7 @@ async function showStatus() {
     : s.modem_unavailable ? "Not ready: the modem is unavailable" : s.paused ? "Paused" : "Ready"]);
   rows.push(["Gateway", s.version + (s.commit ? " (" + s.commit + ")" : "")]);
   $("statusactions").hidden = r.kind === "sim" || r.transmit === "ok" || s.you.role !== "operator";
+  renderMovedCard(r.audio_moved, s.you.role === "operator");
   $("checkactions").hidden = $("leveladvanced").hidden = !levels || s.you.role !== "operator";
   if (levels) renderLevels(levels);
   $("statuslist").replaceChildren(
@@ -334,6 +336,39 @@ async function showStatus() {
     }),
   );
   if (!$("status").open) $("status").showModal();
+}
+
+// The station's sound card in another USB port: the gateway finds it by its name, and
+// the operator says whether it is the one (decision 0141).
+function renderMovedCard(card, operator) {
+  $("cardactions").hidden = !card;
+  if (!card) return;
+  $("cardtext").textContent = "Found in another USB port: " + (card.product || card.name) + ", at " + card.id + "."
+    + (operator ? " Is it your radio's sound card?" : " An operator can choose it.");
+  $("cardbutton").hidden = !operator;
+  $("cardbutton").dataset.card = card.id;
+}
+
+async function useCard() {
+  $("cardbutton").disabled = true;
+  $("statusresult").textContent = "Opening the sound card...";
+  try {
+    const result = await api("POST", "/api/v1/radio/use-card", { id: $("cardbutton").dataset.card }).catch(() => null);
+    const chosen = result && result.status === 200;
+    // The rest of Status follows when the modem is ready, or with the next look.
+    $("statusresult").textContent = !result ? "The gateway did not answer."
+      : chosen ? "The station uses it from now on. The modem starts in a moment."
+      : result.data && result.data.detail === "card_not_there" ? "It is no longer there. Look at Status again."
+      : detail(result);
+    if (chosen) $("cardactions").hidden = true;
+  } finally {
+    $("cardbutton").disabled = false;
+  }
+}
+
+async function modemReady() {
+  await showStatus();
+  $("statusresult").textContent = "The modem is ready.";
 }
 
 function khz(hz) {
@@ -705,6 +740,7 @@ function openStream() {
     else if (family === "link") reloadSoon(["stations"]); // a new measurement
     else if (family === "message" || family === "record") reloadSoon(["messages"]);
     else if (family === "radio") reloadAll();
+    if (event.type === "radio.modem_ready" && $("status").open) modemReady();
   };
   socket.onclose = (closed) => {
     if (state.socket !== socket) return; // signed out
@@ -1841,6 +1877,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("stopbutton").addEventListener("click", stopTransmitting);
   $("recoverbutton").addEventListener("click", recoverTransmit);
+  $("cardbutton").addEventListener("click", useCard);
   $("band").addEventListener("change", chooseBand);
   $("tunebutton").addEventListener("click", tune);
   $("usebutton").addEventListener("click", () => useFrequency({}));

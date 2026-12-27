@@ -6,7 +6,9 @@ Pyrsos-DATAC adapter, the sound card under it, the port that joins them to the
 transmit controller, and the station's runtime. Its ``run`` keeps the card open.
 
 **The card.** It is looked for by its identity, opened itself, and looked at once
-more, since numbers can change between the two. A card that is missing, in use,
+more, since numbers can change between the two. When it is in another USB port, the
+modem says which card it means and waits for the operator (``use_card``; decision 0141),
+or for the card to come back to a place he named before. A card that is missing, in use,
 unusable or not certain leaves the modem unavailable with the reason in the fault
 log, and is tried again after a pause that doubles up to a limit. A card that is
 lost is a fault at once: the adapter fails its job, the controller releases PTT by
@@ -25,6 +27,7 @@ that tests them is sent here, through the port, and the runtime knows nothing of
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import random
 import secrets
 from collections.abc import Awaitable, Callable
@@ -46,9 +49,10 @@ from pyrsos.gateway.im import PYRSOS_IM, ImService
 from pyrsos.gateway.levels import Kept, Levels, Mixers, burst_for_test
 from pyrsos.gateway.link import fitted, qsy_within_timing
 from pyrsos.gateway.logs import FaultLog
+from pyrsos.gateway.radio.discovery import SoundCard
 from pyrsos.gateway.radio.station import STATION_CHANNEL
 from pyrsos.gateway.sound.alsa import AlsaError, Pcm, UnusableDevice
-from pyrsos.gateway.sound.cards import CardError, held_message, pcm_name
+from pyrsos.gateway.sound.cards import CardError, CardMoved, held_message, pcm_name
 from pyrsos.gateway.sound.device import UNCERTAINTY_MS, SoundDevice, Stream
 from pyrsos.gateway.sound.volume import AlsaMixer
 from pyrsos.gateway.stationport import StationPort
@@ -74,6 +78,9 @@ PASSBAND_HZ = (  # of every mode, above the dial
 
 class StationStore(HalfStore, Kept, Protocol):
     """The store, as far as the modem needs it."""
+
+    def card_place(self, saved: str) -> str | None: ...
+    def set_card_place(self, saved: str, place: str) -> None: ...
 
 
 class NoDevice:
@@ -261,7 +268,10 @@ class StationModem:
         audio = config.audio
         if audio.output is None or audio.input is None:
             raise ValueError("a modem needs both directions of [audio]")
-        self._refs = audio.output, audio.input
+        self._saved = audio.output, audio.input  # as the station file names them
+        self._store = store
+        self.moved_card: SoundCard | None = None  # the station's, if the operator says so
+        self._asked = asyncio.Event()  # he did: it is tried at once
         self.clock = clock
         self.faults = faults
         self.find_card = find_card
@@ -331,9 +341,44 @@ class StationModem:
 
     # ---------------------------------------------------------------- the card
 
+    @property
+    def card(self) -> DeviceRef:
+        """The card the modem hears with, where it is looked for now."""
+        return self._places()[1]
+
+    def _places(self) -> tuple[DeviceRef, DeviceRef]:
+        output, input_ = self._saved
+        place = self._store.card_place(input_.id) if output == input_ else None
+        return self._saved if place is None else (replace(output, id=place),) * 2
+
+    def use_card(self, card_id: str) -> bool:
+        """The operator says that the card at ``card_id`` is the station's (decision
+        0141). False: it is not the one that was found."""
+        if self.moved_card is None or self.moved_card.id != card_id:
+            return False
+        self._store.set_card_place(self._saved[1].id, card_id)
+        self.moved_card = None
+        self._asked.set()
+        return True
+
+    async def _find(self) -> tuple[Mixers, Streams]:
+        places = self._places()
+        try:
+            mixers = await asyncio.to_thread(self.find_mixers, *places)
+            return mixers, await asyncio.to_thread(self.find_card, *places)
+        except CardMoved as e:
+            if self._saved[0] != self._saved[1]:
+                raise  # two cards: which of them it is cannot be known
+            if e.card.id != self._saved[1].id:
+                self.moved_card = e.card
+                raise
+        # It is back where the station file has it.
+        self._store.set_card_place(self._saved[1].id, self._saved[1].id)
+        return await self._find()
+
     async def _open(self) -> None:
-        mixers = await asyncio.to_thread(self.find_mixers, *self._refs)
-        playback, capture = await asyncio.to_thread(self.find_card, *self._refs)
+        self.moved_card = None
+        mixers, (playback, capture) = await self._find()
         self._lost.clear()
         device = SoundDevice(self.clock, playback, capture, self._card_lost)
         device.listener = self.adapter
@@ -367,6 +412,13 @@ class StationModem:
         if device is not None:
             await device.close()
 
+    async def _asked_within(self, seconds: float) -> bool:
+        """Waits, but no longer than until the operator has said which card it is."""
+        self._asked.clear()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._asked.wait(), seconds)
+        return self._asked.is_set()
+
     async def run(self) -> None:
         """Keeps the card open, until cancelled."""
         pause = self.first_pause_s
@@ -388,8 +440,8 @@ class StationModem:
                     await self._close_card()
                     if self.clock.monotonic_ms() - opened > MAX_PAUSE_S * 1_000:
                         pause = self.first_pause_s  # it worked: the pauses start over
-                await asyncio.sleep(pause)
-                pause = min(pause * 2, MAX_PAUSE_S)
+                asked = await self._asked_within(pause)
+                pause = self.first_pause_s if asked else min(pause * 2, MAX_PAUSE_S)
         finally:
             await self.adapter.close()
             await self._close_card()

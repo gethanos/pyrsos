@@ -8,7 +8,14 @@ from pathlib import Path
 import pytest
 
 from pyrsos.gateway.devices import DeviceRef
-from pyrsos.gateway.sound.cards import CardError, card_title, held_by, held_message, pcm_name
+from pyrsos.gateway.sound.cards import (
+    CardError,
+    CardMoved,
+    card_title,
+    held_by,
+    held_message,
+    pcm_name,
+)
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "linux", reason="cards are found in Linux sysfs, whose names hold colons"
@@ -69,6 +76,22 @@ def test_no_other_card_takes_the_place_of_a_missing_one(usb: Usb) -> None:
     usb.plug(1, "1-3")  # the only one, and of the same name
     with pytest.raises(CardError, match="is missing .*present: Device at usb-1-3"):
         pcm_name(HERE, "playback", usb.root)
+
+
+def test_the_only_card_of_the_same_name_elsewhere_is_said(usb: Usb) -> None:
+    # Decision 0141: the operator is asked about this one, and about no other.
+    usb.plug(1, "1-3", "Device_1")
+    usb.plug(2, "1-4", "Headset")
+    with pytest.raises(CardMoved, match="Device at usb-1-2.2 is missing") as moved:
+        pcm_name(HERE, "playback", usb.root)
+    assert moved.value.card.id == "usb-1-3"
+    with pytest.raises(CardError) as unnamed:  # a station file that has no name for it
+        pcm_name(DeviceRef(HERE.id), "playback", usb.root)
+    assert not isinstance(unnamed.value, CardMoved)
+    usb.plug(3, "1-5")  # two of them: which one cannot be known
+    with pytest.raises(CardError) as twins:
+        pcm_name(HERE, "playback", usb.root)
+    assert not isinstance(twins.value, CardMoved)
 
 
 def test_another_card_at_the_same_place_is_refused(usb: Usb) -> None:

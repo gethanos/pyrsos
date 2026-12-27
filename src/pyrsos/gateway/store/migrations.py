@@ -110,4 +110,13 @@ MIGRATIONS: dict[int, str] = {
         calls       INTEGER NOT NULL           -- how many since it was last taken off
     )
     """,
+    10: """
+    -- Where the operator said the station's sound card is now (decision 0141): it holds as
+    -- long as the station file names the place it was at, ``saved``
+    CREATE TABLE card_place (
+        only        INTEGER PRIMARY KEY CHECK (only = 1),
+        saved       TEXT    NOT NULL,
+        place       TEXT    NOT NULL
+    )
+    """,
 }

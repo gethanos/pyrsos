@@ -3,7 +3,6 @@
 missed ones are kept (decision 0139)."""
 
 import dataclasses
-import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +11,7 @@ import pytest
 from pyrsos.gateway.api.app import Dial
 from pyrsos.gateway.im import PYRSOS_IM
 from pyrsos.gateway.store import MissedCall, Store, StoreFailed
+from pyrsos.gateway.store.migrations import MIGRATIONS
 from pyrsos.gateway.store.sqlite import MISSED_CALLS
 from tests.conformance.test_conformance_im import config
 from tests.sim.test_runtime_in_simulation import A, B
@@ -182,9 +182,9 @@ def test_the_list_keeps_one_entry_for_each_station_and_the_newest(tmp_path: Path
 
 def test_a_store_of_before_gets_the_new_tables(tmp_path: Path) -> None:
     path = tmp_path / "s.sqlite3"
-    Store(path).close()
-    db = sqlite3.connect(path)
-    db.executescript("DROP TABLE answering; DROP TABLE missed_call; PRAGMA user_version=8")
-    db.close()
+    earlier = {n: sql for n, sql in MIGRATIONS.items() if n <= 8}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("pyrsos.gateway.store.sqlite.MIGRATIONS", earlier)
+        Store(path).close()
     with Store(path) as store:
         assert store.answering() == (None, False) and store.missed_calls() == []

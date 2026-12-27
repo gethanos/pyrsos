@@ -59,6 +59,7 @@ from pyrsos.codec.constants import QSY_MAX_CANDIDATES
 from pyrsos.gateway.api.auth import Client, token_hash
 from pyrsos.gateway.calls import Calls
 from pyrsos.gateway.config import GatewayConfig
+from pyrsos.gateway.devices import DeviceRef
 from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import PYRSOS_IM, ImService
 from pyrsos.gateway.levels import (
@@ -131,6 +132,12 @@ class Gateway:
     recover: Callable[[], Awaitable[str]] | None = None
     # Why the modem cannot be used now, such as a sound card in use; None: it can.
     modem_unavailable: Callable[[], str | None] = lambda: None
+    # The station's sound card, where it is looked for; the card that seems to be it in
+    # another USB port, and the operator's word that it is, False for any other card
+    # (decision 0141).
+    sound_card: Callable[[], DeviceRef | None] = lambda: None
+    moved_card: Callable[[], SoundCard | None] = lambda: None
+    use_card: Callable[[str], bool] | None = None
     dial: Callable[[], Dial] = lambda: Dial(None, None, False)
     # The operator's choice: Pyrsos works on this frequency, or for None where the dial is
     # now; and whether the modem keeps to its narrow modes there. None without a modem on
@@ -219,6 +226,13 @@ class LevelCheckIn(LevelTestIn):
         | Literal["again"]
         | None
     ) = None
+
+
+class UseCardIn(BaseModel):
+    """The card as ``/api/v1/radio`` names it."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=200)
 
 
 class UseFrequencyIn(BaseModel):
@@ -490,7 +504,7 @@ def create_app(gw: Gateway) -> FastAPI:
         """The radio as the station file sets it up, and as it is now: what the
         page's Status shows (decision 0094)."""
         r = gw.config.radio
-        audio = gw.config.audio
+        card, moved = gw.sound_card(), gw.moved_card()
         return {
             "kind": r.kind,
             "model": r.model,
@@ -501,7 +515,8 @@ def create_app(gw: Gateway) -> FastAPI:
             "port": None if r.serial is None else (r.serial.name or r.serial.id),
             "serial_speed": r.serial_speed,
             "ptt": r.ptt,
-            "audio": None if audio.input is None else card_title(audio.input),
+            "audio": None if card is None else card_title(card),
+            "audio_moved": None if moved is None else _card(moved),
             "answers": gw.radio_answers(),
             "transmit": gw.inhibited() or "ok",
             "tuner": "none" if gw.tune is None else "builtin",
@@ -648,6 +663,16 @@ def create_app(gw: Gateway) -> FastAPI:
             "level": check.level,
             "power_w": check.watts,
         }
+
+    @app.post("/api/v1/radio/use-card")
+    async def use_card(body: UseCardIn, c: Operator) -> dict[str, Any]:
+        """The station's sound card is in another USB port, and the operator says that
+        the card found there is it (decision 0141). The modem opens it at once, and an
+        event says when it is ready."""
+        if gw.use_card is None or not gw.use_card(body.id):
+            raise HTTPException(409, "card_not_there")
+        log.info("%s says that the station's sound card is at %s now", c.name, body.id)
+        return {"id": body.id}
 
     @app.post("/api/v1/radio/use-frequency")
     async def use_frequency(body: UseFrequencyIn, c: Operator) -> dict[str, Any]:
