@@ -157,7 +157,8 @@ def test_another_device_signs_in_with_a_token_made_here(demo) -> None:  # type: 
         here.locator("#status[open]").wait_for(timeout=10_000)
         here.click("#statusadvanced summary")
         # The demo has no levels: the other devices are all there is.
-        assert here.is_visible("#devicesclosed") and here.is_hidden("#levelstab")
+        assert here.is_hidden("#levelstab") and here.is_hidden("#networkrow")
+        assert "this computer only" in here.inner_text("#networktext")
         here.fill("#devicename", "phone")
         here.click("#deviceform button")
         here.locator("#devicetoken").wait_for(timeout=10_000)

@@ -60,8 +60,8 @@ on.
 frequency and data mode and finds the receive level. The transmit level starts very low: check it
 under **Status**. The modem is experimental: make your first tests at low power into a dummy load.
 
-On that computer the page needs no sign-in. For a phone or another computer, make a token on the page, under
-**Status**, **Advanced**; [TESTING.md](TESTING.md#other-devices) says how to open the gateway to your network.
+On that computer the page needs no sign-in. For a phone or another computer at home, open the gateway to
+your network and make a token, both on the page under **Status**, **Advanced** ([how](TESTING.md#other-devices)).
 
 ### Without a radio: two stations on one computer
 

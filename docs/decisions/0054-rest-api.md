@@ -23,6 +23,7 @@
    the radio; a refused session (no Session ID half history) is 503 with Retry-After.
 4. **Local unless configured** (spec 13.2). `[api] listen` defaults to 127.0.0.1; any address
    that is not loopback is refused at start-up unless `tls_cert` and `tls_key` are set.
+   *Changed in 0146: without them it serves the local network only.*
 5. **Idempotency keys** (spec 13.2, G01). A submission must carry an `Idempotency-Key` header of
    1 to 128 characters. The key and the new Queued message are written in one transaction
    before anything is queued; the same key from the same client returns the existing message

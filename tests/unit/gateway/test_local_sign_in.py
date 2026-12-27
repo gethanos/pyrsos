@@ -17,7 +17,6 @@ from pyrsos.gateway.api import app as app_module
 from pyrsos.gateway.api.app import create_app
 from pyrsos.gateway.api.auth import HERE
 from pyrsos.gateway.api.local import of_this_user
-from pyrsos.gateway.config import ApiConfig
 from tests.unit.gateway.test_api import Api
 
 HOME = "http://127.0.0.1:8080"
@@ -122,7 +121,7 @@ def test_an_operator_makes_and_revokes_the_tokens_of_other_devices(api: Api) -> 
     assert api.http.post("/api/v1/clients", headers=operator, json=add).status_code == 409
     listed = api.http.get("/api/v1/clients", headers=operator).json()
     assert listed["clients"][-1] == {"name": "phone", "role": "operator"}
-    assert listed["reachable"] is False and token not in str(listed)
+    assert listed["network"] is None and token not in str(listed)
     ended: list[int] = []
 
     def watch() -> None:
@@ -170,11 +169,3 @@ def test_only_an_operator_sees_or_makes_tokens(api: Api) -> None:
         assert (
             api.http.post("/api/v1/clients", headers=api.h("operator"), json=bad).status_code == 422
         )
-
-
-def test_a_gateway_open_to_the_network_says_so(tmp_path: Path) -> None:
-    tls = Path("cert.pem")
-    api = Api(tmp_path, ApiConfig(listen="0.0.0.0", tls_cert=tls, tls_key=tls))
-    told = api.http.get("/api/v1/clients", headers=api.h("operator")).json()
-    api.store.close()
-    assert told["reachable"] is True

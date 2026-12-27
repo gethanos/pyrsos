@@ -195,9 +195,9 @@ def test_the_api_section(tmp_path: Path) -> None:
         5,
         7,
     )
-    assert load_config(write(tmp_path, base + '[api]\nlisten = "localhost"\n')).api.tls_cert is None
-    with pytest.raises(ConfigError, match="not local"):
-        load_config(write(tmp_path, base + '[api]\nlisten = "gateway.example.org"\n'))
+    for listen in ("localhost", "0.0.0.0"):  # a certificate is optional (decision 0146)
+        c = load_config(write(tmp_path, base + f'[api]\nlisten = "{listen}"\n'))
+        assert (c.api.listen, c.api.tls_cert) == (listen, None)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="drive letters exist only on Windows")

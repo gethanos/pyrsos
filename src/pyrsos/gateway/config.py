@@ -46,7 +46,7 @@ store, and every problem is reported at once, not only the first.
     max_text = 4096
 
     [api]
-    listen = "127.0.0.1"                   # anything else needs tls_cert and tls_key
+    listen = "127.0.0.1"                   # beyond a local network, with tls_cert and tls_key
     port = 8080
     submissions_per_minute = 20
     max_queued = 100
@@ -334,11 +334,8 @@ def load_config(
         r.number("api", "submissions_per_minute", int, 1, 600, 20),
         r.number("api", "max_queued", int, 1, 10_000, 100),
     )
-    if not loopback(api.listen) and (api.tls_cert is None or api.tls_key is None):
-        # Spec 13.2: remote access needs explicit configuration, TLS and authentication.
-        r.problems.append(
-            f"api.listen {api.listen!r} is not local: api.tls_cert and api.tls_key are required"
-        )
+    if (api.tls_cert is None) != (api.tls_key is None):
+        r.problems.append("api.tls_cert and api.tls_key go together")
     if r.problems:
         raise ConfigError(source, r.problems)
     assert store_path is not None

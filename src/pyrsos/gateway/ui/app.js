@@ -104,6 +104,11 @@ function forgetToken() {
   onDevice((kept) => kept.removeItem(TOKEN_KEY));
 }
 
+// A browser gives crypto.randomUUID only to https and to its own computer.
+function newKey() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 // Whether this page is on the gateway's own computer: the gateway then gives it a token,
 // which is good until the gateway stops.
 async function signInHere() {
@@ -402,11 +407,44 @@ const MAY = { operator: t("do everything"), user: t("read and write messages"), 
 async function showDevices() {
   const result = await api("GET", "/api/v1/clients").catch(() => null);
   if (!result || result.status !== 200) return;
-  $("devicesclosed").hidden = result.data.reachable;
+  renderNetwork(result.data.network);
   $("devices").replaceChildren(...result.data.clients.map((device) => {
     const revoke = button(t("Revoke"), () => revokeDevice(device.name));
     return item([span(device.name, ""), span(MAY[device.role], "muted"), revoke]);
   }));
+}
+
+// Without a network of its own to open, as in the demo, there is nothing to choose.
+function renderNetwork(network) {
+  $("networkrow").hidden = !network || network.by_file;
+  $("network").checked = Boolean(network && network.open);
+  $("networkplain").hidden = Boolean(network && network.encrypted);
+  $("networktext").textContent = !network ? t("The demo answers on this computer only.")
+    : !network.open ? t("Now the gateway answers on this computer only.")
+    : network.urls.length ? t("On the other device open {address}", { address: network.urls.join(", ") })
+    : t("This computer has no address on a local network now.");
+}
+
+// The gateway listens anew, so the page loses it for a moment.
+async function openNetwork() {
+  const wanted = $("network").checked;
+  $("network").disabled = true;
+  $("networktext").textContent = wanted ? t("Opening...") : t("Closing...");
+  const asked = await api("POST", "/api/v1/network", { open: wanted }).catch(() => null);
+  let now = null;
+  for (let tries = 0; asked && asked.status === 202 && tries < 20; tries += 1) {
+    await new Promise((done) => setTimeout(done, 500));
+    const result = await api("GET", "/api/v1/clients").catch(() => null);
+    now = result && result.status === 200 ? result.data.network : null;
+    if (now && now.open === wanted) break;
+  }
+  $("network").disabled = false;
+  if (now) renderNetwork(now);
+  if (!now || now.open !== wanted) {
+    $("network").checked = Boolean(now && now.open);
+    $("networktext").textContent = asked && asked.status === 202 && wanted
+      ? t("It could not be opened: another program may have the port. See the gateway's log.") : t("The gateway did not answer.");
+  }
 }
 
 function hideDeviceToken() {
@@ -433,7 +471,12 @@ async function addDevice(event) {
 }
 
 async function copyToken() {
-  const copied = await navigator.clipboard.writeText($("devicetokenvalue").textContent).then(() => true, () => false);
+  let copied = true;
+  try { // a page without https, other than on this computer, has no clipboard
+    await navigator.clipboard.writeText($("devicetokenvalue").textContent);
+  } catch {
+    copied = false;
+  }
   $("deviceresult").textContent = copied ? t("Copied.") : t("The browser did not copy it: select it and copy it by hand.");
 }
 
@@ -1375,7 +1418,7 @@ async function send(event) {
   if (!to || !text.trim()) return;
   // One key per message until the gateway has answered: a retry after a lost
   // connection sends the same key, and the gateway queues it once (G01).
-  if (!state.draftKey) state.draftKey = crypto.randomUUID();
+  if (!state.draftKey) state.draftKey = newKey();
   const submit = event.submitter || $("compose").querySelector("button");
   submit.disabled = true;
   $("senderror").textContent = "";
@@ -2030,6 +2073,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("levelstab").addEventListener("click", () => chooseAdvanced("level"));
   $("devicestab").addEventListener("click", () => chooseAdvanced("device"));
   $("deviceform").addEventListener("submit", addDevice);
+  $("network").addEventListener("change", openNetwork);
   $("devicecopy").addEventListener("click", copyToken);
   $("status").addEventListener("close", hideDeviceToken);
   $("receive").addEventListener("input", () => levelMoved("receive", "receivetext"));

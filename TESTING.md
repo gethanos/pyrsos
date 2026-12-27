@@ -126,26 +126,24 @@ It prints what to open and how. On that computer, or through an SSH tunnel to it
 
 ### Other devices
 
-A phone or another computer signs in with a token, and the gateway has to be open to your network, which needs a
-certificate. Make one, with your computer's name in place of `shack`:
+On the gateway's computer open **Status**, **Advanced**, **Other devices** and turn on **Open to the local network**. The
+page shows an address such as `http://192.168.1.20:8080/`: open it on the phone or the other computer. Then name the device,
+press **Make a token** and type or paste the token there once. You can revoke it in the same place. If the address does not
+answer, let TCP port 8080 through the computer's firewall.
+
+This is not encrypted, so do it at home and not on a network you share with strangers. Without a certificate the gateway
+refuses every address that is not on a local network.
+
+A certificate is optional. To use `https`, make one, with your computer's address in place of 192.168.1.20:
 
 ```bash
-cd ~ && openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=shack" \
-  -addext "subjectAltName=DNS:shack,DNS:shack.local" -keyout pyrsos.key -out pyrsos.crt
+cd ~ && openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=pyrsos" \
+  -addext "subjectAltName=IP:192.168.1.20" -keyout pyrsos.key -out pyrsos.crt
 ```
 
-Add this to the station file, or change its `[api]` section if it has one, and start the gateway again:
-
-```toml
-[api]
-listen = "0.0.0.0"
-tls_cert = "pyrsos.crt"
-tls_key = "pyrsos.key"
-```
-
-The addresses now begin with `https`. The browser warns once, since you made the certificate yourself. On the
-gateway's computer open **Status**, **Advanced**, name the device, press **Make a token** and copy it to the device.
-There you can also revoke it. Do not open the gateway to the internet.
+Add `tls_cert = "pyrsos.crt"` and `tls_key = "pyrsos.key"` under `[api]` in the station file and start the gateway again. Its
+addresses, also on its own computer, then begin with `https`, and each browser warns once, since you made the certificate
+yourself.
 
 **Modem.** It is experimental. It has keyed one radio, the Xiegu G90
 ([results](docs/radios/xiegu-g90.md)), and has not yet carried a message between two radios.

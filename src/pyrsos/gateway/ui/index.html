@@ -249,7 +249,8 @@
     </div>
     <div id="deviceadvanced">
     <p class="muted small">This computer needs no token. A phone or another computer signs in with a token of its own.</p>
-    <p class="small" id="devicesclosed" hidden>For now the gateway answers on this computer only. TESTING.md says how to open it to your network.</p>
+    <label class="check" id="networkrow"><input type="checkbox" id="network"> <span>Open to the local network<small id="networkplain">Without a certificate the token and the messages are not encrypted. Do it at home, not on a network you share with strangers.</small></span></label>
+    <p class="small" id="networktext" role="status"></p>
     <ul class="devices small" id="devices"></ul>
     <form class="deviceform" id="deviceform" autocomplete="off">
       <label for="devicename">Name of the device</label>
