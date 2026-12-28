@@ -38,7 +38,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple, Protocol
 
-from pyrsos.gateway.sound.alsa import AlsaError
+from pyrsos.gateway.sound.stream import SoundError
 from pyrsos.gateway.sound.volume import Mixer
 
 START_DB = -36.0  # of the loudest: where a level that was not checked is, and a check starts
@@ -274,7 +274,7 @@ class Levels:
             receive = hears if hears is None or kept[1] is None else kept[1]
             try:
                 await self._set(Settings(transmit, receive))
-            except AlsaError as e:  # it plays as loud as it was left; the operator is told
+            except SoundError as e:  # it plays as loud as it was left; the operator is told
                 self.receive = hears
                 self.log.error("the sound card's levels were not set: %s", e)
 
@@ -287,7 +287,7 @@ class Levels:
         try:
             percent: int | None = await asyncio.to_thread(getattr(mixer, what))
             return percent
-        except AlsaError as e:
+        except SoundError as e:
             self.log.warning("%s", e)
             return None
 
@@ -296,7 +296,7 @@ class Levels:
             return Loudness()
         try:
             decibels = await asyncio.to_thread(mixer.loudness)
-        except AlsaError as e:
+        except SoundError as e:
             self.log.warning("%s", e)
             decibels = None
         return Loudness() if decibels is None else Loudness(decibels)
@@ -342,7 +342,7 @@ class Levels:
     async def _try(self, wanted: Settings) -> None:
         try:
             await self._set(wanted)
-        except AlsaError as e:
+        except SoundError as e:
             self.log.error("the levels were not set: %s", e)
             raise NoCard from e
 

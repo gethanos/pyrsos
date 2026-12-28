@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from pathlib import Path
 
 from pyrsos.gateway.devices import DeviceRef
-from pyrsos.gateway.radio.discovery import SoundCard, sound_cards
+from pyrsos.gateway.radio.discovery import SoundCard, cards_present
 
 ALSA = "alsa:"
 _REPEATED = re.compile(r"_\d+$")  # ALSA's mark on the second card of the same name
@@ -37,7 +38,7 @@ class CardMoved(CardError):
 
 
 def _card(ref: DeviceRef, root: Path) -> SoundCard:
-    present = sound_cards(root)
+    present = cards_present(root)
     found = [c for c in present if c.id == ref.id]
     others = ", ".join(f"{c.name} at {c.id}" for c in present) or "none"
     named = ref.id if ref.name is None else f"{ref.name} at {ref.id}"
@@ -60,7 +61,7 @@ def _card(ref: DeviceRef, root: Path) -> SoundCard:
 def card_title(ref: DeviceRef, root: Path = Path("/")) -> str:
     """The card's name for the operator: its USB device's, since ALSA's own is often only
     "Device". ALSA's, or the station file's, while the card is not there."""
-    names = [c.usb.product_name for c in sound_cards(root) if c.id == ref.id]
+    names = [c.usb.product_name for c in cards_present(root) if c.id == ref.id]
     return next(filter(None, names), None) or ref.name or ref.id
 
 
@@ -69,19 +70,27 @@ def _plain(name: str) -> str:
 
 
 def pcm_name(ref: DeviceRef, direction: str, root: Path = Path("/")) -> str:
-    """What ALSA opens for the station file's device, for "playback" or "capture".
-    Raises CardError."""
+    """What ALSA, or Windows, opens for the station file's device, for "playback" or
+    "capture". Raises CardError."""
     if ref.id.startswith(ALSA):
         return ref.id.removeprefix(ALSA)
     card = _card(ref, root)
-    letter = direction[0]
-    devices = sorted(
-        int(entry.name.split("D")[1][:-1])
-        for entry in (root / "sys/class/sound").glob(f"pcmC{card.number}D*{letter}")
-    )
-    if not devices:
+    if sys.platform == "win32":
+        from pyrsos.gateway.radio import windows
+
+        names = windows.endpoints_of(card.id, direction)
+    else:
+        letter = direction[0]
+        names = [
+            f"hw:{card.number},{device}"
+            for device in sorted(
+                int(entry.name.split("D")[1][:-1])
+                for entry in (root / "sys/class/sound").glob(f"pcmC{card.number}D*{letter}")
+            )
+        ]
+    if not names:
         raise CardError(f"the sound card {card.name} at {card.id} has no {direction}")
-    return f"hw:{card.number},{devices[0]}"
+    return names[0]
 
 
 def held_by(name: str, direction: str, root: Path = Path("/")) -> str:
@@ -102,6 +111,8 @@ def held_by(name: str, direction: str, root: Path = Path("/")) -> str:
 
 def held_message(ref: DeviceRef, name: str, direction: str, root: Path = Path("/")) -> str:
     """What to tell an operator whose card another program has open."""
+    if sys.platform == "win32":
+        return f"the sound card {ref.name or ref.id} is in use by another program: close it"
     who = held_by(name, direction, root)
     return (
         f"the sound card {ref.name or ref.id} is in use by {who or 'another program'}: close it,"

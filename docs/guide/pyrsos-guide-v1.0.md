@@ -48,7 +48,7 @@ The reference implementation is Python 3.12+ on asyncio with almost no runtime d
 | Logging and capture | stdlib `logging` with JSON output; frame capture as JSON Lines (`.pyrcap`) with timestamps, direction and hex | Captures replay into the simulator to reproduce field bugs |
 | Simulator | Pure-Python discrete-event, seeded `random.Random` per run | Deterministic, no NumPy in the core |
 | Modem audio | A library of codec2's data modes, built from `native/modem` and shipped in the package, through `ctypes`; NumPy (extra `modem`) for the audio channel bench | An open modem, the same on every computer, that needs no compiler and no package of the distribution (decisions 0110, 0135); the protocol core needs neither |
-| Sound cards | ALSA's library through `ctypes`, the card opened itself; NumPy (extra `modem`) between its rate and the modem's | The card's position and its errors directly, and no sound server that moves the sound to another card (decision 0119); Linux first |
+| Sound cards | ALSA's library through `ctypes`, the card opened itself; NumPy (extra `modem`) between its rate and the modem's | The card's position and its errors directly, and no sound server that moves the sound to another card (decision 0119); on Windows WASAPI in exclusive mode, for the same reasons (decision 0154) |
 | Web UI (M5) | Static HTML/JS served by the gateway, no build step | Low maintenance; third parties can build better clients on the API |
 | CI | GitHub Actions: lint, types, tests on Python 3.12 and 3.13, vectors, coverage gate | Public, free for open source |
 | Platforms | The gateway on a real radio: Linux x86\_64 and arm64 (Raspberry Pi 4/5) first, then Windows, before the M8 field tests (decision 0095); macOS for development. The simulation demo: checked in CI on Linux and Windows (gate 11), expected to run on macOS | Where shacks and gateways actually run; testers use what they have |
@@ -914,7 +914,8 @@ Rules for every task:
 | T7.19 | The gateway says when there is a newer version, once a day until the operator turns that off, or when he asks (decision 0149); its page brings its own fonts | It works without internet; nothing about the station is sent |
 | T7.20 | The modem library on Windows, the first part of Windows on real radios (decision 0151) | The modem's tests pass on Windows in CI with the shipped library, which its source makes byte for byte |
 | T7.21 | Finding the radio's serial port and sound card on Windows (decision 0152) | The same radios are found and paired as on Linux, from device trees written as Windows lists them; CI asks a real Windows for its devices |
-| T7.22 | The radio's serial port, PTT and `rigctld` on Windows (decision 0153) | Hamlib's `rigctld` for Windows reads, keys and releases an emulated radio through it; on the G90 at 1 W into a dummy load, the radio returns to receive after the gateway is killed and after the USB cable is pulled |
+| T7.22 | The radio's serial port, PTT and `rigctld` on Windows (decision 0153) | Hamlib's `rigctld` for Windows reads, keys and releases an emulated radio through it; on the G90, the radio returns to receive after the gateway is killed and after the USB cable is pulled |
+| T7.23 | The sound card and its volumes on Windows (decision 0154) | On a USB sound card: bursts whole and their times within the declared bounds, volumes read back as set, automatic gain off, a pulled card noticed and opened again |
 
 T7.12 and T7.17 to T7.21 need no radio and do not wait for T7.10 or T7.11. T7.13 to T7.16 come before T7.11, in
 their order: the registered profile has every mode a station has to listen for.

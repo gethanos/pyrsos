@@ -38,8 +38,8 @@ import numpy as np
 
 from pyrsos.codec.clock import Clock
 from pyrsos.gateway.levels import Heard, dbfs
-from pyrsos.gateway.sound.alsa import AlsaError, Format
 from pyrsos.gateway.sound.convert import MODEM_RATE, Resampler
+from pyrsos.gateway.sound.stream import SoundError, Stream
 
 UNCERTAINTY_MS = 20  # provisional until T7.10
 POLL_S = 0.010
@@ -60,21 +60,6 @@ class Listener(Protocol):
     def missed(self, samples: int, at_ms: int) -> None: ...
     def burst_failed(self) -> None: ...
     def device_lost(self) -> None: ...
-
-
-class Stream(Protocol):
-    """One direction of a card; ``alsa.Pcm``."""
-
-    @property
-    def format(self) -> Format: ...
-    def prepare(self) -> None: ...
-    def start(self) -> None: ...
-    def drop(self) -> None: ...
-    def available(self) -> int: ...
-    def delay(self) -> int: ...
-    def write(self, sound: bytes) -> int: ...
-    def read(self, frames: int) -> bytes: ...
-    def close(self) -> None: ...
 
 
 class _Burst:
@@ -124,7 +109,7 @@ class _Burst:
 
 
 class SoundDevice:
-    """``AudioDevice`` on two ALSA streams, which it closes in the end."""
+    """``AudioDevice`` on two streams of a card, which it closes in the end."""
 
     uncertainty_ms = UNCERTAINTY_MS
     measured = False
@@ -150,6 +135,7 @@ class SoundDevice:
         self._to_modem = Resampler(self._in.rate, MODEM_RATE)
         self._lock = threading.Lock()  # the playback stream and the burst on it
         self._burst: _Burst | None = None
+        self._dropping = False  # what waits in the card is to be thrown away
         self._written = 0  # frames ever written, so the position never goes back
         self._position = 0
         self._captured: list[np.ndarray] = []
@@ -167,11 +153,11 @@ class SoundDevice:
     # ------------------------------------------------------------------ life
 
     def open(self) -> None:
-        """Starts the sound. The listener must be set. Raises AlsaError, with the card
+        """Starts the sound. The listener must be set. Raises SoundError, with the card
         closed, when it does not start."""
         try:
             self.begin()
-        except AlsaError:
+        except SoundError:
             self._running = False
             self._close_streams()
             raise
@@ -199,7 +185,7 @@ class SoundDevice:
         while self._running and reason is None:
             try:
                 self.service()
-            except AlsaError as e:
+            except SoundError as e:
                 reason = str(e)
             except Exception as e:  # whatever it is, the card must not stay open unsaid
                 reason = f"the sound stopped: {e!r}"
@@ -280,10 +266,11 @@ class SoundDevice:
             try:
                 if not self._closed:
                     self._look()
-                    self.playback.drop()
-                    self.playback.prepare()
-                    self._written = self._position  # what waited is thrown away
-            except AlsaError as e:
+                    if self.playback.drop_waits:  # the event loop must not: PTT is due
+                        self._dropping = True
+                    else:
+                        self._drop()
+            except SoundError as e:
                 self.notes.append(str(e))  # the thread meets it too, and decides
             finally:
                 self._lock.release()
@@ -292,16 +279,24 @@ class SoundDevice:
         played = (self._position - burst.first - burst.lead) * MODEM_RATE // self._out.rate
         return min(burst.samples, max(0, played))
 
+    def _drop(self) -> None:
+        self._dropping = False
+        self.playback.drop()
+        self.playback.prepare()
+        self._written = self._position  # what waited is thrown away
+
     # ------------------------------------------------------------- the thread's
 
     def service(self) -> None:
         """One round: playback filled, the burst followed, capture read. Raises
-        AlsaError when the device is lost."""
+        SoundError when the device is lost."""
         with self._lock:
             try:
+                if self._dropping:
+                    self._drop()
                 self._fill()
                 self._look()
-            except AlsaError as e:
+            except SoundError as e:
                 self._recover(self.playback, e)
                 self._written = self._position
                 if self._burst is not None:
@@ -309,12 +304,12 @@ class SoundDevice:
                     self._tell(self._failed)
         try:
             self._read()
-        except AlsaError as e:
+        except SoundError as e:
             self._recover(self.capture, e)
             self.capture.start()
             self._captured, self._captured_frames, self._overran = [], 0, True
 
-    def _recover(self, stream: Stream, error: AlsaError) -> None:
+    def _recover(self, stream: Stream, error: SoundError) -> None:
         if not error.ran_dry:
             raise error
         self.notes.append(str(error))

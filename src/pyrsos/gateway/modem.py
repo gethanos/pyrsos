@@ -30,6 +30,7 @@ import asyncio
 import contextlib
 import random
 import secrets
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -52,10 +53,11 @@ from pyrsos.gateway.link import fitted, qsy_within_timing
 from pyrsos.gateway.logs import FaultLog
 from pyrsos.gateway.radio.discovery import SoundCard
 from pyrsos.gateway.radio.station import STATION_CHANNEL
-from pyrsos.gateway.sound.alsa import AlsaError, Pcm, UnusableDevice
+from pyrsos.gateway.sound.alsa import Pcm
 from pyrsos.gateway.sound.cards import CardError, CardMoved, held_message, pcm_name
-from pyrsos.gateway.sound.device import UNCERTAINTY_MS, SoundDevice, Stream
-from pyrsos.gateway.sound.volume import AlsaMixer
+from pyrsos.gateway.sound.device import UNCERTAINTY_MS, SoundDevice
+from pyrsos.gateway.sound.stream import SoundError, Stream, UnusableDevice
+from pyrsos.gateway.sound.volume import AlsaMixer, Mixer
 from pyrsos.gateway.stationport import StationPort
 from pyrsos.gateway.txcontrol import LoopScheduler, TxController, TxRequest, run_now
 from pyrsos.link_api import AdapterEvent, JobEvent, JobState, TxJob
@@ -204,15 +206,23 @@ class ModemPort(StationPort):
 Streams = tuple[Stream, Stream]  # playback, capture
 
 
+def _stream(name: str, direction: str, ref: DeviceRef) -> Stream:
+    if sys.platform == "win32":
+        from pyrsos.gateway.sound.wasapi import WasapiStream
+
+        return WasapiStream(name, direction, ref.name)
+    return Pcm(name, direction)
+
+
 def open_card(output: DeviceRef, input_: DeviceRef, root: Path = Path("/")) -> Streams:
     """The station's card, both ways. Raises CardError with what to tell the operator."""
-    opened: list[Pcm] = []
+    opened: list[Stream] = []
     try:
         for ref, direction in ((output, "playback"), (input_, "capture")):
             name = pcm_name(ref, direction, root)
             try:
-                opened.append(Pcm(name, direction))
-            except AlsaError as e:
+                opened.append(_stream(name, direction, ref))
+            except SoundError as e:
                 if e.held:
                     raise CardError(held_message(ref, name, direction, root)) from e
                 raise CardError(f"the sound card {ref.name or ref.id}: {e}") from e
@@ -221,14 +231,20 @@ def open_card(output: DeviceRef, input_: DeviceRef, root: Path = Path("/")) -> S
             if pcm_name(ref, direction, root) != name:
                 raise CardError(f"the sound card {ref.name or ref.id} changed as it was opened")
     except BaseException:
-        for pcm in opened:
-            pcm.close()
+        for stream in opened:
+            stream.close()
         raise
     return opened[0], opened[1]
 
 
 def card_mixers(output: DeviceRef, input_: DeviceRef, root: Path = Path("/")) -> Mixers:
     """The volumes of the station's card; none for a device that is no card itself."""
+    if sys.platform == "win32":
+        from pyrsos.gateway.sound.windows_volume import WindowsMixer
+
+        plays, hears = pcm_name(output, "playback", root), pcm_name(input_, "capture", root)
+        both: Mixer = WindowsMixer(plays, hears, output.name)
+        return Mixers(both, both)
 
     def mixer(ref: DeviceRef, direction: str) -> AlsaMixer | None:
         name = pcm_name(ref, direction, root)
@@ -396,7 +412,7 @@ class StationModem:
         await self.adapter.open(profile.PROFILE)
         try:
             device.open()
-        except AlsaError as e:
+        except SoundError as e:
             raise CardError(f"the sound card does not start: {e}") from e
         self.unavailable = None
         self.faults.clear(FAULT)

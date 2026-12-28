@@ -11,12 +11,17 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import errno
-from dataclasses import dataclass
 from functools import cache
 
-RATES = (48_000, 44_100)
-CHANNELS = {"playback": (2, 1), "capture": (1, 2)}
-BUFFER_US = 80_000  # sound kept ahead of the card
+from pyrsos.gateway.sound.stream import (
+    BUFFER_US,
+    CHANNELS,
+    RATES,
+    Format,
+    SoundError,
+    UnusableDevice,
+)
+
 _S16_LE, _INTERLEAVED, _NONBLOCK = 2, 3, 1
 _VOID, _LONG, _INT, _UINT = ctypes.c_void_p, ctypes.c_long, ctypes.c_int, ctypes.c_uint
 
@@ -43,24 +48,12 @@ _FUNCTIONS: dict[str, tuple[type | None, list[object]]] = {
 }
 
 
-class AlsaError(Exception):
+class AlsaError(SoundError):
     def __init__(self, what: str, code: int, text: str) -> None:
         super().__init__(f"{what}: {text}")
         self.code = code  # errno's number
-
-    @property
-    def ran_dry(self) -> bool:
-        """The device ran out of sound, or its captured sound was not read in time."""
-        return self.code == errno.EPIPE
-
-    @property
-    def held(self) -> bool:
-        """Another program has the device open."""
-        return self.code == errno.EBUSY
-
-
-class UnusableDevice(Exception):
-    """The device has no format that a modem can use."""
+        self.ran_dry = code == errno.EPIPE
+        self.held = code == errno.EBUSY
 
 
 @cache
@@ -75,14 +68,10 @@ def _library() -> ctypes.CDLL:
     return lib
 
 
-@dataclass(frozen=True, slots=True)
-class Format:
-    channels: int
-    rate: int
-
-
 class Pcm:
     """One direction of a sound device."""
+
+    drop_waits = False
 
     def __init__(self, name: str, direction: str) -> None:
         """Opens ``name``, such as "hw:1,0". Raises AlsaError when it cannot be
@@ -187,4 +176,4 @@ class Pcm:
             self._pcm = _VOID()
 
 
-__all__ = ["AlsaError", "BUFFER_US", "Format", "Pcm", "UnusableDevice"]
+__all__ = ["AlsaError", "Pcm"]
