@@ -3,6 +3,7 @@
 that survives restarts on both sides (spec 10; T5.3)."""
 
 import random
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -10,8 +11,9 @@ import pytest
 from pyrsos.apps.im.outbox import State
 from pyrsos.codec import DecodeContext, decode_envelope
 from pyrsos.codec.registry import Capability, FrameType
-from pyrsos.gateway.im import PYRSOS_IM, ImService
-from pyrsos.gateway.store import Store
+from pyrsos.codec.tlv import Tlv
+from pyrsos.gateway.im import PYRSOS_IM, TICK_MS, ImService, im_support
+from pyrsos.gateway.store import Store, StoreFailed
 from pyrsos.sim import Simulation
 from pyrsos.state import AppSupport, Outcome, RecordDone, StationConfig
 from pyrsos.transport.runtime import RuntimeConfig
@@ -38,8 +40,18 @@ def close_stores():  # type: ignore[no-untyped-def]
 
 
 class Gateway:
-    def __init__(self, sim: Simulation, call: str, store_path: Path, seed: int) -> None:
-        self.station: RuntimeStation = runtime_station(sim, config(call), half_store=None)
+    def __init__(
+        self,
+        sim: Simulation,
+        call: str,
+        store_path: Path,
+        seed: int,
+        support: AppSupport | None = None,
+    ) -> None:
+        cfg = config(call)
+        if support is not None:
+            cfg = replace(cfg, apps=(support,))
+        self.station: RuntimeStation = runtime_station(sim, cfg, half_store=None)
         self.store = Store(store_path)
         OPEN_STORES.append(self.store)
 
@@ -144,8 +156,57 @@ def test_a_message_survives_restarts_on_both_sides(tmp_path: Path) -> None:
 def test_the_service_offers_its_channel_parameter_and_reads_entries(tmp_path: Path) -> None:
     from pyrsos.apps.im.outbox import State as S
 
-    assert ImService.channel_params(1024) == ((0x10, b"\x04\x00"),)
+    assert im_support(1024).params == (Tlv(0x10, b"\x04\x00"),)
     sim, a, b = two(tmp_path, 77)
     a.im.send(B, "kept")
     entry = a.store.outbox_entry(1)
     assert (entry.state, entry.message.text, entry.peer) == (S.QUEUED, "kept", B)
+
+
+@pytest.mark.parametrize(
+    ("params", "opens"),
+    [
+        ((Tlv(0x9F, b"x"),), False),  # critical, and Pyrsos-IM does not know it (spec 5.7)
+        ((Tlv(0x1F, b"x"),), True),  # not critical: skipped
+        ((Tlv(0x90, b"\x04\x00"),), True),  # critical, and known
+        ((Tlv(0x10, b"\x04"),), False),  # not a length (spec 10.1)
+        ((Tlv(0x10, b"\x00\x00"),), False),
+    ],
+)
+@pytest.mark.parametrize("peer_calls", [True, False])
+def test_a_peers_channel_parameters_are_read_in_session_setup(
+    tmp_path: Path, params: tuple[Tlv, ...], opens: bool, peer_calls: bool
+) -> None:
+    """The channel is refused, and the messages for others go on."""
+    sim = Simulation(78)
+    a = Gateway(sim, A, tmp_path / "a.sqlite3", 78, im_support())
+    b = Gateway(sim, B, tmp_path / "b.sqlite3", 78, AppSupport(PYRSOS_IM, params))
+    c = Gateway(sim, "SV1CCC", tmp_path / "c.sqlite3", 78, im_support())
+    sim.run(until_ms=130_000)
+    (b if peer_calls else a).runtime.connect(A if peer_calls else B, (PYRSOS_IM,))
+    run(sim, 60_000)
+    assert bool(a.runtime.channels_to(B, PYRSOS_IM)) is opens
+    a.im.send(B, "for the peer")
+    a.runtime.connect("SV1CCC", (PYRSOS_IM,))
+    a.im.send("SV1CCC", "for another")
+    run(sim, 240_000)
+    states = [e.state is State.DELIVERED for e in a.store.outbox_all()]
+    assert states == [opens, True]
+    assert [m.text for _, m, _ in c.store.inbox()] == ["for another"]
+
+
+def test_a_store_that_fails_once_does_not_end_the_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sim, a, _ = two(tmp_path, 79)
+    pumped: list[int] = []
+
+    def fails() -> None:
+        pumped.append(sim.now_ms)
+        raise StoreFailed("outbox_open: database is locked")
+
+    monkeypatch.setattr(a.im.outbox, "pump", fails)
+    for _ in range(2):
+        with pytest.raises(StoreFailed):
+            run(sim, 70_000)
+    assert len(pumped) == 2 and pumped[1] - pumped[0] == TICK_MS

@@ -62,6 +62,19 @@ def test_a_new_store_is_migrated_once_and_runs_durably(tmp_path: Path) -> None:
     store.close()
 
 
+@pytest.mark.skipif(os.name != "posix", reason="the permissions of POSIX")
+@pytest.mark.parametrize(("before", "after"), [(None, 0o600), (0o644, 0o640), (0o660, 0o660)])
+def test_the_store_is_closed_to_other_users(tmp_path: Path, before: int | None, after: int) -> None:
+    path = tmp_path / "gw.sqlite3"
+    if before is not None:
+        path.touch()
+        path.chmod(before)
+    with Store(path) as store:
+        store.commit_if_new(PEER, MESSAGE, None)
+        for name in ("gw.sqlite3", "gw.sqlite3-wal", "gw.sqlite3-shm"):
+            assert (tmp_path / name).stat().st_mode & 0o777 == after, name
+
+
 def test_a_store_from_a_newer_gateway_or_unreadable_is_refused(tmp_path: Path) -> None:
     newer = tmp_path / "newer.sqlite3"
     db = sqlite3.connect(newer)

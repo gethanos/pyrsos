@@ -5,6 +5,7 @@ import asyncio
 import json
 import logging
 import re
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -144,6 +145,17 @@ def test_a_bad_station_file_opens_nothing(tmp_path: Path) -> None:
         start(path, lambda c: opened.append(c) or SimRadio(), Clock(), to_stderr=False)  # type: ignore[func-returns-value]
     assert opened == []  # no radio
     assert not (tmp_path / "gw.sqlite3").exists() and not (tmp_path / "gw.log").exists()
+
+
+def test_a_git_that_does_not_answer_does_not_stop_the_gateway(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def hangs(command: list[str], **options: Any) -> None:
+        raise subprocess.TimeoutExpired(command, options["timeout"])
+
+    monkeypatch.delenv("PYRSOS_COMMIT", raising=False)
+    monkeypatch.setattr(subprocess, "run", hangs)
+    assert build_info()[1] == "unknown"
 
 
 def test_an_unusable_store_stops_before_the_radio(tmp_path: Path) -> None:

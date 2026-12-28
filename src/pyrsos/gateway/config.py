@@ -310,7 +310,8 @@ def load_config(
                 r.problems.append(f"unknown key {name}.{key}")
 
     callsign: str = r.get("station", "callsign", str, "", required=True)
-    if callsign and not is_canonical(callsign):
+    given = r.section("station").get("callsign")
+    if given == callsign and not is_canonical(callsign):
         r.problems.append(f"station.callsign {callsign!r} is not a valid wire callsign (spec 4.1)")
     radio = _radio(r, profiles)
     audio = AudioConfig(r.device("audio", "input"), r.device("audio", "output"))

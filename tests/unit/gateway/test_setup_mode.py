@@ -2,6 +2,7 @@
 """Setup mode: the four checks, the one-time code and the claim (decision 0094,
 points 1 to 3 and 7)."""
 
+import asyncio
 import logging
 import sys
 import threading
@@ -14,7 +15,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from pyrsos.gateway.__main__ import main, run
-from pyrsos.gateway.api.auth import token_hash
+from pyrsos.gateway.api.auth import HERE, token_hash
 from pyrsos.gateway.api.local import is_loopback, refusal
 from pyrsos.gateway.api.setup_mode import (
     WRONG_CODES_ALLOWED,
@@ -24,6 +25,7 @@ from pyrsos.gateway.api.setup_mode import (
     create_setup_app,
 )
 from pyrsos.gateway.logs import LOGGER
+from pyrsos.gateway.station_setup import STORE_NAME
 from pyrsos.gateway.store import Store
 
 PORT = 8080
@@ -238,6 +240,12 @@ def test_a_right_code_issues_the_first_operator_token(setup: SetupMode, store: S
     assert raw == [(token_hash(token),)]  # the hash only, never the token
 
 
+def test_the_name_of_this_computer_cannot_be_claimed(setup: SetupMode, store: Store) -> None:
+    r = claim(http(setup), setup.code.value, name=HERE)  # it could never be revoked
+    assert r.status_code == 409 and store.client_by_name(HERE) is None
+    assert claim(http(setup), setup.code.value, name="laptop").status_code == 200
+
+
 def test_a_claimed_code_cannot_be_claimed_again(setup: SetupMode) -> None:
     c = http(setup)
     assert claim(c, setup.code.value).status_code == 200
@@ -436,3 +444,11 @@ def test_the_process_in_setup_mode_prints_the_code_and_stops_on_a_signal(tmp_pat
         if gateway.poll() is None:
             gateway.kill()
             gateway.wait()
+
+
+def test_a_store_that_cannot_be_opened_is_said_and_ends_setup(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / STORE_NAME).write_bytes(b"not a database" * 100)
+    assert asyncio.run(run(tmp_path / "station.toml")) == 1
+    assert "cannot open the store" in capsys.readouterr().err

@@ -22,7 +22,7 @@ from pyrsos.codec import ProfileRef
 from pyrsos.codec.registry import Capability
 from pyrsos.codec.tlv import LinkProfiles
 from pyrsos.demo.simstation import RuntimeStation, runtime_station
-from pyrsos.gateway.api.app import Gateway, create_app
+from pyrsos.gateway.api.app import MAX_BODY, Gateway, create_app
 from pyrsos.gateway.api.auth import new_token, token_hash
 from pyrsos.gateway.clock import SystemClock
 from pyrsos.gateway.config import GatewayConfig, RadioConfig
@@ -170,7 +170,11 @@ async def main(argv: list[str] | None = None) -> None:
         port = args.port + n
         print(f"  {s.call}: http://127.0.0.1:{port}\n    token: {s.token}\n")
         config = uvicorn.Config(
-            create_app(s.gateway), host="127.0.0.1", port=port, log_level="warning"
+            create_app(s.gateway),
+            host="127.0.0.1",
+            port=port,
+            log_level="warning",
+            ws_max_size=MAX_BODY,
         )
         servers.append(uvicorn.Server(config))
     print("Open both addresses in a browser here, connect one station to the other")

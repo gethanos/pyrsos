@@ -98,7 +98,6 @@ class Subscription:
     loop: asyncio.AbstractEventLoop
     queue: asyncio.Queue[Event] = field(default_factory=lambda: asyncio.Queue(QUEUE))
     too_slow: bool = False
-    revoked: bool = False  # its token stopped working
 
     def offer(self, event: Event) -> None:
         """Called on the subscription's own loop."""
@@ -148,12 +147,6 @@ class EventBus:
         sub = Subscription(client, loop)
         self.subscriptions.append(sub)
         return sub
-
-    def revoke(self, client: int) -> None:
-        """Ends the streams of a client whose token was revoked."""
-        for sub in self.subscriptions:
-            if sub.client.id == client:
-                sub.revoked = True
 
     def unsubscribe(self, sub: Subscription) -> None:
         if sub in self.subscriptions:

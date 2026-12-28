@@ -11,8 +11,11 @@ another process.
 
 from __future__ import annotations
 
+import contextlib
 import functools
+import os
 import sqlite3
+import stat
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -73,6 +76,19 @@ def _serialized[**P, R](method: Callable[P, R]) -> Callable[P, R]:
     return run
 
 
+def _keep_private(path: Path) -> None:
+    """The store has the text of messages. A new one is its owner's alone; one that is there
+    already is closed to every other user of the computer, and its group stays as it is.
+    SQLite gives the files it makes beside the store the store's own permissions."""
+    with contextlib.suppress(FileExistsError):
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    for file in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):
+        with contextlib.suppress(FileNotFoundError, PermissionError):  # another's file
+            mode = stat.S_IMODE(file.stat().st_mode)
+            if mode & 0o007:
+                file.chmod(mode & ~0o007)
+
+
 class Store:
     def __init__(self, path: str | Path, fault: Callable[[str], None] | None = None) -> None:
         """Opens (and creates) the store at ``path``. ``fault`` is a test hook
@@ -80,6 +96,8 @@ class Store:
         self._fault = fault or (lambda step: None)
         self._lock = threading.RLock()
         try:
+            if str(path) != ":memory:":
+                _keep_private(Path(path))
             # The connection may be used from any thread; the store's lock makes
             # sure only one at a time (decisions 0054, 0057).
             self.db = sqlite3.connect(
@@ -96,7 +114,7 @@ class Store:
         except StoreError:
             self.db.close()
             raise
-        except (sqlite3.Error, StoreFailed) as e:
+        except (sqlite3.Error, StoreFailed, OSError) as e:
             if hasattr(self, "db"):
                 self.db.close()
             raise StoreError(f"cannot open the store at {path}: {e}") from e

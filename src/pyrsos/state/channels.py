@@ -14,7 +14,7 @@ learn from ``ChannelClosed``.
 from __future__ import annotations
 
 import enum
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
@@ -62,6 +62,8 @@ class AppSupport:
     app: ProfileRef
     params: tuple[Tlv, ...] = ()  # this station's own parameter TLVs (spec 6.4)
     understood: frozenset[int] = frozenset()  # parameter base types the application reads
+    # whether it can read the values of a peer's parameters
+    readable: Callable[[tuple[Tlv, ...]], bool] = lambda params: True
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,8 +170,25 @@ def _range(responder: bool) -> range:
 
 
 def _understood(params: tuple[Tlv, ...], support: AppSupport) -> bool:
-    """Spec 5.7: a critical parameter the application does not read refuses the channel."""
-    return all(not t.critical or t.base in support.understood for t in params)
+    """Spec 5.7: a critical parameter the application does not read refuses the channel, and
+    so does one whose value it cannot read."""
+    known = all(not t.critical or t.base in support.understood for t in params)
+    return known and support.readable(params)
+
+
+def answer_to(
+    app: ProfileRef, params: tuple[Tlv, ...], apps: tuple[AppSupport, ...]
+) -> ChannelResult:
+    """This station's answer to a peer that asks for a channel, in session setup and in a
+    CHANNEL_OPEN alike (spec 5.7, 6.4, 7.1)."""
+    support = next((s for s in apps if s.app == app), None)
+    if support is None:
+        if any(s.app.profile_id == app.profile_id for s in apps):
+            return ChannelResult(ChannelStatus.UNSUPPORTED_VERSION, ())
+        return ChannelResult(ChannelStatus.UNSUPPORTED_APPLICATION_PROFILE, ())
+    if not _understood(params, support):
+        return ChannelResult(ChannelStatus.UNSUPPORTED_VERSION, ())
+    return ChannelResult(ChannelStatus.ACCEPTED, support.params)
 
 
 @dataclass(frozen=True, slots=True)
@@ -280,22 +299,14 @@ class Channels:
                 return self._refuse(state, number, body.app, in_use, now_ms)
         if number not in _range(not self.config.responder):  # 0, 255 or this station's range
             return self._refuse(state, number, body.app, in_use, now_ms)
-        support = self._support(body.app)
-        if support is None:
-            versions = [s for s in self.config.apps if s.app.profile_id == body.app.profile_id]
-            status = (
-                ChannelStatus.UNSUPPORTED_VERSION
-                if versions
-                else ChannelStatus.UNSUPPORTED_APPLICATION_PROFILE
-            )
-            return self._refuse(state, number, body.app, status, now_ms)
-        if not _understood(body.params, support):
-            return self._refuse(state, number, body.app, ChannelStatus.UNSUPPORTED_VERSION, now_ms)
+        answer = answer_to(body.app, body.params, self.config.apps)
+        if answer.status != ChannelStatus.ACCEPTED:
+            return self._refuse(state, number, body.app, answer.status, now_ms)
         if self._active(state) >= self.config.max_open:
             return self._refuse(state, number, body.app, ChannelStatus.RESOURCE_LIMIT, now_ms)
-        reply = ChannelOpenReply(number, ChannelStatus.ACCEPTED, support.params)
+        reply = ChannelOpenReply(number, ChannelStatus.ACCEPTED, answer.params)
         channel = Channel(
-            number, body.app, ChannelPhase.OPEN, False, support.params, body.params, reply
+            number, body.app, ChannelPhase.OPEN, False, answer.params, body.params, reply
         )
         actions = (self._send(reply, FrameType.CHANNEL_OPEN_REPLY), Notify("channel_open", number))
         return Step(state._with(channel), actions)

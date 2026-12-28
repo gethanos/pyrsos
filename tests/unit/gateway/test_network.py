@@ -2,6 +2,7 @@
 """The gateway on the local network, by the operator's choice (decision 0146)."""
 
 import asyncio
+import contextlib
 import json
 import socket
 import sys
@@ -17,6 +18,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from pyrsos.gateway import network as module
 from pyrsos.gateway.__main__ import serve_app
+from pyrsos.gateway.api.app import create_app
 from pyrsos.gateway.config import ApiConfig, ConfigError, load_config
 from pyrsos.gateway.network import LocalOnly, Network, is_local, own_addresses
 from pyrsos.gateway.store import Store
@@ -188,3 +190,35 @@ def test_it_listens_anew_when_the_operator_chooses(store: Store) -> None:
         await asyncio.wait_for(serving, 10)
 
     asyncio.run(go())
+
+
+def test_a_long_message_on_the_event_stream_is_not_read(tmp_path: Path) -> None:
+    connect = pytest.importorskip("websockets.sync.client").connect
+    api, port = Api(tmp_path), free_port()
+
+    def ask(size: int) -> int:
+        with connect(f"ws://127.0.0.1:{port}/api/v1/events", proxy=None) as ws:
+            ws.send(json.dumps({"token": "x" * size}))
+            with contextlib.suppress(Exception):
+                ws.recv(timeout=10)
+            return int(ws.close_code)
+
+    async def go() -> None:
+        ended = asyncio.Event()
+        serving = asyncio.create_task(serve_app(create_app(api.gw), ApiConfig(port=port), (ended,)))
+        while not await asyncio.to_thread(listening, port):
+            await asyncio.sleep(0.05)
+        assert await asyncio.to_thread(ask, 1_000) == 4401  # read, and no token of ours
+        assert await asyncio.to_thread(ask, 100_000) == 1009  # too big to be read
+        ended.set()
+        await asyncio.wait_for(serving, 10)
+
+    try:
+        asyncio.run(go())
+    finally:
+        api.store.close()
+
+
+def listening(port: int) -> bool:
+    with socket.socket() as s:
+        return s.connect_ex(("127.0.0.1", port)) == 0

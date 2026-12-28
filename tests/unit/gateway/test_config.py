@@ -382,3 +382,9 @@ def test_qsy_is_off_until_the_operator_turns_it_on(tmp_path: Path) -> None:
             load_config(write(tmp_path, text + f"qsy = true\nqsy_ranges = {wrong}\n"))
     with pytest.raises(ConfigError, match=r"no effect without modem.qsy"):
         load_config(write(tmp_path, text + "qsy_ranges = [[14110000, 14120000]]\n"))
+
+
+def test_an_empty_callsign_is_an_error(tmp_path: Path) -> None:
+    text = '[station]\ncallsign = ""\n[radio]\nkind = "sim"\n[store]\npath = "g.sqlite3"\n'
+    with pytest.raises(ConfigError, match="station.callsign '' is not a valid wire callsign"):
+        load_config(write(tmp_path, text))

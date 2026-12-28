@@ -28,8 +28,11 @@ body:
         - label: 4. A poor band
         - label: 5. Restarts
         - label: 6. A station that is not there
-        - label: 7. Two tabs, sign out
+        - label: 7. The page closed
         - label: 8. Text
+        - label: 9. Answering
+        - label: Station setup with a radio
+        - label: A contact between two stations
   - type: dropdown
     id: result
     attributes:
@@ -44,4 +47,7 @@ body:
     id: notes
     attributes:
       label: What you noticed
-      description: What surprised you, what was unclear, what you would change. Successes help too.
+      description: >-
+        What surprised you, what was unclear, what you would change. Successes help too. After a
+        test with a radio, attach the station's report (TESTING.md, "Sending what happened").
+        This form is public: the report has the callsigns heard, and no text of messages.

@@ -3,13 +3,14 @@
 
     python -m pyrsos.gateway.report STATION_FILE
 
-It only reads, also while the gateway runs. No text of a message, token, key or store goes
-into it."""
+It changes no record, message or setting, and the gateway may go on running. No text of a
+message, token, key or store goes into it."""
 
 from __future__ import annotations
 
 import argparse
 import platform
+import re
 import sys
 import zipfile
 from collections.abc import Callable, Iterator, Sequence
@@ -21,7 +22,7 @@ from pyrsos.gateway.config import ConfigError, GatewayConfig, load_config
 from pyrsos.gateway.logs import build_info
 from pyrsos.gateway.radio.hamlib import Hamlib, HamlibError
 from pyrsos.gateway.record import record_path
-from pyrsos.gateway.store import Store, StoreError
+from pyrsos.gateway.store import Store, StoreError, StoreFailed
 
 
 def _hamlib() -> str:
@@ -42,16 +43,23 @@ def about(config: GatewayConfig, hamlib: Callable[[], str] = _hamlib) -> str:
         f"Hamlib: {hamlib()}",
     ]
     if config.store_path.exists():
-        with Store(config.store_path) as store:
-            dial_hz, mode = store.working_frequency()
-            transmit, receive = store.levels()
-            lines += [
-                f"frequency: {dial_hz} Hz, {mode}",
-                f"narrow signals only: {store.narrow_only()}",
-                f"transmit level: {_level(transmit, 'not checked')}",
-                f"receive level: {_level(receive, 'set by the gateway')}",
-            ]
+        try:
+            lines += _kept(config.store_path)
+        except (StoreError, StoreFailed) as e:  # it may be what the report is about
+            lines.append(f"store: {e}")
     return "\n".join(lines) + "\n"
+
+
+def _kept(path: Path) -> list[str]:
+    with Store(path) as store:
+        dial_hz, mode = store.working_frequency()
+        transmit, receive = store.levels()
+        return [
+            f"frequency: {dial_hz} Hz, {mode}",
+            f"narrow signals only: {store.narrow_only()}",
+            f"transmit level: {_level(transmit, 'not checked')}",
+            f"receive level: {_level(receive, 'set by the gateway')}",
+        ]
 
 
 def _level(percent: int | None, otherwise: str) -> str:
@@ -62,7 +70,10 @@ def files(config: GatewayConfig) -> Iterator[Path]:
     """The record and the log, each with its older parts."""
     for path in (record_path(config.store_path), config.log.path):
         if path is not None:
-            yield from sorted(p for p in path.parent.glob(path.name + "*") if p.is_file())
+            older = re.compile(re.escape(path.name) + r"(\.\d+)?")  # as the handlers name them
+            yield from sorted(
+                p for p in path.parent.glob("*") if older.fullmatch(p.name) and p.is_file()
+            )
 
 
 def write(config: GatewayConfig, folder: Path, hamlib: Callable[[], str] = _hamlib) -> Path:
@@ -70,8 +81,9 @@ def write(config: GatewayConfig, folder: Path, hamlib: Callable[[], str] = _haml
     when = SystemClock().utc_s()
     stamp = "" if when is None else datetime.fromtimestamp(when, UTC).strftime("-%Y%m%d-%H%M%S")
     path = folder / f"pyrsos-report-{config.callsign.replace('/', '-')}{stamp}.zip"
+    runs_on = about(config, hamlib)
     with zipfile.ZipFile(path, "x", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("about.txt", about(config, hamlib))
+        z.writestr("about.txt", runs_on)
         z.write(config.source, "station.toml")
         for file in files(config):
             z.write(file, file.name)
@@ -90,7 +102,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         config = load_config(args.station_file)
         folder = args.to or Path(args.station_file).resolve().parent
         path = write(config, folder)
-    except (ConfigError, StoreError, OSError) as e:
+    except (ConfigError, OSError) as e:
         print(f"report: {e}", file=sys.stderr)
         return 1
     if not any(files(config)):

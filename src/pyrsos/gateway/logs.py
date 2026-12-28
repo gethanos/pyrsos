@@ -47,7 +47,7 @@ def build_info() -> tuple[str, str]:
                 check=False,
             )
             commit = done.stdout.strip() if done.returncode == 0 else ""
-        except OSError:
+        except (OSError, subprocess.TimeoutExpired):
             commit = ""
     return version, commit or "unknown"
 

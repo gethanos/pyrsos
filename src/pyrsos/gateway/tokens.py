@@ -64,7 +64,7 @@ def _add(clients: Clients, config: GatewayConfig, path: str, name: str, role: st
 
 
 def _revoke(clients: Clients, name: str) -> int:
-    if clients.revoke(name) is None:
+    if not clients.revoke(name):
         print(f"tokens: no sign-in named {name}", file=sys.stderr)
         return 1
     print(f"Revoked the sign-in token for {name}.", file=sys.stderr)

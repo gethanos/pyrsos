@@ -147,7 +147,7 @@ def test_the_report_has_the_record_and_no_secret(
 ) -> None:
     monkeypatch.setattr(report, "about", lambda c, h: "about\n")
     path = station(tmp_path)
-    for name in ("g.record.jsonl", "g.record.jsonl.1", "g.log", "k.pem", "c.pem", "g.sqlite3"):
+    for name in ("g.record.jsonl", "g.record.jsonl.1", "g.log", "k.pem", "c.pem", "g.sqlite3", "g"):
         (tmp_path / name).write_text(name, encoding="utf-8")
     assert report.main([str(path)]) == 0
     printed = capsys.readouterr()
@@ -162,6 +162,15 @@ def test_the_report_has_the_record_and_no_secret(
             "station.toml",
         ]
     assert "No text of a message and no token is in it." in printed.err
+
+
+def test_a_log_named_like_the_store_does_not_bring_it_along(tmp_path: Path) -> None:
+    for name in ("g", "g.1", "g.12", "g.sqlite3", "g.sqlite3-wal", "g.record.jsonl"):
+        (tmp_path / name).write_text(name, encoding="utf-8")
+    config = load_config(station(tmp_path))
+    config = replace(config, log=replace(config.log, path=tmp_path / "g"))
+    packed = [p.name for p in report.files(config)]
+    assert packed == ["g.record.jsonl", "g", "g.1", "g.12"]
 
 
 def test_what_the_station_runs_on(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -181,3 +190,21 @@ def test_what_the_station_runs_on(tmp_path: Path, capsys: pytest.CaptureFixture[
         assert line in told
     assert report.main([str(tmp_path / "none.toml")]) == 1
     assert capsys.readouterr().err.startswith("report: ")
+
+
+def test_a_store_that_cannot_be_read_is_said_in_the_report(tmp_path: Path) -> None:
+    """The report is made all the same: the store may be what it is about."""
+    path = station(tmp_path)
+    (tmp_path / "g.sqlite3").write_bytes(b"not a database" * 100)
+    assert "store: cannot open the store" in report.about(load_config(path), lambda: "4.6.2")
+
+
+def test_a_report_that_fails_leaves_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fails(config: Any, hamlib: Any) -> str:
+        raise OSError("no space left")
+
+    monkeypatch.setattr(report, "about", fails)
+    assert report.main([str(station(tmp_path))]) == 1
+    assert not list(tmp_path.glob("*.zip"))

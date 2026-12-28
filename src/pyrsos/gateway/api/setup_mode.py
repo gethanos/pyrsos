@@ -74,7 +74,7 @@ from pyrsos.gateway.api.app import (
     _profile,
     _ui_file,
 )
-from pyrsos.gateway.api.auth import Client, new_token, token_hash
+from pyrsos.gateway.api.auth import HERE, Client, new_token, token_hash
 from pyrsos.gateway.api.local import refusal
 from pyrsos.gateway.config import ConfigError, GatewayConfig, load_config
 from pyrsos.gateway.logs import LOGGER
@@ -160,7 +160,7 @@ class SetupCode:
                 else:
                     log.warning("setup: wrong setup code (%d more allowed)", left)
                 raise HTTPException(403, CODE_WRONG)
-            if store.client_by_name(name) is not None:
+            if name == HERE or store.client_by_name(name) is not None:
                 raise HTTPException(409, NAME_TAKEN)
             token = new_token()
             store.client_add(name, "operator", token_hash(token), None)
@@ -320,7 +320,7 @@ def _json_body(request: Request) -> None:
 
 
 def create_setup_app(setup: SetupMode) -> FastAPI:
-    app = FastAPI(title="Pyrsos gateway, setup mode", docs_url=None, redoc_url=None)
+    app = FastAPI(title="Pyrsos gateway, setup mode", openapi_url=None)
     app.add_middleware(BodyLimit)
 
     @app.exception_handler(StoreFailed)

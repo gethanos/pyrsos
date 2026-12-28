@@ -55,7 +55,6 @@ from pyrsos.codec.frames import (
     ChannelClose,
     ChannelOpen,
     ChannelRequest,
-    ChannelResult,
     Datagram,
     LinkProbe,
     LinkProbeReply,
@@ -72,7 +71,7 @@ from pyrsos.codec.frames import (
     SessionReject,
     SessionRequest,
 )
-from pyrsos.codec.registry import Capability, ChannelStatus, FrameType
+from pyrsos.codec.registry import Capability, FrameType
 from pyrsos.codec.tlv import Tlv
 from pyrsos.link_api import AdapterCapabilities, LinkFrame
 from pyrsos.state import (
@@ -186,6 +185,7 @@ from pyrsos.state import (
     WantToSend,
     WithdrawControl,
     WithdrawQueued,
+    answer_to,
 )
 from pyrsos.state.records import ACK_INITIAL_MS
 from pyrsos.transport.antireplay import DiscoveryReplay, ReplayWindow, Verdict
@@ -1372,14 +1372,8 @@ class StationRuntime:
     def _acceptance(self, session: Session) -> AcceptRequest:
         request = session.state.request
         assert request is not None
-        results = []
-        for channel in request.channels:
-            support = next((a for a in self.cfg.apps if a.app == channel.app), None)
-            if support is None:
-                results.append(ChannelResult(ChannelStatus.UNSUPPORTED_APPLICATION_PROFILE, ()))
-            else:
-                results.append(ChannelResult(ChannelStatus.ACCEPTED, support.params))
-        return AcceptRequest(self._fresh_half(session.peer, initiator=False), tuple(results))
+        results = tuple(answer_to(c.app, c.params, self.cfg.apps) for c in request.channels)
+        return AcceptRequest(self._fresh_half(session.peer, initiator=False), results)
 
     def _session_up(self, session: Session) -> None:
         state = session.state

@@ -50,6 +50,8 @@ class Clients:
     _here: Client | None = None
 
     def known(self, token: str) -> Client | None:
+        if not token.isascii():  # no token of ours, and not always text that can be encoded
+            return None
         if self._here is not None and secrets.compare_digest(token.encode(), self._token.encode()):
             return self._here
         found = self.store.client_by_token(token_hash(token)) if token else None
@@ -71,13 +73,11 @@ class Clients:
         done = name != HERE and self.store.client_issue(name, role, token_hash(token))
         return token if done else None
 
-    def revoke(self, name: str) -> int | None:
-        """The number of the client whose token stops working; None if there is none."""
-        found = next((c for c in self.others() if c.name == name), None)
-        if found is None:
-            return None
-        self.store.client_revoke(name)
-        return found.id
+    def revoke(self, name: str) -> bool:
+        """The client's token stops working, on its open event streams too; False if there
+        is no such client."""
+        found = any(c.name == name for c in self.others())
+        return found and self.store.client_revoke(name)
 
     def others(self) -> list[Client]:
         """The clients with a token of their own that works."""

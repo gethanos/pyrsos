@@ -189,9 +189,10 @@ class SoundDevice:
         self._running = False
         if self._watch is not None:
             self._watch.cancel()
-        thread, self._thread = self._thread, None
-        if thread is not None:  # one that hangs in the driver closes the card if it returns
-            await asyncio.to_thread(thread.join, 1.0)
+        if self._thread is None:  # it was never started, so nothing else closes the card
+            self._close_streams()
+        else:  # one that hangs in the driver closes the card if it returns
+            await asyncio.to_thread(self._thread.join, 1.0)
 
     def _run(self) -> None:
         reason: str | None = None
@@ -210,6 +211,8 @@ class SoundDevice:
 
     def _close_streams(self) -> None:
         with self._lock:
+            if self._closed:
+                return
             self._closed = True
             self.playback.close()
         self.capture.close()
