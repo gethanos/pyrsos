@@ -42,3 +42,7 @@ Windows, with a pipe in place of a port.
   is killed and when the cable is pulled is not known. Until it is measured, a station on Windows is not to be used with a radio.
 - Hamlib before 4.6 speaks UDP to a radio of the Icom family at such an address, the G90 among them, and does not reach it this way.
 - No sound yet: a station on Windows has no modem on a radio.
+
+*Added since: a G90 was tried on Windows 10 (docs/radios/xiegu-g90.md). Its CH340 driver kept RTS and DTR low when the port was opened
+and closed, and gave them back when read. With PTT by RTS the radio returned to receive at once when the gateway's process was killed,
+and when the USB cable was pulled. Other radios and other drivers are not tried.*

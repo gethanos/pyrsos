@@ -137,3 +137,21 @@ These with the radio set to 10 W and the card at 3 percent. The check of the tra
 ## SV1TEU, 2026-12-27: received with an SDR
 
 - The G90's calls, in C54 on 14.113 MHz and in DATAC4 on 10.1295 MHz, were decoded with an RTL-SDR V4 near the antenna.
+
+## SV1TEU, 2026-12-28: on Windows
+
+- Windows 10 (build 19045), Hamlib 4.7.1, the DE-19 interface: one USB cable for its CH340 serial bridge (COM3) and its C-Media USB
+  sound card, on the same hub inside. The radio in U-D on 14.113 MHz, PTT by RTS. Pyrsos: `main` at be346e3, its port and PTT run by a
+  check program and not by the gateway. No sound was played.
+
+| Step | Result |
+|---|---|
+| The interface found | Serial port and sound card paired |
+| Port opened and closed, three times | No transmission; RTS and DTR read low |
+| PTT for 2 s, `rigctld` running | Transmitted, returned to receive, read back released |
+| Process killed while keyed | Returned to receive at once |
+| USB cable pulled while keyed | Returned to receive at once; the loss was noticed. Put back, the port was found again |
+
+- While the radio was keyed by RTS, `rigctld` answered that it was not transmitting. For PTT by RTS the state of the line is what
+  confirms the release; the radio's answer by CAT adds nothing to it here.
+- Only PTT by RTS was tried.
