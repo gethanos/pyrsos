@@ -135,7 +135,8 @@ MIGRATIONS: dict[int, str] = {
     ALTER TABLE beacons ADD COLUMN last INTEGER
     """,
     14: """
-    -- Whether the gateway looks for a newer version once a day (decision 0149); no row: no
+    -- Whether the gateway looks for a newer version once a day (decision 0149); no row:
+    -- never chosen, so it does
     CREATE TABLE newer_version (
         only        INTEGER PRIMARY KEY CHECK (only = 1),
         daily       INTEGER NOT NULL

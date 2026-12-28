@@ -618,8 +618,8 @@ def create_app(gw: Gateway) -> FastAPI:
 
     @app.get("/api/v1/newer")
     async def newer_version(c: Operator) -> dict[str, Any]:
-        """Whether there is a newer Pyrsos, as far as is known; the look of the day, if the
-        operator wants one, takes place here (decision 0149)."""
+        """Whether there is a newer Pyrsos, as far as is known; the look of the day takes
+        place here, unless the operator has turned it off (decision 0149)."""
         await newer().look_if_due()
         return newer().view()
 

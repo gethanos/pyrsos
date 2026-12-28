@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Whether there is a newer Pyrsos (decision 0149).
 
-The gateway asks only when an operator presses the button, or once a day if he has turned
-that on. It asks GitHub for the list of releases and says nothing about the station. It
+The gateway asks once a day until the operator turns that off, and when he presses the
+button. It asks GitHub for the list of releases and says nothing about the station. It
 installs nothing."""
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ class Newer:
             await self._look()
 
     async def look_if_due(self) -> None:
-        """The look of the day, if the operator wants one."""
+        """The look of the day, unless the operator has turned them off."""
         async with self._one:
             if self._store.looks_daily() and self._due():
                 await self._look()

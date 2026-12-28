@@ -219,10 +219,9 @@ def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
                 page.locator("#statusresult", has_text="Recovered").wait_for(timeout=30_000)
                 page.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
                 assert page.is_hidden("#statusactions")
-                # A newer version: it looks when asked, so nothing is known yet.
-                page.locator("#newerbutton").wait_for(timeout=10_000)
-                assert page.inner_text("#newertext") == "" and page.is_hidden("#newerpill")
-                assert not page.is_checked("#newerdaily")
+                # It looks for a newer version, and works whether it gets an answer or not.
+                page.locator("#newerbutton").wait_for(timeout=30_000)
+                assert page.is_checked("#newerdaily")
                 page.click("#statusclose")
                 # No modem yet: the page says so, and offers no session or message
                 # to send, rather than an error when one is tried.
