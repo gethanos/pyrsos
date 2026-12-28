@@ -3,6 +3,7 @@
 and connection test (Guide 4.1; decision 0085)."""
 
 import asyncio
+import os
 import sys
 import time
 from collections.abc import Awaitable, Callable
@@ -307,6 +308,24 @@ def test_the_real_rigctld_with_hamlibs_dummy_radio() -> None:
             await client.close()
             await process.stop()
         assert not process.running
+
+    run(go)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no process groups like these")
+@needs_hamlib
+def test_ctrl_c_in_the_terminal_does_not_reach_rigctld() -> None:
+    # The terminal sends it to the gateway's process group. rigctld would close its
+    # connection, and the radio's PTT by CAT could not be released any more.
+    async def go() -> None:
+        process = dummy()
+        client = await process.start()
+        try:
+            assert process._process is not None
+            assert os.getpgid(process._process.pid) != os.getpgid(0)
+        finally:
+            await client.close()
+            await process.stop()
 
     run(go)
 

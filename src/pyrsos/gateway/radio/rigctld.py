@@ -7,7 +7,9 @@
 - ``RigctldProcess`` starts one ``rigctld`` on the loopback address and waits
   until it answers. On Linux the kernel ends it when the process that started
   it dies, however that process ends, so a gateway killed with SIGKILL leaves
-  no ``rigctld`` behind (decision 0089, point 10).
+  no ``rigctld`` behind (decision 0089, point 10). It runs in a session of its
+  own, so that Ctrl-C in the gateway's terminal ends only the gateway, which still
+  needs it to unkey a radio with PTT by CAT.
 - ``OwnedRadio`` opens the radio's serial port as the gateway owns it, relays
   it to a pseudo-terminal, starts ``rigctld`` on that terminal and switches off
   Hamlib's PTT cache (a setting of ``rigctld``, not of the radio), so that PTT
@@ -238,6 +240,7 @@ class RigctldProcess:
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
                 preexec_fn=_ends_with(os.getpid()),
+                start_new_session=True,
             )
         except FileNotFoundError:
             raise RigctldError(f"{self.program} was not found: {INSTALL}") from None

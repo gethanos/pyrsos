@@ -114,3 +114,6 @@ connection manager predated 0087: it restarted `rigctld` alone and read PTT to c
       the port is closed, but it stays until it is stopped.
 
 *Changed after point 10: on Linux `rigctld` is started with a parent-death signal, so the kernel ends it when the process that started it dies, SIGKILL included.*
+
+*Added since: `rigctld` runs in a session of its own. Ctrl-C in a terminal goes to every program started from it: `rigctld`
+closed its connection, and with PTT by CAT the gateway could not unkey the radio. Shown with Hamlib 4.5.5 and an emulated radio.*
