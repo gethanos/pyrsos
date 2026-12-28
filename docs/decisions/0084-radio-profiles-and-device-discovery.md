@@ -66,3 +66,5 @@
     refused to viewers and users.
 
 *Changed in 0091: `verified_by` names who ran the radio-side procedure in TESTING.md, with the results in `docs/radios/`.*
+
+*Changed in 0152: discovery works on Windows too.*

@@ -41,7 +41,6 @@ import asyncio
 import contextlib
 import logging
 import math
-import sys
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -80,6 +79,7 @@ from pyrsos.gateway.radio.discovery import (
     SerialPort,
     SoundCard,
     discover,
+    supported,
 )
 from pyrsos.gateway.radio.profiles import RadioProfile, load_profiles
 from pyrsos.gateway.sound.cards import card_title
@@ -854,11 +854,11 @@ def create_app(gw: Gateway) -> FastAPI:
     @app.get("/api/v1/radio/devices")
     async def radio_devices(c: Operator) -> dict[str, Any]:
         """The USB serial ports and sound cards present, and the radios they make,
-        each with the profiles its USB identity suggests. Discovery reads Linux
-        sysfs; elsewhere ``supported`` is false and the lists are empty."""
+        each with the profiles its USB identity suggests. On Linux and
+        Windows; elsewhere ``supported`` is false and the lists are empty."""
         found = gw.find_devices()
         return {
-            "supported": sys.platform == "linux",
+            "supported": supported(),
             "serial": [_port(p) for p in found.serial],
             "audio": [_card(a) for a in found.audio],
             "radios": [_candidate(r) for r in found.radios],
