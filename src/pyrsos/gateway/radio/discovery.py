@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Finding the station's serial ports and sound cards on Linux and pairing them
-(Guide 4.1; decision 0084).
+"""Finding the station's serial ports and sound cards and pairing them (Guide 4.1;
+decision 0084).
 
 Devices are listed by stable identity, never by names like ``/dev/ttyUSB0``
-that change with the order of plugging in:
+that change with the order of plugging in. On Linux, and on Windows as ``windows.py``
+says:
 
 - a serial port by its ``/dev/serial/by-id`` link, which udev builds from the USB
   vendor, product, serial number and interface;
@@ -27,14 +28,15 @@ operator confirms.
 **Models.** The radio's USB identity suggests profiles (``profiles.suggest``);
 the radio then identifies itself through Hamlib and the operator confirms.
 
-Everything is read from ``sysfs`` under a root directory, so tests build a tree
-of files and the same code reads it.
+On Linux everything is read from ``sysfs`` under a root directory, so tests build a
+tree of files and the same code reads it.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,9 +65,11 @@ class UsbDevice:
 
 @dataclass(frozen=True, slots=True)
 class SerialPort:
-    id: str  # the /dev/serial/by-id link, or the kernel device when udev made none
+    # The /dev/serial/by-id link, or the kernel device when udev made none; on Windows
+    # the instance ID.
+    id: str
     name: str  # the USB serial number or product name, for the station file
-    device: str  # "/dev/ttyUSB0": changes between plug-ins, shown for reference
+    device: str  # "/dev/ttyUSB0", "COM5": changes between plug-ins, shown for reference
     usb: UsbDevice
     interface: int | None
     stable: bool  # False when no by-id link exists and id is the kernel device
@@ -74,7 +78,7 @@ class SerialPort:
 @dataclass(frozen=True, slots=True)
 class SoundCard:
     id: str  # "usb-" and the USB position
-    name: str  # the ALSA card ID, such as "CODEC"
+    name: str  # the ALSA card ID, such as "CODEC"; on Windows what the device calls itself
     number: int  # the ALSA card number: changes between plug-ins, shown for reference
     usb: UsbDevice
     capture: bool
@@ -245,10 +249,19 @@ def pair(
     return tuple(radios)
 
 
+def supported() -> bool:
+    """Whether ``discover`` can find anything on this system."""
+    return sys.platform in ("linux", "win32")
+
+
 def discover(profiles: Mapping[str, RadioProfile], root: Path = Path("/")) -> Discovery:
     """Every USB serial port and sound card present, and the radios they make."""
-    ports = serial_ports(root)
-    cards = sound_cards(root)
+    if sys.platform == "win32":
+        from pyrsos.gateway.radio import windows
+
+        ports, cards = windows.serial_ports(), windows.sound_cards()
+    else:
+        ports, cards = serial_ports(root), sound_cards(root)
     return Discovery(ports, cards, pair(ports, cards, profiles))
 
 
@@ -263,4 +276,5 @@ __all__ = [
     "pair",
     "serial_ports",
     "sound_cards",
+    "supported",
 ]

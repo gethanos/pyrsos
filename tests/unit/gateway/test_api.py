@@ -456,7 +456,7 @@ def test_the_devices_found_with_their_suggested_models(api: Api) -> None:
         (port,), (card,), (RadioCandidate(hub, (port,), card, ("icom-ic7300",)),)
     )
     body = api.http.get("/api/v1/radio/devices", headers=api.h("operator")).json()
-    assert body["supported"] == (sys.platform == "linux")
+    assert body["supported"] == (sys.platform in ("linux", "win32"))
     assert body["radios"] == [
         {
             "usb_path": "1-2.1",

@@ -20,8 +20,8 @@ the gateway keeps the port and its lines:
   exclusive use (``TIOCEXCL``), so a later open by another program fails, until
   the gateway closes it. A process run as root is not stopped by it.
 
-Linux only, like discovery (decision 0084): the pseudo-terminal and the line
-controls are POSIX and Linux interfaces.
+Linux only: the pseudo-terminal and the line controls are POSIX and Linux
+interfaces. On Windows no port is opened (decision 0152).
 """
 
 from __future__ import annotations
@@ -165,6 +165,8 @@ class SerialPort:
         the first action, takes it for exclusive use, refuses it if another
         process opened it in between, sets it up and confirms ``HUPCL``; raises
         PortError, leaving nothing open."""
+        if sys.platform == "win32":
+            raise PortError("Pyrsos does not use a real radio on Windows yet")
         holder = holder_of(self.path)
         if holder is not None:
             raise PortError(f"{self.path} is in use by {holder}; close that program first")
