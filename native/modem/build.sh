@@ -4,7 +4,7 @@
 # script; nothing is fetched but the compiler below, and that only for --shipped.
 #
 #   sh native/modem/build.sh OUTPUT.so
-#       for this computer, with its own compiler ($CC, else cc). Then
+#       for this computer with Linux, by its own compiler ($CC, else cc). Then
 #       export PYRSOS_CODEC2=OUTPUT.so
 #   sh native/modem/build.sh --shipped DIRECTORY
 #       the libraries that come with Pyrsos, for every platform, byte for byte.
@@ -15,11 +15,12 @@
 # codec2/ holds the files of codec2 1.3.0 that the library needs, unchanged;
 # codec2.patch holds what Pyrsos changes in them.
 set -eu
-export LC_ALL=C # the order of the files
+export LC_ALL=C             # the order of the files
+export SOURCE_DATE_EPOCH=1  # the time that a library for Windows says it was made
 REPOSITORY=https://github.com/drowe67/codec2.git
 COMMIT=78bad410515690eac071865dd564f1cf1c44f8db # tag 1.3.0
 COMPILER=ziglang==0.13.0
-PLATFORMS="x86_64 aarch64"
+PLATFORMS="x86_64 aarch64" # of Linux
 
 usage() {
     sed -n 's/^#   sh /usage: sh /p' "$0" >&2
@@ -43,19 +44,20 @@ if [ "$1" = --upstream ]; then
     exit
 fi
 
-cp "$here"/codec2/*.[ch] "$here"/*.[ch] "$work"
+cp "$here"/codec2/*.[ch] "$here"/*.[ch] "$here"/exports.def "$work"
 patch -s -p1 -d "$work" <"$here/codec2.patch"
 mkdir "$work/codec2"
 : >"$work/codec2/version.h" # codec2's build makes it; nothing here reads it
 # Nothing else is visible, so that no other library in the process takes its place.
 echo '{ global: pyrsos_modem_*; local: *; };' >"$work/exports"
+ELF="-fPIC -Wl,-z,defs -Wl,--version-script=exports"
 
 compile() { # OUTPUT COMPILER...: from inside the directory, so that no path gets in
     output=$1
     shift
-    (cd "$work" && "$@" -shared -fPIC -std=gnu11 -O3 -ffp-contract=off -w \
+    (cd "$work" && "$@" -shared -std=gnu11 -O3 -ffp-contract=off -w \
         -fvisibility=hidden -ffunction-sections -fdata-sections -Wl,--gc-sections \
-        -Wl,-z,defs -Wl,--version-script=exports -s -D_GNU_SOURCE -UNDEBUG -DGIT_HASH=__FILE__ \
+        -s -D_GNU_SOURCE -UNDEBUG -DGIT_HASH=__FILE__ \
         -DFREEDV_MODE_EN_DEFAULT=0 -DFREEDV_MODE_DATA_CUSTOM_EN=1 \
         -I. -o "$work/library" ./*.c -lm)
     cp "$work/library" "$output"
@@ -68,10 +70,14 @@ if [ "$1" = --shipped ]; then
     for platform in $PLATFORMS; do
         compile "$2/pyrsos-modem-linux-$platform.so" \
             uvx -q --from "$COMPILER" python -m ziglang cc \
-            -target "$platform-linux-gnu.2.17" -mcpu=baseline
+            -target "$platform-linux-gnu.2.17" -mcpu=baseline $ELF
     done
+    # Under Python's names for 64-bit Windows; exports.def says what is visible there.
+    compile "$2/pyrsos-modem-win32-AMD64.dll" \
+        uvx -q --from "$COMPILER" python -m ziglang cc \
+        -target x86_64-windows-gnu -mcpu=baseline ./exports.def
 else
     [ $# -eq 1 ] || usage
     # shellcheck disable=SC2086 # CC may hold options
-    compile "$1" ${CC:-cc}
+    compile "$1" ${CC:-cc} $ELF
 fi

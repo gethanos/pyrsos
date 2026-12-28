@@ -1,0 +1,13 @@
+; SPDX-License-Identifier: AGPL-3.0-or-later
+; What the library shows to a process on Windows: the functions of pyrsos_modem.c.
+EXPORTS
+    pyrsos_modem_interface
+    pyrsos_modem_open
+    pyrsos_modem_close
+    pyrsos_modem_payload_bytes
+    pyrsos_modem_burst_samples
+    pyrsos_modem_modulate
+    pyrsos_modem_samples_needed
+    pyrsos_modem_receive
+    pyrsos_modem_in_burst
+    pyrsos_modem_snr_db

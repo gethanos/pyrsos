@@ -72,18 +72,27 @@ def test_a_payload_of_another_size_is_refused() -> None:
         Codec2().modem(DatacMode.DATAC3).modulate(b"short")
 
 
+@pytest.mark.parametrize(
+    ("system", "machine", "name"),
+    [
+        ("linux", "aarch64", "pyrsos-modem-linux-aarch64.so"),
+        ("linux", "x86_64", "pyrsos-modem-linux-x86_64.so"),
+        ("win32", "AMD64", "pyrsos-modem-win32-AMD64.dll"),
+    ],
+)
 def test_the_library_is_the_one_that_came_for_this_platform(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, system: str, machine: str, name: str
 ) -> None:
+    assert (binding.SHIPPED / name).exists()
     monkeypatch.delenv("PYRSOS_CODEC2", raising=False)
     monkeypatch.setattr(binding, "SHIPPED", tmp_path)
-    monkeypatch.setattr(binding.sys, "platform", "linux")
-    monkeypatch.setattr(binding.platform, "machine", lambda: "aarch64")
+    monkeypatch.setattr(binding.sys, "platform", system)
+    monkeypatch.setattr(binding.platform, "machine", lambda: machine)
     monkeypatch.setattr(binding, "_64_BIT", True)
     assert library_path() is None
-    with pytest.raises(Codec2Error, match="no modem library for linux on aarch64"):
+    with pytest.raises(Codec2Error, match=f"no modem library for {system} on {machine}"):
         Codec2()
-    shipped = tmp_path / "pyrsos-modem-linux-aarch64.so"
+    shipped = tmp_path / name
     shipped.touch()
     assert library_path() == str(shipped)
     monkeypatch.setattr(binding, "_64_BIT", False)  # a 32-bit system on a 64-bit kernel

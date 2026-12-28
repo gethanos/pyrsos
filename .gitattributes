@@ -3,3 +3,4 @@
 native/modem/codec2/** -text linguist-vendored
 native/modem/codec2.patch -text
 *.so binary
+*.dll binary
