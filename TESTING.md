@@ -115,7 +115,7 @@ should end with "PTT released and read back released".
 If the program dies while the radio transmits: with PTT on RTS or DTR, the line drops when the
 program ends, however it ends, and the radio returns to receive. With PTT by CAT, nothing on the
 computer can unkey the radio once the program is gone; only its time-out timer or its power switch
-ends it. If your cable keys the radio on RTS, prefer `ptt = "rts"` in the station file.
+ends it. If your cable keys the radio on RTS, choose **RTS** as the PTT method in setup.
 
 To run the gateway again later (it runs until Ctrl-C):
 
@@ -124,6 +124,9 @@ uv run python -m pyrsos.gateway ~/pyrsos-station.toml
 ```
 
 It prints what to open and how. On that computer, or through an SSH tunnel to it, the page needs no sign-in.
+
+**Status**, **Check for a newer version** says whether there is a newer release, and how to update. The gateway looks for
+one only when you press it, or once a day if you turn that on. It sends nothing about your station.
 
 ### Other devices
 

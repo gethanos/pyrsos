@@ -14,12 +14,18 @@ one for this run of the gateway, which is in memory only (``Clients.here``).
 from __future__ import annotations
 
 import hashlib
+import logging
 import secrets
 from dataclasses import dataclass, field
 
-from pyrsos.gateway.store import Store
+from pyrsos.codec.clock import Clock
+from pyrsos.gateway.clock import SystemClock
+from pyrsos.gateway.store import Store, StoreFailed
 
 ROLES = ("viewer", "user", "operator")
+log = logging.getLogger("pyrsos.gateway")
+
+HOUR_MS = 3_600_000
 HERE = "this computer"  # the client whose token is not stored
 
 
@@ -46,6 +52,8 @@ class Clients:
     """Who may use the gateway, and with which token."""
 
     store: Store
+    clock: Clock = field(default_factory=SystemClock)
+    _used_ms: dict[int, int] = field(default_factory=dict)  # when the store last heard of it
     _token: str = field(default_factory=new_token, repr=False)  # of this computer's page
     _here: Client | None = None
 
@@ -55,7 +63,21 @@ class Clients:
         if self._here is not None and secrets.compare_digest(token.encode(), self._token.encode()):
             return self._here
         found = self.store.client_by_token(token_hash(token)) if token else None
-        return None if found is None else Client(*found)
+        if found is None:
+            return None
+        self._used(found[0])
+        return Client(*found)
+
+    def _used(self, client: int) -> None:
+        """Kept once an hour, so that an operator can tell which devices are in use."""
+        now, last = self.clock.monotonic_ms(), self._used_ms.get(client)
+        if last is not None and now - last < HOUR_MS:
+            return
+        self._used_ms[client] = now
+        try:
+            self.store.client_used(client, self.clock.utc_s())
+        except StoreFailed:  # the device may go on
+            log.warning("the store failed: when a device was last used is not kept")
 
     def here(self) -> str:
         """The token of this run for the page on this computer, an operator's. Its client is
@@ -70,7 +92,9 @@ class Clients:
         """A new token, returned once; None if the name is in use. A name whose token was
         revoked can be used again."""
         token = new_token()
-        done = name != HERE and self.store.client_issue(name, role, token_hash(token))
+        done = name != HERE and self.store.client_issue(
+            name, role, token_hash(token), self.clock.utc_s()
+        )
         return token if done else None
 
     def revoke(self, name: str) -> bool:

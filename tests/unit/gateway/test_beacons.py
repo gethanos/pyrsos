@@ -33,6 +33,7 @@ from tests.unit.gateway.test_api import Api
 from tests.unit.gateway.test_txcontrol import SlowRadio, loop_controller
 
 MINUTE = 60_000
+OFF = {"on": False, "waiting": False, "missed": False, "next_s": None, "last": None}
 
 
 class Seen:
@@ -42,7 +43,8 @@ class Seen:
         self.path = tmp_path / "a.sqlite3"
         self.start()
 
-    def start(self) -> None:
+    def start(self, utc_s: int = 1_800_000_000) -> None:
+        """A run of the gateway; the computer's clock says ``utc_s`` as it begins."""
         self.sim = Simulation(148)
         self.b = runtime_station(self.sim, config(B)).runtime
         self.b.start()
@@ -50,6 +52,7 @@ class Seen:
             A, Capability.DATAGRAM, 1, (LinkProfiles((SIM,)),), shortest_ms=SHORTEST_MS
         )
         self.a = runtime_station(self.sim, dataclasses.replace(config(A), beacon=beacon))
+        self.a.runtime.clock.utc_base_s = utc_s  # type: ignore[attr-defined]
         self.store = Store(self.path)
         im = ImService(self.a.runtime, self.store)
         cfg = GatewayConfig(A, RadioConfig("sim"), self.path)
@@ -77,7 +80,7 @@ def seen(tmp_path: Path):  # type: ignore[no-untyped-def]
 def test_a_station_sends_none_until_the_operator_says_so(seen: Seen) -> None:
     seen.run(60)
     assert seen.sent() == [] and seen.b.presence.known(seen.b.now()) == []
-    assert seen.gw.beaconing().view() == {"on": False, "waiting": False, "next_s": None}
+    assert seen.gw.beaconing().view() == OFF
 
 
 def test_the_first_goes_out_soon_and_the_next_ones_ten_minutes_apart(seen: Seen) -> None:
@@ -156,9 +159,13 @@ def test_one_that_was_not_sent_is_tried_again_within_minutes(
     runtime._drain()
     monkeypatch.undo()
     next_s = seen.gw.beaconing().view()["next_s"]
-    assert not seen.gw.beaconing().view()["waiting"] and next_s < 120
+    view = seen.gw.beaconing().view()
+    assert not view["waiting"] and view["missed"] and view["last"] is None and next_s < 120
     seen.run(3)
     assert len(seen.sent()) == 1
+    view = seen.gw.beaconing().view()
+    began = 1_800_000_000 + seen.sent()[0] // 1000
+    assert not view["missed"] and began <= view["last"] <= began + 5  # when it was over
 
 
 def test_the_choice_holds_over_a_restart(seen: Seen) -> None:
@@ -172,6 +179,40 @@ def test_the_choice_holds_over_a_restart(seen: Seen) -> None:
     seen.store.close()
     seen.start()
     assert not seen.gw.beaconing().view()["on"]
+
+
+@pytest.mark.parametrize(
+    ("off_s", "earliest", "latest"),
+    [(20, 9, 12), (300, 4, 7), (3600, 2, 4), (-86_400, 10, 12)],
+    ids=["at once", "after five minutes", "after an hour", "with a clock that went back"],
+)
+def test_a_restart_does_not_bring_the_next_one_nearer(
+    seen: Seen, off_s: int, earliest: int, latest: int
+) -> None:
+    seen.choose(True)
+    seen.run(2)
+    while not seen.sent():
+        seen.run(0.1)
+    now = seen.a.runtime.clock.utc_s()
+    assert now is not None and seen.store.last_beacon() is not None
+    seen.store.close()
+    seen.start(now + off_s)
+    for on in (False, True):  # nor does the switch
+        seen.choose(on)
+    seen.run(latest + 1)
+    assert earliest * MINUTE <= seen.sent()[0] <= latest * MINUTE
+
+
+def test_a_beacon_is_sent_although_the_store_fails(
+    seen: Seen, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def fails(utc_s: int | None) -> None:
+        raise StoreFailed("set_last_beacon: disk I/O error")
+
+    monkeypatch.setattr(seen.store, "set_last_beacon", fails)
+    seen.choose(True)
+    seen.run(30)
+    assert len(seen.sent()) >= 2 and "last beacon is not kept" in caplog.text
 
 
 def test_a_store_that_fails_changes_nothing(seen: Seen, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -198,7 +239,7 @@ def test_only_an_operator_turns_them_on(seen: Seen, caplog: pytest.LogCaptureFix
             "POST" if body else "GET", "/api/v1/beacon", headers=headers[role], json=body or None
         )
 
-    assert ask("viewer").json() == {"on": False, "waiting": False, "next_s": None}
+    assert ask("viewer").json() == OFF
     assert ask("viewer", on=True).status_code == ask("user", on=True).status_code == 403
     assert ask("operator", on="yes").status_code == 422
     with caplog.at_level(logging.INFO):

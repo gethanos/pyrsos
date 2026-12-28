@@ -76,6 +76,7 @@ from pyrsos.gateway.api.app import (
 )
 from pyrsos.gateway.api.auth import HERE, Client, new_token, token_hash
 from pyrsos.gateway.api.local import refusal
+from pyrsos.gateway.clock import SystemClock
 from pyrsos.gateway.config import ConfigError, GatewayConfig, load_config
 from pyrsos.gateway.logs import LOGGER
 from pyrsos.gateway.ptt_test import ptt_test
@@ -163,7 +164,7 @@ class SetupCode:
             if name == HERE or store.client_by_name(name) is not None:
                 raise HTTPException(409, NAME_TAKEN)
             token = new_token()
-            store.client_add(name, "operator", token_hash(token), None)
+            store.client_add(name, "operator", token_hash(token), SystemClock().utc_s())
             self.spent = True
             log.info("setup: the setup code was claimed by client %r (operator)", name)
             return token

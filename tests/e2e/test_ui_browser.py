@@ -852,11 +852,13 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
         a.locator("#beacontext", has_text="beacon").wait_for(timeout=10_000)
         assert a.is_checked("#beacons")
         a.uncheck("#beacons")
-        a.locator("#beacontext", has_text="Others see this station only when").wait_for(
+        a.locator("#beacontext", has_text="The radio sends a short beacon by itself").wait_for(
             timeout=10_000
         )
         a.check("#beacons")
-        a.locator("#beacontext", has_text="The next beacon goes out in").wait_for(timeout=10_000)
+        a.locator("#beacontext", has_text=re.compile("^(Last|Next|A) beacon")).wait_for(
+            timeout=10_000
+        )
 
         a.click("#statusbutton")
         a.locator("#status[open]").wait_for(timeout=10_000)

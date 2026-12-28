@@ -15,9 +15,10 @@ from starlette.websockets import WebSocketDisconnect
 
 from pyrsos.gateway.api import app as app_module
 from pyrsos.gateway.api.app import create_app
-from pyrsos.gateway.api.auth import HERE, Clients
+from pyrsos.gateway.api.auth import HERE, HOUR_MS, Clients, token_hash
 from pyrsos.gateway.api.local import of_this_user
 from pyrsos.gateway.store import Store, StoreFailed
+from tests.manual_clock import ManualClock
 from tests.unit.gateway.test_api import Api
 
 HOME = "http://127.0.0.1:8080"
@@ -121,7 +122,9 @@ def test_an_operator_makes_and_revokes_the_tokens_of_other_devices(api: Api) -> 
     assert made.status_code == 201 and token.startswith("pyr_")
     assert api.http.post("/api/v1/clients", headers=operator, json=add).status_code == 409
     listed = api.http.get("/api/v1/clients", headers=operator).json()
-    assert listed["clients"][-1] == {"name": "phone", "role": "operator"}
+    phone = listed["clients"][-1]
+    assert (phone["name"], phone["role"], phone["used"]) == ("phone", "operator", None)
+    assert phone["made"] is not None
     assert listed["network"] is None and token not in str(listed)
     ended: list[int] = []
 
@@ -213,3 +216,34 @@ def test_only_an_operator_sees_or_makes_tokens(api: Api) -> None:
         assert (
             api.http.post("/api/v1/clients", headers=api.h("operator"), json=bad).status_code == 422
         )
+
+
+def test_the_operator_sees_which_devices_are_in_use(tmp_path: Path) -> None:
+    clock = ManualClock(utc=1_800_000_000)
+    with Store(tmp_path / "s.sqlite3") as store:
+        store.client_add("old", "operator", token_hash("old one"), None)  # before times were kept
+        clients = Clients(store, clock)
+        token = clients.issue("phone", "user")
+        assert token is not None and clients.known("wrong") is None
+        assert store.client_times() == {"old": (None, None), "phone": (1_800_000_000, None)}
+        for ms in (0, 60_000, HOUR_MS):  # written once an hour, not with each request
+            clock.advance(ms)
+            clock.utc = 1_800_000_000 + clock.now_ms // 1000
+            assert clients.known(token) is not None
+            seen = store.client_times()["phone"][1]
+            assert seen == 1_800_000_000 + (0 if clock.now_ms < HOUR_MS else clock.now_ms // 1000)
+        assert clients.revoke("phone") and clients.issue("phone", "user")
+        assert store.client_times()["phone"][1] is None  # it is another device's token now
+
+
+def test_a_device_comes_in_although_the_store_cannot_note_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fails(client: int, utc_s: int | None) -> None:
+        raise StoreFailed("client_used: database or disk is full")
+
+    with Store(tmp_path / "s.sqlite3") as store:
+        clients = Clients(store)
+        token = clients.issue("phone", "user")
+        monkeypatch.setattr(store, "client_used", fails)
+        assert token is not None and clients.known(token) is not None

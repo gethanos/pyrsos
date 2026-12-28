@@ -130,4 +130,20 @@ MIGRATIONS: dict[int, str] = {
         sent        INTEGER NOT NULL
     )
     """,
+    13: """
+    -- When the last one was on the air, UTC Unix seconds; NULL: none yet, or unknown
+    ALTER TABLE beacons ADD COLUMN last INTEGER
+    """,
+    14: """
+    -- Whether the gateway looks for a newer version once a day (decision 0149); no row: no
+    CREATE TABLE newer_version (
+        only        INTEGER PRIMARY KEY CHECK (only = 1),
+        daily       INTEGER NOT NULL
+    )
+    """,
+    15: """
+    -- When a device's token was last used, UTC Unix seconds, to the hour or so; NULL: never,
+    -- or before this was kept
+    ALTER TABLE api_client ADD COLUMN used INTEGER
+    """,
 }

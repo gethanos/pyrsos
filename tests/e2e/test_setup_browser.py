@@ -126,7 +126,7 @@ def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
                 page.locator("#setup").wait_for(timeout=10_000)
                 # The gateway's own page, not the demo's application.
                 assert page.inner_text("#brandname") == "Pyrsos gateway setup"
-                assert page.inner_text("#foot") == "Local use. Not on the air."
+                assert page.inner_text("#foot") == "Experimental: on the air for testing only."
 
                 # A pseudo-terminal is not found on USB: "My radio isn't listed",
                 # its path typed in, and which radio it is.
@@ -147,14 +147,14 @@ def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
                 page.locator("#setuperror", has_text="Tick the statement").wait_for(timeout=10_000)
                 assert page.locator("#progress li").count() == 0
 
-                # This station keys on RTS: set under Advanced.
-                page.click("#advancedtoggle")
+                # This station keys on RTS.
                 page.select_option("#ptt", "rts")
                 statement.wait_for(timeout=10_000)
                 statement.check()
 
                 # The PTT test, under Advanced: a dummy load, and the frequency the
                 # radio is on, read by a connection test that finds the CAT rate.
+                page.click("#advancedtoggle")
                 page.check("#dummyload")
                 page.fill("#seconds", "1")
                 page.click("#readfrequency")
@@ -219,6 +219,10 @@ def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
                 page.locator("#statusresult", has_text="Recovered").wait_for(timeout=30_000)
                 page.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
                 assert page.is_hidden("#statusactions")
+                # A newer version: it looks when asked, so nothing is known yet.
+                page.locator("#newerbutton").wait_for(timeout=10_000)
+                assert page.inner_text("#newertext") == "" and page.is_hidden("#newerpill")
+                assert not page.is_checked("#newerdaily")
                 page.click("#statusclose")
                 # No modem yet: the page says so, and offers no session or message
                 # to send, rather than an error when one is tried.
@@ -355,7 +359,6 @@ def test_found_radios_and_an_adapter_are_set_up_with_one_button(tmp_path: Path) 
         statements = page.locator("#statements input[data-key]")
         statements.first.wait_for(timeout=10_000)
         assert page.inner_text("#statements").startswith("Antenna or dummy load connected")
-        page.click("#advancedtoggle")
         page.select_option("#ptt", "cat")
         statements.first.wait_for(state="detached", timeout=10_000)
 
@@ -399,7 +402,7 @@ def test_no_radio_found_offers_a_retry_and_the_way_by_hand(tmp_path: Path) -> No
     with served(tmp_path, lambda: Discovery((), (), ())) as page:
         page.locator("#noradio", has_text="No radio found").wait_for(timeout=10_000)
         assert page.is_hidden("#radio") and page.is_hidden("#modelpick")
-        assert page.is_hidden("#manual") and not page.is_visible("#ptt")  # Advanced closed
+        assert page.is_hidden("#manual") and not page.is_visible("#rate")  # Advanced closed
         page.click("#retry")
         page.locator("#noradio").wait_for(timeout=10_000)
         page.click("#notlisted")

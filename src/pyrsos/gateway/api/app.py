@@ -73,6 +73,7 @@ from pyrsos.gateway.levels import (
 )
 from pyrsos.gateway.logs import LOGGER
 from pyrsos.gateway.network import Network
+from pyrsos.gateway.newer import Newer
 from pyrsos.gateway.radio.discovery import (
     Discovery,
     RadioCandidate,
@@ -173,6 +174,7 @@ class Gateway:
     can_move: Callable[[int], bool] = lambda key: False
     calls: Calls | None = field(init=False, default=None)  # None without a modem
     beacons: Beacons | None = field(init=False, default=None)  # the same
+    newer: Newer | None = None  # None: nothing to look for, as in the demo
     clients: Clients = field(init=False)
     _recent: dict[int, deque[int]] = field(default_factory=dict)
 
@@ -270,6 +272,11 @@ class MoveIn(BaseModel):
     frequencies_hz: list[Annotated[int, Field(gt=0, le=0xFFFFFFFF, strict=True)]] = Field(
         min_length=1, max_length=QSY_MAX_CANDIDATES
     )
+
+
+class DailyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    daily: bool = Field(strict=True)
 
 
 class BeaconIn(BaseModel):
@@ -392,12 +399,20 @@ UI_FILES = {
     "app.js": "text/javascript; charset=utf-8",
     "language.js": "text/javascript; charset=utf-8",
     "text-el.js": "text/javascript; charset=utf-8",
+    **{
+        f"{font}.woff2": "font/woff2"
+        for font in (
+            *(f"plex-sans-{part}-{w}" for part in ("latin", "greek") for w in (400, 500, 600)),
+            *(f"plex-mono-latin-{w}" for w in (400, 500)),
+            *(f"source-serif-{part}-400" for part in ("latin", "greek")),
+        )
+    },
 }
 # Only this gateway's own files and connections; no frames, no plugins, no
 # third-party anything (decision 0059).
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; "
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
         "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
@@ -457,6 +472,10 @@ async def _refuse(send: Any) -> None:
     await send({"type": "http.response.body", "body": body})
 
 
+def _on(on: bool) -> str:
+    return "on" if on else "off"
+
+
 def _ui_file(name: str) -> bytes:
     return resources.files("pyrsos.gateway.ui").joinpath(name).read_bytes()
 
@@ -497,7 +516,9 @@ def create_app(gw: Gateway) -> FastAPI:
     async def ui_asset(name: str) -> Response:
         if name not in UI_FILES or name == "index.html":
             raise HTTPException(404, "not found")
-        return Response(_ui_file(name), media_type=UI_FILES[name])
+        # A font never changes under its name, and would flicker if it came anew each time.
+        keep = {"Cache-Control": "max-age=604800"} if name.endswith(".woff2") else None
+        return Response(_ui_file(name), media_type=UI_FILES[name], headers=keep)
 
     async def client(authorization: Annotated[str | None, Header()] = None) -> Client:
         scheme, _, token = (authorization or "").partition(" ")
@@ -534,10 +555,15 @@ def create_app(gw: Gateway) -> FastAPI:
 
     @app.get("/api/v1/clients")
     async def clients(c: Operator) -> dict[str, Any]:
-        """The devices with a token of their own, and how they reach the gateway."""
+        """The devices with a token of their own, when it was made and last used, and how
+        they reach the gateway."""
+        times = gw.store.client_times()
         return {
             "network": None if gw.network is None else gw.network.view(),
-            "clients": [{"name": o.name, "role": o.role} for o in gw.clients.others()],
+            "clients": [
+                {"name": o.name, "role": o.role, "made": times[o.name][0], "used": times[o.name][1]}
+                for o in gw.clients.others()
+            ],
         }
 
     @app.post("/api/v1/clients", status_code=201)
@@ -584,6 +610,29 @@ def create_app(gw: Gateway) -> FastAPI:
             "sessions": len(open_sessions),
             "you": {"name": c.name, "role": c.role, "here": c.name == HERE},
         }
+
+    def newer() -> Newer:
+        if gw.newer is None:
+            raise HTTPException(404, "this gateway looks for no newer version")
+        return gw.newer
+
+    @app.get("/api/v1/newer")
+    async def newer_version(c: Operator) -> dict[str, Any]:
+        """Whether there is a newer Pyrsos, as far as is known; the look of the day, if the
+        operator wants one, takes place here (decision 0149)."""
+        await newer().look_if_due()
+        return newer().view()
+
+    @app.post("/api/v1/newer")
+    async def look_for_newer(c: Operator) -> dict[str, Any]:
+        await newer().look()
+        return newer().view()
+
+    @app.post("/api/v1/newer/daily")
+    async def look_daily(body: DailyIn, c: Operator) -> dict[str, Any]:
+        newer().look_daily(body.daily)
+        log.info("%s turns the daily look for a newer version %s", c.name, _on(body.daily))
+        return newer().view()
 
     @app.get("/api/v1/radio")
     async def radio(c: Viewer) -> dict[str, Any]:
@@ -867,7 +916,7 @@ def create_app(gw: Gateway) -> FastAPI:
         beacons = gw.beaconing()
         if beacons.view()["on"] != body.on:
             beacons.choose(body.on)
-            log.info("%s turns the station's beacons %s", c.name, "on" if body.on else "off")
+            log.info("%s turns the station's beacons %s", c.name, _on(body.on))
         return beacons.view()
 
     @app.get("/api/v1/sessions")

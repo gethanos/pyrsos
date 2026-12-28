@@ -19,6 +19,7 @@
   <button class="btn ghost small" id="pausebutton" type="button" hidden title="Send nothing until you continue, for example while you change the antenna">Pause</button>
   <button class="btn stop small" id="stopbutton" type="button" hidden title="Stop any transmission now">Stop</button>
   <span class="pill" id="stream" hidden></span>
+  <button class="pill ok" id="newerpill" type="button" hidden>Newer version</button>
   <button class="link" id="statusbutton" type="button" hidden>Status</button>
   <button class="link" id="helpbutton" type="button" hidden>Help</button>
   <button class="link" id="signout" type="button" hidden>Sign out</button>
@@ -83,6 +84,13 @@
         <input id="callsign" maxlength="12" spellcheck="false" required>
       </div>
       <div class="row">
+        <label for="ptt">PTT method</label>
+        <div class="value">
+          <select id="ptt"></select>
+          <p class="muted small">If your cable or interface can key the radio, choose RTS or DTR: it is safer than CAT.</p>
+        </div>
+      </div>
+      <div class="row">
         <span></span>
         <div class="value">
           <div id="statements"></div>
@@ -102,8 +110,6 @@
         <p class="muted small">The gateway chooses these itself. Change them only if your station differs.</p>
         <label for="radioport" id="radioportlabel">CAT port</label>
         <select id="radioport"></select>
-        <label for="ptt">PTT method</label>
-        <select id="ptt"></select>
         <label for="rate">CAT rate</label>
         <select id="rate"></select>
         <label for="card">Sound card</label>
@@ -170,12 +176,12 @@
           </div>
         </form>
         <div class="answering" id="answering" hidden>
-          <label class="check"><input type="checkbox" id="automatic"> <span>Answer calls automatically</span></label>
-          <label class="check"><input type="checkbox" id="ring"> <span>Sound when a station calls</span></label>
+          <label class="switch"><span>Answer calls automatically</span> <input type="checkbox" role="switch" id="automatic"></label>
+          <label class="switch"><span>Sound when a station calls</span> <input type="checkbox" role="switch" id="ring"></label>
           <p class="error" id="answeringerror" role="alert"></p>
         </div>
         <div class="answering" id="beaconing" hidden>
-          <label class="check"><input type="checkbox" id="beacons"> <span>Let other stations see this one<small>The radio then transmits by itself: a short beacon with your callsign, at most every 10 minutes.</small></span></label>
+          <label class="switch"><span>Let other stations see this one</span> <input type="checkbox" role="switch" id="beacons" aria-describedby="beacontext"></label>
           <p class="empty" id="beacontext" role="status"></p>
         </div>
       </section>
@@ -196,7 +202,7 @@
         <button class="btn ghost small" id="movecancel" type="button">Cancel</button>
       </form>
       <p class="small movestate" id="movestate" role="status" hidden></p>
-      <p class="nomodem" id="nomodem" hidden>No modem yet. This station controls the radio; messages go over the air once a modem is configured. Messages stored earlier stay readable.</p>
+      <p class="nomodem" id="nomodem" hidden>No modem yet: the station file has none, so messages cannot be sent. To set the station up again, stop the gateway, rename the station file and start the gateway. Messages stored earlier stay readable.</p>
       <div class="start" id="start" hidden>
         <h3>Getting started</h3>
         <ol>
@@ -236,6 +242,18 @@
     <button class="btn ghost small" id="checkbutton" type="button">Check the transmit level</button>
     <span class="muted small">In a minute or two, for the power your radio is set to.</span>
   </p>
+  <div class="newer" id="newer" hidden>
+    <p class="statusactions">
+      <button class="btn ghost small" id="newerbutton" type="button">Check for a newer version</button>
+      <span class="small" id="newertext" role="status"></span>
+      <a class="small" id="newernotes" target="_blank" rel="noreferrer" hidden>What is new</a>
+    </p>
+    <div id="newerupdate" hidden>
+      <p class="small">To update, stop the gateway and run in its terminal:</p>
+      <pre class="file" id="newercommand"></pre>
+    </div>
+    <label class="switch"><span>Check once a day<small>It asks GitHub and sends nothing about your station.</small></span> <input type="checkbox" role="switch" id="newerdaily"></label>
+  </div>
   <p class="small" id="statusresult" role="status"></p>
   <details id="statusadvanced" hidden>
     <summary>Advanced</summary>
@@ -247,13 +265,13 @@
     <p class="muted small">The gateway sets the receive level itself. Change these only if your station differs.</p>
     <p class="level"><meter id="heard" min="-90" max="0" low="-60" high="-10" optimum="-30" value="-90" aria-label="Level heard"></meter> <span class="small" id="heardtext"></span></p>
     <p class="level" id="receiverow"><label for="receive">Receive</label> <input id="receive" type="range" min="0" max="100"> <output id="receivetext" for="receive"></output></p>
-    <label class="check" id="autorow"><input type="checkbox" id="receiveauto"> <span>The gateway sets the receive level</span></label>
+    <label class="switch" id="autorow"><span>The gateway sets the receive level</span> <input type="checkbox" role="switch" id="receiveauto"></label>
     <p class="level"><label for="transmitlevel">Transmit</label> <input id="transmitlevel" type="range" min="0" max="100"> <output id="transmittext" for="transmitlevel"></output></p>
     <p class="small" id="levelresult" role="status"></p>
     </div>
     <div id="deviceadvanced">
     <p class="muted small">This computer needs no token. A phone or another computer signs in with a token of its own.</p>
-    <label class="check" id="networkrow"><input type="checkbox" id="network"> <span>Open to the local network<small id="networkplain">Without a certificate the token and the messages are not encrypted. Do it at home, not on a network you share with strangers.</small></span></label>
+    <label class="switch" id="networkrow"><span>Open to the local network<small id="networkplain">Without a certificate the token and the messages are not encrypted. Do it at home, not on a network you share with strangers.</small></span> <input type="checkbox" role="switch" id="network"></label>
     <p class="small" id="networktext" role="status"></p>
     <ul class="devices small" id="devices"></ul>
     <form class="deviceform" id="deviceform" autocomplete="off">
@@ -332,6 +350,6 @@
   <p>Signing out closes this page only. The station keeps running: its sessions stay open and it keeps receiving messages, which are here when you sign in again.</p>
   <p class="muted small" id="helpdemo">This is the Pyrsos-IM demo, running on the Pyrsos simulator: both stations run on this computer, and nothing is transmitted.</p>
 </dialog>
-<footer class="foot" id="foot">Simulation and local use. Not on the air.</footer>
+<footer class="foot" id="foot"></footer>
 </body>
 </html>

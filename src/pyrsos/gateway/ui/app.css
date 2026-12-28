@@ -1,11 +1,23 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* The look of the project page's Pyrsos-IM mock, with no external resources. */
+/* The fonts come with the gateway, so that the page looks the same everywhere and offline. */
+@font-face{font-family:"IBM Plex Sans";font-weight:400;font-display:swap;src:url(plex-sans-latin-400.woff2) format("woff2");unicode-range:U+0-FF,U+131,U+152-153,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212}
+@font-face{font-family:"IBM Plex Sans";font-weight:400;font-display:swap;src:url(plex-sans-greek-400.woff2) format("woff2");unicode-range:U+37E,U+384-38A,U+38C,U+38E-3A1,U+3A3-3CE}
+@font-face{font-family:"IBM Plex Sans";font-weight:500;font-display:swap;src:url(plex-sans-latin-500.woff2) format("woff2");unicode-range:U+0-FF,U+131,U+152-153,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212}
+@font-face{font-family:"IBM Plex Sans";font-weight:500;font-display:swap;src:url(plex-sans-greek-500.woff2) format("woff2");unicode-range:U+37E,U+384-38A,U+38C,U+38E-3A1,U+3A3-3CE}
+@font-face{font-family:"IBM Plex Sans";font-weight:600;font-display:swap;src:url(plex-sans-latin-600.woff2) format("woff2");unicode-range:U+0-FF,U+131,U+152-153,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212}
+@font-face{font-family:"IBM Plex Sans";font-weight:600;font-display:swap;src:url(plex-sans-greek-600.woff2) format("woff2");unicode-range:U+37E,U+384-38A,U+38C,U+38E-3A1,U+3A3-3CE}
+@font-face{font-family:"IBM Plex Mono";font-weight:400;font-display:swap;src:url(plex-mono-latin-400.woff2) format("woff2");unicode-range:U+0-FF,U+131,U+152-153,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212}
+@font-face{font-family:"IBM Plex Mono";font-weight:500;font-display:swap;src:url(plex-mono-latin-500.woff2) format("woff2");unicode-range:U+0-FF,U+131,U+152-153,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212}
+@font-face{font-family:"Source Serif 4";font-weight:400;font-display:swap;src:url(source-serif-latin-400.woff2) format("woff2");unicode-range:U+0-FF,U+131,U+152-153,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212}
+@font-face{font-family:"Source Serif 4";font-weight:400;font-display:swap;src:url(source-serif-greek-400.woff2) format("woff2");unicode-range:U+37E,U+384-38A,U+38C,U+38E-3A1,U+3A3-3CE}
 :root{
   --night:#0f1b38; --deep:#0a1330; --sea:#16264d; --panel:#14234a;
   --ember:#f2a33a; --flame:#e8662f; --phosphor:#66d4e3;
   --text:#ece5d3; --muted:#a8b0c4; --line:rgba(236,229,211,.14); --on-ember:#1a1205;
   --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
   --mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;
+  --serif:"Source Serif 4",Georgia,serif;
   color-scheme:dark;
 }
 @media (prefers-color-scheme: light){:root{
@@ -18,7 +30,7 @@ html,body{height:100%}
 body{margin:0;display:flex;flex-direction:column;background:var(--night);color:var(--text);font:400 16px/1.5 var(--sans)}
 [hidden]{display:none!important}
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--deep)}
-.brand{display:flex;align-items:center;gap:8px;font-size:20px;font-family:Georgia,serif}
+.brand{display:flex;align-items:center;gap:8px;font-size:20px;font-family:var(--serif)}
 .brand svg{width:16px;height:20px;fill:var(--ember)}
 .call{font-family:var(--mono);color:var(--ember)}
 .pill{font-size:13px;padding:2px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted)}
@@ -27,7 +39,7 @@ body{margin:0;display:flex;flex-direction:column;background:var(--night);color:v
 .link{background:none;border:0;color:var(--muted);cursor:pointer;font:inherit;text-decoration:underline}
 main{flex:1;min-height:0;display:flex}
 .login{margin:8vh auto;max-width:440px;padding:0 20px}
-.login h1{font-family:Georgia,serif;font-weight:400;font-size:32px;margin:0 0 10px}
+.login h1{font-family:var(--serif);font-weight:400;font-size:32px;margin:0 0 10px}
 .login form{display:grid;gap:10px;margin-top:20px}
 label{font-size:14px;color:var(--muted)}
 input,textarea{font:inherit;color:var(--text);background:var(--night);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0}
@@ -52,7 +64,7 @@ textarea{resize:vertical}
 .btn:disabled{opacity:.5;cursor:default}
 .app{flex:1;min-height:0;display:grid;grid-template-columns:300px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
 .appbar{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 18px;border-bottom:1px solid var(--line);background:var(--sea)}
-.appbar h2{margin:0 8px 0 0;font:400 18px Georgia,serif}
+.appbar h2{margin:0 8px 0 0;font:400 18px var(--serif)}
 .appbar select{padding:5px 8px;max-width:100%}
 .appbar+.side,.appbar+.side+.thread{grid-row:2}
 .appbar[hidden]+.side,.appbar[hidden]+.side+.thread{grid-row:1/-1}
@@ -78,9 +90,9 @@ textarea{resize:vertical}
 .empty{font-size:13px;color:var(--muted);margin:6px 4px 0}
 .callform{margin-top:8px;padding:10px;border:1px dashed var(--line);border-radius:10px;display:grid;grid-template-columns:minmax(0,1fr);gap:6px}
 .callform label{font-size:13px}
-.answering{margin:10px 4px 0;display:grid;gap:4px}
-.answering label.check{font-size:13px}
-.answering .error:empty{display:none}
+.answering{margin:12px 4px 0;display:grid;gap:10px}
+.answering .empty{margin:-6px 0 0}
+.answering .empty:empty,.answering .error:empty{display:none}
 .calls{list-style:none;margin:0;padding:0;background:var(--ember);color:var(--on-ember)}
 .calls li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 18px}
 .calls li+li{border-top:1px solid color-mix(in srgb,var(--on-ember) 25%,transparent)}
@@ -139,7 +151,7 @@ textarea{resize:vertical}
 /* station setup (decision 0094) */
 main:has(>.setup:not([hidden])){overflow-y:auto;display:block}
 .setup{margin:5vh auto;max-width:640px;width:100%;padding:0 20px 40px}
-.setup h1{font-family:Georgia,serif;font-weight:400;font-size:32px;margin:0 0 10px}
+.setup h1{font-family:var(--serif);font-weight:400;font-size:32px;margin:0 0 10px}
 .setup h3{font-size:15px;margin:14px 0 4px;color:var(--ember)}
 .setup form{display:grid;gap:10px;margin-top:18px}
 .setup input{font-family:var(--sans);text-transform:none}
@@ -153,7 +165,19 @@ select:focus{outline:none;border-color:var(--ember)}
 #noradio{display:flex;gap:12px;align-items:center;padding-top:8px}
 #statements:empty{display:none}
 label.check{display:flex;gap:8px;align-items:flex-start;color:var(--text);font-size:15px}
-label.check input{margin-top:4px}
+label.check input{margin-top:3px}
+input[type=checkbox]{appearance:none;flex:none;position:relative;width:18px;height:18px;padding:0;margin:0;border:1.5px solid var(--muted);border-radius:5px;background:transparent;cursor:pointer}
+input[type=checkbox]:checked{background:var(--ember);border-color:var(--ember)}
+input[type=checkbox]:checked::after{content:"";position:absolute;left:4.5px;top:1px;width:4px;height:9px;border:solid var(--on-ember);border-width:0 2px 2px 0;transform:rotate(45deg)}
+input[type=checkbox]:focus-visible{outline:2px solid var(--phosphor);outline-offset:2px}
+input[type=checkbox]:disabled{opacity:.5;cursor:default}
+/* a setting that is on or off: its text, and a switch at the end of the row */
+label.switch{display:flex;gap:12px;align-items:center;justify-content:space-between;color:var(--text);font-size:14px;line-height:1.35;cursor:pointer}
+label.switch small{display:block;color:var(--muted);font-size:13px}
+label.switch input[type=checkbox]{width:36px;height:20px;border-radius:999px;transition:background .15s,border-color .15s}
+label.switch input[type=checkbox]::after{content:"";position:absolute;left:2.5px;top:2.5px;width:12px;height:12px;border:0;border-radius:50%;background:var(--muted);transform:none;transition:transform .15s}
+label.switch input[type=checkbox]:checked::after{background:var(--on-ember);transform:translateX(16px)}
+@media (prefers-reduced-motion:reduce){label.switch input[type=checkbox],label.switch input[type=checkbox]::after{transition:none}}
 label.check small{display:block;color:var(--muted);font-size:13px}
 .setup .error:empty,.setup .steps:empty{display:none}
 .setup .error{margin:0}
@@ -179,9 +203,22 @@ details[open]{display:grid;gap:8px}
 summary{cursor:pointer;color:var(--muted)}
 .tabs{display:flex;gap:8px;margin:6px 0}
 .tabs [aria-pressed=true]{border-color:var(--ember);color:var(--ember)}
-.devices{list-style:none;margin:0;padding:0;display:grid;gap:8px}
-.devices li{display:flex;gap:10px;align-items:center;overflow-wrap:anywhere}
-.devices .btn{margin-left:auto}
+.devices{list-style:none;margin:4px 0;padding:0;display:grid}
+.devices li{display:flex;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.devices .grow{flex:1;min-width:0}
+.devices .muted{display:block}
+.devices .btn{flex:none}
+#deviceadvanced{display:grid;gap:12px}
+#deviceadvanced[hidden]{display:none}
+#deviceadvanced p{margin:0}
+#deviceadvanced p:empty{display:none}
+.newer{display:grid;gap:10px;margin:14px 0 0;padding-top:14px;border-top:1px solid var(--line)}
+.newer[hidden]{display:none}
+.newer p{margin:0}
+.newer .statusactions{margin:0}
+.newer pre{margin-top:6px}
+.newer a{color:var(--ember)}
+button.pill{background:none;font-family:inherit;cursor:pointer}
 .deviceform{display:grid;grid-template-columns:auto 1fr;gap:8px 12px;align-items:center;font-size:14px}
 .deviceform .btn{grid-column:2;justify-self:start}
 #devicetoken{display:grid;gap:8px;justify-items:start}
@@ -190,3 +227,5 @@ summary{cursor:pointer;color:var(--muted)}
 pre.file{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--night);font:13px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 .bar select{font-size:13px;padding:2px 8px;border-radius:8px;color:var(--muted)}
 #advanced label:not(.check){display:block;margin:10px 0 4px}
+:lang(el) .login h1,:lang(el) .setup h1{font-size:27px;line-height:1.25}
+:lang(el) .brand{font-size:18px}

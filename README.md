@@ -174,6 +174,7 @@ change before it is merged.
 | --- | --- |
 | Reference implementation | [GNU AGPL-3.0-or-later](LICENSE): whoever distributes Pyrsos, or runs a modified version as a network service, must offer the complete source under the same licence to the people who receive it or use it |
 | The modem library, `native/modem` | [codec2](https://github.com/drowe67/codec2) by David Rowe and its contributors, under the [GNU LGPL 2.1](native/modem/codec2/COPYING), with changes for Pyrsos |
+| The fonts of the web interface | [IBM Plex](https://github.com/IBM/plex) and [Source Serif 4](https://github.com/adobe-fonts/source-serif), under the [SIL Open Font License 1.1](src/pyrsos/gateway/ui/FONTS-LICENSE.txt) |
 | Specification, registries, vectors | [CC BY-SA 4.0](LICENSE-SPEC): derived specifications stay open under the same terms |
 | The protocol | [Open Protocol Pledge](PROTOCOL-PLEDGE.md): anyone may implement Pyrsos, in software or hardware, without fee or permission |
 

@@ -208,3 +208,25 @@ def test_a_report_that_fails_leaves_no_file(
     monkeypatch.setattr(report, "about", fails)
     assert report.main([str(station(tmp_path))]) == 1
     assert not list(tmp_path.glob("*.zip"))
+
+
+def test_a_report_that_breaks_off_leaves_no_part_of_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def files(config: Any) -> Any:
+        yield tmp_path / "gone.log"  # a log that was rolled over meanwhile
+
+    monkeypatch.setattr(report, "about", lambda c, h: "about\n")
+    monkeypatch.setattr(report, "files", files)
+    assert report.main([str(station(tmp_path))]) == 1
+    assert not list(tmp_path.glob("*.zip"))
+
+
+def test_reports_of_one_second_each_have_a_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(report, "about", lambda c, h: "about\n")
+    monkeypatch.setattr(report.SystemClock, "utc_s", lambda self: 1_800_000_000)
+    config = load_config(station(tmp_path))
+    names = [report.write(config, tmp_path).name for _ in range(3)]
+    assert len(set(names)) == 3 and all(name.endswith(".zip") for name in names)

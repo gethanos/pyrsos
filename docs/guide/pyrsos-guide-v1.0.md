@@ -911,12 +911,13 @@ Rules for every task:
 | T7.16 | A band filter and a limiter before the receivers of Pyrsos-DATAC, against strong neighbours and static (decision 0138) | More bursts received with either beside the signal and none fewer without, with the static of a real receiver too; the figures of the model and the rate control measured with it |
 | T7.17 | Answering calls: the operator accepts or declines a call on the page, or lets the station answer by itself, and sees the calls he missed (decision 0139) | Two gateways in the browser: a call accepted, one declined and one missed; the choice holds over a restart |
 | T7.18 | The station's own beacons, which the operator turns on, never closer than ten minutes (decision 0148) | Two stations in simulation, one of them listening: it lists the other without a break; the choice holds over a restart |
+| T7.19 | The gateway says when there is a newer version, asked by the operator or once a day if he turns that on (decision 0149); its page brings its own fonts | It works without internet; nothing about the station is sent |
 
-T7.12, T7.17 and T7.18 need no radio and do not wait for T7.10 or T7.11. T7.13 to T7.16 come before T7.11, in
+T7.12 and T7.17 to T7.19 need no radio and do not wait for T7.10 or T7.11. T7.13 to T7.16 come before T7.11, in
 their order: the registered profile has every mode a station has to listen for.
 
 M7 is closed, by decision 0144. The spectrum, PTT timing and the Windows measurements of T7.10 stay open until before the field tests of M8.
 
 ### M8 onward
 
-Between M7 and M8 the station parts come to Windows, measured on the maintainer's station during M7's hardware session and verified on Linux and Windows in one session before the field tests (decision 0095). M8 is RF trials after the regulatory review, which also settle version 1 of the first link profile (decision 0142); M9 to M11 follow spec 15.2. Tasks for those milestones are written when the milestone before them closes.
+Between M7 and M8 the station parts come to Windows, measured on the maintainer's station during M7's hardware session and verified on Linux and Windows in one session before the field tests (decision 0095). Operators may already test on the air, at their own responsibility. M8 is the longer RF trials after the regulatory review, which also settle version 1 of the first link profile (decision 0142); M9 to M11 follow spec 15.2. Tasks for those milestones are written when the milestone before them closes.

@@ -62,6 +62,7 @@ from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import ImService
 from pyrsos.gateway.logs import build_info, setup_logging
 from pyrsos.gateway.network import LocalOnly, Network
+from pyrsos.gateway.newer import Newer
 from pyrsos.gateway.radio.discovery import Discovery, discover
 from pyrsos.gateway.radio.hamlib import Hamlib
 from pyrsos.gateway.radio.profiles import load_profiles
@@ -326,6 +327,7 @@ def _assembled(
         moved_card=lambda: None if modem is None else modem.moved_card,
         use_card=None if modem is None else modem.use_card,
         network=Network(started.config.api, started.store),
+        newer=Newer(version, started.store, clock.monotonic_ms),
     )
 
     def told(what: str, data: dict[str, Any]) -> None:
