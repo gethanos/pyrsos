@@ -125,8 +125,8 @@ uv run python -m pyrsos.gateway ~/pyrsos-station.toml
 
 It prints what to open and how. On that computer, or through an SSH tunnel to it, the page needs no sign-in.
 
-**Status**, **Check for a newer version** says whether there is a newer release, and how to update. The gateway looks for
-one only when you press it, or once a day if you turn that on. It sends nothing about your station.
+**Status**, **Check for a newer version** says whether there is a newer release, and how to update. The gateway also looks
+by itself, once a day while the page is open, until you turn that off there. It sends nothing about your station.
 
 ### Other devices
 

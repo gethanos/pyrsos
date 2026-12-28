@@ -15,7 +15,8 @@ were listed by name only, and an operator could not tell which of them were in u
 
 ## Decisions
 
-1. **The gateway looks for a newer version when an operator presses "Check for a newer version"** under Status, or once a day if he
+1. *Changed in 0150: the daily look is on until the operator turns it off.*
+   **The gateway looks for a newer version when an operator presses "Check for a newer version"** under Status, or once a day if he
    turns that on. It is off until then, and the choice holds over a restart. The daily look takes place while an operator has the page
    open: with nobody there, there is nobody to tell.
 2. **It asks GitHub for the project's list of releases and says nothing about the station:** no callsign, version or setting. GitHub sees

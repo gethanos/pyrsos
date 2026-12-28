@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Looking for a newer version (decision 0149): only when asked, and never in the way."""
+"""Looking for a newer version (decisions 0149 and 0150): once a day, and never in the way."""
 
 import asyncio
 import json
@@ -45,8 +45,10 @@ def store(tmp_path: Path):  # type: ignore[no-untyped-def]
         yield s
 
 
-def test_it_asks_nobody_until_the_operator_wants_it(store: Store) -> None:
+def test_it_asks_nobody_once_the_operator_has_turned_it_off(store: Store) -> None:
     looks = Looks(store)
+    looks.newer.look_daily(False)
+    looks = Looks(store)  # after a restart too
     for _ in range(3):
         looks.due()
         looks.now += 10 * DAY_MS
@@ -96,10 +98,9 @@ def test_a_version_that_is_not_known_is_not_called_old(store: Store) -> None:
     assert looks.look()["newer"] is None
 
 
-def test_once_a_day_if_the_operator_says_so(store: Store) -> None:
+def test_it_asks_once_a_day_without_being_told(store: Store) -> None:
     looks = Looks(store)
-    looks.newer.look_daily(True)
-    assert Looks(store).newer.view()["daily"]  # after a restart too
+    assert looks.newer.view()["daily"]
     for _ in range(3):
         looks.due()
     assert looks.asked == 1
@@ -151,11 +152,11 @@ def test_the_operator_asks_on_the_page(tmp_path: Path) -> None:
     looks.answer = releases("v0.4.0")
     api.gw.newer = looks.newer
     assert api.http.get("/api/v1/newer", headers=api.h("user")).status_code == 403
-    assert api.http.get("/api/v1/newer", headers=operator).json()["newer"] is None
+    assert api.http.get("/api/v1/newer", headers=operator).json()["newer"]
     assert api.http.post("/api/v1/newer", headers=operator).json()["latest"] == "0.4.0"
     path = "/api/v1/newer/daily"
     assert api.http.post(path, headers=operator, json={"daily": 1}).status_code == 422
-    assert api.http.post(path, headers=operator, json={"daily": True}).json()["daily"]
+    assert api.http.post(path, headers=operator, json={"daily": False}).json()["daily"] is False
     looks.now += DAY_MS
     api.http.get("/api/v1/newer", headers=operator)
     assert looks.asked == 2

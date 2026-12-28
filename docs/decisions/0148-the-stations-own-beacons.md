@@ -41,5 +41,6 @@ A station with release 0.3.0 hears these beacons and lists the station; it sends
 ## Limits
 
 - Tested in simulation, with the modem of the simulator and with Pyrsos-DATAC. No beacon has been sent through a real radio.
+  *Corrected in 0150: on 2026-12-28 a Xiegu G90 sent two on 14.113 MHz, 13 minutes 41 seconds apart, by the gateway's log.*
 - Whether a station may transmit by itself, and for how long unattended, is for its operator to know. The regulatory review of M8 covers
   beacons too.

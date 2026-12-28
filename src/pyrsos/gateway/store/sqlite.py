@@ -529,9 +529,10 @@ class Store:
 
     @_serialized
     def looks_daily(self) -> bool:
-        """Whether the gateway looks for a newer version once a day."""
+        """Whether the gateway looks for a newer version once a day: yes, until the operator
+        turns it off."""
         row = self.db.execute("SELECT daily FROM newer_version").fetchone()
-        return row is not None and bool(row[0])
+        return row is None or bool(row[0])
 
     @_serialized
     def set_looks_daily(self, daily: bool) -> None:
