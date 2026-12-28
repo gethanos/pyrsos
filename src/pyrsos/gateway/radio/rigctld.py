@@ -5,11 +5,14 @@
 - ``RigctldClient`` speaks rigctld's extended protocol over TCP, every read
   bounded by a timeout, because some commands never answer.
 - ``RigctldProcess`` starts one ``rigctld`` on the loopback address and waits
-  until it answers. On Linux the kernel ends it when the process that started
-  it dies, however that process ends, so a gateway killed with SIGKILL leaves
-  no ``rigctld`` behind (decision 0089, point 10).
+  until it answers. The system ends it when the process that started it dies,
+  however that process ends, so a gateway that is killed leaves no ``rigctld``
+  behind (decision 0089, point 10; on Windows 0153). It runs in a session of its
+  own, so that Ctrl-C in the gateway's terminal ends only the gateway, which still
+  needs it to unkey a radio with PTT by CAT.
 - ``OwnedRadio`` opens the radio's serial port as the gateway owns it, relays
-  it to a pseudo-terminal, starts ``rigctld`` on that terminal and switches off
+  it to a pseudo-terminal, on Windows to a TCP address, starts ``rigctld`` on
+  that and switches off
   Hamlib's PTT cache (a setting of ``rigctld``, not of the radio), so that PTT
   is read back from the radio (decision 0088).
 - ``check_connection`` is the setup wizard's connection test. It sends only
@@ -41,11 +44,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 
 from pyrsos.gateway.radio.hamlib import INSTALL, RIGCTLD
-from pyrsos.gateway.radio.port import Lines, PortError, Relay, SerialPort
+from pyrsos.gateway.radio.port import Lines, Port, PortError, PortRelay, Relay, SerialPort
 
 LOOPBACK = "127.0.0.1"
 
 _PR_SET_PDEATHSIG = 1  # prctl(2)
+_NO_WINDOW = 0x0800_0000  # Windows: no console, so no Ctrl-C from the gateway's either
 _prctl = ctypes.CDLL(None, use_errno=True).prctl if sys.platform == "linux" else None
 
 
@@ -238,7 +242,13 @@ class RigctldProcess:
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
                 preexec_fn=_ends_with(os.getpid()),
+                start_new_session=True,
+                creationflags=_NO_WINDOW if sys.platform == "win32" else 0,
             )
+            if sys.platform == "win32":
+                from pyrsos.gateway.radio.windows_job import ends_with_this_one
+
+                ends_with_this_one(self._process.pid)
         except FileNotFoundError:
             raise RigctldError(f"{self.program} was not found: {INSTALL}") from None
         except OSError as e:
@@ -287,13 +297,26 @@ class RadioSettings:
     serial_speed: int | None  # the CAT rate; required for a serial model
     hardware_handshake: bool = False  # from the model's capabilities
     serial: bool = True  # False for a model Hamlib does not reach over a serial port
+    device_name: str | None = None  # finds the port where Windows has renumbered it
+
+
+def _port_and_relay(
+    s: RadioSettings, speed: int, lines: Lines | None, on_lost: Callable[[str], None] | None
+) -> tuple[Port, PortRelay]:
+    if sys.platform == "win32":
+        from pyrsos.gateway.radio.windows_port import ComPort, TcpRelay
+
+        com = ComPort(s.device, speed, s.hardware_handshake, lines, s.device_name)
+        return com, TcpRelay(com, on_lost)
+    port = SerialPort(s.device, speed, s.hardware_handshake, lines)
+    return port, Relay(port, on_lost)
 
 
 class OwnedRadio:
     """The radio's port owned by the gateway, relayed to ``rigctld`` (decision 0087).
 
-    ``start`` opens the port with its lines low and ``HUPCL`` set, starts the
-    relay and then ``rigctld`` on the relay's pseudo-terminal; if it fails or is
+    ``start`` opens the port with its lines low (on Linux with ``HUPCL`` set), starts
+    the relay and then ``rigctld`` on the relay; if it fails or is
     cancelled it stops what it started. ``stop`` undoes it in the opposite order,
     and closing the port lowers its lines. A model that is
     not reached over a serial port gets ``rigctld`` alone."""
@@ -309,8 +332,8 @@ class OwnedRadio:
         self.on_lost = on_lost
         self._lines = lines
         self._program = program
-        self.port: SerialPort | None = None
-        self.relay: Relay | None = None
+        self.port: Port | None = None
+        self.relay: PortRelay | None = None
         self.process: RigctldProcess | None = None
         self._device = settings.device  # what rigctld opens: the relay's, for a serial port
 
@@ -333,14 +356,14 @@ class OwnedRadio:
             return
         if s.serial_speed is None:
             raise RigctldError("the CAT rate is needed to open the radio's port")
-        port = SerialPort(s.device, s.serial_speed, s.hardware_handshake, self._lines)
+        port, relay = _port_and_relay(s, s.serial_speed, self._lines, self.on_lost)
         try:
             port.open()
+            self._device = relay.start()
         except PortError as e:
+            port.close()
             raise RigctldError(str(e)) from None
-        self.port = port
-        self.relay = Relay(port, self.on_lost)
-        self._device = self.relay.start()
+        self.port, self.relay = port, relay
 
     async def at_rate(self, speed: int) -> RigctldClient:
         """The radio at another CAT rate: ``rigctld`` is stopped, the open port

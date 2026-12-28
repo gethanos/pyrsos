@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import asyncio
 
-from pyrsos.gateway.radio.port import SerialPort
+from pyrsos.gateway.radio.port import Port
 from pyrsos.gateway.radio.rigctld import RigctldClient, RigctldError
 
 SETTLE_S = 1.0  # longer than every Hamlib cache seen (500 ms by default)
@@ -57,7 +57,7 @@ class RadioPtt:
         self,
         client: RigctldClient,
         ptt: str,
-        port: SerialPort | None = None,
+        port: Port | None = None,
         settle_s: float = SETTLE_S,
         confirm_s: float = CONFIRM_S,
         poll_s: float = CONFIRM_POLL_S,

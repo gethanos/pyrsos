@@ -162,6 +162,7 @@ def settings(radio: RadioConfig, caps: SerialCaps) -> RadioSettings:
         radio.serial_speed if radio.serial_speed is not None else caps.rate_max,
         caps.hardware_handshake,
         caps.serial,
+        radio.serial.name,
     )
 
 

@@ -20,8 +20,9 @@ the gateway keeps the port and its lines:
   exclusive use (``TIOCEXCL``), so a later open by another program fails, until
   the gateway closes it. A process run as root is not stopped by it.
 
-Linux only: the pseudo-terminal and the line controls are POSIX and Linux
-interfaces. On Windows no port is opened (decision 0152).
+The pseudo-terminal and the line controls are POSIX and Linux interfaces; on
+Windows ``windows_port.py`` does the same with that system's own (decision 0153).
+Both are a ``Port`` and a ``PortRelay`` to the rest of the gateway.
 """
 
 from __future__ import annotations
@@ -56,6 +57,36 @@ class Lines(Protocol):
     def read(self, fd: int) -> tuple[bool, bool]:
         """(RTS, DTR) as the port's driver holds them."""
         ...
+
+
+class Port(Protocol):
+    """The radio's serial port, owned by the gateway."""
+
+    path: str
+    speed: int
+    fd: int | None  # None while it is closed
+
+    def open(self) -> None:
+        """Opens it for the gateway alone, its lines low; raises PortError."""
+        ...
+
+    def set_speed(self, speed: int) -> None: ...
+
+    def set_lines(self, rts: bool | None = None, dtr: bool | None = None) -> None: ...
+
+    def read_lines(self) -> tuple[bool, bool]: ...
+
+    def close(self) -> None: ...
+
+
+class PortRelay(Protocol):
+    """Bytes between the port and ``rigctld``."""
+
+    def start(self) -> str:
+        """What ``rigctld`` opens in place of the radio's port; raises PortError."""
+        ...
+
+    def stop(self) -> None: ...
 
 
 class ModemLines:
@@ -165,8 +196,6 @@ class SerialPort:
         the first action, takes it for exclusive use, refuses it if another
         process opened it in between, sets it up and confirms ``HUPCL``; raises
         PortError, leaving nothing open."""
-        if sys.platform == "win32":
-            raise PortError("Pyrsos does not use a real radio on Windows yet")
         holder = holder_of(self.path)
         if holder is not None:
             raise PortError(f"{self.path} is in use by {holder}; close that program first")
@@ -374,4 +403,14 @@ class Relay:
         self._master = self._slave = None
 
 
-__all__ = ["Lines", "ModemLines", "PortError", "Relay", "SerialPort", "configure", "hupcl_on"]
+__all__ = [
+    "Lines",
+    "ModemLines",
+    "Port",
+    "PortError",
+    "PortRelay",
+    "Relay",
+    "SerialPort",
+    "configure",
+    "hupcl_on",
+]

@@ -12,7 +12,6 @@ from pyrsos.gateway.config import load_config
 from pyrsos.gateway.devices import DeviceRef
 from pyrsos.gateway.radio import discovery
 from pyrsos.gateway.radio.discovery import RadioCandidate, discover, pair
-from pyrsos.gateway.radio.port import PortError, SerialPort
 from pyrsos.gateway.radio.profiles import load_profiles
 from pyrsos.gateway.radio.windows import (
     Node,
@@ -171,12 +170,6 @@ def test_the_station_file_keeps_what_was_found(tmp_path: Path) -> None:
     config = load_config(path)
     assert config.radio.serial == DeviceRef(port.id, "IC-705_12001234")
     assert config.audio is not None and config.audio.input == DeviceRef("usb-1400-4", "IC-705")
-
-
-@pytest.mark.skipif(sys.platform != "win32", reason="on Linux it opens one")
-def test_no_port_is_opened_on_windows_yet() -> None:
-    with pytest.raises(PortError, match="on Windows yet"):
-        SerialPort("COM3", 19200).open()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="it asks Windows")
