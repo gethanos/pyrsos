@@ -505,6 +505,7 @@ class StationRuntime:
         self._result_listeners: list[Callable[[RecordResult], None]] = []
         self._note_listeners: list[Callable[[int | None, str], None]] = []
         self._station_listeners: list[Callable[[str, str, bool], None]] = []
+        self._beacon_listeners: list[Callable[[], None]] = []
         self._rx_measure: tuple[float | None, int | None, int | None] | None = None
         self._link_by_peer: dict[str, tuple[int, float | None, int | None]] = {}
         self._robust_sessions: set[int] = set()  # told to fall back to the robust mode
@@ -663,14 +664,15 @@ class StationRuntime:
         operator (decision 0139)."""
         self.cfg = replace(self.cfg, auto_accept=by_itself)
 
-    def send_beacons(self, on: bool) -> None:
+    def send_beacons(self, on: bool, not_before_ms: int = 0) -> None:
         """The operator turns the station's beacons on or off (decision 0148). Off, one
-        that still waits for the channel does not go out either."""
+        that still waits for the channel does not go out either. ``not_before_ms``, on this
+        station's clock, holds the first one back."""
         if self._beacon_machine is None:
             raise ValueError("this station has no beacon")
         if not on:
             self._withdraw_beacon()
-        self._post(("beacon",), BeaconsOn() if on else BeaconsOff())
+        self._post(("beacon",), BeaconsOn(not_before_ms) if on else BeaconsOff())
         self._drain()
 
     @property
@@ -1787,6 +1789,8 @@ class StationRuntime:
         )
         if isinstance(frame.body, Beacon):
             self._post(("beacon",), FrameSent(frame))
+            for heed in self._beacon_listeners:
+                heed()
         for session in list(self.sessions.values()):
             if isinstance(header, SessionHeader) and header.session_id == session.session_id:
                 self._post(("session", session.key), FrameSent(frame))
@@ -1934,6 +1938,10 @@ class StationRuntime:
         """``listener`` hears (callsign, presence, reachable) when a station is first
         heard, or its presence or reachability changes (spec 6.2)."""
         self._station_listeners.append(listener)
+
+    def on_beacon(self, listener: Callable[[], None]) -> None:
+        """``listener()`` for each beacon of this station that was on the air."""
+        self._beacon_listeners.append(listener)
 
     def on_record_result(self, listener: Callable[[RecordResult], None]) -> None:
         """``listener`` hears the final outcome of every record this station sent."""

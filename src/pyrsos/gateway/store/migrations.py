@@ -130,4 +130,8 @@ MIGRATIONS: dict[int, str] = {
         sent        INTEGER NOT NULL
     )
     """,
+    13: """
+    -- When the last one was on the air, UTC Unix seconds; NULL: none yet, or unknown
+    ALTER TABLE beacons ADD COLUMN last INTEGER
+    """,
 }

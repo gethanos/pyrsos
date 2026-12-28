@@ -66,11 +66,15 @@ class BeaconState:
     sent: int = 0  # beacons that were on the air
     sent_at_ms: int = 0  # the last of them
     ttl_ms: int = 0  # what it advertised
+    not_before_ms: int = 0  # the first one: the last run's may have been a moment ago
 
 
 @dataclass(frozen=True, slots=True)
 class BeaconsOn(Event):
-    """The operator turns beacons on (Guide 4: off by default)."""
+    """The operator turns beacons on (Guide 4: off by default). ``not_before_ms`` holds
+    the first one back, for the sake of one that an earlier run sent (decision 0148)."""
+
+    not_before_ms: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,7 +118,7 @@ class BeaconScheduler:
             new = replace(state, started_ms=now_ms)
             return Step(new, self._schedule_first(new, now_ms) if new.enabled else ())
         if isinstance(event, BeaconsOn) and not state.enabled:
-            new = replace(state, enabled=True)
+            new = replace(state, enabled=True, not_before_ms=event.not_before_ms)
             return Step(
                 new, self._schedule_first(new, now_ms) if new.started_ms is not None else ()
             )
@@ -140,11 +144,12 @@ class BeaconScheduler:
 
     def _schedule_first(self, state: BeaconState, now_ms: int) -> tuple[StartBackoff, ...]:
         assert state.started_ms is not None
-        silence_left = max(0, state.started_ms + self.config.startup_silence_ms - now_ms)
+        silent_until = state.started_ms + self.config.startup_silence_ms
+        wait = max(0, silent_until - now_ms, state.not_before_ms - now_ms)
         # After the silence, start anywhere within one interval, so stations
         # that start together do not beacon together. The shortest time is between
-        # beacons: it does not hold the first one back.
-        return (StartBackoff("beacon", silence_left, self._formula_ms(state.stations)),)
+        # beacons: it holds the first one back only after one of an earlier run.
+        return (StartBackoff("beacon", wait, self._formula_ms(state.stations)),)
 
     @staticmethod
     def _around(interval_ms: int) -> StartBackoff:

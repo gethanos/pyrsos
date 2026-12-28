@@ -495,7 +495,21 @@ class Store:
 
     @_serialized
     def set_beacons(self, sent: bool) -> None:
-        self.db.execute("INSERT OR REPLACE INTO beacons (only, sent) VALUES (1, ?)", (int(sent),))
+        self.db.execute(
+            "INSERT INTO beacons (only, sent) VALUES (1, ?)"
+            " ON CONFLICT (only) DO UPDATE SET sent = excluded.sent",
+            (int(sent),),
+        )
+
+    @_serialized
+    def last_beacon(self) -> int | None:
+        """When the last beacon was on the air, in UTC seconds; None: none, or unknown."""
+        row = self.db.execute("SELECT last FROM beacons").fetchone()
+        return None if row is None else row[0]
+
+    @_serialized
+    def set_last_beacon(self, utc_s: int | None) -> None:
+        self.db.execute("UPDATE beacons SET last = ?", (utc_s,))
 
     # ------------------------------- calls from other stations (decision 0139)
 
