@@ -11,16 +11,33 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from pyrsos.apps.im import Inbox, max_text_param
-from pyrsos.apps.im.codec import MAX_TEXT_DEFAULT
+from pyrsos.apps.im import Inbox, max_text_param, peer_max_text
+from pyrsos.apps.im.codec import MAX_TEXT_DEFAULT, MAX_TEXT_PARAM
 from pyrsos.apps.im.outbox import Outbox
 from pyrsos.codec import ProfileRef
 from pyrsos.codec.registry import AppProfileId
+from pyrsos.codec.tlv import Tlv
 from pyrsos.gateway.store import Store
+from pyrsos.state import AppSupport
 from pyrsos.transport.runtime import Answer, ChannelLink, ReceivedRecord, StationRuntime
 
 PYRSOS_IM = ProfileRef(AppProfileId.PYRSOS_IM, 1)
 TICK_MS = 60_000
+
+
+def _readable(params: tuple[Tlv, ...]) -> bool:
+    try:
+        peer_max_text((p.type, p.value) for p in params)
+    except ValueError:
+        return False
+    return True
+
+
+def im_support(max_text: int = MAX_TEXT_DEFAULT) -> AppSupport:
+    """Pyrsos-IM as this station serves it: its longest text, and what it reads of a
+    peer's parameters (spec 10.1)."""
+    params = (Tlv(*max_text_param(max_text)),)
+    return AppSupport(PYRSOS_IM, params, frozenset({MAX_TEXT_PARAM}), _readable)
 
 
 class _RuntimeLink:
@@ -57,11 +74,6 @@ class ImService:
         self.outbox.recover()
         self._tick()
 
-    @staticmethod
-    def channel_params(max_text: int = MAX_TEXT_DEFAULT) -> tuple[tuple[int, bytes], ...]:
-        """This station's Pyrsos-IM channel parameters (spec 10.1)."""
-        return (max_text_param(max_text),)
-
     def _on_record(self, record: ReceivedRecord) -> Answer:
         return self.inbox.receive(record.peer, record.data, self.runtime.clock.utc_s())
 
@@ -75,9 +87,10 @@ class ImService:
             self.outbox.session_ended(session)
 
     def _tick(self) -> None:
-        self.outbox.pump()
+        # The next one first: a store that fails this time does not end the retries.
         scheduler = self.runtime.scheduler
         scheduler.schedule(scheduler.now_ms + TICK_MS, self._tick)
+        self.outbox.pump()
 
     def send(self, peer: str, text: str) -> int:
         """Queues a message to ``peer``; returns its UID."""

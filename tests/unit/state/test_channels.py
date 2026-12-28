@@ -193,6 +193,14 @@ def test_incoming_open_refusals() -> None:
     assert reply_status(
         RESP, empty, ChannelOpen(5, IM, (Tlv(0x11, b""),)), True
     ) == ChannelOpenReply(5, 0, (MAX_TEXT,))
+    # And one it reads, but not with this value (spec 10.1), critical or not.
+    picky = AppSupport(
+        IM, (MAX_TEXT,), frozenset({0x10}), lambda p: all(len(t.value) == 2 for t in p)
+    )
+    strict = Channels(ChannelConfig(True, SID, (picky,)))
+    for kind, value, status in ((0x10, b"\x01", 2), (0x90, b"\x01", 2), (0x90, b"\x04\x00", 0)):
+        reply = reply_status(strict, empty, ChannelOpen(5, IM, (Tlv(kind, value),)), True)
+        assert reply == ChannelOpenReply(5, status, () if status else (MAX_TEXT,))
     small = Channels(ChannelConfig(True, SID, (IM_SUPPORT,), max_open=1))
     full = small.step(empty, from_peer(ChannelOpen(1, IM, ()), True), 0).state
     assert reply_status(small, full, ChannelOpen(2, IM, ()), True) == ChannelOpenReply(2, 3, ())

@@ -42,10 +42,9 @@ from pyrsos.adapters.sound import AudioDevice
 from pyrsos.codec.clock import Clock
 from pyrsos.codec.frames import QsyCandidate
 from pyrsos.codec.registry import Capability
-from pyrsos.codec.tlv import Tlv
 from pyrsos.gateway.config import GatewayConfig, ModemConfig
 from pyrsos.gateway.devices import DeviceRef
-from pyrsos.gateway.im import PYRSOS_IM, ImService
+from pyrsos.gateway.im import im_support
 from pyrsos.gateway.levels import Kept, Levels, Mixers, burst_for_test
 from pyrsos.gateway.link import fitted, qsy_within_timing
 from pyrsos.gateway.logs import FaultLog
@@ -58,7 +57,7 @@ from pyrsos.gateway.sound.volume import AlsaMixer
 from pyrsos.gateway.stationport import StationPort
 from pyrsos.gateway.txcontrol import LoopScheduler, TxController, TxRequest, run_now
 from pyrsos.link_api import AdapterEvent, JobEvent, JobState, TxJob
-from pyrsos.state import AppSupport, StationConfig
+from pyrsos.state import StationConfig
 from pyrsos.state.qsy import QsyConfig
 from pyrsos.state.session import Phase
 from pyrsos.transport.halves import HalfHistory, HalfStore
@@ -293,10 +292,13 @@ class StationModem:
             MAX_RECORD,
             CREDIT,
         )
-        parameters = tuple(Tlv(*p) for p in ImService.channel_params(config.im_max_text))
-        im = AppSupport(PYRSOS_IM, parameters)
         runtime = fitted(
-            RuntimeConfig(station, (im,), auto_accept=config.modem.accept_calls, qsy=qsy),
+            RuntimeConfig(
+                station,
+                (im_support(config.im_max_text),),
+                auto_accept=config.modem.accept_calls,
+                qsy=qsy,
+            ),
             self.adapter.capabilities,
         )
         runtime, self.qsy_off = qsy_within_timing(runtime, self.adapter.capabilities.timing)

@@ -37,6 +37,7 @@ from pyrsos.state.channels import (
     SessionEnding,
     SetupChannels,
     WithdrawControl,
+    answer_to,
 )
 from pyrsos.state.datagrams import (
     DatagramConfig,
@@ -288,4 +289,5 @@ __all__ = [
     "StartTimer",
     "Step",
     "TimerFired",
+    "answer_to",
 ]
