@@ -174,6 +174,10 @@
           <label class="check"><input type="checkbox" id="ring"> <span>Sound when a station calls</span></label>
           <p class="error" id="answeringerror" role="alert"></p>
         </div>
+        <div class="answering" id="beaconing" hidden>
+          <label class="check"><input type="checkbox" id="beacons"> <span>Let other stations see this one<small>The radio then transmits by itself: a short beacon with your callsign, at most every 10 minutes.</small></span></label>
+          <p class="empty" id="beacontext" role="status"></p>
+        </div>
       </section>
     </aside>
 
@@ -308,6 +312,8 @@
     <dt>Not delivered</dt><dd>The other station refused it, it was longer than that station accepts, or it waited longer than a day. The reason is shown with it.</dd>
   </dl>
   <div id="helpradio" hidden>
+    <h3>Beacons</h3>
+    <p>With <i>Let other stations see this one</i>, under the stations, your station sends a short beacon by itself, and it appears under <i>Stations</i> at everyone who hears it. The first one goes out within a few minutes. After it at least ten minutes pass between two, and more when many stations are heard. A beacon waits for a clear channel, and none is sent while the station is paused or stopped. The choice stays on until you turn it off, also when the gateway starts again.</p>
     <h3>Band</h3>
     <p>Each band has a calling frequency where Pyrsos-IM stations meet. Choosing one sets the radio's dial and its mode for data. To work elsewhere, turn the dial there and press <i>Use the dial's frequency</i>. If the dial is moved, the station pauses until it is back.</p>
     <p><i>Tune</i>, for a radio whose antenna tuner Pyrsos can start, tunes on this frequency. The radio transmits a carrier for some seconds, with its own tuning power. A session waits and goes on after it. Pyrsos never tunes by itself.</p>

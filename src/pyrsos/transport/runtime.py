@@ -84,6 +84,7 @@ from pyrsos.state import (
     AppSupport,
     BeaconConfig,
     BeaconScheduler,
+    BeaconsOff,
     BeaconsOn,
     BeaconState,
     BecomeResponder,
@@ -369,6 +370,15 @@ class Priority(enum.IntEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class BeaconProgress:
+    """The station's own beacons, as the operator sees them (decision 0148)."""
+
+    on: bool
+    waiting: bool  # one is due and waits for the channel, or for the station to go on
+    next_ms: int | None  # until the next is planned; None: they are off, or not started
+
+
+@dataclass(frozen=True, slots=True)
 class RuntimeConfig:
     station: StationConfig
     apps: tuple[AppSupport, ...] = ()
@@ -508,6 +518,7 @@ class StationRuntime:
         self._unknown = UnknownResumeState()
         self._beacon_machine = self._beacons(config.beacon) if config.beacon else None
         self._beacon = BeaconState()
+        self._beacon_due: int | None = None  # when the next one is planned, by the scheduler
         self._ident = Identification(
             IdentificationConfig(self.callsign, config.identification_interval_ms)
         )
@@ -651,6 +662,29 @@ class StationRuntime:
         """Whether the station accepts the calls that come from now on without asking the
         operator (decision 0139)."""
         self.cfg = replace(self.cfg, auto_accept=by_itself)
+
+    def send_beacons(self, on: bool) -> None:
+        """The operator turns the station's beacons on or off (decision 0148). Off, one
+        that still waits for the channel does not go out either."""
+        if self._beacon_machine is None:
+            raise ValueError("this station has no beacon")
+        if not on:
+            self._withdraw_beacon()
+        self._post(("beacon",), BeaconsOn() if on else BeaconsOff())
+        self._drain()
+
+    @property
+    def beacons(self) -> BeaconProgress:
+        now, due = self.scheduler.now_ms, self._beacon_due
+        on = self._beacon.enabled
+        return BeaconProgress(
+            on,
+            any(isinstance(e.frame.body, Beacon) for e in self._tx),
+            None if not on or due is None else max(0, due - now),
+        )
+
+    def _withdraw_beacon(self) -> None:
+        self._tx.remove_where(lambda e: isinstance(e.frame.body, Beacon))
 
     def decide(self, key: int, accept: bool, reason: int = 4) -> None:
         """The operator's answer to a pending request (Guide 4: no auto-accept)."""
@@ -983,6 +1017,8 @@ class StationRuntime:
             assert self._beacon_machine is not None
             beacon_step = self._beacon_machine.step(self._beacon, event, now)
             self._beacon = beacon_step.state
+            if any(isinstance(a, SendFrame) for a in beacon_step.actions):
+                self._withdraw_beacon()  # one waits at most, the newest
             self._execute(target, beacon_step.actions)
             return
         if kind == "access":
@@ -1191,6 +1227,8 @@ class StationRuntime:
         due = self.scheduler.now_ms + max(0, delay_ms)
         if owner[0] == "session" and name == "request":
             self._call_due[owner[1]] = due
+        if owner[0] == "beacon":
+            self._beacon_due = due
         self.scheduler.schedule(due, fire)
 
     def _notify(self, owner: Any, note: Notify) -> None:
@@ -1747,6 +1785,8 @@ class StationRuntime:
             FrameType.DISCONNECT,
             FrameType.CALLSIGN_ID,
         )
+        if isinstance(frame.body, Beacon):
+            self._post(("beacon",), FrameSent(frame))
         for session in list(self.sessions.values()):
             if isinstance(header, SessionHeader) and header.session_id == session.session_id:
                 self._post(("session", session.key), FrameSent(frame))
@@ -1778,6 +1818,9 @@ class StationRuntime:
             elif isinstance(frame.header, SessionHeader):
                 session = self._session_by_id(frame.header.session_id)
                 self._not_sent(frame, None if session is None else session.key)
+                self._drain()
+            elif isinstance(frame.body, Beacon):
+                self._not_sent(frame, None)
                 self._drain()
         self._burst_over()
 
@@ -1823,6 +1866,8 @@ class StationRuntime:
     def _not_sent(self, frame: Frame, key: int | None) -> None:
         """A frame did not go on the air: its machine learns so, and a record machine
         queues it again (K02)."""
+        if isinstance(frame.body, Beacon):
+            self._post(("beacon",), FrameNotSent(frame))
         session = self.sessions.get(key) if key is not None else None
         if session is not None:
             self._post(("session", session.key), FrameNotSent(frame))

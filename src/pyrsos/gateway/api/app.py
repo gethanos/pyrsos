@@ -60,6 +60,7 @@ from pyrsos.codec.clock import Clock
 from pyrsos.codec.constants import QSY_MAX_CANDIDATES
 from pyrsos.gateway.api.auth import HERE, Client, Clients
 from pyrsos.gateway.api.local import of_this_user, refusal
+from pyrsos.gateway.beacons import Beacons
 from pyrsos.gateway.calls import Calls
 from pyrsos.gateway.config import GatewayConfig
 from pyrsos.gateway.devices import DeviceRef
@@ -171,6 +172,7 @@ class Gateway:
     move: Callable[[int, tuple[int, ...]], str] | None = None
     can_move: Callable[[int], bool] = lambda key: False
     calls: Calls | None = field(init=False, default=None)  # None without a modem
+    beacons: Beacons | None = field(init=False, default=None)  # the same
     clients: Clients = field(init=False)
     _recent: dict[int, deque[int]] = field(default_factory=dict)
 
@@ -178,11 +180,18 @@ class Gateway:
         self.clients = Clients(self.store)
         if self.runtime is not None:
             self.calls = Calls(self.runtime, self.store)
+            if self.runtime.cfg.beacon is not None:
+                self.beacons = Beacons(self.runtime, self.store)
 
     def answering(self) -> Calls:
         if self.calls is None:
             raise HTTPException(503, NO_MODEM)
         return self.calls
+
+    def beaconing(self) -> Beacons:
+        if self.beacons is None:
+            raise HTTPException(503, NO_MODEM)
+        return self.beacons
 
     def now(self) -> int:
         clock = self.runtime.clock if self.runtime is not None else self.clock
@@ -261,6 +270,11 @@ class MoveIn(BaseModel):
     frequencies_hz: list[Annotated[int, Field(gt=0, le=0xFFFFFFFF, strict=True)]] = Field(
         min_length=1, max_length=QSY_MAX_CANDIDATES
     )
+
+
+class BeaconIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    on: bool = Field(strict=True)
 
 
 class CallsIn(BaseModel):
@@ -841,6 +855,20 @@ def create_app(gw: Gateway) -> FastAPI:
                 }
             )
         return out
+
+    @app.get("/api/v1/beacon")
+    async def beacon(c: Viewer) -> dict[str, Any]:
+        """Whether this station sends beacons, whether one waits for the channel or for
+        the station to go on, and in how many seconds the next is planned."""
+        return gw.beaconing().view()
+
+    @app.post("/api/v1/beacon")
+    async def choose_beacons(body: BeaconIn, c: Operator) -> dict[str, Any]:
+        beacons = gw.beaconing()
+        if beacons.view()["on"] != body.on:
+            beacons.choose(body.on)
+            log.info("%s turns the station's beacons %s", c.name, "on" if body.on else "off")
+        return beacons.view()
 
     @app.get("/api/v1/sessions")
     async def sessions(c: Viewer) -> list[dict[str, Any]]:

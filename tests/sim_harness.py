@@ -14,10 +14,19 @@ import asyncio
 import dataclasses
 from typing import Any
 
-from pyrsos.codec import DiscoveryHeader, Frame, encode_frame
+from pyrsos.codec import Beacon, DiscoveryHeader, Frame, encode_frame
 from pyrsos.link_api import TxJob
 from pyrsos.sim import SimAdapter, Simulation
-from pyrsos.state import CancelTimer, Event, Notify, SendFrame, StartBackoff, StartTimer, TimerFired
+from pyrsos.state import (
+    CancelTimer,
+    Event,
+    FrameSent,
+    Notify,
+    SendFrame,
+    StartBackoff,
+    StartTimer,
+    TimerFired,
+)
 
 
 class Host:
@@ -77,3 +86,5 @@ class Host:
         asyncio.run(
             self.adapter.submit(TxJob((encode_frame(stamped),), robust=True, pollable_last=False))
         )
+        if isinstance(frame.body, Beacon):
+            self.feed(FrameSent(stamped))

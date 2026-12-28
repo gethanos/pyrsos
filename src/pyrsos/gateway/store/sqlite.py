@@ -485,6 +485,18 @@ class Store:
             (saved, place),
         )
 
+    # --------------------------------- the station's own beacons (decision 0148)
+
+    @_serialized
+    def beacons(self) -> bool | None:
+        """Whether the station sends beacons; None: the operator never chose."""
+        row = self.db.execute("SELECT sent FROM beacons").fetchone()
+        return None if row is None else bool(row[0])
+
+    @_serialized
+    def set_beacons(self, sent: bool) -> None:
+        self.db.execute("INSERT OR REPLACE INTO beacons (only, sent) VALUES (1, ?)", (int(sent),))
+
     # ------------------------------- calls from other stations (decision 0139)
 
     @_serialized

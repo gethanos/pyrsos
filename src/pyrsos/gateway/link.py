@@ -61,7 +61,10 @@ def qsy_within_timing(
         f"{timing.rx_uncertainty_ms} ms RX uncertainty, over half the "
         f"{qsy.relative_timing_bound_ms} ms bound"
     )
-    return replace(config, station=station, qsy=None), why
+    beacon = config.beacon
+    if beacon is not None:
+        beacon = replace(beacon, capabilities=beacon.capabilities & ~Capability.QSY)
+    return replace(config, station=station, beacon=beacon, qsy=None), why
 
 
 __all__ = ["LinkProfileError", "fitted", "qsy_within_timing"]

@@ -20,6 +20,8 @@ from pyrsos.state import (
     ChannelAccess,
     ChannelBusy,
     ChannelQuiet,
+    FrameNotSent,
+    FrameSent,
     Notify,
     Presence,
     PresenceTable,
@@ -65,6 +67,14 @@ def started(at: int = 0, enabled: bool = True) -> BeaconState:
     return SCHED.step(state, BeaconsOn(), at).state if enabled else state
 
 
+def beacon_at(state: BeaconState, at: int, sched: BeaconScheduler = SCHED) -> BeaconState:
+    """After a beacon that went out the moment it was due."""
+    step = sched.step(state, TimerFired("beacon", at), at)
+    send = step.actions[0]
+    assert isinstance(send, SendFrame) and step.state == state
+    return sched.step(step.state, FrameSent(send.frame), at).state
+
+
 def test_beacons_are_off_by_default() -> None:
     step = SCHED.step(BeaconState(), StationStarted(), 0)
     assert step.actions == () and not step.state.enabled
@@ -94,11 +104,14 @@ def test_beacon_frame_and_next_interval() -> None:
         Beacon(0, Capability.DATAGRAM, 1200, 7, CFG.tlvs),  # the first: for 12 stations (0129)
     )
     assert timer == StartBackoff("beacon", 30_000, 20_000)  # [30 s, 50 s] = 40 s +/- 25 %
-    assert step.state.sent == 1
+    assert step.state.sent == 0  # not on the air yet
+    sent = SCHED.step(step.state, FrameSent(frame.frame), 137_000)
+    assert sent.actions == ()
+    assert (sent.state.sent, sent.state.sent_at_ms, sent.state.ttl_ms) == (1, 137_000, 1_200_000)
 
 
 def test_more_stations_and_status_change_the_beacon() -> None:
-    first = SCHED.step(started(), TimerFired("beacon", 0), 0).state
+    first = beacon_at(started(), 0)
     state = SCHED.step(replace(first, sent=2), StationsHeard(4), 0).state
     state = SCHED.step(state, StatusChanged(StationStatus.BUSY), 0).state
     frame, timer = SCHED.step(state, TimerFired("beacon", 200_000), 200_000).actions
@@ -110,35 +123,74 @@ def test_more_stations_and_status_change_the_beacon() -> None:
 
 def test_a_beacon_too_soon_for_the_stations_heard_since_waits() -> None:
     # Decision 0129. The last beacon, the third, reckoned with this station alone: T_i 40 s.
-    alone = SCHED.step(replace(started(), sent=2), TimerFired("beacon", 0), 0).state
+    alone = beacon_at(replace(started(), sent=2, sent_at_ms=-100_000), 0)
     assert (alone.sent, alone.sent_at_ms, alone.ttl_ms) == (3, 0, 100_000)
     two = SCHED.step(alone, StationsHeard(1), 0).state  # T_i 80 s: from 60 s on
     due = SCHED.step(two, TimerFired("beacon", 45_000), 45_000)
     assert due.state == two  # nothing sent; up to 80 s, four fifths of the TTL
     assert due.actions == (StartBackoff("beacon", 15_000, 20_000),)
-    assert SCHED.step(two, TimerFired("beacon", 60_000), 60_000).state.sent == 4
+    assert beacon_at(two, 60_000).sent == 4
     # However many are heard, it goes out before its presence ends.
     many = SCHED.step(alone, StationsHeard(30), 0).state
     assert SCHED.step(many, TimerFired("beacon", 45_000), 45_000).actions == (
         StartBackoff("beacon", 35_000, 0),
     )
-    assert SCHED.step(many, TimerFired("beacon", 80_000), 80_000).state.sent == 4
+    assert beacon_at(many, 80_000).sent == 4
 
 
 def test_after_the_first_beacon_a_station_that_hears_others_reckons_with_twelve() -> None:
     # Decision 0129. T_i for 12 stations is 480 s, the TTL of the first beacon 1200 s.
-    first = SCHED.step(started(), TimerFired("beacon", 0), 0).state
+    first = beacon_at(started(), 0)
     assert first.ttl_ms == 1_200_000
     # Nobody heard: the station keeps its own pace.
-    assert SCHED.step(first, TimerFired("beacon", 40_000), 40_000).state.sent == 2
+    assert beacon_at(first, 40_000).sent == 2
     heard = SCHED.step(first, StationsHeard(1), 0).state
     assert SCHED.step(heard, TimerFired("beacon", 40_000), 40_000).actions == (
         StartBackoff("beacon", 320_000, 240_000),
     )
-    second = SCHED.step(heard, TimerFired("beacon", 360_000), 360_000).state
+    second = beacon_at(heard, 360_000)
     assert second.sent == 2 and second.ttl_ms == 200_000  # from here on, those heard: two
-    third = SCHED.step(second, TimerFired("beacon", 420_000), 420_000).state
+    third = beacon_at(second, 420_000)
     assert third.sent == 3
+
+
+SPARSE = BeaconScheduler(replace(CFG, shortest_ms=600_000))
+
+
+def test_no_two_beacons_are_closer_than_the_shortest_time() -> None:
+    # Decision 0148. By 6.2 a station alone would send one every 40 s.
+    on = SPARSE.step(SPARSE.step(BeaconState(), StationStarted(), 0).state, BeaconsOn(), 200_000)
+    assert on.actions == (StartBackoff("beacon", 0, 40_000),)  # the first one does not wait
+    frame, timer = SPARSE.step(on.state, TimerFired("beacon", 210_000), 210_000).actions
+    assert timer == StartBackoff("beacon", 600_000, 400_000)
+    assert isinstance(frame, SendFrame) and isinstance(frame.frame.body, Beacon)
+    assert frame.frame.body.presence_ttl == 2_000  # 2.5 x T_i, T_i being 800 s
+    # From its time on the air: one that waited moves the next one on, and switching
+    # beacons off and on does not get around it.
+    sent = SPARSE.step(on.state, FrameSent(frame.frame), 400_000).state
+    assert SPARSE.step(sent, TimerFired("beacon", 810_000), 810_000).actions == (
+        StartBackoff("beacon", 190_000, 400_000),
+    )
+    off = SPARSE.step(sent, BeaconsOff(), 410_000).state
+    again = SPARSE.step(off, BeaconsOn(), 420_000).state
+    assert SPARSE.step(again, TimerFired("beacon", 430_000), 430_000).actions == (
+        StartBackoff("beacon", 570_000, 400_000),
+    )
+    assert beacon_at(sent, 1_000_000, SPARSE).sent == 2
+    # With many stations the formula asks for more, and holds.
+    many = SPARSE.step(sent, StationsHeard(29), 400_000).state
+    assert SPARSE.interval_ms(many) == beacon_interval_ms(30, 2_000, 0.05) == 1_200_000
+
+
+def test_a_beacon_that_did_not_get_on_the_air_is_tried_again_sooner() -> None:
+    on = SPARSE.step(SPARSE.step(BeaconState(), StationStarted(), 0).state, BeaconsOn(), 200_000)
+    frame, _ = SPARSE.step(on.state, TimerFired("beacon", 210_000), 210_000).actions
+    assert isinstance(frame, SendFrame)
+    failed = SPARSE.step(on.state, FrameNotSent(frame.frame), 240_000)
+    assert failed.state == on.state and failed.actions == (StartBackoff("beacon", 30_000, 20_000),)
+    assert beacon_at(failed.state, 275_000, SPARSE).sent == 1
+    off = SPARSE.step(on.state, BeaconsOff(), 230_000).state
+    assert SPARSE.step(off, FrameNotSent(frame.frame), 240_000).actions == ()
 
 
 def test_beacons_off_stops_them() -> None:
