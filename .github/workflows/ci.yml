@@ -292,14 +292,15 @@ jobs:
           PYRSOS_SCENARIO_SEEDS: "1"
         run: uv run pytest ${{ matrix.tests }} -p no:cacheprovider --timeout=1200
 
-  # The library in the package is what its source makes, and works on both processors (decision 0135).
+  # The library in the package is what its source makes, and works on each platform it
+  # is for (decisions 0135, 0151).
   modem-library:
     name: "14 The modem library on ${{ matrix.os }}"
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, windows-latest]
     env:
       PYRSOS_REQUIRE_CODEC2: "1"
     steps:
@@ -314,13 +315,14 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: |
           sh native/modem/build.sh --shipped "$RUNNER_TEMP/lib"
-          for library in src/pyrsos/adapters/datac/lib/*.so; do
+          for library in src/pyrsos/adapters/datac/lib/pyrsos-modem-*; do
             cmp "$library" "$RUNNER_TEMP/lib/$(basename "$library")"
           done
       - run: uv sync
       - name: The shipped library
         run: uv run pytest tests/unit/adapters tests/sim/test_datac_bench.py tests/sim/test_datac_adapter.py -p no:cacheprovider
       - name: A library built with this computer's own compiler
+        if: runner.os == 'Linux'
         run: |
           sh native/modem/build.sh "$RUNNER_TEMP/own.so"
           PYRSOS_CODEC2="$RUNNER_TEMP/own.so" uv run pytest tests/unit/adapters/test_datac_codec2.py -p no:cacheprovider

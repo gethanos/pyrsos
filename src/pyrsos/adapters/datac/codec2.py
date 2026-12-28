@@ -63,7 +63,8 @@ def library_path() -> str | None:
     """Where the library is: PYRSOS_CODEC2, or the one that came for this platform."""
     if path := os.environ.get("PYRSOS_CODEC2"):
         return path
-    shipped = SHIPPED / f"pyrsos-modem-{sys.platform}-{platform.machine()}.so"
+    kind = "dll" if sys.platform == "win32" else "so"
+    shipped = SHIPPED / f"pyrsos-modem-{sys.platform}-{platform.machine()}.{kind}"
     return str(shipped) if _64_BIT and shipped.exists() else None
 
 

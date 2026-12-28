@@ -912,8 +912,9 @@ Rules for every task:
 | T7.17 | Answering calls: the operator accepts or declines a call on the page, or lets the station answer by itself, and sees the calls he missed (decision 0139) | Two gateways in the browser: a call accepted, one declined and one missed; the choice holds over a restart |
 | T7.18 | The station's own beacons, which the operator turns on, never closer than ten minutes (decision 0148) | Two stations in simulation, one of them listening: it lists the other without a break; the choice holds over a restart |
 | T7.19 | The gateway says when there is a newer version, once a day until the operator turns that off, or when he asks (decision 0149); its page brings its own fonts | It works without internet; nothing about the station is sent |
+| T7.20 | The modem library on Windows, the first part of Windows on real radios (decision 0151) | The modem's tests pass on Windows in CI with the shipped library, which its source makes byte for byte |
 
-T7.12 and T7.17 to T7.19 need no radio and do not wait for T7.10 or T7.11. T7.13 to T7.16 come before T7.11, in
+T7.12 and T7.17 to T7.20 need no radio and do not wait for T7.10 or T7.11. T7.13 to T7.16 come before T7.11, in
 their order: the registered profile has every mode a station has to listen for.
 
 M7 is closed, by decision 0144. The spectrum, PTT timing and the Windows measurements of T7.10 stay open until before the field tests of M8.

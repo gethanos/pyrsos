@@ -28,6 +28,7 @@ core of a Raspberry Pi 4 on noise (measured), so they cannot follow the sound in
 5. **On another platform** `native/modem/build.sh` builds the library with the computer's own compiler, and
    `PYRSOS_CODEC2` names it. This is also how an operator uses a changed one, as codec2's licence, LGPL-2.1,
    provides. Windows and macOS have no library yet; the demo does not need it.
+   *Changed in 0151: Windows on x86-64 has one.*
 6. **Python asks for a mode by its name.** The settings are in `pyrsos_modem.c`, and no structure of codec2 leaves the
    library. It has ten functions, and nothing else in it is visible to the process.
 7. **Six modes are in it:** DATAC4, DATAC3 and DATAC1 as codec2 defines them, and three shorter ones. The link profile

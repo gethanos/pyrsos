@@ -4,7 +4,7 @@
 Pyrsos sends and receives through this library (decision 0135). It is codec2's OFDM modem with the modes
 Pyrsos uses, reached by ten functions. It opens no device, file or socket and does not know of PTT.
 
-**You need nothing from here on 64-bit Linux, x86-64 or ARM:** the built library is in the package, in
+**You need nothing from here on 64-bit Linux, x86-64 or ARM, or on 64-bit Windows:** the built library is in the package, in
 `src/pyrsos/adapters/datac/lib`.
 
 | File | What it is |
@@ -12,6 +12,7 @@ Pyrsos uses, reached by ten functions. It opens no device, file or socket and do
 | `codec2/` | The files of codec2 1.3.0 that the library needs, unchanged. LGPL-2.1; `kiss_fft` BSD |
 | `codec2.patch` | What Pyrsos changes in them: a faster search for bursts, and a preamble for each mode. LGPL-2.1 |
 | `pyrsos_modem.c`, `varicode.h` | The modes, the ten functions, and stand-ins for what the library leaves out |
+| `exports.def`, `left_out_windows.c` | What only the library for Windows needs: the names it shows, and stand-ins that its linker asks for |
 | `build.sh` | The build. Its first lines say how to use it |
 
 **On another computer** with Linux, a C compiler and `patch`, from the directory of Pyrsos:

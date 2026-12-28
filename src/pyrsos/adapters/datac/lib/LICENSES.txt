@@ -1,6 +1,6 @@
 The modem library of Pyrsos (decision 0135)
 
-pyrsos-modem-*.so are built from native/modem in the source of Pyrsos,
+pyrsos-modem-*.so and pyrsos-modem-*.dll are built from native/modem in the source of Pyrsos,
 https://github.com/gethanos/pyrsos, with native/modem/build.sh. They hold:
 
 - codec2 1.3.0, copyright David Rowe and its contributors, changed for Pyrsos on
@@ -9,7 +9,7 @@ https://github.com/gethanos/pyrsos, with native/modem/build.sh. They hold:
   filters are by James C. Ahlstrom. You may change the library and use your own
   in its place: set PYRSOS_CODEC2 to the file.
 - KISS FFT, copyright Mark Borgerding, below.
-- native/modem/pyrsos_modem.c, under the GNU AGPL-3.0-or-later as Pyrsos itself.
+- native/modem/pyrsos_modem.c and left_out_windows.c, under the GNU AGPL-3.0-or-later as Pyrsos itself.
 - parts of the runtime of the Zig compiler, under the MIT licence, below.
 
 ======================================================================== KISS FFT
