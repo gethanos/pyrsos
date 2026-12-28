@@ -9,6 +9,8 @@ message, token, key or store goes into it."""
 from __future__ import annotations
 
 import argparse
+import contextlib
+import itertools
 import platform
 import re
 import sys
@@ -16,6 +18,7 @@ import zipfile
 from collections.abc import Callable, Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import IO
 
 from pyrsos.gateway.clock import SystemClock
 from pyrsos.gateway.config import ConfigError, GatewayConfig, load_config
@@ -80,14 +83,28 @@ def write(config: GatewayConfig, folder: Path, hamlib: Callable[[], str] = _haml
     assert config.source is not None
     when = SystemClock().utc_s()
     stamp = "" if when is None else datetime.fromtimestamp(when, UTC).strftime("-%Y%m%d-%H%M%S")
-    path = folder / f"pyrsos-report-{config.callsign.replace('/', '-')}{stamp}.zip"
+    name = f"pyrsos-report-{config.callsign.replace('/', '-')}{stamp}"
     runs_on = about(config, hamlib)
-    with zipfile.ZipFile(path, "x", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("about.txt", runs_on)
-        z.write(config.source, "station.toml")
-        for file in files(config):
-            z.write(file, file.name)
+    path, out = _new_file(folder, name)
+    try:
+        with out, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("about.txt", runs_on)
+            z.write(config.source, "station.toml")
+            for file in files(config):
+                z.write(file, file.name)
+    except BaseException:  # half a report looks like a whole one
+        path.unlink()
+        raise
     return path
+
+
+def _new_file(folder: Path, name: str) -> tuple[Path, IO[bytes]]:
+    """A file that was not there: ``name``, or the first of its numbers that is free."""
+    for number in itertools.count(1):
+        path = folder / f"{name}{'' if number == 1 else f'-{number}'}.zip"
+        with contextlib.suppress(FileExistsError):
+            return path, path.open("xb")
+    raise AssertionError("unreachable")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
