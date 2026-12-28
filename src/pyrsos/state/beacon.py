@@ -8,6 +8,8 @@ randomized by plus or minus 25 %, and the advertised TTL is at least
 station knows only the stations heard so far, so until its second beacon it
 reckons with more of them than it heard; and a beacon that comes due too soon for
 the stations heard since the last one waits (decision 0129).
+A station may set a shortest time between two of its beacons, counted from when one
+was on the air; one that did not get there is tried again sooner (decision 0148).
 Beacons are off unless the operator turns them on (Guide 4).
 """
 
@@ -19,6 +21,7 @@ from pyrsos.codec import Beacon, DiscoveryHeader, Frame
 from pyrsos.codec.registry import Capability, FrameType, StationStatus
 from pyrsos.codec.tlv import BeaconTlv
 from pyrsos.state.interface import CancelTimer, Event, SendFrame, StartBackoff, Step, TimerFired
+from pyrsos.state.session import FrameNotSent, FrameSent
 
 DISCOVERY_IDLE_LIMIT_MS = 120_000  # spec 4.4, 9.4: also the start-up silence
 TTL_FACTOR_NUM, TTL_FACTOR_DEN = 5, 2  # spec 6.2: TTL >= 2.5 x T_i
@@ -51,6 +54,7 @@ class BeaconConfig:
     occupancy: float = 0.05  # C (spec 6.2 simulation default)
     first_stations: int = 12  # N at least, after the first beacon if anybody is heard
     startup_silence_ms: int = DISCOVERY_IDLE_LIMIT_MS
+    shortest_ms: int = 0  # no two beacons are closer than this, whatever 6.2 allows (0148)
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,8 +63,8 @@ class BeaconState:
     started_ms: int | None = None
     stations: int = 1  # N: this station and the others heard recently
     status: StationStatus = StationStatus.AVAILABLE
-    sent: int = 0
-    sent_at_ms: int = 0  # the last beacon
+    sent: int = 0  # beacons that were on the air
+    sent_at_ms: int = 0  # the last of them
     ttl_ms: int = 0  # what it advertised
 
 
@@ -99,6 +103,10 @@ class BeaconScheduler:
         return self._interval_ms(state.stations)
 
     def _interval_ms(self, stations: int) -> int:
+        """The mean, so long that three quarters of it are the shortest time at least."""
+        return max(self._formula_ms(stations), -(-self.config.shortest_ms * 4 // 3))
+
+    def _formula_ms(self, stations: int) -> int:
         return beacon_interval_ms(stations, self.config.airtime_ms, self.config.occupancy)
 
     def step(self, state: BeaconState, event: Event, now_ms: int) -> Step[BeaconState]:
@@ -118,14 +126,30 @@ class BeaconScheduler:
             return Step(replace(state, status=event.status))
         if isinstance(event, TimerFired) and event.name == "beacon" and state.enabled:
             return self._due(state, now_ms)
+        if isinstance(event, FrameSent):
+            return self._sent(state, event, now_ms)
+        if isinstance(event, FrameNotSent) and state.enabled:
+            return Step(state, (self._around(self._formula_ms(state.stations)),))
         return Step(state)
+
+    @staticmethod
+    def _sent(state: BeaconState, event: FrameSent, now_ms: int) -> Step[BeaconState]:
+        assert event.frame is not None and isinstance(event.frame.body, Beacon)
+        ttl_ms = event.frame.body.presence_ttl * 1000
+        return Step(replace(state, sent=state.sent + 1, sent_at_ms=now_ms, ttl_ms=ttl_ms))
 
     def _schedule_first(self, state: BeaconState, now_ms: int) -> tuple[StartBackoff, ...]:
         assert state.started_ms is not None
         silence_left = max(0, state.started_ms + self.config.startup_silence_ms - now_ms)
         # After the silence, start anywhere within one interval, so stations
-        # that start together do not beacon together.
-        return (StartBackoff("beacon", silence_left, self.interval_ms(state)),)
+        # that start together do not beacon together. The shortest time is between
+        # beacons: it does not hold the first one back.
+        return (StartBackoff("beacon", silence_left, self._formula_ms(state.stations)),)
+
+    @staticmethod
+    def _around(interval_ms: int) -> StartBackoff:
+        """Spec 6.2: randomized by plus or minus 25 %, uniform in [0.75, 1.25] x T_i."""
+        return StartBackoff("beacon", interval_ms * 3 // 4, interval_ms // 2)
 
     def _due(self, state: BeaconState, now_ms: int) -> Step[BeaconState]:
         """The beacon's time has come: it goes out, or waits if that is too soon for
@@ -140,18 +164,9 @@ class BeaconScheduler:
             if early > 0 and left > 0:
                 low = min(early, left)
                 return Step(state, (StartBackoff("beacon", low, min(interval // 2, left - low)),))
-        return self._send(state, now_ms)
-
-    def _send(self, state: BeaconState, now_ms: int) -> Step[BeaconState]:
-        interval, frame = self.interval_ms(state), self.frame(state)
-        assert isinstance(frame.body, Beacon)
-        # Spec 6.2: randomized by plus or minus 25 %, uniform in [0.75, 1.25] x T_i.
-        low, spread = interval * 3 // 4, interval // 2
-        ttl_ms = frame.body.presence_ttl * 1000
-        return Step(
-            replace(state, sent=state.sent + 1, sent_at_ms=now_ms, ttl_ms=ttl_ms),
-            (SendFrame(frame), StartBackoff("beacon", low, spread)),
-        )
+        # The next one is planned now, so that beacons go on whatever becomes of this one.
+        again = self._around(self.interval_ms(state))
+        return Step(state, (SendFrame(self.frame(state)), again))
 
     def frame(self, state: BeaconState) -> Frame:
         """The next beacon. The first one's TTL covers the longer wait that may follow."""

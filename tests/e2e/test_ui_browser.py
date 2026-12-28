@@ -109,6 +109,7 @@ def test_two_operators_talk_through_the_interface(demo) -> None:  # type: ignore
         assert a.inner_text("#brandname") == "Pyrsos-IM" and a.title() == "Pyrsos-IM · DEMO1"
         assert "Simulation" in a.inner_text("#foot")
         assert a.is_hidden("#nomodem")  # the demo has a modem: messaging is offered
+        assert a.is_hidden("#beaconing")  # no radio that would transmit by itself
         assert a.is_hidden("#stopbutton")  # no real radio to stop
         a.click("#statusbutton")
         a.locator("#status[open]").wait_for(timeout=10_000)  # filled from the gateway first
@@ -846,6 +847,16 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
             "narrow_only": False,
             "end_sessions": False,
         }
+
+        # The station's own beacons, which the demo has on (decision 0148).
+        a.locator("#beacontext", has_text="beacon").wait_for(timeout=10_000)
+        assert a.is_checked("#beacons")
+        a.uncheck("#beacons")
+        a.locator("#beacontext", has_text="Others see this station only when").wait_for(
+            timeout=10_000
+        )
+        a.check("#beacons")
+        a.locator("#beacontext", has_text="The next beacon goes out in").wait_for(timeout=10_000)
 
         a.click("#statusbutton")
         a.locator("#status[open]").wait_for(timeout=10_000)

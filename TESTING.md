@@ -189,7 +189,10 @@ passed between two real radios yet, so expect surprises, and write them down.
 - have the computer's clock right: the two records are compared by it. `timedatectl` should say
   `System clock synchronized: yes`;
 - choose a frequency that your licence and the band plan allow for this signal, and listen to it first. **Use the dial's
-  frequency** makes any frequency the one Pyrsos works on. Both dials have to agree within 50 Hz.
+  frequency** makes any frequency the one Pyrsos works on. Both dials have to agree within 50 Hz;
+- **to be seen without a call,** on the version of `main`: turn on **Let other stations see this one**, under the stations. The
+  first beacon goes out within a few minutes, the next ones 10 to 17 minutes apart. The page says when. The other
+  station should list yours under **Stations**, with the signal-to-noise ratio. The radio transmits by itself while this is on.
 
 **The contact.** Note the time in UTC at each step, and what each page says.
 

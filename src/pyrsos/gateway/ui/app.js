@@ -758,6 +758,29 @@ async function loadStations() {
   state.stations = stations;
   state.stationsAt = Date.now(); // ages in the answer are as of this moment
   renderStations();
+  if (!$("appbar").hidden) renderBeacon((await api("GET", "/api/v1/beacon")).data);
+}
+
+// ----------------------------------- this station's own beacons (decision 0148)
+
+function renderBeacon(beacon) {
+  $("beaconing").hidden = state.role !== "operator";
+  $("beacons").checked = beacon.on;
+  const minutes = beacon.next_s === null ? null : Math.round(beacon.next_s / 60);
+  $("beacontext").textContent = !beacon.on ? t("Others see this station only when it calls or answers.")
+    : beacon.waiting ? t("A beacon waits until the channel is clear and the station may transmit.")
+    : minutes ? t("The next beacon goes out in about {n} min.", { n: minutes })
+    : t("The next beacon goes out in less than a minute.");
+}
+
+async function chooseBeacons() {
+  const result = await api("POST", "/api/v1/beacon", { on: $("beacons").checked }).catch(() => null);
+  if (result && result.status === 200) {
+    renderBeacon(result.data);
+    return;
+  }
+  $("beacons").checked = !$("beacons").checked;
+  $("beacontext").textContent = result ? detail(result) : t("The gateway did not answer.");
 }
 
 // "4 min ago" from an age in seconds at fetch time, kept current between fetches.
@@ -2062,6 +2085,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("pausebutton").addEventListener("click", pauseOrContinue);
   $("sendanyway").addEventListener("click", sendAnyway);
   $("automatic").addEventListener("change", () => chooseAnswering({ automatic: $("automatic").checked }));
+  $("beacons").addEventListener("change", chooseBeacons);
   $("ring").addEventListener("change", () => {
     if ($("ring").checked) tones(); // what it will sound like
     chooseAnswering({ ring: $("ring").checked });

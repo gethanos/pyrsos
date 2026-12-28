@@ -42,6 +42,8 @@ from pyrsos.adapters.sound import AudioDevice
 from pyrsos.codec.clock import Clock
 from pyrsos.codec.frames import QsyCandidate
 from pyrsos.codec.registry import Capability
+from pyrsos.codec.tlv import LinkProfiles
+from pyrsos.gateway.beacons import SHORTEST_MS
 from pyrsos.gateway.config import GatewayConfig, ModemConfig
 from pyrsos.gateway.devices import DeviceRef
 from pyrsos.gateway.im import im_support
@@ -57,7 +59,7 @@ from pyrsos.gateway.sound.volume import AlsaMixer
 from pyrsos.gateway.stationport import StationPort
 from pyrsos.gateway.txcontrol import LoopScheduler, TxController, TxRequest, run_now
 from pyrsos.link_api import AdapterEvent, JobEvent, JobState, TxJob
-from pyrsos.state import StationConfig
+from pyrsos.state import BeaconConfig, StationConfig
 from pyrsos.state.qsy import QsyConfig
 from pyrsos.state.session import Phase
 from pyrsos.transport.halves import HalfHistory, HalfStore
@@ -285,17 +287,21 @@ class StationModem:
         self.adapter = DatacAdapter(clock, NoDevice(), defer)
         self.port = ModemPort(self.adapter, controller, channel_profile=STATION_CHANNEL)
         qsy = _qsy(config.modem)
-        station = StationConfig(
+        profiles = self.adapter.capabilities.profiles
+        capabilities = Capability.DATAGRAM if qsy is None else Capability.DATAGRAM | Capability.QSY
+        station = StationConfig(config.callsign, profiles, capabilities, MAX_RECORD, CREDIT)
+        beacon = BeaconConfig(
             config.callsign,
-            self.adapter.capabilities.profiles,
-            Capability.DATAGRAM if qsy is None else Capability.DATAGRAM | Capability.QSY,
-            MAX_RECORD,
-            CREDIT,
+            capabilities,
+            STATION_CHANNEL,
+            (LinkProfiles(profiles),),
+            shortest_ms=SHORTEST_MS,
         )
         runtime = fitted(
             RuntimeConfig(
                 station,
                 (im_support(config.im_max_text),),
+                beacon=beacon,
                 auto_accept=config.modem.accept_calls,
                 qsy=qsy,
             ),

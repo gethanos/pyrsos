@@ -123,4 +123,11 @@ MIGRATIONS: dict[int, str] = {
     -- The operator opened the gateway to the local network (decision 0146); one row while it is
     CREATE TABLE on_network (only INTEGER PRIMARY KEY CHECK (only = 1))
     """,
+    12: """
+    -- Whether the station sends beacons (decision 0148); no row: never chosen
+    CREATE TABLE beacons (
+        only        INTEGER PRIMARY KEY CHECK (only = 1),
+        sent        INTEGER NOT NULL
+    )
+    """,
 }
