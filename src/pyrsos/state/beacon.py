@@ -67,6 +67,7 @@ class BeaconState:
     sent_at_ms: int = 0  # the last of them
     ttl_ms: int = 0  # what it advertised
     not_before_ms: int = 0  # the first one: the last run's may have been a moment ago
+    missed: bool = False  # the last one was not sent; it is tried again
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,14 +134,16 @@ class BeaconScheduler:
         if isinstance(event, FrameSent):
             return self._sent(state, event, now_ms)
         if isinstance(event, FrameNotSent) and state.enabled:
-            return Step(state, (self._around(self._formula_ms(state.stations)),))
+            again = self._around(self._formula_ms(state.stations))
+            return Step(replace(state, missed=True), (again,))
         return Step(state)
 
     @staticmethod
     def _sent(state: BeaconState, event: FrameSent, now_ms: int) -> Step[BeaconState]:
         assert event.frame is not None and isinstance(event.frame.body, Beacon)
         ttl_ms = event.frame.body.presence_ttl * 1000
-        return Step(replace(state, sent=state.sent + 1, sent_at_ms=now_ms, ttl_ms=ttl_ms))
+        new = replace(state, sent=state.sent + 1, sent_at_ms=now_ms, ttl_ms=ttl_ms, missed=False)
+        return Step(new)
 
     def _schedule_first(self, state: BeaconState, now_ms: int) -> tuple[StartBackoff, ...]:
         assert state.started_ms is not None

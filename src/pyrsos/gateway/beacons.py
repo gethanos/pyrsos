@@ -53,7 +53,13 @@ class Beacons:
     def view(self) -> dict[str, Any]:
         now = self._runtime.beacons
         next_s = None if now.next_ms is None else -(-now.next_ms // 1000)
-        return {"on": now.on, "waiting": now.waiting, "next_s": next_s}
+        return {
+            "on": now.on,
+            "waiting": now.waiting,
+            "missed": now.missed,
+            "next_s": next_s,
+            "last": self._store.last_beacon(),
+        }
 
 
 __all__ = ["SHORTEST_MS", "Beacons"]

@@ -187,7 +187,8 @@ def test_a_beacon_that_did_not_get_on_the_air_is_tried_again_sooner() -> None:
     frame, _ = SPARSE.step(on.state, TimerFired("beacon", 210_000), 210_000).actions
     assert isinstance(frame, SendFrame)
     failed = SPARSE.step(on.state, FrameNotSent(frame.frame), 240_000)
-    assert failed.state == on.state and failed.actions == (StartBackoff("beacon", 30_000, 20_000),)
+    assert failed.state == replace(on.state, missed=True)
+    assert failed.actions == (StartBackoff("beacon", 30_000, 20_000),)
     assert beacon_at(failed.state, 275_000, SPARSE).sent == 1
     off = SPARSE.step(on.state, BeaconsOff(), 230_000).state
     assert SPARSE.step(off, FrameNotSent(frame.frame), 240_000).actions == ()

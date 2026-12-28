@@ -67,6 +67,7 @@ const state = {
   transmitting: false, // the same
   reconnecting: false, // no event stream: what the page showed may be old
   channelTimer: null,
+  beaconTimer: null, // until the page asks about the beacons again
   moves: new Map(), // session -> what became of its last change of frequency
   pausedByOperator: false,
   advanced: "level", // what Status, Advanced shows: this or "device"
@@ -82,7 +83,7 @@ function named(name, callsign) {
   $("brandname").textContent = shown;
   state.title = callsign ? shown + " · " + callsign : shown; // two stations, two tabs: tell them apart
   renderTitle();
-  $("foot").textContent = demo ? t("Simulation and local use. Not on the air.") : t("Local use. Not on the air.");
+  $("foot").textContent = demo ? t("Simulation: nothing is transmitted.") : t("Experimental: on the air for testing only.");
   $("helpdemo").hidden = !demo;
 }
 
@@ -139,7 +140,8 @@ function request(method, path, body, extraHeaders) {
 
 async function replyOf(response) {
   if (response.status === 401) {
-    signOut(t("Your access token is not valid any more."));
+    // In setup the code gives a new one, and the page asks for it.
+    signOut(state.mode === "setup" ? "" : t("Your access token is not valid any more."));
     throw new Error("unauthorised");
   }
   let data = null;
@@ -172,6 +174,7 @@ function showLogin(message) {
   $("pausebutton").hidden = true;
   $("transmit").hidden = true;
   $("stream").hidden = true;
+  $("newerpill").hidden = true;
   $("call").textContent = "";
   $("loginerror").textContent = message || "";
   $("token").focus();
@@ -201,6 +204,7 @@ async function start() {
   $("statusbutton").hidden = false;
   await reloadAll(result);
   openStream();
+  loadNewer(); // it may take some seconds, and nothing waits for it
 }
 
 // ------------------------------------------------------------------- status
@@ -400,6 +404,46 @@ function chooseAdvanced(tab) {
   watchLevels();
 }
 
+// --------------------------------------------------- newer versions (decision 0149)
+
+function renderNewer(newer) {
+  $("newer").hidden = false;
+  $("newerpill").hidden = $("newerupdate").hidden = $("newernotes").hidden = !newer.newer;
+  $("newerdaily").checked = newer.daily;
+  $("newertext").textContent = !newer.answered ? t("It could not check. Is this computer on the internet?")
+    : newer.newer ? t("Version {version} is available.", { version: newer.latest })
+    : newer.newer === false ? t("You have the newest version.") : "";
+  $("newercommand").textContent = newer.update;
+  if (newer.notes) $("newernotes").href = newer.notes;
+}
+
+// Without a word where the gateway looks for none, as in the demo.
+async function loadNewer() {
+  const result = state.role !== "operator" ? null : await api("GET", "/api/v1/newer").catch(() => null);
+  if (result && result.status === 200) renderNewer(result.data);
+  else $("newer").hidden = $("newerpill").hidden = true;
+}
+
+async function askNewer(path, body) {
+  const result = await api("POST", path, body).catch(() => null);
+  if (result && result.status === 200) renderNewer(result.data);
+  else $("newertext").textContent = result ? detail(result) : t("The gateway did not answer.");
+  return result && result.status === 200;
+}
+
+async function lookForNewer() {
+  $("newerbutton").disabled = true;
+  $("newertext").textContent = t("Checking...");
+  await askNewer("/api/v1/newer");
+  $("newerbutton").disabled = false;
+}
+
+async function lookDaily() {
+  if (!await askNewer("/api/v1/newer/daily", { daily: $("newerdaily").checked })) {
+    $("newerdaily").checked = !$("newerdaily").checked;
+  } else if ($("newerdaily").checked) loadNewer(); // the first of them now
+}
+
 // -------------------------------------------------- other devices (decision 0145)
 
 const MAY = { operator: t("do everything"), user: t("read and write messages"), viewer: t("see the station only") };
@@ -410,8 +454,20 @@ async function showDevices() {
   renderNetwork(result.data.network);
   $("devices").replaceChildren(...result.data.clients.map((device) => {
     const revoke = button(t("Revoke"), () => revokeDevice(device.name));
-    return item([span(device.name, ""), span(MAY[device.role], "muted"), revoke]);
+    const about = span(device.name, "grow");
+    about.append(span([MAY[device.role], ...usedWhen(device)].join(", "), "muted"));
+    return item([about, revoke]);
   }));
+}
+
+// Which of them are in use, in days: the gateway keeps it to the hour.
+function usedWhen(device) {
+  const day = (utcS) => new Date(utcS * 1000).toLocaleDateString(LANGUAGE, { day: "numeric", month: "short", year: "numeric" });
+  return [
+    ...(device.made === null ? [] : [t("made {day}", { day: day(device.made) })]),
+    device.used !== null ? t("last used {day}", { day: day(device.used) })
+      : device.made !== null ? t("not used yet") : t("last use not known"),
+  ];
 }
 
 // Without a network of its own to open, as in the demo, there is nothing to choose.
@@ -747,7 +803,6 @@ async function reloadAll(status) {
   // The page is the gateway's, and Pyrsos-IM an area on it; the demo is Pyrsos-IM alone.
   $("appbar").hidden = s.radio !== "rigctld" || !s.modem;
   $("helpradio").hidden = $("appbar").hidden;
-  if (!$("appbar").hidden) $("foot").textContent = t("Experimental: no message has gone over the air yet.");
   await Promise.all([loadStations(), loadSessions(), loadMessages(), $("appbar").hidden ? null : loadBand()]);
 }
 
@@ -758,7 +813,7 @@ async function loadStations() {
   state.stations = stations;
   state.stationsAt = Date.now(); // ages in the answer are as of this moment
   renderStations();
-  if (!$("appbar").hidden) renderBeacon((await api("GET", "/api/v1/beacon")).data);
+  await loadBeacon();
 }
 
 // ----------------------------------- this station's own beacons (decision 0148)
@@ -767,10 +822,27 @@ function renderBeacon(beacon) {
   $("beaconing").hidden = state.role !== "operator";
   $("beacons").checked = beacon.on;
   const minutes = beacon.next_s === null ? null : Math.round(beacon.next_s / 60);
-  $("beacontext").textContent = !beacon.on ? t("Others see this station only when it calls or answers.")
-    : beacon.waiting ? t("A beacon waits until the channel is clear and the station may transmit.")
-    : minutes ? t("The next beacon goes out in about {n} min.", { n: minutes })
-    : t("The next beacon goes out in less than a minute.");
+  const lately = beacon.last !== null && Date.now() / 1000 - beacon.last < 86400;
+  $("beacontext").textContent = !beacon.on ? t("The radio sends a short beacon by itself now and then.") : [
+    ...(lately ? [t("Last beacon {time}.", { time: clockTime(beacon.last) })] : []),
+    beacon.waiting ? t("A beacon waits for a clear channel.")
+      : beacon.missed ? t("A beacon could not be sent and is tried again.")
+      : minutes ? t("Next beacon in about {n} min.", { n: minutes })
+      : t("Next beacon in less than a minute."),
+  ].join(" ");
+  // Asked again soon after the next one, so that the page shows that it went out.
+  clearTimeout(state.beaconTimer);
+  if (beacon.on) state.beaconTimer = setTimeout(loadBeacon, 1000 * Math.min(Math.max(beacon.next_s || 0, 5) + 5, 60));
+}
+
+function clockTime(utcS) {
+  return new Date(utcS * 1000).toLocaleTimeString(LANGUAGE, { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+async function loadBeacon() {
+  if ($("app").hidden || $("appbar").hidden) return;
+  const result = await api("GET", "/api/v1/beacon").catch(() => null);
+  if (result && result.status === 200) renderBeacon(result.data);
 }
 
 async function chooseBeacons() {
@@ -1878,16 +1950,13 @@ function cardName(card) {
   return card.product || card.name;
 }
 
-// The PTT method and the sound card as they will be saved: what the profile
-// gives and discovery paired, or what was set under Advanced. A card paired
+// The PTT method and the sound card as they will be saved. A card paired
 // through a shared USB hub is a match only where it is the one the radio's
 // profile names; otherwise the page says to check it.
 function chosenLines(body) {
   const radio = chosenRadio();
   const profile = chosenProfile();
-  const method = { method: body.ptt.toUpperCase() };
-  const own = profile && profile.ptt === body.ptt;
-  step(own ? t("PTT method selected ({method})", method) : t("PTT method selected ({method}, set under Advanced)", method)).className = "ok";
+  step(t("PTT method selected ({method})", { method: body.ptt.toUpperCase() })).className = "ok";
   const card = setup.cards.find((c) => c.id === body.audio);
   const named = !!(card && profile && profile.audio_name && card.product === profile.audio_name);
   if (!card) step(t("No matching USB audio device found: choose one under Advanced")).className = "warn";
@@ -2095,6 +2164,9 @@ document.addEventListener("DOMContentLoaded", () => {
   $("movecancel").addEventListener("click", () => { $("moveform").hidden = true; renderMove(); });
   $("statusadvanced").addEventListener("toggle", watchLevels);
   $("levelstab").addEventListener("click", () => chooseAdvanced("level"));
+  $("newerbutton").addEventListener("click", lookForNewer);
+  $("newerdaily").addEventListener("change", lookDaily);
+  $("newerpill").addEventListener("click", showStatus);
   $("devicestab").addEventListener("click", () => chooseAdvanced("device"));
   $("deviceform").addEventListener("submit", addDevice);
   $("network").addEventListener("change", openNetwork);
@@ -2130,6 +2202,9 @@ document.addEventListener("DOMContentLoaded", () => {
   setInterval(() => {
     if (!$("app").hidden) loadStations(); // new measurements and stations
   }, 60000);
+  setInterval(() => {
+    if (!$("app").hidden) loadNewer(); // the gateway looks once a day, if it may
+  }, 3600000);
   $("claimform").addEventListener("submit", claim);
   $("setupform").addEventListener("submit", setUp);
   for (const id of ["radio", "port"]) $(id).addEventListener("change", radioChanged);

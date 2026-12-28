@@ -364,14 +364,17 @@ class Store:
         return cur.lastrowid
 
     @_serialized
-    def client_issue(self, name: str, role: str, token_hash: str) -> bool:
+    def client_issue(
+        self, name: str, role: str, token_hash: str, created_utc_s: int | None
+    ) -> bool:
         """A new client, or a new token for one whose token was revoked; False if the
         name's token works."""
         cur = self.db.execute(
-            "INSERT INTO api_client (name, role, token_hash) VALUES (?, ?, ?)"
+            "INSERT INTO api_client (name, role, token_hash, created) VALUES (?, ?, ?, ?)"
             " ON CONFLICT (name) DO UPDATE SET role = excluded.role,"
-            " token_hash = excluded.token_hash WHERE token_hash LIKE 'revoked:%'",
-            (name, role, token_hash),
+            " token_hash = excluded.token_hash, created = excluded.created, used = NULL"
+            " WHERE token_hash LIKE 'revoked:%'",
+            (name, role, token_hash, created_utc_s),
         )
         return cur.rowcount == 1
 
@@ -383,6 +386,17 @@ class Store:
             " WHERE token_hash NOT LIKE 'revoked:%' ORDER BY id"
         )
         return [(int(i), str(name), str(role)) for i, name, role in rows]
+
+    @_serialized
+    def client_times(self) -> dict[str, tuple[int | None, int | None]]:
+        """For each client's name, when its token was made and when it was last used, in
+        UTC seconds; None: not known."""
+        rows = self.db.execute("SELECT name, created, used FROM api_client")
+        return {str(name): (created, used) for name, created, used in rows}
+
+    @_serialized
+    def client_used(self, client: int, utc_s: int | None) -> None:
+        self.db.execute("UPDATE api_client SET used = ? WHERE id = ?", (utc_s, client))
 
     @_serialized
     def client_by_token(self, token_hash: str) -> tuple[int, str, str] | None:
@@ -510,6 +524,20 @@ class Store:
     @_serialized
     def set_last_beacon(self, utc_s: int | None) -> None:
         self.db.execute("UPDATE beacons SET last = ?", (utc_s,))
+
+    # ------------------------------------------ newer versions (decision 0149)
+
+    @_serialized
+    def looks_daily(self) -> bool:
+        """Whether the gateway looks for a newer version once a day."""
+        row = self.db.execute("SELECT daily FROM newer_version").fetchone()
+        return row is not None and bool(row[0])
+
+    @_serialized
+    def set_looks_daily(self, daily: bool) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO newer_version (only, daily) VALUES (1, ?)", (int(daily),)
+        )
 
     # ------------------------------- calls from other stations (decision 0139)
 

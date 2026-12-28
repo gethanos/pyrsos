@@ -33,6 +33,7 @@ from tests.unit.gateway.test_api import Api
 from tests.unit.gateway.test_txcontrol import SlowRadio, loop_controller
 
 MINUTE = 60_000
+OFF = {"on": False, "waiting": False, "missed": False, "next_s": None, "last": None}
 
 
 class Seen:
@@ -79,7 +80,7 @@ def seen(tmp_path: Path):  # type: ignore[no-untyped-def]
 def test_a_station_sends_none_until_the_operator_says_so(seen: Seen) -> None:
     seen.run(60)
     assert seen.sent() == [] and seen.b.presence.known(seen.b.now()) == []
-    assert seen.gw.beaconing().view() == {"on": False, "waiting": False, "next_s": None}
+    assert seen.gw.beaconing().view() == OFF
 
 
 def test_the_first_goes_out_soon_and_the_next_ones_ten_minutes_apart(seen: Seen) -> None:
@@ -158,9 +159,13 @@ def test_one_that_was_not_sent_is_tried_again_within_minutes(
     runtime._drain()
     monkeypatch.undo()
     next_s = seen.gw.beaconing().view()["next_s"]
-    assert not seen.gw.beaconing().view()["waiting"] and next_s < 120
+    view = seen.gw.beaconing().view()
+    assert not view["waiting"] and view["missed"] and view["last"] is None and next_s < 120
     seen.run(3)
     assert len(seen.sent()) == 1
+    view = seen.gw.beaconing().view()
+    began = 1_800_000_000 + seen.sent()[0] // 1000
+    assert not view["missed"] and began <= view["last"] <= began + 5  # when it was over
 
 
 def test_the_choice_holds_over_a_restart(seen: Seen) -> None:
@@ -234,7 +239,7 @@ def test_only_an_operator_turns_them_on(seen: Seen, caplog: pytest.LogCaptureFix
             "POST" if body else "GET", "/api/v1/beacon", headers=headers[role], json=body or None
         )
 
-    assert ask("viewer").json() == {"on": False, "waiting": False, "next_s": None}
+    assert ask("viewer").json() == OFF
     assert ask("viewer", on=True).status_code == ask("user", on=True).status_code == 403
     assert ask("operator", on="yes").status_code == 422
     with caplog.at_level(logging.INFO):

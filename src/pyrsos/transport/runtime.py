@@ -376,6 +376,7 @@ class BeaconProgress:
     on: bool
     waiting: bool  # one is due and waits for the channel, or for the station to go on
     next_ms: int | None  # until the next is planned; None: they are off, or not started
+    missed: bool = False  # the last one was not sent, as when the channel stayed busy
 
 
 @dataclass(frozen=True, slots=True)
@@ -683,6 +684,7 @@ class StationRuntime:
             on,
             any(isinstance(e.frame.body, Beacon) for e in self._tx),
             None if not on or due is None else max(0, due - now),
+            on and self._beacon.missed,
         )
 
     def _withdraw_beacon(self) -> None:

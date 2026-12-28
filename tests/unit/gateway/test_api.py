@@ -63,6 +63,9 @@ ROUTES = [
     ("GET", "/api/v1/im/frequencies"),
     ("POST", "/api/v1/radio/continue"),
     ("POST", "/api/v1/radio/recover"),
+    ("GET", "/api/v1/newer"),
+    ("POST", "/api/v1/newer"),
+    ("POST", "/api/v1/newer/daily"),
 ]
 
 

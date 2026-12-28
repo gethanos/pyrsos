@@ -25,6 +25,7 @@ that a station is there.
    nearer.
 4. **The first one does not wait ten minutes.** After the silence of two minutes that follows a start (spec 4.4) it goes out within the
    formula's interval.
+   *Changed in 0149: after a restart too it waits for what is left of the ten minutes since the last one.*
 5. **The TTL follows the interval:** 2.5 times the mean, 33 minutes, so a station stays in the others' lists although one beacon is lost.
 6. **A beacon that was not sent is tried again after the formula's interval,** not after ten minutes: when the channel stayed busy for the
    maximum deferral, or the burst broke off.
