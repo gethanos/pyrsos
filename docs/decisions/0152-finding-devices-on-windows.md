@@ -23,6 +23,7 @@ Setup offers the radio's serial port and sound card by itself, so that the opera
    adapter is on USB.
 6. **Pairing and the suggested models are the same code** as on Linux.
 7. **No radio is opened on Windows yet.** The gateway refuses the port and says so.
+   *Changed in 0153: it opens one.*
 
 ## Evidence
 

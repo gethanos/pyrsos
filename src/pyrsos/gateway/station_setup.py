@@ -337,6 +337,7 @@ def radio_settings(c: Choices) -> RadioSettings:
         c.serial_speed,
         c.caps.hardware_handshake,
         c.caps.serial,
+        c.device_name,
     )
 
 

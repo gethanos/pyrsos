@@ -44,6 +44,7 @@ hardware, but not while `rigctld` owns the port.
 5. **Commands wait up to ten seconds** for rigctld's answer; connecting, one. Hamlib's backends
    wait about a second per try with three retries, and a one-second limit cut off slow radios.
 6. **Linux only**, like discovery (0084). Windows needs another route, later.
+   *Changed in 0153: Windows has one.*
 7. **For the rest of T5.8.** Hamlib keeps the PTT state in a cache, so the controller's readback
    after unkeying must not be answered from it. A lost port turns the radio unhealthy, and the
    port is opened again only to recover. The hardware-in-the-loop tests of the killed process and
