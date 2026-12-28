@@ -79,7 +79,7 @@ from pyrsos.gateway.record import Record, record_path
 from pyrsos.gateway.startup import Started, StartupError, start
 from pyrsos.gateway.station_setup import STORE_NAME, remove_stale_temporaries
 from pyrsos.gateway.stationport import StationPort
-from pyrsos.gateway.store import Store
+from pyrsos.gateway.store import Store, StoreError
 from pyrsos.gateway.txcontrol import Grant, TxDenied
 
 if TYPE_CHECKING:
@@ -510,7 +510,7 @@ async def setup_mode(path: Path, port: int) -> int:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         store = Store(path.parent / STORE_NAME)
-    except OSError as e:
+    except (OSError, StoreError) as e:
         print(f"gateway: setup mode cannot open the store beside {path}: {e}", file=sys.stderr)
         return 1
     setup = SetupMode(store, port, station_file=path, start=open_station)

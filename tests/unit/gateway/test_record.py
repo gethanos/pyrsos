@@ -190,3 +190,21 @@ def test_what_the_station_runs_on(tmp_path: Path, capsys: pytest.CaptureFixture[
         assert line in told
     assert report.main([str(tmp_path / "none.toml")]) == 1
     assert capsys.readouterr().err.startswith("report: ")
+
+
+def test_a_store_that_cannot_be_read_is_said_in_the_report(tmp_path: Path) -> None:
+    """The report is made all the same: the store may be what it is about."""
+    path = station(tmp_path)
+    (tmp_path / "g.sqlite3").write_bytes(b"not a database" * 100)
+    assert "store: cannot open the store" in report.about(load_config(path), lambda: "4.6.2")
+
+
+def test_a_report_that_fails_leaves_no_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fails(config: Any, hamlib: Any) -> str:
+        raise OSError("no space left")
+
+    monkeypatch.setattr(report, "about", fails)
+    assert report.main([str(station(tmp_path))]) == 1
+    assert not list(tmp_path.glob("*.zip"))

@@ -426,6 +426,7 @@ class StationModem:
         pause = self.first_pause_s
         try:
             while True:
+                opened: int | None = None
                 try:
                     await self._open()
                 except CardError as e:
@@ -439,9 +440,9 @@ class StationModem:
                         await self._lost.wait()
                     finally:
                         following.cancel()
-                    await self._close_card()
-                    if self.clock.monotonic_ms() - opened > MAX_PAUSE_S * 1_000:
-                        pause = self.first_pause_s  # it worked: the pauses start over
+                await self._close_card()  # also what an open that failed has left
+                if opened is not None and self.clock.monotonic_ms() - opened > MAX_PAUSE_S * 1_000:
+                    pause = self.first_pause_s  # it worked: the pauses start over
                 asked = await self._asked_within(pause)
                 pause = self.first_pause_s if asked else min(pause * 2, MAX_PAUSE_S)
         finally:

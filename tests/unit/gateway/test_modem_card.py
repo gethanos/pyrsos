@@ -24,7 +24,7 @@ from pyrsos.gateway.modem import FAULT, StationModem, Streams, open_card
 from pyrsos.gateway.radio.discovery import SoundCard, UsbDevice
 from pyrsos.gateway.sound.alsa import AlsaError, Format, UnusableDevice
 from pyrsos.gateway.sound.cards import CardError, CardMoved
-from pyrsos.gateway.store import Store
+from pyrsos.gateway.store import Store, StoreFailed
 from tests.codec2 import needs_codec2
 from tests.unit.gateway.test_txcontrol import SlowRadio, loop_controller
 
@@ -151,7 +151,7 @@ def test_it_is_tried_again_by_itself_and_each_new_reason_is_said(tmp_path: Path)
 
 
 @needs_codec2
-@pytest.mark.parametrize("breaks", ["start", "odd"])
+@pytest.mark.parametrize("breaks", ["start", "odd", "levels"])
 def test_a_card_that_does_not_start_is_closed_and_tried_again(tmp_path: Path, breaks: str) -> None:
     closed: list[str] = []
     tried: list[int] = []
@@ -160,6 +160,7 @@ def test_a_card_that_does_not_start_is_closed_and_tried_again(tmp_path: Path, br
         format = Format(2, 48_000)
 
         def start(self) -> None:
+            assert breaks == "start"
             raise AlsaError("start", errno.EIO, "Input/output error")
 
         def close(self) -> None:
@@ -171,6 +172,9 @@ def test_a_card_that_does_not_start_is_closed_and_tried_again(tmp_path: Path, br
             raise ValueError("odd")
         return cast(Streams, (Stream(), Stream()))
 
+    def fails() -> tuple[int | None, int | None]:
+        raise StoreFailed("levels: disk I/O error")
+
     async def go() -> None:
         clock = SystemClock()
         config = GatewayConfig(
@@ -181,6 +185,8 @@ def test_a_card_that_does_not_start_is_closed_and_tried_again(tmp_path: Path, br
             modem=ModemConfig("datac"),
         )
         store = Store(config.store_path)
+        if breaks == "levels":  # after the card was opened, before its sound has started
+            store.levels = fails  # type: ignore[method-assign]
         faults = FaultLog(logging.getLogger("test.modem"), clock.monotonic_ms)
         options: Any = {
             "find_card": find,
@@ -197,9 +203,10 @@ def test_a_card_that_does_not_start_is_closed_and_tried_again(tmp_path: Path, br
         running.cancel()
         await asyncio.gather(running, return_exceptions=True)
         store.close()
-        says = "does not start: start: Input/output error" if breaks == "start" else "odd"
-        assert says in str(modem.unavailable) and FAULT in faults.active
-        assert breaks == "odd" or len(closed) >= 4
+        says = {"start": "does not start: start: Input/output error", "levels": "disk I/O error"}
+        assert says.get(breaks, "odd") in str(modem.unavailable) and FAULT in faults.active
+        # Both streams of every try, once each, before the next one.
+        assert len(closed) == (0 if breaks == "odd" else 2 * len(tried))
 
     asyncio.run(go())
 

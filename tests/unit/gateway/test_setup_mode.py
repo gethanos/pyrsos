@@ -2,6 +2,7 @@
 """Setup mode: the four checks, the one-time code and the claim (decision 0094,
 points 1 to 3 and 7)."""
 
+import asyncio
 import logging
 import sys
 import threading
@@ -24,6 +25,7 @@ from pyrsos.gateway.api.setup_mode import (
     create_setup_app,
 )
 from pyrsos.gateway.logs import LOGGER
+from pyrsos.gateway.station_setup import STORE_NAME
 from pyrsos.gateway.store import Store
 
 PORT = 8080
@@ -442,3 +444,11 @@ def test_the_process_in_setup_mode_prints_the_code_and_stops_on_a_signal(tmp_pat
         if gateway.poll() is None:
             gateway.kill()
             gateway.wait()
+
+
+def test_a_store_that_cannot_be_opened_is_said_and_ends_setup(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / STORE_NAME).write_bytes(b"not a database" * 100)
+    assert asyncio.run(run(tmp_path / "station.toml")) == 1
+    assert "cannot open the store" in capsys.readouterr().err
