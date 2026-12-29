@@ -60,7 +60,7 @@ def test_the_registry_the_code_and_the_document_agree() -> None:
     assert entry["blocks_per_burst"] == profile.BLOCKS_PER_BURST
     assert entry["anti_replay_window"] == profile.ANTI_REPLAY_WINDOW
     assert entry["robust_mode"] == profile.ROBUST_MODE
-    assert entry["rf"] is False and "it is not field-tested" in DOCUMENT
+    assert entry["rf"] is False and "its field tests are\nunder way" in DOCUMENT
     assert entry["max_burst_s"] * 1000 == max(m.burst_ms for m in profile.MODES.values())
     assert [
         (m["mode"], m["name"], m["payload_bytes"], m["burst_ms"], tuple(m["audio_hz"]))

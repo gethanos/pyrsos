@@ -92,8 +92,8 @@ The connection is not encrypted: use it at home, not on a network you share with
 
 ## A contact between two stations
 
-For two operators who are both at their radios and can reach each other another way, such as by phone. No message has passed between two
-real radios yet, so expect surprises.
+For two operators who are both at their radios and can reach each other another way, such as by phone. The field
+tests are under way, so expect surprises.
 
 **Before,** on both sides:
 

@@ -251,7 +251,7 @@ def _assembled(
             log.warning("%s", modem.qsy_off)
         modem.on_ready = lambda: events.publish("radio.modem_ready", {})
         started.logger.warning(
-            "the modem is experimental: no message has passed between two real radios with it yet"
+            "the modem is experimental: until its field tests are complete, use it for testing"
         )
     events.attach(None if modem is None else modem.runtime, im, started.faults)
     if started.config.log.record:
