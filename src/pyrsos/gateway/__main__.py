@@ -351,9 +351,9 @@ def _assembled(
         if what == "radio.tune_started":
             log.info("tune started on %d Hz", frequency)
         elif what == "radio.tune_completed":
-            if "detail" in data:
-                log.warning("tune on %d Hz: %s", frequency, data["detail"])
-            log.info("tune completed on %d Hz after %.1f s", frequency, data["seconds"])
+            # What the radio answered is of use only to who looks into it: it tuned.
+            said = f" (the radio's answers: {data['detail']})" if "detail" in data else ""
+            log.info("tune completed on %d Hz after %.1f s%s", frequency, data["seconds"], said)
         else:
             detail = f" ({data['detail']})" if "detail" in data else ""
             log.warning("tune failed on %d Hz: %s%s", frequency, data["reason"], detail)

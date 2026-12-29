@@ -142,7 +142,9 @@ class StationPort:
         its next transmission, not the repeats. False: there is no such call."""
         if self._called(key) is None:
             return False
+        assert self.runtime is not None
         self._anyway = key
+        self.runtime.call_first(key)
         self._tell_channel()
         return True
 
@@ -167,6 +169,8 @@ class StationPort:
 
     def _end_anyway(self) -> None:
         self._anyway = None
+        if self.runtime is not None:
+            self.runtime.call_first(None)
         # Not now: the runtime may be waiting for the answer of ``transmit``.
         now = self.scheduler_time(self.adapter.clock.monotonic_ms())
         self.controller.scheduler.schedule(now, self._tell_channel)

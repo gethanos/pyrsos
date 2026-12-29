@@ -594,6 +594,24 @@ class Store:
         return cur.rowcount
 
     @_serialized
+    def discovery_sequence(self) -> int | None:
+        try:
+            row = self.db.execute("SELECT next FROM discovery_sequence").fetchone()
+        except sqlite3.Error as e:
+            raise StoreUnavailable(str(e)) from e
+        return None if row is None else int(row[0])
+
+    @_serialized
+    def keep_discovery_sequence(self, sequence: int) -> None:
+        try:
+            self.db.execute(
+                "INSERT OR REPLACE INTO discovery_sequence (only, next) VALUES (1, ?)",
+                (sequence,),
+            )
+        except sqlite3.Error as e:
+            raise StoreUnavailable(str(e)) from e
+
+    @_serialized
     def load_halves(self, since_utc_s: int | None) -> list[UsedHalf]:
         try:
             rows = self.db.execute(

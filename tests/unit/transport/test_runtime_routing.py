@@ -118,7 +118,7 @@ def test_resume_routing_and_unknown_sessions() -> None:
     key = connected(sim, a, b)
     sid = a.runtime.sessions[key].session_id or 0
     start = sim.now_ms
-    seq = a.runtime._discovery_sequence  # A's next discovery number, so B accepts it
+    seq = a.runtime._discovery_sequence._next  # A's next discovery number, so B accepts it
     known = Resume(sid, ResumeCause.LINK_LOSS, 0)
     unknown = Resume(0x99999999, ResumeCause.LINK_LOSS, 0)
     b.runtime.receive(disc(FrameType.RESUME, known, seq=seq))
@@ -127,7 +127,7 @@ def test_resume_routing_and_unknown_sessions() -> None:
     acks = [t for t in tx_types(sim, B, start) if t is FrameType.RESUME_ACK]
     assert len(acks) == 2  # status 0 for its session, status 1 for the unknown one
     other = ResumeAck(0x12345678, ResumeStatus.RESUMED, 0)  # for no session of A
-    ack = disc(FrameType.RESUME_ACK, other, src=B, dst=A, seq=b.runtime._discovery_sequence)
+    ack = disc(FrameType.RESUME_ACK, other, src=B, dst=A, seq=b.runtime._discovery_sequence._next)
     a.runtime.receive(ack)
     assert a.runtime.sessions[key].state.phase is Phase.CONNECTED
 

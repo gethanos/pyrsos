@@ -16,7 +16,8 @@
 2. **First beacon.** Beacons are off until the operator turns them on (Guide
    4). The first one comes after the start-up silence, at a random point within
    one interval, so stations started together do not beacon together.
-3. **Start-up silence for all discovery frames.** `StartupSilence` tells the
+3. **Start-up silence for all discovery frames.** *Changed in 0161: not for a
+   gateway that goes on with its last numbers.* `StartupSilence` tells the
    runtime to hold every discovery-envelope frame, not only beacons, until the
    discovery idle limit after start-up has passed (spec 4.4). Session-envelope
    frames are not affected.
