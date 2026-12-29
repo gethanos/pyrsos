@@ -35,7 +35,8 @@ it knows its operator, and where it opens to the local network; and there was no
 
 ## Limits
 
-- **No whole station has run on Windows with a radio yet.** That test closes this task.
+- **No whole station has run on Windows with a radio yet.** That test closes this task. *Added since: one has, with a G90
+  (docs/radios/xiegu-g90.md); 0156 to 0161 correct what it showed.*
 - Windows asks whether to let the gateway through its firewall when it is opened to the local network; it is reachable only if the operator
   allows it.
 - The gateway does not keep the computer from sleeping.

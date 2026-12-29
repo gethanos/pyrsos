@@ -100,7 +100,35 @@ Please report the radio, how it is connected, the Hamlib version (`rigctl --vers
 setup found the radio and the right sound card, and anything that looked wrong, with the
 gateway's output.
 
-## The PTT test and the gateway on your radio (Linux)
+## Station setup with your radio (Windows)
+
+New. One station has run on it so far, with a Xiegu G90 ([results](docs/radios/xiegu-g90.md)). Make the first tests at low power
+into a dummy load. You need Windows 10 or 11 on a 64-bit PC, and the driver of your cable or radio, so that
+its COM port shows in the Device Manager.
+
+What [Linux](#station-setup-with-your-radio-linux) says about the load, the RTS and DTR lines and other programs on the radio's
+port holds here too. Connect the radio, switch it on, and type in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.ps1))) station"
+```
+
+It installs git and uv if they are missing, Pyrsos into the folder `pyrsos` of your user folder, and Hamlib 4.7.1 for Pyrsos
+alone. Then it starts setup in the browser, as on Linux. The station file is `pyrsos-station.toml` in your user folder. The same
+line updates Pyrsos and starts the station later.
+
+- **The sound card belongs to Pyrsos** while the gateway runs: other programs cannot play on it or record from it, and Windows'
+  sounds do not go on the air.
+- **To stop,** press Ctrl+C in its window, or close the window, which then stays for two or three seconds. A transmission is ended
+  first.
+- **Other devices:** when you open the gateway to the local network, Windows asks whether to let Python through its firewall.
+  Allow it for private networks.
+- **The clock,** before a contact: `w32tm /query /status` tells when Windows last set it.
+
+The commands in the rest of this document that start with `uv run` work in PowerShell from the `pyrsos` folder, with
+`$HOME\pyrsos-station.toml` in place of `~/pyrsos-station.toml`.
+
+## The PTT test and the gateway on your radio
 
 **The PTT test transmits.** Set the radio to its lowest power, connect a dummy load, and enable
 its transmit time-out timer if it has one. From the `pyrsos` directory:
@@ -355,6 +383,5 @@ Security problems go privately as [SECURITY.md](SECURITY.md) describes.
 
 ## Not yet
 
-A message between two real radios, a station with a real radio on Windows, and moving off the
-calling frequency on a real radio. **Until field testing is complete, use on the air is for
+A message between two real radios, and moving off the calling frequency on a real radio. **Until field testing is complete, use on the air is for
 testing,** and no message should depend on it. Operators use it at their own responsibility.

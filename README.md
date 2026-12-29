@@ -118,7 +118,8 @@ uv run python -m pyrsos.demo
 ```
 
 The demo is checked on Linux and Windows in CI and should run on macOS. A station with a real
-radio runs on Linux for now; Windows follows before the field tests. In the demo, `--loss 0.2`
+radio runs on Linux, and on Windows with `main`, which no release has yet
+([how](TESTING.md#station-setup-with-your-radio-windows)). In the demo, `--loss 0.2`
 makes the simulated band lose a fifth of all bursts, to watch retries at work; `--fresh` starts
 with empty stores. [TESTING.md](TESTING.md) has things to try and how to report what you find.
 
@@ -131,12 +132,12 @@ a real radio on Linux.
 | --- | --- |
 | **Protocol** | Sessions, reliable records, datagrams, flow control and recovery work, tested over thousands of simulated runs. Two independent codecs, in Python and Rust, agree on every golden vector |
 | **Pyrsos-IM** | Messaging between two gateways, with a web interface in English and Greek and an API. The operator answers calls, or lets the station do it, and can let it send a beacon now and then, so that others see it is there. Each message is stored once, across lost links and restarts |
-| **Station setup** | In the browser or a terminal, on Linux: choose the radio, enter the callsign, press **Set up**. 23 radio profiles, and any other radio Hamlib supports by hand. Verified on hardware so far: the [Xiegu G90](docs/radios/xiegu-g90.md) |
+| **Station setup** | In the browser or a terminal, on Linux, and on Windows with `main`: choose the radio, enter the callsign, press **Set up**. 23 radio profiles, and any other radio Hamlib supports by hand. Verified on hardware so far: the [Xiegu G90](docs/radios/xiegu-g90.md) |
 | **First modem** | [Pyrsos-DATAC](docs/profiles/pyrsos-datac.md), an open modem built on the codec2 data waveforms, with short bursts for calls and acknowledgements and a narrow signal of 300 Hz for bands such as 30 m. Its definition is registered as the first Pyrsos link profile. Two gateways exchange messages through it in simulation, and calls from a real radio were decoded by a receiver near its antenna. Not tested over a distance |
 | **At the radio** | The gateway controls PTT and checks its release, pauses while the dial is elsewhere, and has Tune, Pause, Stop and Recover on its page. On the G90 with PTT by RTS, the radio returned to receive after a lost sound card, a pulled USB cable and a killed gateway. With PTT by CAT, a killed gateway left it transmitting until it was switched off: use RTS or DTR where the cable can |
 | **Many stations** | Twelve busy stations on one calling frequency, each pair moving to a frequency of its own: 99.8% of the records are accepted on steady paths and 99.4% on fading ones, in simulation; without a move, 91.2% and 83.7% ([report](docs/reports/m7-many-stations.md)) |
 
-**Next:** a message between two real radios, and Windows with a real radio. The [task
+**Next:** a message between two real radios. The [task
 plan](docs/guide/pyrsos-guide-v1.0.md#8-task-plan) has the details, and the [decision
 notes](docs/decisions/) the reasons.
 

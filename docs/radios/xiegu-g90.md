@@ -155,3 +155,24 @@ These with the radio set to 10 W and the card at 3 percent. The check of the tra
 - While the radio was keyed by RTS, `rigctld` answered that it was not transmitting. For PTT by RTS the state of the line is what
   confirms the release; the radio's answer by CAT adds nothing to it here.
 - Only PTT by RTS was tried.
+
+## SV1TEU, 2026-12-29: a whole station on Windows
+
+- The same computer, interface and radio as on the day before, with an antenna; PTT by RTS. Installed by the one line of TESTING.md and set up
+  in the browser. Pyrsos: `main` at 144be9e, then at ffb3cb1 and 4ef40e3, with what was corrected in between (decisions 0156 to 0159). The
+  results are the operator's and those of the station's record.
+
+| Step | Result |
+|---|---|
+| Installation, setup, start | Good; modem ready two seconds after the start. In one start it was not ready for 98 s, for a reason not known (0158) |
+| Check of the transmit level | No power, then 12 W and 15 W; ended by itself at 10 percent |
+| Calls and beacons on 14.113, 7.116 and 3.606 MHz, 2.7 s each | Whole; receive after each |
+| Stop during a transmission, then Recover | Cut after 1.0 s; transmitting allowed again after Recover |
+| USB cable pulled during a transmission | Cut after 1.4 s; radio and sound card back 13 s after the cut, by themselves |
+| Dial turned away, then "Back to" | Paused, and back on the frequency |
+| Window closed during a transmission | Receive at once; the gateway did not finish its end (corrected in 0158, not repeated since) |
+| Ctrl+C | Ended in its order |
+| Tune on 14.113, 7.116 and 3.606 MHz | 2.6 to 5.6 s. Once the tuner's command was answered with Hamlib's error -5 and PTT read keyed, which blocked transmitting until Recover (0159) |
+
+- The radio answers the frequency command before a tune with Hamlib's error -9 or -5 here too, and takes the frequency.
+- Nobody answered a call: no message has passed between two radios.
