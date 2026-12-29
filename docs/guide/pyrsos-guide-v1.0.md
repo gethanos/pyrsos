@@ -707,6 +707,7 @@ What M5 built around the runtime, each part with the decision that records it:
 | `gateway/events.py` | The event stream of spec 13.2 over WebSocket, resumable within a gateway run | 0056, 0058 |
 | `gateway/ui/` | The web interface: one page of the gateway with an area for Pyrsos-IM, no external resources, in English and Greek, strict content policy, help that the tests hold to the code; per station, last heard, two-way contact and the modem's last measurement with its age | 0059, 0060, 0062, 0068, 0132, 0143 |
 | `demo/` | Two gateways linked by the simulator in real time, and the simulated-station glue the tests share | 0059, 0060, 0065 |
+| `start_menu.py`, `windows_tray.py`, `gateway/packaged.py`, `tools/installer/` | The installer for Windows, what its icons start, the flame beside the clock, and what an installed Pyrsos knows of itself | 0162 |
 
 ## 7. Testing and CI
 
@@ -755,6 +756,7 @@ A scenario is a Python function of a seed: it builds the stations and their conf
 12. The web interface in a real browser: `tests/e2e` drives the interface's JavaScript in Chromium against the demo, two operators talking and the messages read page by page, and against the gateway in setup mode, a station set up against an emulated radio through Hamlib's real `rigctld`; it fails rather than skips if the browser or Hamlib is missing (decisions 0092, 0094).
 13. The station tests of the catalogue on the real modem, one seed each (decision 0117).
 14. The modem library: the shipped files, built again from `native/modem`, are the same bytes, and its tests pass on x86-64 and on ARM (decision 0135).
+15. The Windows installer is built, and on Windows installed, used and removed (`tools/ci/installer_smoke.py`, decision 0162).
 
 The nightly workflow runs the long checks, each test with a 2-hour limit (decision 0061): 100,000 fuzzed inputs per decoder, the session scenarios over 2,000 seeds, the record scenario over 2,000, the M5 scenario over 200, and 500,000 mutated frames through both codecs. Two more jobs run the station tests on real modems: Pyrsos-DATAC (decision 0117), on a narrow channel too (decision 0137), and ARDOP, which is built from its pinned source there and nowhere else in CI (decision 0121).
 
@@ -852,7 +854,7 @@ radio, in this order, before M6:
   Its goal: on a clean Linux machine, a radio with built-in USB is set up in under five minutes
   by choosing only its model and USB port.
 - **Station setup in the browser** (decision 0094), in three pull requests: setup mode
-  with its loopback checks, the one-time code and the claim (done); the setup endpoints on the
+  with its loopback checks, and a one-time code until 0163 (done); the setup endpoints on the
   setup module shared with the terminal wizard, which gains the built-in tuner step for both,
   the save and the move to normal operation (done); the setup pages with a browser test on simulated
   hardware (done); a test on a real station, the Xiegu G90 (done, docs/radios/xiegu-g90.md). The
@@ -919,6 +921,7 @@ Rules for every task:
 | T7.22 | The radio's serial port, PTT and `rigctld` on Windows (decision 0153) | Hamlib's `rigctld` for Windows reads, keys and releases an emulated radio through it; on the G90, the radio returns to receive after the gateway is killed and after the USB cable is pulled |
 | T7.23 | The sound card and its volumes on Windows (decision 0154) | On a USB sound card: bursts whole and their times within the declared bounds, volumes read back as set, automatic gain off, a pulled card noticed and opened again |
 | T7.24 | The gateway as a whole on Windows: start and end, sign-in on the same computer, the local network, and the one-line installation of a station (decision 0155) | On the G90: a station installed by the one line, set up in the browser, and a call that goes out whole; stopped with Ctrl+C and by closing its window, the radio returns to receive |
+| T7.25 | An installer for Windows: one file, and icons in the Start menu (decision 0162) | CI installs it on Windows and uses it; on the G90: a station installed by it, set up in the browser, and a call that goes out whole |
 
 T7.12 and T7.17 to T7.21 need no radio and do not wait for T7.10 or T7.11. T7.13 to T7.16 come before T7.11, in
 their order: the registered profile has every mode a station has to listen for.
