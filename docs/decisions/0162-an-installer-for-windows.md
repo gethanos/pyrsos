@@ -14,6 +14,7 @@ started with the same line. That needs the internet and some ease with a termina
 
 1. **One file, `Pyrsos-Setup.exe`, with everything in it:** Python for Windows, the packages of `uv.lock`, Pyrsos with its modem library, and
    Hamlib. It needs no internet, no administrator and no other program.
+   *Changed since: the version is in the name of the file, and between releases the commit too.*
 2. **For one user, always into `%LOCALAPPDATA%\Programs\Pyrsos`.** It changes no path, no other Python and no other Hamlib. The gateway
    takes the Hamlib in there before any other.
 3. **The Start menu has three icons.** *Pyrsos* starts the station and opens its page in the browser, or the page alone if the station runs

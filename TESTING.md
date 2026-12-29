@@ -22,7 +22,7 @@ Thank you for testing. Pyrsos is experimental: use it on the air for testing onl
 
 For 64-bit Windows 10 and 11. The radio or its cable needs its maker's driver, so that a COM port shows in the Device Manager.
 
-1. Get `Pyrsos-Setup.exe` from the [releases](https://github.com/gethanos/pyrsos/releases) and run it. The next release is the first that
+1. Download the `.exe` file from the [releases](https://github.com/gethanos/pyrsos/releases) and run it. The next release is the first that
    has it; [until then](#the-installer-before-a-release).
 2. If Windows says that it protected your PC, press **More info**, then **Run anyway**. The file is not signed.
 3. Start **Pyrsos** from the Start menu. Its page opens in the browser.
@@ -31,7 +31,7 @@ For 64-bit Windows 10 and 11. The radio or its cable needs its maker's driver, s
 While the station runs, there is a **flame beside the clock**. A double click opens the page. A right click has the report, the log and
 **Exit**. The station goes on when you close the browser, and may answer calls or send beacons: to end it, choose Exit.
 
-**To update,** choose Exit and run the newer `Pyrsos-Setup.exe`. **To remove it,** use Windows' list of installed apps. Your station and your
+**To update,** choose Exit and run the newer `.exe` file. **To remove it,** use Windows' list of installed apps. Your station and your
 messages stay in your user folder either way.
 
 Hamlib and Python are included. If other programs brought their own, nothing changes for them.

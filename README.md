@@ -39,7 +39,7 @@ stations and the radio in this picture are simulated.*
 
 ### Windows 10 or 11
 
-1. Run `Pyrsos-Setup.exe` from the [releases](https://github.com/gethanos/pyrsos/releases). *The next release is the first that has it
+1. Download the `.exe` file from the [releases](https://github.com/gethanos/pyrsos/releases) and run it. *The next release is the first that has it
    ([until then](TESTING.md#the-installer-before-a-release)).*
 2. Start **Pyrsos** from the Start menu. Its page opens in the browser.
 3. Choose your radio, enter your callsign and press **Set up**.

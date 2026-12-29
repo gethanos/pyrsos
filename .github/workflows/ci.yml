@@ -365,7 +365,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Pyrsos-Setup
-          path: ${{ runner.temp }}/dist/Pyrsos-Setup.exe
+          path: ${{ runner.temp }}/dist/Pyrsos-Setup-*.exe
           retention-days: 14
 
   installed:
@@ -381,7 +381,7 @@ jobs:
         with:
           name: Pyrsos-Setup
           path: ${{ runner.temp }}
-      - run: python tools/ci/installer_smoke.py "$env:RUNNER_TEMP\Pyrsos-Setup.exe"
+      - run: python tools/ci/installer_smoke.py (Get-Item "$env:RUNNER_TEMP\Pyrsos-Setup-*.exe").FullName
 
   gates:
     name: CI gates

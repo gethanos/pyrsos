@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Builds the installer of Pyrsos for Windows, ``Pyrsos-Setup.exe`` (decision 0162).
+"""Builds the installer of Pyrsos for Windows (decision 0162).
 
-    uv run python tools/installer/build.py [--to dist] [--keep FOLDER]
+    uv run python tools/installer/build.py [--to dist] [--keep FOLDER] [--release TAG]
+
+``Pyrsos-Setup-VERSION.exe`` for a release, whose tag has to name that version; without one,
+the commit is in the name too, since the version is that of the release before.
 
 On Linux, with ``uv``, git and NSIS (``makensis``). It puts together a folder that runs on its
 own: Python for Windows, the packages of ``uv.lock`` for a station, Pyrsos itself and Hamlib.
@@ -143,8 +146,18 @@ def commit() -> str:
     return run("git", "rev-parse", "--short=12", "HEAD").strip() + changed
 
 
-def build(to: Path, keep: Path | None) -> Path:
+def file_name(version: str, commit: str, release: str | None) -> str:
+    if release is None:
+        return f"Pyrsos-Setup-{version}-{commit.replace(' ', '-')}.exe"
+    if release != f"v{version}":
+        raise SystemExit(f"build: the tag {release} does not name version {version}")
+    return f"Pyrsos-Setup-{version}.exe"
+
+
+def build(to: Path, keep: Path | None, release: str | None = None) -> Path:
     version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+    built_from = commit()
+    out = to.resolve() / file_name(version, built_from, release)
     to.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as temporary:
         work = Path(temporary)
@@ -155,11 +168,10 @@ def build(to: Path, keep: Path | None) -> Path:
         packages(python / "Lib/site-packages", work)
         hamlib_folder(parts, whole)
         compiled(python)
-        (whole / "pyrsos-commit.txt").write_text(commit() + "\n", "ascii")
+        (whole / "pyrsos-commit.txt").write_text(built_from + "\n", "ascii")
         shutil.copy(HERE / "pyrsos.ico", whole)
         shutil.copy(ROOT / "LICENSE", whole / "LICENSE.txt")
         shutil.copy(HERE / "LICENSES-parts.txt", whole)
-        out = (to / "Pyrsos-Setup.exe").resolve()
         names = (f"-DVERSION={version}", f"-DWHOLE={whole}", f"-DOUT={out}")
         run("makensis", "-V2", "-WX", "-INPUTCHARSET", "UTF8", *names, HERE / "pyrsos.nsi")
         with zipfile.ZipFile(to / "sources.zip", "w") as z:
@@ -172,8 +184,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="tools/installer/build.py")
     p.add_argument("--to", type=Path, default=ROOT / "dist", help="where the installer goes")
     p.add_argument("--keep", type=Path, help="a folder that keeps what is fetched")
+    p.add_argument("--release", metavar="TAG", help="the tag of the release it is for")
     args = p.parse_args(argv)
-    out = build(args.to, args.keep and args.keep.resolve())
+    out = build(args.to, args.keep and args.keep.resolve(), args.release)
     print(f"{out}: {out.stat().st_size / 1e6:.1f} MB")
     return 0
 
