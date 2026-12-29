@@ -205,6 +205,15 @@ def sound_cards(root: Path = Path("/")) -> tuple[SoundCard, ...]:
     return tuple(sorted(cards, key=lambda c: c.number))
 
 
+def cards_present(root: Path = Path("/")) -> tuple[SoundCard, ...]:
+    """The sound cards of this computer, whatever system it runs."""
+    if sys.platform == "win32" and root == Path("/"):
+        from pyrsos.gateway.radio import windows
+
+        return windows.sound_cards()
+    return sound_cards(root)
+
+
 def pair(
     ports: Iterable[SerialPort],
     cards: Iterable[SoundCard],
@@ -259,9 +268,10 @@ def discover(profiles: Mapping[str, RadioProfile], root: Path = Path("/")) -> Di
     if sys.platform == "win32":
         from pyrsos.gateway.radio import windows
 
-        ports, cards = windows.serial_ports(), windows.sound_cards()
+        ports = windows.serial_ports()
     else:
-        ports, cards = serial_ports(root), sound_cards(root)
+        ports = serial_ports(root)
+    cards = cards_present(root)
     return Discovery(ports, cards, pair(ports, cards, profiles))
 
 

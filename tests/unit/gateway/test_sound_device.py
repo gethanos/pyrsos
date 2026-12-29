@@ -10,7 +10,7 @@ pytest.importorskip("numpy")
 
 import numpy as np
 
-from pyrsos.gateway.sound.alsa import AlsaError, Format
+from pyrsos.gateway.sound.alsa import AlsaError
 from pyrsos.gateway.sound.convert import Resampler
 from pyrsos.gateway.sound.device import (
     CONVERTED,
@@ -19,6 +19,7 @@ from pyrsos.gateway.sound.device import (
     UNCERTAINTY_MS,
     SoundDevice,
 )
+from pyrsos.gateway.sound.stream import Format
 
 BUFFER_MS = 80
 
@@ -35,6 +36,8 @@ class Clock:
 
 class Playing:
     """A playback stream whose card plays at the clock's pace."""
+
+    drop_waits = False
 
     def __init__(self, clock: Clock, channels: int = 2, rate: int = 48_000) -> None:
         self.clock, self.format = clock, Format(channels, rate)
@@ -242,6 +245,29 @@ def test_a_stopped_burst_is_silent_at_once_and_says_how_much_was_played() -> Non
         rig.play(100)  # the next one goes
         await rig.run(400)
         assert [what for what, _ in rig.events] == ["start", "start", "end"]
+
+    asyncio.run(go())
+
+
+def test_a_card_that_stops_slowly_is_stopped_by_the_thread() -> None:
+    # Windows waits for as long as the buffer is; PTT is released meanwhile (decision 0154).
+    async def go() -> None:
+        rig = Rig()
+        rig.out.drop_waits = True
+        await rig.run(300)
+        rig.play(500, 50)
+        await rig.run(BUFFER_MS + 50 + 200)
+        assert abs(rig.device.stop() / 8 - 200) <= 12 and rig.out.dropped == 0
+        rig.play(100)  # the next one may be asked for before that
+        later = len(rig.out.sound)
+        await rig.run(10)
+        assert rig.out.dropped == 1
+        await rig.run(400)
+        assert [what for what, _ in rig.events] == ["start", "start", "end"]
+        played = np.concatenate([s for _, s in rig.out.sound[later:]])
+        loud = np.flatnonzero(np.abs(played) > 500)
+        assert abs((loud[-1] - loud[0]) / 48 - 100) < 3  # nothing of the first one
+        assert rig.out.dropped == 1 and not rig.reasons and not rig.ears.failed
 
     asyncio.run(go())
 

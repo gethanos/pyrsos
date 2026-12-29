@@ -8,7 +8,9 @@ class SystemClock:
     """``Clock`` for a running gateway: the system's monotonic and UTC clocks."""
 
     def monotonic_ms(self) -> int:
-        return time.monotonic_ns() // 1_000_000
+        # Not time.monotonic: on Windows Python 3.12's moves in steps of 16 ms. On Linux
+        # they are the same clock.
+        return time.perf_counter_ns() // 1_000_000
 
     def utc_s(self) -> int | None:
         return int(time.time())

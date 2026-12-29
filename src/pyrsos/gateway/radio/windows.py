@@ -236,6 +236,22 @@ def nodes(kind: str) -> list[Node]:
     return found
 
 
+def endpoints_among(nodes: Iterable[Node], card: str, direction: str) -> list[str]:
+    """What Windows' sound calls the devices of ``card`` for "playback" or "capture"."""
+    wanted = "0" if direction == "playback" else "1"
+    found = []
+    for node in nodes:
+        usb, _ = usb_of(node)
+        way = _ENDPOINT.search(node.id)
+        if usb is not None and way is not None and f"usb-{usb.path}" == card and way[1] == wanted:
+            found.append(node.id.rpartition("\\")[2])
+    return sorted(found)
+
+
+def endpoints_of(card: str, direction: str) -> list[str]:
+    return endpoints_among(nodes(ENDPOINTS), card, direction)
+
+
 def serial_ports() -> tuple[SerialPort, ...]:
     return serial_ports_among(nodes(PORTS))
 

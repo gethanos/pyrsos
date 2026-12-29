@@ -22,8 +22,9 @@ from pyrsos.gateway.levels import Mixers
 from pyrsos.gateway.logs import FaultLog
 from pyrsos.gateway.modem import FAULT, StationModem, Streams, open_card
 from pyrsos.gateway.radio.discovery import SoundCard, UsbDevice
-from pyrsos.gateway.sound.alsa import AlsaError, Format, UnusableDevice
+from pyrsos.gateway.sound.alsa import AlsaError
 from pyrsos.gateway.sound.cards import CardError, CardMoved
+from pyrsos.gateway.sound.stream import Format, UnusableDevice
 from pyrsos.gateway.store import Store, StoreFailed
 from tests.codec2 import needs_codec2
 from tests.unit.gateway.test_txcontrol import SlowRadio, loop_controller
@@ -32,12 +33,12 @@ CARD = DeviceRef("usb-1-2.2", "Device")
 
 
 class Opened:
-    """Stands for ``Pcm``: which devices were opened and closed, and what fails."""
+    """Stands for a stream: which devices were opened and closed, and what fails."""
 
     log: list[str] = []
     fails: dict[str, Exception] = {}
 
-    def __init__(self, name: str, direction: str) -> None:
+    def __init__(self, name: str, direction: str, _: DeviceRef) -> None:
         self.what = f"{name} {direction}"
         if direction in self.fails:
             raise self.fails[direction]
@@ -57,7 +58,7 @@ def numbers(monkeypatch: pytest.MonkeyPatch) -> list[int]:
         return f"hw:{looks.pop(0) if len(looks) > 1 else looks[0]},0"
 
     monkeypatch.setattr(modem_module, "pcm_name", name)
-    monkeypatch.setattr(modem_module, "Pcm", Opened)
+    monkeypatch.setattr(modem_module, "_stream", Opened)
     return looks
 
 
@@ -70,7 +71,7 @@ def test_a_card_in_use_is_named_with_what_to_do_and_nothing_stays_open(
     numbers: list[int], tmp_path: Path
 ) -> None:
     Opened.fails = {"capture": AlsaError("cannot open", errno.EBUSY, "Device or resource busy")}
-    with pytest.raises(CardError, match="Device is in use by another program: close it, or"):
+    with pytest.raises(CardError, match="Device is in use by another program: close it"):
         open_card(CARD, CARD, tmp_path)
     assert Opened.log[-1] == "close hw:1,0 playback"
 
