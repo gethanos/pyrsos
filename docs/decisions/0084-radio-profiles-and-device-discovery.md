@@ -31,7 +31,7 @@
    for the IC-7300 and IC-705 (Guide 4, release path 3). Yaesu radios key on the RTS line of
    their second (Standard) port, and the station file names one port, so they use CAT PTT
    until a separate PTT port comes with T5.8. Radios reached through an interface (G90, KX3)
-   use CAT PTT, because interfaces differ.
+   use CAT PTT, because interfaces differ. *Changed in 0157: the G90 uses RTS.*
 5. **CAT rate.** Hamlib opens the port at the model's highest rate unless told otherwise, while
    many radios leave the factory at a lower one. A profile therefore states the rate where the
    radio needs one set, its checklist asks the operator to set it, and `radio.serial_speed`

@@ -371,7 +371,7 @@ def test_found_radios_and_an_adapter_are_set_up_with_one_button(tmp_path: Path) 
         g90 = page.locator("#found option", has_text="G90").first
         g90.wait_for(state="attached", timeout=10_000)
         page.select_option("#found", label=g90.inner_text())
-        assert page.input_value("#ptt") == "cat"  # the G90 profile's
+        assert page.input_value("#ptt") == "rts"  # the G90 profile's
         statements.first.wait_for(timeout=10_000)  # an adapter's wiring is unknown
         page.click("#setupbutton")
         page.locator("#setuperror", has_text="Tick the statement").wait_for(timeout=10_000)
@@ -382,7 +382,7 @@ def test_found_radios_and_an_adapter_are_set_up_with_one_button(tmp_path: Path) 
         steps = page.locator("#progress li")
         assert steps.all_inner_texts()[:4] == [
             "Radio answers on CAT (19200 bps)",
-            "PTT method selected (CAT)",
+            "PTT method selected (RTS)",
             "Sound card USB PnP Sound Device shares a USB hub with the radio: check it under"
             " Advanced",
             f"Station saved ({tmp_path / 'station.toml'})",

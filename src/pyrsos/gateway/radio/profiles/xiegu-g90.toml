@@ -4,7 +4,7 @@
 # until measured with a modem.
 name = "Xiegu G90"
 hamlib_model = 3088  # RIG_MODEL_G90
-ptt = "cat"
+ptt = "rts"  # tried with the DE-19 interface; see the checklist for other cables
 serial_speed = 19200
 turnaround_ms = 300
 duty_fraction = 0.3
@@ -15,6 +15,6 @@ checklist = [
     "The radio has no USB sound card: connect an external interface (for example a Digirig or the maker's own) and choose its sound card",
     "System menu, AUX LINE IN: the radio takes its audio from the ACC port. Set its input level there too",
     "System menu, AUX AFOUT VOLUM: how loud the computer hears the radio",
-    "If your cable can key the radio by RTS, choose RTS as the PTT method: the radio then stops transmitting even if the gateway stops",
+    "The gateway keys the radio by the RTS line of the CAT cable, so it stops transmitting even if the gateway stops. If the radio never transmits, your cable has no such line: choose CAT as the PTT method",
     "Turn on the radio's transmit time-out timer, if it has one: it ends a transmission even if the computer stops working",
 ]

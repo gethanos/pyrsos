@@ -32,8 +32,14 @@ pulled during a transmission worked. The operator found the following.
 5. **The gateway never waits for its terminal.** A thread of its own writes the log there. It keeps up to 1,000 lines for a terminal that takes
    nothing, and says how many it left out. The web server's warnings go the same way. The PTT test unkeys whatever its terminal does.
 
+6. **The G90's profile keys by RTS** in place of CAT. It was shown on the G90, on Linux and on Windows, that the radio then returns to
+   receive when the gateway is killed; with CAT it stays in transmit. Setup writes the method into the
+   station file, so a station that is set up already keeps its own.
+
 ## Limits
 
 - What stopped the gateway was not observed directly. Point 5 removes one way for it, shown in tests with a pipe that nobody reads; the
   window closed during a transmission is to be tried again on Windows.
+- With a cable that has no PTT on RTS, a G90 set up by the profile does not transmit at all. The operator then chooses CAT under Advanced;
+  the radio's checklist there says so.
 - "Back to" was tried on an emulated radio with Hamlib's own `rigctld`, not on a real one.

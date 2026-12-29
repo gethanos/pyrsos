@@ -438,7 +438,7 @@ def test_station_setup_is_for_the_operator(api: Api) -> None:
     assert (g90["name"], g90["hamlib_model"], g90["ptt"], g90["serial_speed"]) == (
         "Xiegu G90",
         3088,
-        "cat",
+        "rts",
         19200,
     )
     assert g90["verified_by"] == ["SV1TEU"] and g90["usb"] is None
