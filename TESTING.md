@@ -115,7 +115,8 @@ should end with "PTT released and read back released".
 If the program dies while the radio transmits: with PTT on RTS or DTR, the line drops when the
 program ends, however it ends, and the radio returns to receive. With PTT by CAT, nothing on the
 computer can unkey the radio once the program is gone; only its time-out timer or its power switch
-ends it. If your cable keys the radio on RTS, choose **RTS** as the PTT method in setup.
+ends it. If your cable keys the radio on RTS, choose **RTS** as the PTT
+method in setup, under **Advanced**.
 
 To run the gateway again later (it runs until Ctrl-C):
 

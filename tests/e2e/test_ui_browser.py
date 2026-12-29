@@ -330,6 +330,16 @@ def test_the_operator_sees_the_pause_and_chooses_the_frequency(demo) -> None:  #
         radio.update(works_on_hz=5_351_500, paused=False)
         route.fulfill(json={"works_on_hz": 5_351_500, "sessions_ended": 1})
 
+    backs: list[Any] = []
+
+    def back(route: Any) -> None:
+        backs.append(route.request.post_data)
+        if len(backs) == 1:
+            route.fulfill(status=409, json={"detail": "frequency_refused"})
+            return
+        radio.update(dial_hz=14_100_000, paused=False)
+        route.fulfill(json={"dial_hz": 14_100_000, "mode": "PKTUSB", "paused": False})
+
     with sync_api.sync_playwright() as p:
         browser = launch(p)
         a = browser.new_page()
@@ -338,12 +348,22 @@ def test_the_operator_sees_the_pause_and_chooses_the_frequency(demo) -> None:  #
         for path in ("status", "radio"):
             a.route(f"**/api/v1/{path}", changed)
         a.route("**/api/v1/radio/use-frequency", use)
+        a.route("**/api/v1/radio/back", back)
         sign_in(a, port)
         assert a.inner_text("#transmit") == "Paused"
         assert "the dial is at 5351.5 kHz. Set it back to 14100.0 kHz" in a.inner_text(
             "#bandresult"
         )
         assert a.is_hidden("#endbutton")
+        a.locator("#backbutton", has_text="Back to 14100.0 kHz").click()
+        a.locator("#bandresult", has_text="did not go to that frequency").wait_for(timeout=10_000)
+        a.locator("#backbutton").click()
+        a.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
+        a.locator("#backbutton").wait_for(state="hidden", timeout=10_000)
+        assert len(backs) == 2
+        radio.update(dial_hz=5_351_500, paused=True)
+        a.reload()
+        a.locator("#transmit", has_text="Paused").wait_for(timeout=10_000)
         a.click("#usebutton")  # a session is open: the page asks first
         a.locator("#endbutton").wait_for(timeout=10_000)
         assert "A session is open here" in a.inner_text("#bandresult")
@@ -551,7 +571,12 @@ def test_stop_leads_to_recover(demo, role: str) -> None:  # type: ignore[no-unty
         sign_in(a, port)
         a.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
         if role == "operator":
+            a.route("**/api/v1/levels/check", lambda route: None)  # the burst goes on
             a.evaluate("openCheck()")
+            assert a.is_hidden("#checkstop") and a.is_visible("#checkend")
+            a.check("#checkload")
+            a.click("#checkstart")
+            assert a.is_hidden("#checkend")  # Stop is there while the radio transmits
             a.click("#checkstop")
             a.locator("#status[open]").wait_for(timeout=10_000)
             sync_api.expect(a.locator("#recoverbutton")).to_be_in_viewport(ratio=1)
@@ -880,7 +905,7 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
         a.check("#checkload")
         a.click("#checkstart")
         a.locator("#checktext", has_text="What was the highest power?").wait_for(timeout=10_000)
-        assert a.is_enabled("#checkstop")
+        assert a.is_hidden("#checkstop") and a.is_visible("#checkend")
         a.click("#powerok")  # without a number nothing happens
         a.fill("#power", "4.5")
         a.click("#powerok")
@@ -895,7 +920,8 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
         )
         assert checks == [None, 4.5, "again", 0]
         assert a.evaluate("document.documentElement.scrollWidth") <= 400
-        a.click("#checkclose")
+        a.click("#checkend")
+        assert a.is_hidden("#check")
         a.click("#statusbutton")
         a.locator("#statuslist", has_text="Set for this station").wait_for(timeout=10_000)
         assert not errors

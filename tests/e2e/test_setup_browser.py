@@ -147,14 +147,15 @@ def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
                 page.locator("#setuperror", has_text="Tick the statement").wait_for(timeout=10_000)
                 assert page.locator("#progress li").count() == 0
 
-                # This station keys on RTS.
+                # The gateway chooses the PTT method; this station keys on RTS.
+                assert page.is_hidden("#ptt")
+                page.click("#advancedtoggle")
                 page.select_option("#ptt", "rts")
                 statement.wait_for(timeout=10_000)
                 statement.check()
 
                 # The PTT test, under Advanced: a dummy load, and the frequency the
                 # radio is on, read by a connection test that finds the CAT rate.
-                page.click("#advancedtoggle")
                 page.check("#dummyload")
                 page.fill("#seconds", "1")
                 page.click("#readfrequency")
@@ -358,8 +359,10 @@ def test_found_radios_and_an_adapter_are_set_up_with_one_button(tmp_path: Path) 
         statements = page.locator("#statements input[data-key]")
         statements.first.wait_for(timeout=10_000)
         assert page.inner_text("#statements").startswith("Antenna or dummy load connected")
+        page.click("#advancedtoggle")
         page.select_option("#ptt", "cat")
         statements.first.wait_for(state="detached", timeout=10_000)
+        page.click("#advancedtoggle")
 
         # The adapter: one question, which radio is behind it.
         page.select_option("#radio", "1-3.1")
