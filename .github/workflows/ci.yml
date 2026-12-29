@@ -228,6 +228,15 @@ jobs:
           PYRSOS_DIR: ${{ runner.temp }}\try
           PYRSOS_NO_START: "1"
         run: powershell -NoProfile -ExecutionPolicy ByPass -File tools/try.ps1
+      - name: The one-line setup of a station, and the Hamlib it brought (tools/try.ps1)
+        if: runner.os == 'Windows'
+        env:
+          PYRSOS_DIR: ${{ runner.temp }}\try
+          PYRSOS_NO_START: "1"
+        run: |
+          powershell -NoProfile -ExecutionPolicy ByPass -File tools/try.ps1 station
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv run python -c "from pyrsos.gateway.radio.hamlib import Hamlib; h = Hamlib(); assert h.version() == '4.7.1'; assert h.caps(3088).serial"
 
   browser:
     name: "12 The web interface in a real browser"

@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import re
+import sys
 import urllib.request
 from collections.abc import Callable
 from typing import Any
@@ -21,8 +22,12 @@ log = logging.getLogger("pyrsos.gateway")
 
 RELEASES = "https://api.github.com/repos/gethanos/pyrsos/releases?per_page=10"
 NOTES = "https://github.com/gethanos/pyrsos/releases/tag/v"
+TOOLS = "https://raw.githubusercontent.com/gethanos/pyrsos/main/tools"
 UPDATE = (
-    "curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh -s station"
+    'powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm'
+    f' {TOOLS}/try.ps1))) station"'
+    if sys.platform == "win32"
+    else f"curl -LsSf {TOOLS}/try.sh | sh -s station"
 )
 DAY_MS = 86_400_000
 AGAIN_MS = 3_600_000  # after a look of its own that had no answer

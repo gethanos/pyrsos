@@ -385,7 +385,6 @@ def test_port_is_for_setup_mode_only(tmp_path: Path) -> None:
         main([str(tmp_path / "none.toml"), "--port", "0"])
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the gateway takes SIGTERM on POSIX")
 def test_the_process_in_setup_mode_prints_the_code_and_stops_on_a_signal(tmp_path: Path) -> None:
     import json
     import os
@@ -406,6 +405,7 @@ def test_the_process_in_setup_mode_prints_the_code_and_stops_on_a_signal(tmp_pat
         stderr=subprocess.PIPE,
         text=True,
         env={**os.environ, "PYTHONUNBUFFERED": "1"},
+        creationflags=0x200 if sys.platform == "win32" else 0,  # a group of its own, for Ctrl-Break
     )
     try:
         assert gateway.stdout is not None and gateway.stderr is not None
@@ -432,7 +432,10 @@ def test_the_process_in_setup_mode_prints_the_code_and_stops_on_a_signal(tmp_pat
                 assert gateway.poll() is None
                 time.sleep(0.2)
         assert answer is not None and answer["role"] == "operator"
-        gateway.send_signal(signal.SIGTERM)
+        if sys.platform == "win32":
+            gateway.send_signal(signal.CTRL_BREAK_EVENT)
+        else:
+            gateway.send_signal(signal.SIGTERM)
         assert gateway.wait(timeout=20) == 0
         log = gateway.stderr.read()
         assert "setup mode on 127.0.0.1" in log and "claimed" in log

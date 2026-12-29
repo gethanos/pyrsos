@@ -90,7 +90,9 @@ def run_sh(
     )
 
 
-def run_ps1(world: dict[str, Path]) -> subprocess.CompletedProcess[str]:
+def run_ps1(
+    world: dict[str, Path], *args: str, cwd: Path | None = None, **extra: str
+) -> subprocess.CompletedProcess[str]:
     shell = powershell()
     assert shell is not None
     return subprocess.run(
@@ -101,8 +103,10 @@ def run_ps1(world: dict[str, Path]) -> subprocess.CompletedProcess[str]:
             "Bypass",
             "-File",
             str(ROOT / "tools" / "try.ps1"),
+            *args,
         ],
-        env=environment(world),
+        env={**environment(world), **extra},
+        cwd=cwd,
         capture_output=True,
         text=True,
         timeout=120,
@@ -235,6 +239,40 @@ def test_station_without_hamlib_stops_before_anything_is_installed(
     assert done.returncode != 0
     assert "Hamlib is needed" in done.stderr and "libhamlib-utils" in done.stderr
     assert not (world["clone"] / "b.txt").exists()  # nothing pulled
+
+
+def with_hamlib(world: dict[str, Path]) -> str:
+    """LOCALAPPDATA with a Hamlib that the script finds there already."""
+    folder = world["home"] / "local" / "Pyrsos" / "hamlib-w64-4.7.1" / "bin"
+    folder.mkdir(parents=True)
+    (folder / "rigctld.exe").write_bytes(b"")
+    return str(world["home"] / "local")
+
+
+@needs_ps
+def test_a_station_on_windows_names_the_gateway_with_its_station_file(
+    world: dict[str, Path], tmp_path: Path
+) -> None:
+    here = tmp_path / "here"
+    here.mkdir()
+    for given, station in (
+        (str(tmp_path / "mine.toml"), tmp_path / "mine.toml"),
+        ("mine.toml", here / "mine.toml"),  # from where the line runs, not in the clone
+    ):
+        done = run_ps1(
+            world, "station", cwd=here, LOCALAPPDATA=with_hamlib(world), PYRSOS_STATION=given
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert f'uv run python -m pyrsos.gateway "{station}"' in done.stdout
+        shutil.rmtree(world["home"] / "local")
+    assert (world["clone"] / "b.txt").exists()
+
+
+@needs_ps
+def test_an_unknown_choice_stops_on_windows(world: dict[str, Path]) -> None:
+    done = run_ps1(world, "stations")
+    assert done.returncode != 0 and "unknown choice 'stations'" in done.stdout + done.stderr
+    assert not (world["clone"] / "b.txt").exists()
 
 
 @needs_sh

@@ -108,7 +108,6 @@ def test_the_choice_is_kept_and_the_station_file_comes_first(
     assert by_file.urls() == [f"https://192.168.1.20:{port}/"]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows lets two programs share it")
 def test_a_port_in_use_leaves_it_closed(store: Store) -> None:
     with socket.socket() as other:
         other.bind(("127.0.0.1", 0))
@@ -152,7 +151,9 @@ def test_an_operator_opens_it_on_the_page(tmp_path: Path) -> None:
         api.store.close()
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="a gateway on a real radio is Linux only")
+@pytest.mark.skipif(
+    sys.platform not in ("linux", "win32"), reason="a gateway on a real radio runs on these"
+)
 def test_it_listens_anew_when_the_operator_chooses(store: Store) -> None:
     addresses = own_addresses()
     if not addresses:

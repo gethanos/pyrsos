@@ -18,15 +18,23 @@ guessed at, so a change of layout shows as lines left out.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 RIGCTL = "rigctl"
 RIGCTLD = "rigctld"
+# On Windows the one-line installation puts Hamlib here, for this user alone.
+WINDOWS_FOLDER = "Pyrsos/hamlib-w64-4.7.1/bin"
+WINDOWS_OLDEST = (4, 6)  # older ones do not reach every radio over TCP (decision 0153)
 INSTALL = (
-    "install Hamlib, which provides rigctl and rigctld "
+    "run the one-line installation of a station again, which brings Hamlib"
+    if sys.platform == "win32"
+    else "install Hamlib, which provides rigctl and rigctld "
     "(Arch: pacman -S hamlib; Debian and Ubuntu: apt install libhamlib-utils; "
     "Fedora: dnf install hamlib)"
 )
@@ -148,14 +156,38 @@ def parse_caps(text: str) -> SerialCaps:
     return SerialCaps(True, int(speed.group(1)), int(speed.group(2)), handshake, tune, modes)
 
 
+def program(name: str) -> str:
+    """What to run for Hamlib's program ``name``: on Windows the one that the installation of
+    Pyrsos brought, before any other; elsewhere the system's."""
+    if sys.platform == "win32":
+        own = Path(os.environ.get("LOCALAPPDATA", ""), WINDOWS_FOLDER, f"{name}.exe")
+        if own.is_file():
+            return str(own)
+    return name
+
+
 Runner = Callable[[Sequence[str]], str]
+
+
+def refuse_old(version: str) -> None:
+    """Raises HamlibError for a version that a station on Windows cannot use."""
+    numbers = re.match(r"(\d+)\.(\d+)", version)
+    if numbers is not None and (int(numbers[1]), int(numbers[2])) < WINDOWS_OLDEST:
+        raise HamlibError(f"Hamlib {version} is too old for a station on Windows: {INSTALL}")
 
 
 def run(args: Sequence[str], timeout_s: float = 20.0) -> str:
     """Runs a Hamlib command and returns its standard output, or HamlibError."""
+    command = program(args[0])
+    if sys.platform == "win32" and command == args[0] and "--version" not in args:
+        refuse_old(Hamlib().version())  # not the one that the installation brought
     try:
         done = subprocess.run(
-            list(args), capture_output=True, text=True, timeout=timeout_s, check=False
+            [command, *args[1:]],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
         )
     except FileNotFoundError:
         raise HamlibError(f"{args[0]} was not found: {INSTALL}") from None
@@ -205,5 +237,6 @@ __all__ = [
     "parse_caps",
     "parse_model_line",
     "parse_model_list",
+    "program",
     "run",
 ]

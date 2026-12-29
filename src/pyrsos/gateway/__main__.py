@@ -44,7 +44,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
-import signal
 import socket
 import sys
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -58,6 +57,7 @@ from pyrsos.gateway.api.app import Dial, Gateway, create_app
 from pyrsos.gateway.api.setup_mode import SetupMode, announce, create_setup_app
 from pyrsos.gateway.clock import SystemClock
 from pyrsos.gateway.config import ApiConfig, GatewayConfig, LogConfig
+from pyrsos.gateway.ending import on_signal
 from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import ImService
 from pyrsos.gateway.logs import build_info, setup_logging
@@ -390,21 +390,6 @@ def _assembled(
                 "" if station.works_in is None else f" in {station.works_in}",
             )
     return Running(started, station, gateway, modem)
-
-
-@contextlib.contextmanager
-def on_signal(ended: asyncio.Event) -> Iterator[None]:
-    """SIGINT and SIGTERM set ``ended`` meanwhile. The gateway takes the signals itself, so
-    that its own shutdown always runs: the web server's handling of them differs between
-    its versions."""
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, ended.set)
-    try:
-        yield
-    finally:
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.remove_signal_handler(sig)
 
 
 async def serve_app(

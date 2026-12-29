@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from pyrsos.gateway.api import app as app_module
+from pyrsos.gateway.api import windows_user
 from pyrsos.gateway.api.app import create_app
 from pyrsos.gateway.api.auth import HERE, HOUR_MS, Clients, token_hash
 from pyrsos.gateway.api.local import of_this_user
@@ -93,10 +94,12 @@ def test_nobody_else_gets_in_without_a_token(
     assert api.store.client_by_name(HERE) is None
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="only Linux names a connection's owner")
+@pytest.mark.skipif(
+    sys.platform not in ("linux", "win32"), reason="only these name a connection's owner"
+)
 def test_whose_a_connection_is(monkeypatch: pytest.MonkeyPatch) -> None:
     families: list[tuple[Any, str]] = [(socket.AF_INET, "127.0.0.1")]
-    if Path("/proc/net/tcp6").exists() and socket.has_ipv6:
+    if socket.has_ipv6 and (sys.platform == "win32" or Path("/proc/net/tcp6").exists()):
         families.append((socket.AF_INET6, "::1"))
     for family, address in families:
         with socket.socket(family) as server, socket.socket(family) as caller:
@@ -110,8 +113,43 @@ def test_whose_a_connection_is(monkeypatch: pytest.MonkeyPatch) -> None:
             assert of_this_user(end, port)
             assert not of_this_user((address, port), port)  # no such connection
             with monkeypatch.context() as m:
-                m.setattr(os, "getuid", lambda: 4242)
+                if sys.platform == "win32":
+                    m.setattr(windows_user, "_mine", lambda pid: pid != os.getpid())
+                else:
+                    m.setattr(os, "getuid", lambda: 4242)
                 assert not of_this_user(end, port)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' users")
+def test_a_program_of_the_system_is_another_user() -> None:
+    assert windows_user._mine(os.getpid())
+    assert not windows_user._mine(4)  # Windows itself
+    assert not windows_user._mine(0xFFFF_FFFC)  # there is none
+
+
+def row(v6: bool, state: int, own: tuple[str, int], other: tuple[str, int], pid: int) -> bytes:
+    def end(at: tuple[str, int]) -> bytes:
+        address = socket.inet_pton(socket.AF_INET6 if v6 else socket.AF_INET, at[0])
+        return address + bytes(4 if v6 else 0) + at[1].to_bytes(2, "big") + b"\x55\x66"
+
+    first, last = state.to_bytes(4, "little"), pid.to_bytes(4, "little")
+    ends = end(own) + end(other)
+    return ends + first + last if v6 else first + ends + last
+
+
+@pytest.mark.parametrize(("v6", "here"), [(False, "127.0.0.1"), (True, "::1")])
+def test_windows_table_of_connections_names_the_caller_alone(v6: bool, here: str) -> None:
+    me, gateway = (here, 50_321), (here, 8_080)
+    rows = [
+        row(v6, 5, gateway, me, 1),  # the gateway's own end
+        row(v6, 5, me, gateway, 2),
+        row(v6, 8, me, gateway, 3),  # closing
+        row(v6, 5, me, (here, 8_081), 4),
+        row(v6, 5, (here, 50_322), gateway, 5),
+    ]
+    table = len(rows).to_bytes(4, "little") + b"".join(rows)
+    assert windows_user.processes_in(table, v6, me, 8_080) == {2}
+    assert windows_user.processes_in(bytes(4), v6, me, 8_080) == set()
 
 
 def test_an_operator_makes_and_revokes_the_tokens_of_other_devices(api: Api) -> None:
