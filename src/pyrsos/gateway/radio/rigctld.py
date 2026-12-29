@@ -43,6 +43,7 @@ import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 
+from pyrsos.gateway.radio import hamlib
 from pyrsos.gateway.radio.hamlib import INSTALL, RIGCTLD
 from pyrsos.gateway.radio.port import Lines, Port, PortError, PortRelay, Relay, SerialPort
 
@@ -234,7 +235,7 @@ class RigctldProcess:
     async def start(self) -> RigctldClient:
         """Starts rigctld and returns a connection once it answers; raises
         RigctldError, with rigctld's own last words when it stopped."""
-        args = command(self.settings, self.program)
+        args = command(self.settings, hamlib.program(self.program))
         try:
             self._process = await self._spawn(
                 *args,

@@ -54,6 +54,10 @@ def own_addresses() -> list[str]:
 
 
 def _interfaces() -> Iterator[str]:
+    if sys.platform == "win32":
+        from pyrsos.gateway import windows_network
+
+        yield from windows_network.interfaces()
     if sys.platform != "linux":
         return
     import fcntl
@@ -101,7 +105,9 @@ class Network:
         self.open = False
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
-            if sys.platform != "win32":  # where it would take a port in use
+            if sys.platform == "win32":  # where the other would take a port in use
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             s.bind((EVERY_ADDRESS, self.api.port))
         except OSError:

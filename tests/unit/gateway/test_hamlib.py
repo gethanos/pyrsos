@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from pyrsos.gateway.radio import hamlib
 from pyrsos.gateway.radio.hamlib import (
     INSTALL,
     Hamlib,
@@ -192,3 +193,24 @@ def test_the_installed_hamlib() -> None:
     assert (g90_caps.serial, g90_caps.rate_max, g90_caps.hardware_handshake) == (True, 19200, False)
     assert hamlib.caps(1035).hardware_handshake  # FT-991: RTS is flow control
     assert not hamlib.caps(1).serial  # the dummy radio has no serial port
+
+
+def test_windows_takes_the_hamlib_that_the_installation_brought(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(hamlib.sys, "platform", "win32")
+    assert hamlib.program("rigctld") == "rigctld"  # the one on the path, if any
+    own = tmp_path / "Pyrsos" / "hamlib-w64-4.7.1" / "bin" / "rigctld.exe"
+    own.parent.mkdir(parents=True)
+    own.write_bytes(b"")
+    assert hamlib.program("rigctld") == str(own)
+    monkeypatch.setattr(hamlib.sys, "platform", "linux")
+    assert hamlib.program("rigctld") == "rigctld"
+
+
+def test_a_hamlib_too_old_for_windows_is_refused() -> None:
+    for good in ("4.6", "4.7.1", "5.0~git"):
+        hamlib.refuse_old(good)
+    with pytest.raises(HamlibError, match=r"Hamlib 4.5.5 is too old"):
+        hamlib.refuse_old("4.5.5")

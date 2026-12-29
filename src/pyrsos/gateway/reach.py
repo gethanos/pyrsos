@@ -30,4 +30,6 @@ def _in_url(host: str) -> str:
 
 
 def token_command(station_file: str, name: str = "NAME") -> str:
+    if " " in station_file:
+        station_file = f'"{station_file}"'
     return f"uv run python -m pyrsos.gateway.tokens {station_file} add {name} operator"
