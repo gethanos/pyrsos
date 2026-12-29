@@ -759,7 +759,7 @@ def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-unty
         assert a.is_hidden("#sendanyway")
         channel["transmitting"], waits["waits"] = False, True
         a.locator("#sendanyway").wait_for(timeout=10_000)
-        assert "Waiting for a free channel, try 1 of 5." in a.inner_text("#peerstate")
+        assert "Listening before the call, try 1 of 5." in a.inner_text("#peerstate")
         channel["channel_busy"] = True
         a.locator("#peerstate", has_text="The channel is busy: try 1 of 5 waits.").wait_for()
         assert a.is_visible("#sendanyway")

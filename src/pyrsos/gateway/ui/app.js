@@ -1334,7 +1334,7 @@ function callText(session) {
   if (state.transmitting) return t("Transmitting, try {n} of {of}.", which);
   if (call.waits && goesAnyway(session)) return t("The call goes out in a moment.");
   if (state.channelBusy) return t("The channel is busy: try {n} of {of} waits.", which);
-  if (call.waits || !call.left_s) return t("Waiting for a free channel, try {n} of {of}.", which);
+  if (call.waits || !call.left_s) return t("Listening before the call, try {n} of {of}.", which);
   const left = { seconds: call.left_s };
   return t("Listening for an answer.") + " " + (call.try < call.tries ? t("Next try in {seconds} s.", left) : t("Gives up in {seconds} s.", left));
 }

@@ -211,7 +211,7 @@ TEXTS.el = {
     "Send this call once although something is heard on the channel": "Η κλήση θα σταλεί μία φορά, αν και κάτι ακούγεται στη συχνότητα",
     "Transmitting, try {n} of {of}.": "Εκπομπή, προσπάθεια {n} από {of}.",
     "The channel is busy: try {n} of {of} waits.": "Η συχνότητα είναι κατειλημμένη: η προσπάθεια {n} από {of} περιμένει.",
-    "Waiting for a free channel, try {n} of {of}.": "Αναμονή για ελεύθερη συχνότητα, προσπάθεια {n} από {of}.",
+    "Listening before the call, try {n} of {of}.": "Ακρόαση πριν από την κλήση, προσπάθεια {n} από {of}.",
     "Listening for an answer.": "Αναμονή απάντησης.",
     "Next try in {seconds} s.": "Επόμενη προσπάθεια σε {seconds} δευτ.",
     "Gives up in {seconds} s.": "Η κλήση σταματά σε {seconds} δευτ.",
