@@ -11,21 +11,21 @@ body:
     id: version
     attributes:
       label: Version
-      description: The output of `git rev-parse --short HEAD`.
+      description: As the page shows it under Status, or the output of `git rev-parse --short HEAD`.
     validations:
       required: true
   - type: input
     id: system
     attributes:
-      label: System and Python
-      description: For example "Windows 11, Python 3.12.10" (`uv run python -V`).
+      label: System
+      description: For example "Windows 11, with the installer", or "Debian 13, Python 3.13.5" (`uv run python -V`).
     validations:
       required: true
   - type: input
     id: command
     attributes:
       label: Command
-      description: How you started it, for example `uv run python -m pyrsos.demo --loss 0.2`.
+      description: How you started it, for example "Pyrsos in the Start menu" or `uv run python -m pyrsos.demo --loss 0.2`.
   - type: textarea
     id: steps
     attributes:

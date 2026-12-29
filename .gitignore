@@ -13,6 +13,7 @@ __pycache__/
 pyrsos-demo/
 coverage.json
 conformance-report.json
+dist/
 .hypothesis/
 
 # Rust
