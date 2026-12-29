@@ -25,6 +25,7 @@ from datetime import UTC, datetime
 from importlib import metadata
 from pathlib import Path
 
+from pyrsos.gateway import packaged
 from pyrsos.gateway.config import LogConfig
 
 LOGGER = "pyrsos.gateway"
@@ -33,14 +34,14 @@ FLUSH_S = 1.0
 
 
 def build_info() -> tuple[str, str]:
-    """(version, commit). The commit comes from PYRSOS_COMMIT when set (a
-    packaged build), else from git when running from a checkout, else
-    "unknown"."""
+    """(version, commit). The commit comes from PYRSOS_COMMIT when set, else from
+    the installation (``packaged.py``), else from git when running from a checkout,
+    else "unknown"."""
     try:
         version = metadata.version("pyrsos")
     except metadata.PackageNotFoundError:
         version = "unknown"
-    commit = os.environ.get("PYRSOS_COMMIT", "")
+    commit = os.environ.get("PYRSOS_COMMIT", "") or packaged.commit() or ""
     if not commit:
         try:
             done = subprocess.run(

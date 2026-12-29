@@ -12,6 +12,7 @@ from __future__ import annotations
 import socket
 import sys
 
+from pyrsos.gateway import packaged
 from pyrsos.gateway.api.auth import ROLES, Clients
 from pyrsos.gateway.config import ConfigError, GatewayConfig, load_config
 from pyrsos.gateway.reach import reach
@@ -45,7 +46,7 @@ def _add(clients: Clients, config: GatewayConfig, path: str, name: str, role: st
     if token is None:
         print(
             f"tokens: a sign-in named {name} exists already. Choose another name, or"
-            f" revoke it first:\n  uv run python -m pyrsos.gateway.tokens {path}"
+            f" revoke it first:\n  {packaged.python()} -m pyrsos.gateway.tokens {path}"
             f" revoke {name}",
             file=sys.stderr,
         )
@@ -57,7 +58,7 @@ def _add(clients: Clients, config: GatewayConfig, path: str, name: str, role: st
         "With the gateway running:",
         *(f"  {line}" for line in reach(config.api, socket.gethostname())),
         "  Sign in with the token.",
-        f"To revoke it: uv run python -m pyrsos.gateway.tokens {path} revoke {name}",
+        f"To revoke it: {packaged.python()} -m pyrsos.gateway.tokens {path} revoke {name}",
     ]
     print("\n".join(told), file=sys.stderr)
     return 0

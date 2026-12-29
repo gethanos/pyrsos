@@ -372,6 +372,7 @@ TEXTS.el = {
     "Check for a newer version": "Έλεγχος για νεότερη έκδοση",
     "What is new": "Τι νέο υπάρχει",
     "To update, stop the gateway and run in its terminal:": "Για αναβάθμιση, σταματήστε το Gateway και εκτελέστε στο τερματικό του:",
+    "To update, open <i>What is new</i>, get <b>Pyrsos-Setup.exe</b>, end Pyrsos at the flame beside the clock, and run it. Your station and your messages stay.": "Για αναβάθμιση, ανοίξτε το <i>Τι νέο υπάρχει</i>, κατεβάστε το <b>Pyrsos-Setup.exe</b>, τερματίστε το Pyrsos από τη φλόγα δίπλα στο ρολόι και εκτελέστε το. Ο σταθμός και τα μηνύματά σας μένουν.",
     "Check once a day": "Έλεγχος μία φορά την ημέρα",
     "It asks GitHub and sends nothing about your station.": "Ρωτά το GitHub και δεν στέλνει τίποτα για τον σταθμό σας.",
     "It could not check. Is this computer on the internet?": "Ο έλεγχος δεν έγινε. Έχει αυτός ο υπολογιστής σύνδεση στο διαδίκτυο;",

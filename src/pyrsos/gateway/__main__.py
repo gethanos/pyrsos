@@ -75,7 +75,7 @@ from pyrsos.gateway.radio.station import (
     settings,
     station_policy,
 )
-from pyrsos.gateway.reach import reach, token_command
+from pyrsos.gateway.reach import own_url, reach, token_command
 from pyrsos.gateway.record import Record, record_path
 from pyrsos.gateway.startup import Started, StartupError, start
 from pyrsos.gateway.station_setup import STORE_NAME, remove_stale_temporaries
@@ -85,6 +85,8 @@ from pyrsos.gateway.txcontrol import Grant, TxDenied
 
 if TYPE_CHECKING:
     from pyrsos.gateway.modem import StationModem
+
+Opens = Callable[[str], None]
 
 SETUP_PORT = 8080
 GRACE_S = 3  # for what is under way on the page when the listening ends
@@ -461,12 +463,12 @@ def running_note(config: GatewayConfig, hostname: str, urls: Sequence[str] = ())
         *(f"  On the local network: {url}" for url in urls),
         "  If the page asks for a token, make one in another terminal:",
         f"    {token_command(station_file)}",
-        "  Stop the gateway with Ctrl+C.",
+        "  Stop the gateway with Ctrl+C, or close its window.",
     ]
     return "\n".join(lines) + "\n"
 
 
-async def serve(running: Running) -> int:
+async def serve(running: Running, opens: Opens | None = None) -> int:
     """The connection manager and the API, until SIGINT or SIGTERM. When the operator opens
     the gateway to the local network, or closes it, only the listening starts again.
     Returns the exit status: 1 when a part of the gateway broke off."""
@@ -507,6 +509,8 @@ async def serve(running: Running) -> int:
                     note = running_note(config, socket.gethostname(), network.urls())
                     print(note, flush=True)
                     told = True
+                    if opens is not None:
+                        opens(own_url(api))
                 await serve_app(app, api, (ended, network.changed), sockets)
     finally:
         ended.set()
@@ -520,7 +524,7 @@ async def serve(running: Running) -> int:
     return int(broken)
 
 
-async def setup_mode(path: Path, port: int) -> int:
+async def setup_mode(path: Path, port: int, opens: Opens | None = None) -> int:
     """Setup mode until SIGINT or SIGTERM, or until a station file is saved
     (decision 0094); then the gateway runs from that file on the same port, or
     ends with status 1 when its start-up refuses it."""
@@ -535,6 +539,8 @@ async def setup_mode(path: Path, port: int) -> int:
     try:
         log.info("setup mode on 127.0.0.1:%d: no station file at %s (decision 0094)", port, path)
         print(announce(setup, socket.gethostname(), str(path)), flush=True)
+        if opens is not None:
+            opens(own_url(ApiConfig("127.0.0.1", port)))
         ended = asyncio.Event()
         with on_signal(ended):
             api = ApiConfig("127.0.0.1", port)
@@ -550,18 +556,19 @@ async def setup_mode(path: Path, port: int) -> int:
     return 0
 
 
-async def run(path: str | Path, port: int = SETUP_PORT) -> int:
+async def run(path: str | Path, port: int = SETUP_PORT, opens: Opens | None = None) -> int:
+    """``opens`` gets the address of the page when the gateway begins to serve it."""
     path = Path(path)
     for leftover in remove_stale_temporaries(path):
         print(f"gateway: removed {leftover}, left by a save that did not finish", file=sys.stderr)
     if not (path.exists() or path.is_symlink()):
-        return await setup_mode(path, port)
+        return await setup_mode(path, port, opens)
     try:
         running = await open_station(path)
     except StartupError as e:
         print(f"gateway: {e}", file=sys.stderr)
         return 1
-    return await serve(running)
+    return await serve(running, opens)
 
 
 def main(argv: Sequence[str]) -> int:

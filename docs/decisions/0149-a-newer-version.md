@@ -25,6 +25,7 @@ were listed by name only, and an operator could not tell which of them were in u
    and the command to update are the gateway's own.
 4. **No answer is no fault.** The page says that it could not check, and nothing else changes. A daily look is tried again after an hour.
 5. **It installs nothing.** An update stops the station, so the operator does it, with the command that the page shows.
+   *Added since in 0162: or with the new installer.*
 6. **The page brings its fonts:** IBM Plex Sans, IBM Plex Mono and Source Serif 4, from the gateway itself, under the SIL Open Font License.
    The browser keeps them for a week; everything else of the page still comes anew each time.
 7. **The list of devices says when each token was made and last used,** in days. The gateway writes the use down once an hour at most, and a

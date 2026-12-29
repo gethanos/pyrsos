@@ -4,6 +4,7 @@ it: printed on standard output, for the operator at the terminal."""
 
 from __future__ import annotations
 
+from pyrsos.gateway import packaged
 from pyrsos.gateway.config import ApiConfig, loopback
 
 WILDCARD = ("", "0.0.0.0", "::")  # every address of this machine
@@ -25,6 +26,13 @@ def reach(api: ApiConfig, hostname: str) -> list[str]:
     return [f"Open {scheme}://{host}:{api.port}/ in a browser."]
 
 
+def own_url(api: ApiConfig) -> str:
+    """The page's address in a browser on this machine."""
+    scheme = "https" if api.tls_cert is not None else "http"
+    host = "127.0.0.1" if api.listen in WILDCARD else _in_url(api.listen)
+    return f"{scheme}://{host}:{api.port}/"
+
+
 def _in_url(host: str) -> str:
     return f"[{host}]" if ":" in host else host
 
@@ -32,4 +40,4 @@ def _in_url(host: str) -> str:
 def token_command(station_file: str, name: str = "NAME") -> str:
     if " " in station_file:
         station_file = f'"{station_file}"'
-    return f"uv run python -m pyrsos.gateway.tokens {station_file} add {name} operator"
+    return f"{packaged.python()} -m pyrsos.gateway.tokens {station_file} add {name} operator"

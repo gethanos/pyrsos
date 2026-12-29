@@ -424,6 +424,8 @@ function renderNewer(newer) {
   $("newertext").textContent = !newer.answered ? t("It could not check. Is this computer on the internet?")
     : newer.newer ? t("Version {version} is available.", { version: newer.latest })
     : newer.newer === false ? t("You have the newest version.") : "";
+  $("newerline").hidden = !newer.update;
+  $("newerinstaller").hidden = !!newer.update;
   $("newercommand").textContent = newer.update;
   if (newer.notes) $("newernotes").href = newer.notes;
 }

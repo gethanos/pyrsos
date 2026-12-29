@@ -250,7 +250,7 @@ def test_a_missing_station_file_starts_setup_mode(
 
     seen: list[tuple[Path, int]] = []
 
-    async def fake_setup(path: Path, port: int) -> int:
+    async def fake_setup(path: Path, port: int, opens: Any) -> int:
         seen.append((path, port))
         return 0
 
@@ -266,7 +266,7 @@ def test_a_file_that_exists_never_starts_setup_mode(
 
     import pyrsos.gateway.__main__ as gateway
 
-    async def no_setup(path: Path, port: int) -> int:
+    async def no_setup(path: Path, port: int, opens: Any) -> int:
         raise AssertionError("setup mode with a station file")
 
     monkeypatch.setattr(gateway, "setup_mode", no_setup)

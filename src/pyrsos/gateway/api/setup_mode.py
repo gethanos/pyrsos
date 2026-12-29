@@ -58,6 +58,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from pyrsos.gateway import packaged
 from pyrsos.gateway.api.app import (
     CLOSE_TRY_AGAIN,
     SECURITY_HEADERS,
@@ -527,5 +528,5 @@ def announce(setup: SetupMode, hostname: str, station_file: str) -> str:
         "  From another machine, open an SSH tunnel and use the same address there:\n"
         f"    ssh -L {p}:127.0.0.1:{p} {hostname}\n"
         "  Or set up in a terminal instead, with the gateway stopped:\n"
-        f"    uv run python -m pyrsos.gateway.setup {station_file}\n"
+        f"    {packaged.python()} -m pyrsos.gateway.setup {station_file}\n"
     )

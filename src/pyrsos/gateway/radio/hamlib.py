@@ -26,13 +26,16 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from pyrsos.gateway import packaged
+
 RIGCTL = "rigctl"
 RIGCTLD = "rigctld"
 # On Windows the one-line installation puts Hamlib here, for this user alone.
 WINDOWS_FOLDER = "Pyrsos/hamlib-w64-4.7.1/bin"
+NO_WINDOW = 0x0800_0000  # for a program of the terminal, where the gateway has none
 WINDOWS_OLDEST = (4, 6)  # older ones do not reach every radio over TCP (decision 0153)
 INSTALL = (
-    "run the one-line installation of a station again, which brings Hamlib"
+    "install Pyrsos again, which brings Hamlib"
     if sys.platform == "win32"
     else "install Hamlib, which provides rigctl and rigctld "
     "(Arch: pacman -S hamlib; Debian and Ubuntu: apt install libhamlib-utils; "
@@ -160,9 +163,12 @@ def program(name: str) -> str:
     """What to run for Hamlib's program ``name``: on Windows the one that the installation of
     Pyrsos brought, before any other; elsewhere the system's."""
     if sys.platform == "win32":
-        own = Path(os.environ.get("LOCALAPPDATA", ""), WINDOWS_FOLDER, f"{name}.exe")
-        if own.is_file():
-            return str(own)
+        installed = packaged.folder()
+        places = [] if installed is None else [installed / "hamlib" / "bin"]
+        places.append(Path(os.environ.get("LOCALAPPDATA", ""), WINDOWS_FOLDER))
+        for place in places:
+            if (own := place / f"{name}.exe").is_file():
+                return str(own)
     return name
 
 
@@ -188,6 +194,7 @@ def run(args: Sequence[str], timeout_s: float = 20.0) -> str:
             text=True,
             timeout=timeout_s,
             check=False,
+            creationflags=NO_WINDOW if sys.platform == "win32" else 0,
         )
     except FileNotFoundError:
         raise HamlibError(f"{args[0]} was not found: {INSTALL}") from None
