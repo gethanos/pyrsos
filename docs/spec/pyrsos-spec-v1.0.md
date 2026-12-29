@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # Pyrsos Protocol Specification v1.0
 
-1.0 rev 13 · 2026-12-28 · SV1TEU (Athanasios Antonios Georgalas)
+1.0 rev 14 (draft, unreleased) · SV1TEU (Athanasios Antonios Georgalas)
 
 Pyrsos v1.0 is the implementation baseline: a decentralized, modem-independent transport for amateur HF radio that offers applications reliable records, unreliable datagrams and logical channels, with Pyrsos Instant Messaging (Pyrsos-IM) as the first application profile. The name is Greek: a *pyrsos* (πυρσός) is a signal torch, the fire beacons with which ancient Greeks relayed messages across long distances. Drafts up to v1.0 rev 4 used the working name HFNET. It supersedes all v0.x drafts; nothing has been deployed, so no backward compatibility is kept and the wire version restarts at `0x01`.
 
@@ -174,7 +174,7 @@ Each frame carries a 16-bit sequence number. There are two sequence spaces:
 
 | Space | Scope | Start |
 | --- | --- | --- |
-| Discovery | One per source station, shared by all discovery-envelope frames it sends | Random; receiver state expires after the discovery idle limit |
+| Discovery | One per source station, shared by all discovery-envelope frames it sends | Random at first, then where the last run left off; receiver state expires after the discovery idle limit |
 | Session | One per session per direction | 0 |
 
 Sequence numbers exist to discard duplicates and stale frames. They impose no delivery order: a receiver MUST NOT hold a valid frame back because an earlier sequence number is missing. This removes the v0.5.2 deadlock in which a permanently lost frame blocked every later frame, including the record retransmission that would have repaired it.
@@ -188,7 +188,7 @@ Sequence numbers exist to discard duplicates and stale frames. They impose no de
 5. Else if `65536 - d < W`: older but new. Accept and set its bit.
 6. Else: stale. Discard.
 
-The discovery space uses the same algorithm per source callsign. A receiver drops its state for a source when it has accepted no discovery-envelope frame from that source for the discovery idle limit (simulation default 120 s). A station MUST NOT send discovery-envelope frames during the first discovery idle limit after it starts. Together these rules mean a restarted station, whose random start may look older than its previous sequence, is never judged stale. The limit only has to outlast link retransmissions and delivery delays, not presence, which is tracked separately (6.2).
+The discovery space uses the same algorithm per source callsign. A receiver drops its state for a source when it has accepted no discovery-envelope frame from that source for the discovery idle limit (simulation default 120 s). A station SHOULD keep its discovery sequence in durable storage and go on after a restart from a number it has not used yet, not far beyond the last one; a receiver then takes its next frame for a newer one, however short the time in between. A station that ran before and cannot go on starts at random, and MUST NOT send discovery-envelope frames during the first discovery idle limit after it starts, since its start may look older than its previous sequence. Together these rules mean a restarted station is never judged stale. The limit only has to outlast link retransmissions and delivery delays, not presence, which is tracked separately (6.2).
 
 **Sender rules.** A link-layer retransmission repeats the identical frame bytes, sequence number included. Every newly built frame, including a record-level retransmission, takes the next sequence number. A sender MUST NOT send different frame bytes under a sequence number already used in that direction.
 
@@ -1289,6 +1289,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Revision | Date | Changes |
 | --- | --- | --- |
+| 1.0 rev 14 | draft | 4.4: a station that keeps its discovery sequence over a restart needs no start-up silence (decision 0161). Wire format unchanged |
 | 1.0 rev 13 | 2026-12-28 | 7.6, 7.7 and A.4: on a shared channel the record sender stretches its delivery ACK waits and limits new parts in flight by a congestion window, from its own loss estimate; nothing changes on a channel the station shares with no one (decision 0107). 12.1: which candidates a station can reach without a tuning carrier (decision 0100); 12.7: how sessions share the station's radio during and after a QSY (decision 0101); 16.1 row on antenna tuning during QSY. 6.2, 12.1 and 13.3: the operator chooses the frequency of the station, for traffic and for a tune, and no band plan is compared with that choice; a tune may be asked for during a session. 5.8: a channel profile restricts nobody. 13.1 and 13.6: the transport defines no encryption and does not restrict an application's data (decision 0127). 13.2: a gateway may serve its local network without TLS (decision 0146). 13.3 and the invariant on PTT: what the controller does after a fault, and what it cannot do once its process has died. No byte on the air changed |
 | 1.0 rev 12 | 2026-12-05 | 3.5 defines `degraded`: valid bursts still, named reduced capabilities, `failed` otherwise; 13.3 says what each adapter health state does to transmission and keeps adapter and radio recovery apart (decision 0071). 13.2 states what is normative: the safety and security rules for a gateway that offers an API; the reference implementation's resource and event names are informative, and an implementation need not offer this API. 6.3: a Request ID stays reserved toward its peer while its session lives and 240 s after it closes (decision 0075). 7.1 says what a channel close does to undecided and accepted records at each end, and 7.3 why an expired incomplete record is 0x84; 8.3 stops the record delivery timers during recovery (decision 0072). 8.3: CALLSIGN_ID never ends recovery, and DISCONNECT during recovery closes (decision 0073). 7.1: a closed channel sends nothing more and its number starts afresh; refusals are cached for duplicates; an OPEN in the quarantine is refused (decision 0074). 7.9: a retransmission stays in its channel's class, ahead of new data there (decision 0077). 11.6: what very poor lets through, and lost starting recovery (decision 0077). 3.5: how long a channel assessment holds; 13.3: the energy threshold is the busy detector's, and the controller keys only on a quiet assessment (decision 0078). No byte on the air changed |
 | 1.0 rev 11 | 2026-11-28 | Pyrsos-IM: a message whose record ended REJECTED 0x03 (channel closed) is Pending retry, not Failed (10.4, decision 0064). 13.2 lists the gateway event `message.received` with its payload (decision 0056). Editorial: enhancement proposals named in full (15.3, 16); the AGPL row states the source obligation exactly (15.3); M7 candidates (15.2); non-goals (1). No byte on the air changed |

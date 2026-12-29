@@ -147,4 +147,12 @@ MIGRATIONS: dict[int, str] = {
     -- or before this was kept
     ALTER TABLE api_client ADD COLUMN used INTEGER
     """,
+    16: """
+    -- The number that the station's discovery frames go on from after a restart (spec 4.4,
+    -- decision 0161), beyond every one it has used
+    CREATE TABLE discovery_sequence (
+        only        INTEGER PRIMARY KEY CHECK (only = 1),
+        next        INTEGER NOT NULL CHECK (next BETWEEN 0 AND 65535)
+    )
+    """,
 }

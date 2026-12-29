@@ -67,6 +67,7 @@ from pyrsos.state.qsy import QsyConfig
 from pyrsos.state.session import Phase
 from pyrsos.transport.halves import HalfHistory, HalfStore
 from pyrsos.transport.runtime import RuntimeConfig, StationRuntime
+from pyrsos.transport.sequence import DiscoverySequence, SequenceStore
 
 FAULT = "modem"
 ENDED = frozenset({JobState.COMPLETED, JobState.FAILED, JobState.CANCELLED})
@@ -82,7 +83,7 @@ PASSBAND_HZ = (  # of every mode, above the dial
 )
 
 
-class StationStore(HalfStore, Kept, Protocol):
+class StationStore(SequenceStore, HalfStore, Kept, Protocol):
     """The store, as far as the modem needs it."""
 
     def card_place(self, saved: str) -> str | None: ...
@@ -332,13 +333,15 @@ class StationModem:
             self.adapter.capabilities,
         )
         runtime, self.qsy_off = qsy_within_timing(runtime, self.adapter.capabilities.timing)
+        rng = random.Random(secrets.randbits(128))
         self.runtime = StationRuntime(
             runtime,
             clock,
             LoopScheduler(clock),
             self.port,
-            random.Random(secrets.randbits(128)),
+            rng,
             HalfHistory(clock.monotonic_ms, clock.utc_s, store, first_run=False),
+            DiscoverySequence(rng, store),
         )
         self.port.runtime = self.runtime
         self.adapter.link_of = self.runtime.link_frame

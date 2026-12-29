@@ -35,7 +35,8 @@
    in each direction (spec 4.4). *Corrected in 0036; this point first said
    every space started at a random value, which spec 4.4 does not allow for
    sessions.*
-6. **Start-up silence.** Discovery frames wait in the queue until the silence
+6. **Start-up silence.** *Changed in 0161: not for a
+   gateway that goes on with its last numbers.* Discovery frames wait in the queue until the silence
    ends; session frames pass.
 7. **One transmit queue.** The station sends one burst at a time, one frame per
    burst until the scheduler of T4.8 packs bursts. Every burst goes through the

@@ -194,8 +194,8 @@ from pyrsos.state.records import ACK_INITIAL_MS
 from pyrsos.transport.antireplay import DiscoveryReplay, ReplayWindow, Verdict
 from pyrsos.transport.halves import HalfHistory, StoreUnavailable
 from pyrsos.transport.scheduler import Flow, Lane, Quality, Queued, TxQueue
+from pyrsos.transport.sequence import SEQUENCE_SPACE, DiscoverySequence
 
-SEQUENCE_SPACE = 0x10000
 CLOSED_LINGER_MS = 120_000  # a closed session answers duplicates this long (spec 9.3)
 RETRY_BUSY_MS = 1_000  # wait before trying the radio again after a refusal
 # After a POLL the station gives the peer the floor (spec A.4: the answer comes
@@ -490,6 +490,7 @@ class StationRuntime:
         port: RadioPort,
         rng: random.Random,
         halves: HalfHistory | None = None,
+        sequence: DiscoverySequence | None = None,
     ) -> None:
         self.cfg = config
         self.clock = clock
@@ -526,7 +527,7 @@ class StationRuntime:
         self.received_datagrams: list[tuple[int, int, Any]] = Recent(RECEIVED)
         self.presence = PresenceTable()
         self._discovery_replay = DiscoveryReplay(config.anti_replay_window)
-        self._discovery_sequence = rng.randrange(SEQUENCE_SPACE)  # spec 4.4: random start
+        self._discovery_sequence = DiscoverySequence(rng) if sequence is None else sequence
         self._unknown = UnknownResumeState()
         self._beacon_machine = self._beacons(config.beacon) if config.beacon else None
         self._beacon = BeaconState()
@@ -570,8 +571,10 @@ class StationRuntime:
         return self.clock.monotonic_ms()
 
     def start(self) -> None:
-        """The station comes up: the start-up silence begins (spec 4.4)."""
-        self._silence = StartupSilence(self.now())
+        """The station comes up, and is silent at first unless it goes on with the
+        numbers of its last run (spec 4.4)."""
+        if not self._discovery_sequence.goes_on:
+            self._silence = StartupSilence(self.now())
         if self._beacon_machine is not None:
             self._post(("beacon",), StationStarted())
             if self.cfg.beacons_on:
@@ -1553,8 +1556,7 @@ class StationRuntime:
             return
         header = frame.header
         if isinstance(header, DiscoveryHeader):
-            header = replace(header, sequence=self._discovery_sequence)
-            self._discovery_sequence = (self._discovery_sequence + 1) % SEQUENCE_SPACE
+            header = replace(header, sequence=self._discovery_sequence.take())
         else:
             session = self._session_by_id(header.session_id)
             if session is None:

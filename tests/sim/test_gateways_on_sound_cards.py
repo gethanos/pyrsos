@@ -531,22 +531,17 @@ def test_the_whole_ending_with_a_transmission_under_way(
         )
         assert running.modem is not None and running.radio.controller is not None
         controller, close = running.radio.controller, running.radio.close
-        start = running.modem.runtime.start
-
-        def start_and_wait() -> None:
-            start()
-            clock.ahead = 121_000
 
         async def closing() -> None:
             assert running.modem is not None
             seen.append((radio.transmitting, controller.idle, running.modem.device is None))
             await close()
 
-        running.modem.runtime.start = start_and_wait  # type: ignore[method-assign]
         serving = asyncio.create_task(serve(running))
         await until(lambda: running.modem.device is not None, 10, "the card is open")  # type: ignore[union-attr]
         assert await running.radio.use_frequency() == "ok"
         running.modem.runtime.connect(CALLS["b"], (PYRSOS_IM,))
+        # Without the silence of 120 s after the start (decision 0161).
         await until(lambda: radio.transmitting, 30, "a transmission")
         running.radio.close = closing  # type: ignore[method-assign]
         ends[0].set()
