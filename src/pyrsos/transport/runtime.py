@@ -541,6 +541,7 @@ class StationRuntime:
         self._timer_numbers = itertools.count()
         self._call_due: dict[int, int] = {}  # session -> when its call is repeated or given up
         self._tx = TxQueue(quantum=config.context.mtu)  # the scheduler (decision 0044)
+        self._first: int | None = None  # the call the operator sends himself, by its session
         self._transmitting = False
         self._in_flight: tuple[Frame, ...] = ()  # handed to the radio, not yet completed
         self._retry_scheduled = False
@@ -1633,8 +1634,21 @@ class StationRuntime:
     def _session_by_id(self, session_id: int) -> Session | None:
         return next((s for s in self.sessions.values() if s.session_id == session_id), None)
 
+    def call_first(self, key: int | None) -> None:
+        """The operator sends the call of session ``key`` himself: it goes before whatever
+        else waits, and channel access starts over for it, so that its time does not run
+        out just then. None: no longer (decision 0160)."""
+        self._first = key
+        if key is not None and not self._transmitting:
+            self._post(("access",), Sent())
+            self._drain()
+
     def _next_allowed(self) -> int | None:
         now = self.now()
+        if self._first is not None:
+            for index, entry in enumerate(self._tx):
+                if entry.key == self._first and self._sendable(entry, now):
+                    return index
         return self._tx.choose(lambda entry: self._sendable(entry, now))
 
     def _sendable(self, entry: Queued, now: int) -> bool:

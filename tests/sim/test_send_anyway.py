@@ -91,3 +91,38 @@ def test_a_pause_ends_it() -> None:
     a.controller.holds.clear()
     sim.run(until_ms=start + 25_000)
     assert sent(sim, before) == [] and a.port._anyway is None
+
+
+def test_a_frame_that_waits_in_front_does_not_hold_the_call_back() -> None:
+    # Decision 0160: a beacon, or another call, was tried first, was refused because the
+    # channel was busy, and was tried again and again.
+    sim, a, _, _ = stations()
+    noise(a)
+    start, before = sim.now_ms, len(sim.capture.records)
+    a.runtime.connect("QK2B")
+    call = a.runtime.connect(CALLED)
+    assert a.port.send_anyway(call)
+    sim.run(until_ms=start + 10_000)
+    assert sent(sim, before) == [FrameType.SESSION_REQUEST]
+    assert a.port._anyway is None and a.controller.inhibited is None
+
+
+def test_a_call_sent_as_its_time_runs_out_still_goes() -> None:
+    # Decision 0160: after 30 s on a busy channel a try is given up (spec 6.2). The
+    # operator's word came two seconds before that, and the call was dropped all the same.
+    sim, a, _, _ = stations()
+    noise(a)
+    start, before = sim.now_ms, len(sim.capture.records)
+    call = a.runtime.connect(CALLED)
+    while not any("not sent" in what for _, what in a.runtime.log):
+        sim.run(until_ms=sim.now_ms + 100)
+    limit = sim.now_ms - start
+    for early in (50, 1_000, 2_000):
+        sim, a, _, _ = stations()
+        noise(a)
+        start, before = sim.now_ms, len(sim.capture.records)
+        call = a.runtime.connect(CALLED)
+        sim.run(until_ms=start + limit - early)
+        assert a.port.send_anyway(call)
+        sim.run(until_ms=start + limit + 5_000)
+        assert sent(sim, before) == [FrameType.SESSION_REQUEST], early

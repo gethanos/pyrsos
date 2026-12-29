@@ -215,7 +215,7 @@ TEXTS.el = {
     "Listening for an answer.": "Αναμονή απάντησης.",
     "Next try in {seconds} s.": "Επόμενη προσπάθεια σε {seconds} δευτ.",
     "Gives up in {seconds} s.": "Η κλήση σταματά σε {seconds} δευτ.",
-    "Calling… The call goes out in a moment.": "Κλήση… Θα εκπεμφθεί σε λίγο.",
+    "The call goes out in a moment.": "Η κλήση θα εκπεμφθεί σε λίγο.",
     "The call is over.": "Η κλήση έχει τελειώσει.",
     "The call was declined, or nobody answered.": "Η κλήση απορρίφθηκε ή δεν απάντησε κανείς.",
     "No answer from the station.": "Ο σταθμός δεν απάντησε.",

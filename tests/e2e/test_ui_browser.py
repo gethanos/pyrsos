@@ -774,7 +774,7 @@ def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-unty
         a.locator("#sendanyway").click()
         a.locator("#sendanyway").wait_for(state="hidden", timeout=10_000)
         a.wait_for_timeout(2_500)  # the page asks again meanwhile, once a second
-        a.locator("#peerstate", has_text="The channel is busy: try 1 of 5 waits.").wait_for()
+        a.locator("#peerstate", has_text="The call goes out in a moment.").wait_for()
         assert a.is_hidden("#sendanyway") and len(posted) == 1  # once for each try
         waits["try"] = 2
         a.locator("#sendanyway").wait_for(timeout=10_000)  # the next one waits as well

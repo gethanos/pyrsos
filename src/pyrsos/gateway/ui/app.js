@@ -1228,8 +1228,8 @@ function renderPeerState() {
     // For as long as the call waits, not only while something is heard: a channel that is
     // busy now and then would show the button now and then (decision 0159).
     const waits = calling(session) && session.call && session.call.waits && !state.transmitting
-      && !state.blocked && !state.noModem && !state.still && state.sentAnyway !== session.id + ":" + session.call.try;
-    $("peerstate").textContent = sessionLabel(session) + "…" + (calling(session) ? " " + callText(session.call) : "");
+      && !state.blocked && !state.noModem && !state.still && !goesAnyway(session);
+    $("peerstate").textContent = sessionLabel(session) + "…" + (calling(session) ? " " + callText(session) : "");
     $("sendanyway").hidden = !waits || state.role !== "operator";
   } else if (!state.modem) {
     $("peerstate").textContent = t("No modem: no session can open");
@@ -1318,14 +1318,21 @@ function calling(session) {
   return session.state === "request_sent" && !session.responder;
 }
 
+// The operator has sent this try of the call although the channel is busy.
+function goesAnyway(session) {
+  return !!session.call && state.sentAnyway === session.id + ":" + session.call.try;
+}
+
 // What a call does now, and what comes next (decision 0140).
-function callText(call) {
+function callText(session) {
+  const call = session.call;
   if (!call) return "";
   const which = { n: call.try, of: call.tries };
   if (state.blocked) return t("Transmitting is stopped: see Status.");
   if (state.noModem) return t("The modem is unavailable: see Status.");
   if (state.still) return t("The station is paused.");
   if (state.transmitting) return t("Transmitting, try {n} of {of}.", which);
+  if (call.waits && goesAnyway(session)) return t("The call goes out in a moment.");
   if (state.channelBusy) return t("The channel is busy: try {n} of {of} waits.", which);
   if (call.waits || !call.left_s) return t("Waiting for a free channel, try {n} of {of}.", which);
   const left = { seconds: call.left_s };
@@ -1483,7 +1490,7 @@ async function sendAnyway() {
   $("sendanyway").hidden = true;
   if (result && result.status === 202 && session.call) state.sentAnyway = session.id + ":" + session.call.try;
   $("peerstate").textContent = !result ? t("The gateway did not answer.")
-    : result.status === 202 ? t("Calling… The call goes out in a moment.")
+    : result.status === 202 ? t("The call goes out in a moment.")
     : result.data.detail === "not_calling" ? t("The call is over.")
     : result.data.detail === "paused" ? t("The station is paused.")
     : result.data.detail === "inhibited" ? t("Transmitting is stopped: see Status.") : detail(result);
