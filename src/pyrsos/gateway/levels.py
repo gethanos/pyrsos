@@ -38,6 +38,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple, Protocol
 
+from pyrsos.gateway.sound.aside import aside
 from pyrsos.gateway.sound.stream import SoundError
 from pyrsos.gateway.sound.volume import Mixer
 
@@ -285,7 +286,7 @@ class Levels:
         if mixer is None:
             return None
         try:
-            percent: int | None = await asyncio.to_thread(getattr(mixer, what))
+            percent: int | None = await aside(getattr(mixer, what))
             return percent
         except SoundError as e:
             self.log.warning("%s", e)
@@ -295,7 +296,7 @@ class Levels:
         if not self._own_volume or mixer is None:
             return Loudness()
         try:
-            decibels = await asyncio.to_thread(mixer.loudness)
+            decibels = await aside(mixer.loudness)
         except SoundError as e:
             self.log.warning("%s", e)
             decibels = None
@@ -306,11 +307,11 @@ class Levels:
         output, input_ = self._mixers.output, self._mixers.input
         if self._own_volume and output is not None:
             self.card.gain = 1.0
-            await asyncio.to_thread(output.set_transmit, wanted.transmit)
+            await aside(output.set_transmit, wanted.transmit)
         else:
             self.card.gain = gain(wanted.transmit)
         if wanted.receive is not None and input_ is not None:
-            await asyncio.to_thread(input_.set_receive, wanted.receive)
+            await aside(input_.set_receive, wanted.receive)
         if self.receive is not None and wanted.receive != self.receive:
             self.card.hear_anew()
         self.transmit, self.receive = wanted

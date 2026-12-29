@@ -10,7 +10,7 @@ import re
 import sys
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any, cast
 
@@ -23,10 +23,11 @@ import numpy as np
 
 from pyrsos.adapters.datac import profile
 from pyrsos.adapters.datac.codec2 import DatacModem
-from pyrsos.gateway.__main__ import Running, open_station
+from pyrsos.gateway.__main__ import Running, open_station, serve
 from pyrsos.gateway.api.app import Dial, create_app
 from pyrsos.gateway.api.auth import new_token, token_hash
 from pyrsos.gateway.clock import SystemClock
+from pyrsos.gateway.im import PYRSOS_IM
 from pyrsos.gateway.levels import Loudness, Mixers, burst_for_test
 from pyrsos.gateway.modem import ModemPort
 from pyrsos.gateway.radio.discovery import Discovery
@@ -40,6 +41,7 @@ from tests.codec2 import needs_codec2
 from tests.hamlib import needs_hamlib
 from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines
 from tests.sound_server import SoundServer, needs_sound
+from tests.unit.gateway.test_gateway_process import free_port
 
 pytestmark = [
     pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only"),
@@ -501,6 +503,60 @@ def test_stopping_the_gateway_ends_a_transmission_first(
     assert not a.radio.transmitting
     assert any(what == "cut shutdown" for _, what in a.controller.log)
     assert a.running.radio.closed_with == (False, True)  # type: ignore[attr-defined]
+
+
+def test_the_whole_ending_with_a_transmission_under_way(
+    server: SoundServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Decision 0158: the ending was itself cut short once the pages were closed."""
+    ends: list[asyncio.Event] = []
+
+    @contextmanager
+    def signal(ended: asyncio.Event) -> Iterator[None]:
+        ends.append(ended)
+        yield
+
+    monkeypatch.setattr("pyrsos.gateway.__main__.on_signal", signal)
+    seen: list[tuple[bool, bool, bool]] = []
+
+    async def test(radio: KenwoodRadio) -> None:
+        clock = Clock()
+        running = await open_station(
+            station_file(tmp_path, "a", radio, f"[api]\nport = {free_port()}"),
+            find_devices=lambda: Discovery((), (), ()),
+            clock=clock,
+            to_stderr=False,
+            lines=RecordedLines(),
+            **READBACK,
+        )
+        assert running.modem is not None and running.radio.controller is not None
+        controller, close = running.radio.controller, running.radio.close
+        start = running.modem.runtime.start
+
+        def start_and_wait() -> None:
+            start()
+            clock.ahead = 121_000
+
+        async def closing() -> None:
+            assert running.modem is not None
+            seen.append((radio.transmitting, controller.idle, running.modem.device is None))
+            await close()
+
+        running.modem.runtime.start = start_and_wait  # type: ignore[method-assign]
+        serving = asyncio.create_task(serve(running))
+        await until(lambda: running.modem.device is not None, 10, "the card is open")  # type: ignore[union-attr]
+        assert await running.radio.use_frequency() == "ok"
+        running.modem.runtime.connect(CALLS["b"], (PYRSOS_IM,))
+        await until(lambda: radio.transmitting, 30, "a transmission")
+        running.radio.close = closing  # type: ignore[method-assign]
+        ends[0].set()
+        assert await asyncio.wait_for(serving, 10) == 0
+
+    with KenwoodRadio() as radio:
+        asyncio.run(test(radio))
+    assert seen[0] == (False, True, True)  # PTT read back, the card closed, then the radio
+    log = (tmp_path / "a" / "gateway.log").read_text(encoding="utf-8")
+    assert "cut after" in log and "the radio's port is closed" in log
 
 
 def test_a_missing_card_leaves_the_gateway_running_and_the_modem_unavailable(

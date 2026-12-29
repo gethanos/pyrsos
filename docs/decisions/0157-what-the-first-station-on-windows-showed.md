@@ -18,6 +18,7 @@ pulled during a transmission worked. The operator found the following.
   2.7 s long, without its end: the gateway had stopped working before, and Windows ended it. The cause is not proven. The likely one: a
   click in Windows' terminal selects text, and the terminal then takes no output until a key is pressed. The gateway wrote its log there
   from its event loop, which also releases PTT. A program without that log, closed in the same way, was given its time and used it.
+  *Corrected in 0158: the cause was another one, a lock of Windows.*
 - A transmission ended only after the open pages were closed, which can take three seconds.
 
 ## Decisions
@@ -27,8 +28,8 @@ pulled during a transmission worked. The operator found the following.
    /api/v1/radio/back`, for an operator. The gateway still moves nothing by itself (0119, point 16).
 2. **In the level check, "Stop transmitting" is there while the radio transmits,** and "Close" otherwise.
 3. **The PTT method is under Advanced in setup,** with its note on RTS and DTR (0094). The profile chooses it.
-4. **When the gateway ends, the radio's side ends at once,** at the same time as the pages and not after them.
-
+4. **When the gateway ends, the radio's side ends at once,** at the same time as the pages and not after them. *Corrected in 0158: PTT is read back
+   again before the port is closed.*
 5. **The gateway never waits for its terminal.** A thread of its own writes the log there. It keeps up to 1,000 lines for a terminal that takes
    nothing, and says how many it left out. The web server's warnings go the same way. The PTT test unkeys whatever its terminal does.
 

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import errno
 import logging
+import threading
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any, cast
@@ -203,6 +204,9 @@ def test_a_card_that_does_not_start_is_closed_and_tried_again(tmp_path: Path, br
         assert not running.done()
         running.cancel()
         await asyncio.gather(running, return_exceptions=True)
+        async with asyncio.timeout(5):  # a card opened as the modem ended is closed as well
+            while breaks != "odd" and len(closed) < 2 * len(tried):
+                await asyncio.sleep(0.01)
         store.close()
         says = {"start": "does not start: start: Input/output error", "levels": "disk I/O error"}
         assert says.get(breaks, "odd") in str(modem.unavailable) and FAULT in faults.active
@@ -326,5 +330,30 @@ def test_a_station_with_two_cards_is_not_asked_about_one_of_them(tmp_path: Path)
         ):
             await until(lambda: len(looks) > 2)
             assert m.moved_card is None and not m.use_card("usb-1-3")
+
+    asyncio.run(go())
+
+
+@needs_codec2
+def test_a_driver_that_does_not_answer_is_said_and_waited_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Decision 0158: the station had no modem for a minute and a half and did not say why.
+    monkeypatch.setattr(modem_module, "SLOW_S", 0.05)
+    answers = threading.Event()
+
+    class Hangs(Socket):
+        def find(self, output: DeviceRef, input_: DeviceRef) -> Streams:
+            answers.wait(10)
+            return super().find(output, input_)
+
+    usb = Hangs(CARD.id)
+
+    async def go() -> None:
+        async with searching(tmp_path, usb) as (modem, until):
+            await until(lambda: modem.unavailable == modem_module.NO_ANSWER)
+            assert FAULT in modem.faults.active and not usb.opened
+            answers.set()
+            await until(lambda: usb.opened != [])
 
     asyncio.run(go())

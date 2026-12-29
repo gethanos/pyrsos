@@ -31,7 +31,7 @@ import contextlib
 import random
 import secrets
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
@@ -54,6 +54,7 @@ from pyrsos.gateway.logs import FaultLog
 from pyrsos.gateway.radio.discovery import SoundCard
 from pyrsos.gateway.radio.station import STATION_CHANNEL
 from pyrsos.gateway.sound.alsa import Pcm
+from pyrsos.gateway.sound.aside import aside
 from pyrsos.gateway.sound.cards import CardError, CardMoved, held_message, pcm_name
 from pyrsos.gateway.sound.device import UNCERTAINTY_MS, SoundDevice
 from pyrsos.gateway.sound.stream import SoundError, Stream, UnusableDevice
@@ -72,6 +73,8 @@ ENDED = frozenset({JobState.COMPLETED, JobState.FAILED, JobState.CANCELLED})
 SETTLE_S = 0.5  # after a move, before the station sends or trusts what it hears; T7.10
 DEVICE_MS = 300  # for the sound to reach the radio and its end to be sure; T7.10
 FIRST_PAUSE_S, MAX_PAUSE_S = 1.0, 30.0
+SLOW_S = 10.0  # a card opens in about two seconds, on Windows too
+NO_ANSWER = "the sound card does not answer: unplug it and plug it in again"
 MAX_RECORD, CREDIT = 20_000, 64
 PASSBAND_HZ = (  # of every mode, above the dial
     min(m.audio_hz[0] for m in profile.MODES.values()),
@@ -212,6 +215,11 @@ def _stream(name: str, direction: str, ref: DeviceRef) -> Stream:
 
         return WasapiStream(name, direction, ref.name)
     return Pcm(name, direction)
+
+
+def _close_both(streams: Streams) -> None:
+    for stream in streams:
+        stream.close()
 
 
 def open_card(output: DeviceRef, input_: DeviceRef, root: Path = Path("/")) -> Streams:
@@ -388,8 +396,8 @@ class StationModem:
     async def _find(self) -> tuple[Mixers, Streams]:
         places = self._places()
         try:
-            mixers = await asyncio.to_thread(self.find_mixers, *places)
-            return mixers, await asyncio.to_thread(self.find_card, *places)
+            mixers = await aside(self.find_mixers, *places)
+            return mixers, await aside(self.find_card, *places, unwanted=_close_both)
         except CardMoved as e:
             if self._saved[0] != self._saved[1]:
                 raise  # two cards: which of them it is cannot be known
@@ -436,6 +444,16 @@ class StationModem:
         if device is not None:
             await device.close()
 
+    @contextlib.contextmanager
+    def _said_if_slow(self) -> Iterator[None]:
+        """A driver that does not answer is a fault that the operator sees; it is waited for
+        all the same, since nobody can call it back."""
+        said = asyncio.get_running_loop().call_later(SLOW_S, self._fault, NO_ANSWER)
+        try:
+            yield
+        finally:
+            said.cancel()
+
     async def _asked_within(self, seconds: float) -> bool:
         """Waits, but no longer than until the operator has said which card it is."""
         self._asked.clear()
@@ -450,7 +468,8 @@ class StationModem:
             while True:
                 opened: int | None = None
                 try:
-                    await self._open()
+                    with self._said_if_slow():
+                        await self._open()
                 except CardError as e:
                     self._fault(str(e))
                 except Exception as e:  # nothing may end the modem without a word

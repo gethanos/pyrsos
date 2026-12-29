@@ -2,10 +2,11 @@
 """How the gateway hears that it is to end (decision 0155)."""
 
 import asyncio
-import ctypes
 import signal
+import subprocess
 import sys
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -26,34 +27,49 @@ def test_a_signal_ends_it_and_the_handlers_are_put_back() -> None:
     asyncio.run(go())
 
 
+# What Windows does when the window is closed, by its own routine: the handlers run on a
+# thread of Windows' own, which holds a lock meanwhile.
+CLOSED_BY_WINDOWS = """
+import asyncio, ctypes, os, threading
+from pyrsos.gateway import ending
+
+async def go():
+    first, ended = asyncio.Event(), asyncio.Event()
+    with ending.on_signal(first):
+        pass  # as setup mode does before the station runs
+    with ending.on_signal(ended):
+        routine = ctypes.WinDLL("kernelbase").CtrlRoutine
+        routine.argtypes = [ctypes.c_void_p]
+        threading.Thread(target=routine, args=(ending.CLOSED,), daemon=True).start()
+        await asyncio.wait_for(ended.wait(), 5)
+    await asyncio.sleep(0.5)
+    print("shut down in its own order", first.is_set(), flush=True)
+    os._exit(0)
+
+asyncio.run(go())
+"""
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="the window of a console on Windows")
-def test_a_window_that_is_closed_ends_it_and_windows_waits(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    kept = []
-    real = ctypes.WINFUNCTYPE  # type: ignore[attr-defined,unused-ignore]
+def test_a_window_that_is_closed_leaves_the_gateway_its_time() -> None:
+    # Decision 0158: the gateway stood still here, until Windows ended it.
+    done = subprocess.run(
+        [sys.executable, "-c", CLOSED_BY_WINDOWS], capture_output=True, text=True, timeout=30
+    )
+    assert done.stdout.strip() == "shut down in its own order False", done.stderr
 
-    def kind(*types: object) -> object:
-        made = real(*types)
 
-        def keep(function: object) -> object:
-            kept.append(function)
-            return made(function)
+def test_the_console_ends_whoever_runs_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    told: list[str] = []
 
-        return keep
+    class Waits(threading.Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            told.append("waits")
+            return True
 
-    monkeypatch.setattr(ctypes, "WINFUNCTYPE", kind)
-
-    async def go() -> None:
-        ended = asyncio.Event()
-        with ending.on_signal(ended):
-            (handler,) = kept
-            assert not handler(0)  # Ctrl-C comes as a signal
-            assert not ended.is_set()
-            waits = threading.Thread(target=handler, args=(ending.CLOSED,), daemon=True)
-            waits.start()
-            await asyncio.wait_for(ended.wait(), 5)
-            await asyncio.sleep(0.1)
-            assert waits.is_alive()
-
-    asyncio.run(go())
+    monkeypatch.setattr(ending, "threading", SimpleNamespace(Event=Waits))
+    monkeypatch.setattr(ending, "_closing", [lambda: told.append("a"), lambda: told.append("b")])
+    assert not ending._console_ends(0) and not told  # Ctrl-C comes as a signal
+    assert ending._console_ends(ending.CLOSED) and told == ["b", "waits"]
+    ending._closing.clear()
+    assert not ending._console_ends(ending.CLOSED)  # nobody runs: Windows ends the program
