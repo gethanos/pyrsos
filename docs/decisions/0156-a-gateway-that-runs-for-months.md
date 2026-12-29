@@ -8,7 +8,8 @@
 ## Context
 
 A gateway is meant to run for months. Lists of what happened grew for as long as the program ran. The transport's alone took about 0.4 MB a
-day in simulation, and stations last heard long ago stayed in memory.
+day in simulation, and stations last heard long ago stayed in memory. The setup in the terminal wrote into the station file itself, so with
+`--force` a full disk could leave half a file.
 
 ## Decisions
 
@@ -19,6 +20,8 @@ day in simulation, and stations last heard long ago stayed in memory.
    stations already left it out then.
 3. **A session that ended leaves no timers.** Each timer armed has a number of its own, so one that was cancelled can never be taken for a
    later one.
+4. **The setup in the terminal writes the station file in one step,** as the setup in the browser does (0094). With `--force` the old file
+   stays until the new one was read back, and is then replaced.
 
 ## Evidence
 

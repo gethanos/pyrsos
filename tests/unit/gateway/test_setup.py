@@ -6,6 +6,7 @@ tests need no radio and no Hamlib."""
 import argparse
 import asyncio
 import dataclasses
+import os
 import subprocess
 import sys
 import tomllib
@@ -293,6 +294,23 @@ def test_an_existing_file_is_kept_without_force(tmp_path: Path) -> None:
     assert path.read_text(encoding="utf-8") == "mine"
     wizard(Operator(["1", "1", "", "", "", "SV1TEU", "y", "n"])).run(path, args("--force"))
     assert load_config(path).radio.model == "icom-ic7300"
+
+
+def test_a_write_that_is_cut_short_leaves_the_station_file_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Decision 0156: the wizard wrote into the file itself.
+    path = tmp_path / "station.toml"
+    path.write_text("mine", encoding="utf-8")
+
+    def full(_: int) -> None:
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(os, "fsync", full)
+    with pytest.raises((SetupError, OSError), match="no space left"):
+        wizard(Operator(["1", "1", "", "", "", "SV1TEU", "y", "n"])).run(path, args("--force"))
+    assert path.read_text(encoding="utf-8") == "mine"
+    assert [p.name for p in tmp_path.iterdir()] == ["station.toml"]
 
 
 def test_without_hamlib_the_wizard_stops_and_says_how_to_install_it(tmp_path: Path) -> None:
