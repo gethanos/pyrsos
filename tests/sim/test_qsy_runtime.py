@@ -29,7 +29,7 @@ SIM = ProfileRef(0x8001, 1)
 IM = AppSupport(ProfileRef(0x0001, 1))
 A, B, C = "SV1TEU", "QD1ABC", "QK1A"
 CTX = DecodeContext(256, 128)
-WORKING = 7_150_000
+WORKING, THIRD = 7_150_000, 7_160_000
 TO_WORKING = (QsyCandidate(WORKING, CHANNEL_PROFILE),)
 QSY = QsyConfig(
     discovery_hz=DIAL_HZ,
@@ -271,3 +271,22 @@ def test_a_transaction_is_under_way_until_both_ends_of_it() -> None:
     sim.run(until_ms=sim.now_ms + MOVE_MS)
     assert "qsy_moved" in kinds(a.runtime)
     assert not a.runtime.moving and not b.runtime.moving
+
+
+def test_a_new_calling_frequency_does_not_change_where_an_open_session_meets_its_peer() -> None:
+    """Decisions 0101 and 0133: a move that fails returns a session to the
+    frequency both sides know; the operator's new choice holds for the station once that
+    session is over."""
+    sim, a, b, key = pair()
+    a.runtime.move(key, TO_WORKING)
+    sim.run(until_ms=sim.now_ms + MOVE_MS)
+    assert a.runtime.dial_hz == WORKING == b.runtime.dial_hz
+    a.runtime.calls_on(WORKING)  # the session stays: it is there already
+    b.port.fail_retune = lambda dial_hz: dial_hz != DIAL_HZ
+    a.runtime.move(key, (QsyCandidate(THIRD, CHANNEL_PROFILE),))
+    sim.run(until_ms=sim.now_ms + MOVE_MS + waits(60_000))
+    assert a.runtime.sessions[key].state.phase is Phase.CONNECTED
+    assert a.runtime.dial_hz == DIAL_HZ == b.runtime.dial_hz
+    a.runtime.disconnect(key)
+    sim.run(until_ms=sim.now_ms + waits(60_000))
+    assert a.runtime.dial_hz == WORKING and b.runtime.dial_hz == DIAL_HZ
