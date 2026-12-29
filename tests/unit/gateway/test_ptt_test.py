@@ -8,6 +8,7 @@ keyed."""
 
 import asyncio
 import sys
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -322,3 +323,29 @@ def test_a_confirmation_given_beforehand_keys_only_on_its_frequency(tmp_path: Pa
         )
         assert released and here.asked == []
     assert "set rts=True dtr=None" in lines.log and lines.state == (False, False)
+
+
+@needs_hamlib
+def test_a_terminal_that_takes_no_output_does_not_keep_the_radio_keyed(tmp_path: Path) -> None:
+    # Decision 0157: a click in Windows' terminal stops its output until a key is pressed.
+    released_in_time: list[bool] = []
+
+    with KenwoodRadio() as radio:
+        lines = RecordedLines()
+
+        class Stuck(Operator):
+            def say(self, text: str = "") -> None:
+                super().say(text)
+                if text.startswith("  Keyed."):
+                    for _ in range(160):  # 8 s at most
+                        time.sleep(0.05)
+                        if not lines.state[0]:
+                            released_in_time.append(True)
+                            break
+
+        op = Stuck(["y", "y"])
+        config = station(tmp_path, radio.path, "rts")
+        assert asyncio.run(
+            ptt_test(config, op, 1, find_devices=nothing_found, lines=lines, **QUICK)
+        )
+    assert released_in_time == [True]

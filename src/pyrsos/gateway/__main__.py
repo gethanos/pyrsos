@@ -334,6 +334,7 @@ def _assembled(
         levels=None if modem is None else modem.levels,
         test_levels=None if modem is None else test_levels,
         use_frequency=None if modem is None else use_frequency,
+        go_back=None if modem is None else station.go_back,
         modem_unavailable=lambda: None if modem is None else modem.unavailable,
         sound_card=(lambda: started.config.audio.input) if modem is None else lambda: modem.card,
         moved_card=lambda: None if modem is None else modem.moved_card,
@@ -425,6 +426,7 @@ async def serve_app(
             LocalOnly(app),
             host=api.listen,
             port=api.port,
+            log_config=None,  # the gateway's own logging has them
             log_level="warning",
             ssl_certfile=None if api.tls_cert is None else str(api.tls_cert),
             ssl_keyfile=None if api.tls_key is None else str(api.tls_key),
@@ -480,6 +482,15 @@ async def serve(running: Running) -> int:
     )
     app, ended, told = create_app(running.gateway), asyncio.Event(), False
     manager.add_done_callback(lambda _: ended.set())  # broken off: it ends as a whole
+
+    async def end_the_radio_side() -> None:
+        """At once, and not after the pages are closed: a system that ends the program
+        waits some seconds only, and a transmission has to be over by then."""
+        await ended.wait()
+        log.info("ending")
+        manager.cancel()
+
+    ending = asyncio.create_task(end_the_radio_side())
     try:
         with on_signal(ended):
             while not ended.is_set():
@@ -496,6 +507,7 @@ async def serve(running: Running) -> int:
                     told = True
                 await serve_app(app, api, (ended, network.changed), sockets)
     finally:
+        ending.cancel()
         manager.cancel()
         (result,) = await asyncio.gather(manager, return_exceptions=True)
         broken = isinstance(result, Exception)

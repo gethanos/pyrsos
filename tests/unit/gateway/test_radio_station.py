@@ -694,6 +694,12 @@ def test_a_band_sets_the_radios_dial_and_reads_it_back(tmp_path: Path) -> None:
             assert await radio.use_frequency(14_113_000) == "ok"
             assert emulated.frequency == "00014113000" and emulated.mode == "2"
             assert radio.works_on_hz == radio.frequency_hz == 14_113_000 and not radio.paused
+            # Turned away by hand, in frequency and mode: brought back (decision 0157).
+            emulated.frequency, emulated.mode = "00014113250", "3"
+            await until(lambda: radio.paused)
+            assert await radio.go_back() == "ok" and not radio.paused
+            assert emulated.frequency == "00014113000" and emulated.mode == "2"
+            assert radio.works_on_hz == 14_113_000 and radio.session_hz is None
             emulated.fixed = True  # a dial that is locked on the radio
             assert await radio.use_frequency(7_116_000) == "frequency_refused"
             assert radio.works_on_hz == 14_113_000 and not radio.paused
@@ -979,6 +985,25 @@ def test_a_tune_waits_for_the_end_of_a_transaction_without_holding_it(tmp_path: 
                     pass
             under_way = False
             assert await (await asked) and emulated.tunes == 1
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_the_radio_goes_back_to_a_sessions_frequency_and_not_to_the_calling_one(
+    tmp_path: Path,
+) -> None:
+    # Decision 0157: the session goes on where it had moved, and the choice stays.
+    async def go(emulated: KenwoodRadio) -> None:
+        async with for_a_modem(tmp_path, emulated, ("USB",)) as radio:
+            assert await radio.go_back() == "no_frequency"  # none was chosen yet
+            assert await radio.use_frequency(14_113_000) == "ok"
+            assert await radio.move(14_118_000)
+            emulated.frequency = "00014118400"
+            await until(lambda: radio.paused)
+            assert await radio.go_back() == "ok" and not radio.paused
+            assert radio.frequency_hz == radio.session_hz == 14_118_000
+            assert radio.works_on_hz == 14_113_000
 
     with KenwoodRadio() as emulated:
         run(lambda: go(emulated))

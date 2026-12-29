@@ -142,14 +142,17 @@ async def _keyed(
                 TxRequest(TEST_CARRIER, hz, PASSBAND_HZ, seconds * 1000)
             )
             async with grant:
-                ui.say(f"  Keyed. The radio should transmit for {seconds} s: watch its indicator.")
+                # Not on the event loop, which has to unkey: a terminal can stop taking
+                # output for as long as its user likes (decision 0157).
+                keyed = f"  Keyed. The radio should transmit for {seconds} s: watch its indicator."
+                saying = asyncio.create_task(asyncio.to_thread(ui.say, keyed))
                 await asyncio.sleep(seconds)  # the watchdog ends it at the same limit
         except TxDenied as e:
             ui.say(f"  Not keyed: the transmit controller refused ({e.reason}).")
             return False
-        ui.say("  Unkeyed; reading PTT back from the radio...")
-        while not controller.idle:
+        while not controller.idle:  # unkeyed; PTT is read back
             await asyncio.sleep(0.05)
+        await saying
     finally:
         manager.cancel()
         await asyncio.gather(manager, return_exceptions=True)

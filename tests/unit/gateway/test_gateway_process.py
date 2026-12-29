@@ -538,3 +538,33 @@ def test_a_modem_that_breaks_off_ends_the_radio_side_after_the_transmission() ->
 
     run(go())
     assert done == ["shut down", "released", "radio closed"]
+
+
+@needs_hamlib
+def test_the_radio_side_ends_before_the_pages_are_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Decision 0157: a page could hold a transmission's end back for up to three seconds,
+    # and Windows gives a program whose window is closed only a few.
+    async def go(radio: KenwoodRadio) -> None:
+        running = await open_station(
+            station_file(tmp_path, radio.path, port=free_port()),
+            find_devices=nothing_found,
+            to_stderr=False,
+            lines=RecordedLines(),
+            **QUICK,
+        )
+
+        async def a_page_that_stays(app: Any, api: Any, ends: Any, sockets: Any = None) -> None:
+            for one in sockets or ():
+                one.close()
+            ends[0].set()  # the operator ends the gateway
+            async with asyncio.timeout(5):
+                while running.radio.owned is not None:
+                    await asyncio.sleep(0.02)
+
+        monkeypatch.setattr("pyrsos.gateway.__main__.serve_app", a_page_that_stays)
+        assert await serve(running) == 0
+
+    with KenwoodRadio() as radio:
+        run(go(radio))

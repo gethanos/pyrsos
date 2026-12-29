@@ -153,6 +153,9 @@ class Gateway:
     # now; and whether the modem keeps to its narrow modes there. None without a modem on
     # a real radio.
     use_frequency: Callable[[int | None, bool], Awaitable[str]] | None = None
+    # The operator has the radio brought back to where Pyrsos works (decision 0157). None
+    # as for ``use_frequency``.
+    go_back: Callable[[], Awaitable[str]] | None = None
     # The operator pauses the station, True, or lets it continue (decision 0130);
     # returns once no transmission is under way. None as for ``use_frequency``.
     pause: Callable[[bool], Awaitable[None]] | None = None
@@ -840,6 +843,20 @@ def create_app(gw: Gateway) -> FastAPI:
             "narrow_only": dial.narrow_only,
             "sessions_ended": len(left),
         }
+
+    @app.post("/api/v1/radio/back")
+    async def back(c: Operator) -> dict[str, Any]:
+        """The radio's dial and mode are set to where Pyrsos works, after somebody turned
+        the dial: an open session goes on (decision 0157)."""
+        gw.modem()
+        if gw.go_back is None:
+            raise HTTPException(409, "no_radio")
+        result = await gw.go_back()
+        if result != "ok":
+            raise HTTPException(409, result)
+        dial = gw.dial()
+        log.info("%s brought the radio back to %s Hz", c.name, dial.dial_hz)
+        return {"dial_hz": dial.dial_hz, "mode": dial.mode, "paused": dial.paused}
 
     @app.get("/api/v1/im/frequencies")
     async def im_frequencies(c: Viewer) -> list[dict[str, Any]]:
