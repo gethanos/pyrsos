@@ -888,6 +888,16 @@ def test_a_refused_tune_goes_by_ptt_read_back(tunes: bool) -> None:
     assert ctl.log[-1][1] == ("tuned" if tunes else "tune refused")
 
 
+def test_the_simulated_radio_keeps_a_stuck_tune_keyed() -> None:
+    async def go() -> None:
+        radio = SimRadio(stuck=True, tune_length=1, tune_answer="refused")
+        await radio.dial(14_200_000)
+        assert await radio.tune() == "refused"
+        assert [await radio.released() for _ in range(3)] == [False] * 3
+
+    asyncio.run(go())
+
+
 @dataclass(slots=True)
 class Asks(SlowReads):
     """At each readback of a tune, asks the controller for another transmission."""

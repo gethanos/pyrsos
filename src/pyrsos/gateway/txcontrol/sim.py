@@ -55,8 +55,8 @@ class SimRadio:
         own; with ``stuck`` it never ends."""
         self.tuned_at.append(self.dial_hz)
         self.tune_reads = self.tune_length
-        return self.tune_answer
         self.keyed = self.stuck
+        return self.tune_answer
 
 
 if TYPE_CHECKING:
