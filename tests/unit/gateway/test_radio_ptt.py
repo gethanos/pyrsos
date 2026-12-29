@@ -561,6 +561,27 @@ def test_a_tune_goes_by_the_dial_read_back_not_by_the_radios_answer() -> None:
     run(go)
 
 
+def test_a_tuner_command_that_the_radio_refuses_is_noted_and_one_without_answer_raises() -> None:
+    async def go() -> None:
+        code: list[int | None] = [-5]
+
+        class Tuner(Dial):
+            async def command(self, name: str, *args: str) -> dict[str, str]:
+                if name == "vfo_op":
+                    raise RigctldError(f"rigctld {name}: no", code[0])
+                return await super().command(name, *args)
+
+        ptt = RadioPtt(Tuner(takes=True), "cat")  # type: ignore[arg-type]
+        await ptt.dial(14_200_000)
+        assert await ptt.tune() == "rigctld vfo_op: no" and ptt.keyed
+        assert ptt.tune_note is not None and ptt.tune_note.endswith("as asked; rigctld vfo_op: no")
+        code[0] = None
+        with pytest.raises(RigctldError):
+            await ptt.tune()
+
+    run(go)
+
+
 def test_a_tune_whose_frequency_command_gets_no_answer_fails() -> None:
     async def go() -> None:
         class Silent(Dial):
