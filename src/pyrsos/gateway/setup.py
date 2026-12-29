@@ -50,7 +50,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from pyrsos.gateway.config import ConfigError, GatewayConfig, load_config
+from pyrsos.gateway.config import GatewayConfig
 from pyrsos.gateway.radio.discovery import Discovery, RadioCandidate, discover
 from pyrsos.gateway.radio.hamlib import Hamlib, HamlibError, HamlibModel, ModelList
 from pyrsos.gateway.radio.profiles import (
@@ -69,6 +69,7 @@ from pyrsos.gateway.station_setup import (
     confirmations,
     connection_hint,
     connection_test,
+    create_station_file,
     default_ptt,
     default_rate,
     load_caps,
@@ -200,11 +201,8 @@ class Wizard:
             for line in c.checklist:
                 ui.say(f"  - {line}")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(station_toml(c, args.store), encoding="utf-8")
-        try:
-            config = load_config(path, self.profiles)
-        except ConfigError as e:  # a setup bug: say so plainly
-            raise SetupError(f"the station file written does not read back: {e}") from e
+        text = station_toml(c, args.store)
+        config = create_station_file(path, text, self.profiles, replace_it=args.force)
         ui.say("")
         ui.say(f"Wrote {path}.")
         self._ptt_test(c, config, path, args)

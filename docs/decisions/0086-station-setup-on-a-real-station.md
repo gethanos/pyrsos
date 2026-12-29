@@ -47,7 +47,8 @@ Hamlib 4.6.2, at 1 W.
    the radio on RTS, because the line drops when the port closes, which the operating system
    also does when the gateway process ends (Guide 4, release path 3). That holds only while the
    port's `hupcl` setting is on, the Linux default; with it off, a line stays as it was when the
-   port closed, keyed included. The default stays `cat`, since other cables have no PTT line.
+   port closed, keyed included. The default stays `cat`, since other cables have no PTT line. *Changed in 0157: the
+   profile chooses `rts`.*
 2. **The connection test** treats Hamlib's `None` as no description.
 3. **The wizard** says when a sound card was paired only by a shared hub, and asks the operator
    to check it. A card on the radio's own USB device needs no such note.

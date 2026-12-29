@@ -701,6 +701,7 @@ What M5 built around the runtime, each part with the decision that records it:
 | `gateway/im.py` | Joins inbox, outbox, runtime and store; sends through the scheduler, never from inside the runtime's event handling | 0051, 0063 |
 | `gateway/api/` | REST API: bearer tokens, roles, idempotency keys, rate limits, localhost unless opened to the local network, TLS beyond it; no token on the gateway's own computer | 0054, 0055, 0145, 0146 |
 | `gateway/network.py` | Where the gateway listens: its own computer, or the local network by the operator's choice, which starts the listening again and not the radio | 0146 |
+| `recent.py` | Lists of what happened lately, for operators and tests, with an upper limit | 0156 |
 | `gateway/record.py`, `report.py` | The station's record of what it sent, heard and did, and the command that packs it for sending | 0147 |
 | `gateway/events.py` | The event stream of spec 13.2 over WebSocket, resumable within a gateway run | 0056, 0058 |
 | `gateway/ui/` | The web interface: one page of the gateway with an area for Pyrsos-IM, no external resources, in English and Greek, strict content policy, help that the tests hold to the code; per station, last heard, two-way contact and the modem's last measurement with its age | 0059, 0060, 0062, 0068, 0132, 0143 |

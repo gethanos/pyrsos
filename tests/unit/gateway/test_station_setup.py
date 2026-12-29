@@ -2,6 +2,7 @@
 """Station setup's shared module (decision 0094, points 4, 5 and 8): the choices,
 their checks and the station file, as both front ends use them."""
 
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -152,6 +153,27 @@ def test_a_file_that_does_not_read_back_is_removed(tmp_path: Path) -> None:
     with pytest.raises(SetupError, match="did not read back and was removed"):
         create_station_file(path, "[station]\ncallsign = 5\n", PROFILES)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_file_is_replaced_in_one_step_or_stays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Decision 0156, for the setup in the terminal with --force.
+    path = tmp_path / "station.toml"
+    path.write_text("mine", encoding="utf-8")
+    with pytest.raises(SetupError, match="did not read back"):
+        create_station_file(path, "[station]\ncallsign = 5\n", PROFILES, replace_it=True)
+    assert path.read_text(encoding="utf-8") == "mine"
+
+    def refuse(*_: object) -> None:
+        raise OSError("in use")
+
+    with monkeypatch.context() as m, pytest.raises(SetupError, match="cannot be replaced: in use"):
+        m.setattr(os, "replace", refuse)
+        create_station_file(path, ic7300_file(), PROFILES, replace_it=True)
+    assert path.read_text(encoding="utf-8") == "mine"
+    assert create_station_file(path, ic7300_file(8099), PROFILES, replace_it=True).api.port == 8099
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["station.toml"]
 
 
 def test_what_a_killed_save_left_is_removed(tmp_path: Path) -> None:

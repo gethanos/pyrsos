@@ -302,8 +302,15 @@ function openCheck() {
   $("check").showModal();
 }
 
+// Stop is there only while the radio transmits, and Close in its place otherwise.
+function checkSends(sending) {
+  $("checkstop").hidden = !sending;
+  $("checkend").hidden = sending;
+}
+
 // While no question is open the check can be started, or a burst sent again.
 function askPower(open) {
+  checkSends(false);
   $("powerrow").hidden = !open;
   $("checkstart").hidden = open;
   $("checkstart").disabled = !$("checkload").checked;
@@ -320,7 +327,8 @@ function answerPower() {
 
 async function checkStep(answer) {
   askPower(false);
-  $("checkstart").disabled = true;
+  $("checkstart").hidden = true;
+  checkSends(true);
   $("checktext").textContent = t("Sending: watch for the highest power.");
   const body = { load_connected: $("checkload").checked, ...(answer === undefined ? {} : { answer }) };
   const result = await api("POST", "/api/v1/levels/check", body).catch(() => null);
@@ -620,6 +628,8 @@ function renderBand(r) {
   $("tunebutton").title = r.tune_w
     ? t("Start the radio's antenna tuner here: it transmits a carrier of about {power} W", { power: r.tune_w })
     : t("Start the radio's antenna tuner here: it transmits a carrier");
+  $("backbutton").hidden = state.role !== "operator" || r.dial_hz === null || !r.paused || !state.place;
+  $("backbutton").textContent = state.place ? t("Back to {place}", { place: khz(state.place) }) : "";
   $("usebutton").hidden = state.role !== "operator" || r.dial_hz === null || !(r.paused || !r.mode_fits);
   if (state.asked || state.settingRadio) return; // the question stays until it is answered
   $("endbutton").hidden = true;
@@ -703,6 +713,18 @@ async function useFrequency(wanted, end) {
   } else if (!result || result.status !== 200) {
     $("bandresult").textContent = !result ? t("The gateway did not answer.") : RECOVERY_REFUSED[refused] || detail(result);
   }
+}
+
+// The dial was turned: the gateway turns it back, and an open session goes on.
+async function goBack() {
+  $("backbutton").disabled = $("usebutton").disabled = true;
+  $("bandresult").textContent = t("Setting the radio...");
+  state.settingRadio = true;
+  const result = await api("POST", "/api/v1/radio/back").catch(() => null);
+  state.settingRadio = $("backbutton").disabled = $("usebutton").disabled = false;
+  await reloadAll().catch(() => null);
+  if (result && result.status === 200) return;
+  $("bandresult").textContent = !result ? t("The gateway did not answer.") : RECOVERY_REFUSED[result.data.detail] || detail(result);
 }
 
 function chooseBand() {
@@ -2150,6 +2172,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("band").addEventListener("change", chooseBand);
   $("tunebutton").addEventListener("click", tune);
   $("usebutton").addEventListener("click", () => useFrequency({}));
+  $("backbutton").addEventListener("click", goBack);
   $("endbutton").addEventListener("click", () => useFrequency(state.asked, true));
   $("pausebutton").addEventListener("click", pauseOrContinue);
   $("sendanyway").addEventListener("click", sendAnyway);
@@ -2184,7 +2207,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("power").addEventListener("keydown", (e) => { if (e.key === "Enter") answerPower(); });
   $("powernone").addEventListener("click", () => checkStep(0));
   $("checkstop").addEventListener("click", stopTransmitting);
-  $("checkclose").addEventListener("click", () => $("check").close());
+  for (const id of ["checkclose", "checkend"]) $(id).addEventListener("click", () => $("check").close());
   $("statusclose").addEventListener("click", () => $("status").close());
   $("helpclose").addEventListener("click", () => $("help").close());
   $("peerconnect").addEventListener("click", () => {

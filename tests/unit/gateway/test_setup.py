@@ -6,6 +6,7 @@ tests need no radio and no Hamlib."""
 import argparse
 import asyncio
 import dataclasses
+import os
 import subprocess
 import sys
 import tomllib
@@ -177,7 +178,7 @@ def test_the_g90_through_its_interface(tmp_path: Path) -> None:
     path = tmp_path / "station.toml"
     c = wizard(op, tester).run(path, args())
     config = load_config(path)
-    assert (config.callsign, config.radio.model, config.radio.ptt) == ("SV1TEU", "xiegu-g90", "cat")
+    assert (config.callsign, config.radio.model, config.radio.ptt) == ("SV1TEU", "xiegu-g90", "rts")
     assert config.radio.serial_speed == 19200 and config.radio.hamlib_model == 3088
     assert config.radio.serial is not None and config.radio.serial.id == DIGIRIG_PORT.id
     assert config.audio.input is not None and config.audio.input.id == "usb-1-3.2"
@@ -188,12 +189,12 @@ def test_the_g90_through_its_interface(tmp_path: Path) -> None:
     assert (s.hamlib_model, s.device, s.ptt, s.serial_speed, s.hardware_handshake) == (
         3088,
         DIGIRIG_PORT.id,
-        "cat",
+        "rts",
         19200,
         False,
     )
     assert any("AUX LINE IN" in line for line in c.checklist)
-    assert any("RTS as the PTT method" in line for line in c.checklist)
+    assert any("choose CAT as the PTT method" in line for line in c.checklist)
     # The interface's card shares a hub with its serial port: the wizard says so.
     assert any("shares a USB hub" in line for line in op.said)
     # Verified, with where its results are: docs/radios/xiegu-g90.md.
@@ -295,6 +296,23 @@ def test_an_existing_file_is_kept_without_force(tmp_path: Path) -> None:
     assert load_config(path).radio.model == "icom-ic7300"
 
 
+def test_a_write_that_is_cut_short_leaves_the_station_file_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Decision 0156: the wizard wrote into the file itself.
+    path = tmp_path / "station.toml"
+    path.write_text("mine", encoding="utf-8")
+
+    def full(_: int) -> None:
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(os, "fsync", full)
+    with pytest.raises((SetupError, OSError), match="no space left"):
+        wizard(Operator(["1", "1", "", "", "", "SV1TEU", "y", "n"])).run(path, args("--force"))
+    assert path.read_text(encoding="utf-8") == "mine"
+    assert [p.name for p in tmp_path.iterdir()] == ["station.toml"]
+
+
 def test_without_hamlib_the_wizard_stops_and_says_how_to_install_it(tmp_path: Path) -> None:
     with pytest.raises(SetupError) as e:
         wizard(Operator([]), ham=broken_hamlib()).run(tmp_path / "s.toml", args())
@@ -326,7 +344,7 @@ def test_scripted_install_with_yes(tmp_path: Path, capsys: pytest.CaptureFixture
     assert main(argv, ui, Wizard(ui, hamlib(), load_profiles(), found, Tester())) == 0
     assert load_config(path).radio.model == "xiegu-g90"
     out = capsys.readouterr()
-    assert "PTT method (cat, rts, dtr, vox) [cat]: cat" in out.out
+    assert "PTT method (cat, rts, dtr, vox) [rts]: rts" in out.out
     no_callsign = [
         str(tmp_path / "b.toml"),
         "--yes",

@@ -31,6 +31,7 @@ transmitter only through the transmit controller.
 from __future__ import annotations
 
 import enum
+import itertools
 import random
 from collections import deque
 from collections.abc import Callable, Mapping
@@ -74,6 +75,7 @@ from pyrsos.codec.frames import (
 from pyrsos.codec.registry import Capability, FrameType
 from pyrsos.codec.tlv import Tlv
 from pyrsos.link_api import AdapterCapabilities, LinkFrame
+from pyrsos.recent import LINES, OUTCOMES, RECEIVED, Recent
 from pyrsos.state import (
     Abandon,
     AcceptRequest,
@@ -495,13 +497,20 @@ class StationRuntime:
         self.port = port
         self.rng = rng
         self.callsign = config.station.callsign
-        self.notes: list[tuple[int, int | None, Notify]] = []  # (time, session key, note)
-        self.log: list[tuple[int, str]] = []  # runtime decisions, for operators and tests
+        # (time, session key, note)
+        self.notes: list[tuple[int, int | None, Notify]] = Recent(LINES)
+        # runtime decisions, for operators and tests
+        self.log: list[tuple[int, str]] = Recent(LINES)
         self.sessions: dict[int, Session] = {}
-        self.closed: list[tuple[int, int, int | None]] = []  # (time, key, Session ID)
-        self.record_results: list[tuple[int, int, Any]] = []  # (time, key, RecordDone/Refused)
-        self.received_records: list[tuple[int, int, Any]] = []  # (time, key, RecordComplete)
-        self.withdrawn_records: list[tuple[int, int, Any]] = []  # (time, key, RecordWithdrawn)
+        # (time, key, Session ID)
+        self.closed: list[tuple[int, int, int | None]] = Recent(OUTCOMES)
+        # (time, key, RecordDone/Refused)
+        self.record_results: list[tuple[int, int, Any]] = Recent(OUTCOMES)
+        # (time, key, RecordComplete)
+        self.received_records: list[tuple[int, int, Any]] = Recent(RECEIVED)
+        # (time, key, RecordWithdrawn)
+        self.withdrawn_records: list[tuple[int, int, Any]] = Recent(OUTCOMES)
+        self._refused = 0  # records and datagrams that could not start, so far
         self._applications: dict[ProfileRef, RecordHandler] = {}
         self._result_listeners: list[Callable[[RecordResult], None]] = []
         self._note_listeners: list[Callable[[int | None, str], None]] = []
@@ -513,7 +522,8 @@ class StationRuntime:
         # (peer, Request ID) -> reserved until; None while its session lives (0075)
         self._request_ids: dict[tuple[str, int], int | None] = {}
         self._datagram_handlers: dict[ProfileRef, Callable[[ReceivedDatagram], None]] = {}
-        self.received_datagrams: list[tuple[int, int, Any]] = []  # (time, key, DatagramReceived)
+        # (time, key, DatagramReceived)
+        self.received_datagrams: list[tuple[int, int, Any]] = Recent(RECEIVED)
         self.presence = PresenceTable()
         self._discovery_replay = DiscoveryReplay(config.anti_replay_window)
         self._discovery_sequence = rng.randrange(SEQUENCE_SPACE)  # spec 4.4: random start
@@ -527,7 +537,8 @@ class StationRuntime:
         self._silence: StartupSilence | None = None
         self._events: deque[tuple[Any, Event]] = deque()
         self._draining = False
-        self._timers: dict[tuple[Any, str], int] = {}
+        self._timers: dict[tuple[Any, str], int] = {}  # those that still count, by number
+        self._timer_numbers = itertools.count()
         self._call_due: dict[int, int] = {}  # session -> when its call is repeated or given up
         self._tx = TxQueue(quantum=config.context.mtu)  # the scheduler (decision 0044)
         self._transmitting = False
@@ -1089,8 +1100,7 @@ class StationRuntime:
                     owner, action.name, action.base_ms + self.rng.randint(0, action.jitter_ms)
                 )
             elif isinstance(action, CancelTimer):
-                key = (owner, action.name)
-                self._timers[key] = self._timers.get(key, 0) + 1
+                self._timers.pop((owner, action.name), None)
             elif isinstance(action, SendFrame):
                 self._enqueue(
                     owner,
@@ -1114,6 +1124,7 @@ class StationRuntime:
             elif isinstance(action, DatagramReceived):
                 self._deliver_datagram(owner[1], action)
             elif isinstance(action, DatagramRefused):
+                self._refused += 1
                 self.record_results.append((self.now(), owner[1], action))
             elif isinstance(action, Acknowledge):
                 # Piggybacking (spec 7.9, decision 0038): the newest RECORD_ACKs
@@ -1134,7 +1145,9 @@ class StationRuntime:
                 self._post(("errors", owner[1]), Offence(action.header, action.code))
             elif isinstance(action, RecordDone | RecordRefused):
                 self.record_results.append((self.now(), owner[1], action))
-                if isinstance(action, RecordDone):
+                if isinstance(action, RecordRefused):
+                    self._refused += 1
+                else:
                     result = RecordResult(
                         owner[1],
                         action.channel,
@@ -1220,11 +1233,11 @@ class StationRuntime:
         """A timer owned by ``owner``: a later start or a cancel by the same owner
         replaces it; no other owner can touch it."""
         key = (owner, name)
-        generation = self._timers.get(key, 0) + 1
-        self._timers[key] = generation
+        armed = self._timers[key] = next(self._timer_numbers)
 
         def fire() -> None:
-            if self._timers.get(key) == generation:
+            if self._timers.get(key) == armed:
+                del self._timers[key]
                 self._post(owner, TimerFired(name, self.now()))
                 self._drain()
 
@@ -1514,7 +1527,7 @@ class StationRuntime:
         self._call_due.pop(key, None)
         if session is not None:
             for timer in [k for k in self._timers if len(k[0]) > 1 and k[0][1] == key]:
-                self._timers[timer] += 1
+                del self._timers[timer]
 
     # =========================================================== sending
 
@@ -1918,6 +1931,8 @@ class StationRuntime:
             self._link_by_peer[callsign] = (arrived, measure[0], measure[1])
         before = self.presence.presence(callsign, now)
         self.presence.heard(callsign, arrived, beacon_ttl_s)
+        for gone in self.presence.expire(now):
+            self._link_by_peer.pop(gone, None)
         self._station_changed(callsign, before)
 
     def _two_way(self, callsign: str, now: int) -> None:
@@ -1985,10 +2000,10 @@ class StationRuntime:
         session = self.sessions.get(key)
         if session is None or session.datagrams is None:
             return False
-        before = len(self.record_results)
+        before = self._refused
         self._post(("datagrams", key), SendDatagram(channel, payload))
         self._drain()
-        return not any(isinstance(r[2], DatagramRefused) for r in self.record_results[before:])
+        return self._refused == before
 
     def _deliver_datagram(self, key: int, datagram: DatagramReceived) -> None:
         self.received_datagrams.append((self.now(), key, datagram))
@@ -2032,12 +2047,11 @@ class StationRuntime:
         if session.quiescing is not None or session.state.phase is Phase.QSY:
             return None  # moving: no new records start (decision 0101 point 1)
         record_id = session.records.next_id.get(channel, 0)
-        before = len(self.record_results)
+        before = self._refused
         expiry = None if expires_in_ms is None else self.now() + expires_in_ms
         self._post(("records", key), SendRecord(channel, data, expiry))
         self._drain()
-        refused = any(isinstance(r[2], RecordRefused) for r in self.record_results[before:])
-        return None if refused else record_id
+        return record_id if self._refused == before else None
 
 
 def _shares_a_burst(frame: Frame) -> bool:

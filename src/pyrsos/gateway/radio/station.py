@@ -506,6 +506,20 @@ class StationRadio:
         Pyrsos works in: a radio that does not take the mode is left in its own, which
         the operator is told. Returns "ok", or why not: a radio that did not take the
         frequency stays where its dial reads, and Pyrsos where it worked."""
+        result = await self._set_radio(dial_hz)
+        if result == "ok":
+            self.work_on(self.frequency_hz, self.mode)
+        return result
+
+    async def go_back(self) -> str:
+        """The operator has the radio brought back to where Pyrsos works, after its dial or
+        its mode was changed: an open session goes on there. Returns as ``use_frequency``."""
+        if self.place_hz is None:
+            return "no_frequency"
+        return await self._set_radio(self.place_hz)
+
+    async def _set_radio(self, dial_hz: int | None) -> str:
+        """Sets the dial, unless it is to stay, and the mode for the modem."""
         if self.controller is None or self.ptt is None or not self.ptt.healthy:
             return "radio_unhealthy"
         if not self.controller.idle or self._on_the_way:
@@ -524,7 +538,6 @@ class StationRadio:
             return "radio_unhealthy"
         finally:
             self.controller.holds.discard("mode")
-        self.work_on(self.frequency_hz, self.mode)
         return "ok"
 
     async def move(self, dial_hz: int) -> bool:

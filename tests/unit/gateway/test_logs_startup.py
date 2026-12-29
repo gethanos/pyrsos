@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -405,3 +406,40 @@ def test_start_up_survives_failing_hardware_inhibited(tmp_path: Path) -> None:
     log = (tmp_path / "gw.log").read_text()
     assert "PTT release cannot be verified; transmission inhibited" in log
     assert "PTT release command failed" in log and "direct PTT release failed" in log
+
+
+def test_a_terminal_that_takes_no_output_holds_nothing_up() -> None:
+    # Decision 0157: text selected in Windows' terminal, or Ctrl-S in others. The pipe that
+    # nobody reads stands for it: it is full after some lines.
+    program = (
+        "import logging, sys, time\n"
+        "from pyrsos.gateway.config import LogConfig\n"
+        "from pyrsos.gateway.logs import setup_logging\n"
+        "log = setup_logging(LogConfig())\n"
+        "for n in range(5000): log.info('line %d, %s', n, 'x' * 100)\n"
+        "logging.getLogger('asyncio').warning('and what others log')\n"
+        "print('not held up', flush=True)\n"
+    )
+    with subprocess.Popen(
+        [sys.executable, "-c", program], stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    ) as p:
+        try:
+            assert p.wait(30) == 0
+            assert p.stdout is not None and p.stdout.read().strip() == b"not held up"
+        finally:
+            p.kill()
+
+
+def test_the_terminal_shows_the_log_and_what_others_log() -> None:
+    program = (
+        "import logging\n"
+        "from pyrsos.gateway.config import LogConfig\n"
+        "from pyrsos.gateway.logs import setup_logging\n"
+        "setup_logging(LogConfig()); log = setup_logging(LogConfig())\n"
+        "log.info('Γειά')\n"
+        "logging.getLogger('uvicorn.error').warning('from the web server')\n"
+    )
+    done = subprocess.run([sys.executable, "-c", program], capture_output=True, timeout=30)
+    shown = done.stderr.decode().splitlines()
+    assert done.returncode == 0 and len(shown) == 4  # each once
+    assert shown[2].endswith("Γειά") and shown[3].endswith("from the web server")

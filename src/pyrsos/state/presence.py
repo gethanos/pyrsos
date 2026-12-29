@@ -85,10 +85,12 @@ class PresenceTable:
         """Recent stations in callsign order; their count is N - 1 for beacons (6.2)."""
         return sorted(c for c in self._stations if self.presence(c, now_ms) is Presence.RECENT)
 
-    def expire(self, now_ms: int) -> None:
+    def expire(self, now_ms: int) -> list[str]:
         """Forgets stations past retention, so memory follows the stations heard."""
-        for c in [c for c in self._stations if self.presence(c, now_ms) is Presence.EXPIRED]:
-            del self._stations[c]
+        gone = [c for c in self._stations if self.presence(c, now_ms) is Presence.EXPIRED]
+        for callsign in gone:
+            del self._stations[callsign]
+        return gone
 
     def __len__(self) -> int:
         return len(self._stations)

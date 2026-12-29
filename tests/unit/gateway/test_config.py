@@ -320,7 +320,7 @@ def test_a_profile_supplies_the_hamlib_model_ptt_and_duty_fraction(tmp_path: Pat
     shipped = load_config(write(tmp_path, RIGCTLD + 'model = "icom-ic705"\n'))
     assert (shipped.radio.hamlib_model, shipped.radio.serial_speed) == (3085, None)
     g90 = load_config(write(tmp_path, RIGCTLD + 'model = "xiegu-g90"\n'))
-    assert (g90.radio.hamlib_model, g90.radio.ptt, g90.radio.serial_speed) == (3088, "cat", 19200)
+    assert (g90.radio.hamlib_model, g90.radio.ptt, g90.radio.serial_speed) == (3088, "rts", 19200)
     assert g90.limits.duty_fraction == 0.3
     faster = load_config(
         write(tmp_path, RIGCTLD + 'model = "yaesu-ft710"\nserial_speed = 115200\n')

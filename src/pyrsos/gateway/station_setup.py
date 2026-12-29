@@ -595,20 +595,30 @@ def _sync_folder(folder: Path) -> None:
 
 
 def create_station_file(
-    path: Path, text: str, profiles: Mapping[str, RadioProfile]
+    path: Path, text: str, profiles: Mapping[str, RadioProfile], replace_it: bool = False
 ) -> GatewayConfig:
     """Creates the station file ``path`` with ``text`` and reads it back exactly
     as the gateway reads it. The text goes to a temporary file beside it, flushed
     to disk, and the station file is created from that with a hard link, which
     the system refuses where the name exists; a rename would replace a file that
     exists. The temporary file is removed either way, so a complete file is in
-    place, or none. A file that does not read back is removed."""
+    place, or none. A file that does not read back is removed. With ``replace_it``, a
+    file that exists stays until the new one was read back, and is then replaced in one
+    step."""
     temporary = _temporary(path)
     try:
         with temporary.open("x", encoding="utf-8") as f:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
+        if replace_it:
+            _read_back(temporary, profiles)
+            try:
+                os.replace(temporary, path)
+            except OSError as e:
+                raise SetupError(f"{path} cannot be replaced: {e}") from None
+            _sync_folder(path.parent)
+            return _read_back(path, profiles)
         try:
             os.link(temporary, path)
         except FileExistsError:
@@ -618,6 +628,10 @@ def create_station_file(
     finally:
         temporary.unlink(missing_ok=True)
     _sync_folder(path.parent)
+    return _read_back(path, profiles)
+
+
+def _read_back(path: Path, profiles: Mapping[str, RadioProfile]) -> GatewayConfig:
     try:
         return load_config(path, profiles)
     except ConfigError as e:  # a setup bug: say so plainly

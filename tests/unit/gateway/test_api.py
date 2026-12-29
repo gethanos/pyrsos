@@ -438,7 +438,7 @@ def test_station_setup_is_for_the_operator(api: Api) -> None:
     assert (g90["name"], g90["hamlib_model"], g90["ptt"], g90["serial_speed"]) == (
         "Xiegu G90",
         3088,
-        "cat",
+        "rts",
         19200,
     )
     assert g90["verified_by"] == ["SV1TEU"] and g90["usb"] is None
@@ -922,6 +922,25 @@ def test_the_operator_chooses_the_frequency_and_a_session_stays_behind(api: Api)
     r = api.http.post(url, headers=operator, json=body).json()
     assert r["works_on_hz"] == 10_129_500 and r["narrow_only"]
     assert asked[-1] == (10_129_500, True) and asked[0] == (None, False)
+
+
+def test_the_operator_brings_the_radio_back(api: Api) -> None:
+    # Decision 0157: nothing else changes, whatever sessions are open.
+    url, operator = "/api/v1/radio/back", api.h("operator")
+    assert api.http.post(url, headers=api.h("user")).status_code == 403
+    r = api.http.post(url, headers=operator)
+    assert (r.status_code, r.json()) == (409, {"detail": "no_radio"})
+    answers = ["frequency_refused", "ok"]
+
+    async def back() -> str:
+        return answers.pop(0)
+
+    api.gw.go_back = back
+    api.gw.dial = lambda: Dial(14_113_000, 14_113_000, False, False, "USB", "USB")
+    r = api.http.post(url, headers=operator)
+    assert (r.status_code, r.json()) == (409, {"detail": "frequency_refused"})
+    r = api.http.post(url, headers=operator)
+    assert r.json() == {"dial_hz": 14_113_000, "mode": "USB", "paused": False}
 
 
 def test_the_operator_says_that_a_card_in_another_port_is_the_stations(api: Api) -> None:

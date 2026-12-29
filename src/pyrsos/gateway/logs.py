@@ -12,11 +12,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import logging.handlers
 import os
+import queue
 import subprocess
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 from importlib import metadata
@@ -25,6 +28,8 @@ from pathlib import Path
 from pyrsos.gateway.config import LogConfig
 
 LOGGER = "pyrsos.gateway"
+CONSOLE_LINES = 1_000  # kept for a terminal that takes nothing at the moment
+FLUSH_S = 1.0
 
 
 def build_info() -> tuple[str, str]:
@@ -79,6 +84,46 @@ class JsonFormatter(_UtcFormatter):
         return json.dumps(entry, ensure_ascii=False, sort_keys=True)
 
 
+class ConsoleHandler(logging.Handler):
+    """Writes to the terminal on a thread of its own. A terminal can stop taking output for
+    as long as its user likes: Windows' does while text is selected in it, which a click
+    starts, others after Ctrl-S. The event loop releases PTT, so it never waits for one
+    (decision 0157). What does not fit meanwhile is dropped, and said afterwards."""
+
+    def __init__(self, fd: int, keep: int = CONSOLE_LINES) -> None:
+        super().__init__()
+        # Unbuffered: a thread that waits in here holds nothing the program's end needs.
+        self._out = open(fd, "wb", buffering=0, closefd=False)  # noqa: SIM115
+        self._lines: queue.Queue[str] = queue.Queue(keep)
+        self._dropped = 0
+        threading.Thread(target=self._write, name="terminal", daemon=True).start()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            self._lines.put_nowait(self.format(record))
+        except queue.Full:
+            self._dropped += 1
+        except Exception:
+            self.handleError(record)
+
+    def flush(self) -> None:
+        """Waits for what was logged, but not for a terminal that takes nothing."""
+        written = self._lines.all_tasks_done
+        with written:
+            written.wait_for(lambda: not self._lines.unfinished_tasks, FLUSH_S)
+
+    def _write(self) -> None:
+        while True:
+            text = self._lines.get()
+            if self._dropped:
+                text, self._dropped = f"{text}\n({self._dropped} lines left out)", 0
+            left = memoryview((text + "\n").encode(errors="replace"))
+            with contextlib.suppress(OSError, ValueError):  # the terminal is gone
+                while left:
+                    left = left[self._out.write(left) or 0 :]
+            self._lines.task_done()
+
+
 def setup_logging(config: LogConfig, to_stderr: bool = True) -> logging.Logger:
     """Configures the gateway's logger and writes the first line."""
     logger = logging.getLogger(LOGGER)
@@ -96,8 +141,13 @@ def setup_logging(config: LogConfig, to_stderr: bool = True) -> logging.Logger:
                 config.path, maxBytes=config.max_bytes, backupCount=config.backups, encoding="utf-8"
             )
         )
+    everything_else = logging.getLogger()  # the web server's warnings, and asyncio's
+    for handler in [h for h in everything_else.handlers if isinstance(h, ConsoleHandler)]:
+        everything_else.removeHandler(handler)
     if to_stderr:
-        handlers.append(logging.StreamHandler())
+        console = ConsoleHandler(2)
+        handlers.append(console)
+        everything_else.addHandler(console)
     for handler in handlers:
         handler.setFormatter(formatter)
         logger.addHandler(handler)

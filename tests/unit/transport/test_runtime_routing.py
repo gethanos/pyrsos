@@ -18,8 +18,10 @@ from pyrsos.codec import (
 )
 from pyrsos.codec.frames import ChannelRequest
 from pyrsos.codec.registry import Capability, FrameType, ResumeCause, ResumeStatus
+from pyrsos.recent import LINES
 from pyrsos.sim import Simulation
 from pyrsos.state import CallsignSent, FrameSent, Phase
+from pyrsos.state.presence import RETENTION_MS
 from tests.sim.test_runtime_in_simulation import IM, SIM, A, B, connected, kinds, pair
 from tests.sim.test_runtime_in_simulation import cfg as cfg_station
 from tests.sim_runtime import runtime_station
@@ -352,3 +354,46 @@ def test_what_the_modem_may_know_of_a_frame() -> None:
     a.runtime.disconnect(key)
     sim.run(until_ms=sim.now_ms + 120_000)
     assert a.runtime.link_frame(record) is None
+
+
+def test_what_a_station_keeps_in_memory_has_an_upper_limit() -> None:
+    """Decision 0156: a gateway runs for months."""
+    sim, a, _ = pair()
+    rt = a.runtime
+    for kept in (
+        rt.notes,
+        rt.log,
+        rt.closed,
+        rt.record_results,
+        rt.received_records,
+        rt.withdrawn_records,
+        rt.received_datagrams,
+    ):
+        for _ in range(20_000):
+            kept.append((0, 0, None))  # type: ignore[arg-type]
+        assert len(kept) <= 2 * LINES
+
+
+def test_a_station_not_heard_for_long_leaves_the_memory_with_its_measures() -> None:
+    """Decision 0156: they were kept for as long as the program ran."""
+    sim, a, _ = pair()
+    rt = a.runtime
+    rt._rx_measure = (12.0, 5, None)
+    rt._heard("QK1A", rt.now())
+    rt._rx_measure = None
+    assert "QK1A" in rt._link_by_peer and "QK1A" in rt.presence._stations
+    sim.run(until_ms=sim.now_ms + RETENTION_MS + 1_000)
+    rt._heard("QK2B", rt.now())
+    assert "QK1A" not in rt._link_by_peer and "QK1A" not in rt.presence._stations
+    assert "QK2B" in rt.presence._stations
+
+
+def test_a_session_that_ended_leaves_no_timers() -> None:
+    """Decision 0156: each session left its timers' names behind."""
+    sim, a, b = pair()
+    sim.run(until_ms=130_000)
+    key = connected(sim, a, b)
+    a.runtime.disconnect(key)
+    sim.run(until_ms=sim.now_ms + 3_600_000)
+    assert key not in a.runtime.sessions
+    assert not [owner for owner, _ in a.runtime._timers if len(owner) > 1 and owner[1] == key]

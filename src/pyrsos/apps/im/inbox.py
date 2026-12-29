@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from pyrsos.apps.im.codec import MAX_TEXT_DEFAULT, ImRecordError, ImReject, Message, decode_record
+from pyrsos.recent import RECEIVED, Recent
 from pyrsos.transport.runtime import Answer, ReceivedRecord
 
 
@@ -50,7 +51,7 @@ class Inbox:
     def __init__(self, store: InboxStore, max_text: int = MAX_TEXT_DEFAULT) -> None:
         self.store = store
         self.max_text = max_text  # this station's own maximum (spec 10.1)
-        self.log: list[Received] = []
+        self.log: list[Received] = Recent(RECEIVED)
         self.listeners: list[Callable[[Received], None]] = []  # hear every record handled
 
     def receive(self, peer: str, record: bytes, arrived_utc_s: int | None) -> Answer:

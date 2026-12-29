@@ -16,13 +16,14 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
+from pyrsos.gateway.__main__ import BrokenOff, Running, open_station, serve
 from pyrsos.gateway.__main__ import main as gateway_main
-from pyrsos.gateway.__main__ import open_station
 from pyrsos.gateway.api.app import create_app
 from pyrsos.gateway.api.auth import new_token, token_hash
 from pyrsos.gateway.radio.discovery import Discovery
@@ -467,3 +468,103 @@ def test_setup_in_the_browser_saves_and_the_gateway_runs_on_the_same_port(
                 gateway.kill()
                 gateway.wait()
         assert "TX" not in radio.heard
+
+
+@needs_hamlib
+def test_a_gateway_whose_radio_side_breaks_off_ends_as_a_whole(tmp_path: Path) -> None:
+    # Decision 0156: it used to go on serving its page with nobody watching the radio.
+    async def go(radio: KenwoodRadio) -> None:
+        running = await open_station(
+            station_file(tmp_path, radio.path, port=free_port()),
+            find_devices=nothing_found,
+            to_stderr=False,
+            lines=RecordedLines(),
+            **QUICK,
+        )
+
+        async def breaks() -> None:
+            await asyncio.sleep(0.3)
+            raise RuntimeError("a fault of the program")
+
+        running.radio.run = breaks  # type: ignore[method-assign]
+        async with asyncio.timeout(20):
+            assert await serve(running) == 1
+        assert running.radio.owned is None  # the port is closed
+
+    with KenwoodRadio() as radio:
+        run(go(radio))
+    log = (tmp_path / "gateway.log").read_text(encoding="utf-8")
+    assert (
+        "the radio's side of the gateway broke off: RuntimeError('a fault of the program')" in log
+    )
+    assert "Traceback" in log and "the radio's port is closed" in log
+
+
+def test_a_modem_that_breaks_off_ends_the_radio_side_after_the_transmission() -> None:
+    # Decision 0156: a modem that ended was not noticed until the gateway stopped.
+    done: list[str] = []
+
+    class Controller:
+        idle = False
+
+        def shut_down(self) -> None:
+            done.append("shut down")
+            asyncio.get_running_loop().call_later(0.05, self.released)
+
+        def released(self) -> None:
+            done.append("released")
+            self.idle = True
+
+    class Radio:
+        controller = Controller()
+
+        async def run(self) -> None:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                done.append("radio closed")
+
+    class Modem:
+        runtime = SimpleNamespace(start=lambda: None)
+
+        async def run(self) -> None:
+            raise RuntimeError("no more sound")
+
+    async def go() -> None:
+        running = Running(None, Radio(), None, Modem())  # type: ignore[arg-type]
+        with pytest.raises(BrokenOff, match="the modem's side .*no more sound"):
+            async with asyncio.timeout(5):
+                await running.run()
+
+    run(go())
+    assert done == ["shut down", "released", "radio closed"]
+
+
+@needs_hamlib
+def test_the_radio_side_ends_before_the_pages_are_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Decision 0157: a page could hold a transmission's end back for up to three seconds,
+    # and Windows gives a program whose window is closed only a few.
+    async def go(radio: KenwoodRadio) -> None:
+        running = await open_station(
+            station_file(tmp_path, radio.path, port=free_port()),
+            find_devices=nothing_found,
+            to_stderr=False,
+            lines=RecordedLines(),
+            **QUICK,
+        )
+
+        async def a_page_that_stays(app: Any, api: Any, ends: Any, sockets: Any = None) -> None:
+            for one in sockets or ():
+                one.close()
+            ends[0].set()  # the operator ends the gateway
+            async with asyncio.timeout(5):
+                while running.radio.owned is not None:
+                    await asyncio.sleep(0.02)
+
+        monkeypatch.setattr("pyrsos.gateway.__main__.serve_app", a_page_that_stays)
+        assert await serve(running) == 0
+
+    with KenwoodRadio() as radio:
+        run(go(radio))

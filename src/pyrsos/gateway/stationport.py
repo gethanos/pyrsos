@@ -41,6 +41,7 @@ from pyrsos.link_api import (
     RxFrame,
     TxJob,
 )
+from pyrsos.recent import LINES, Recent
 from pyrsos.state import Phase
 from pyrsos.transport.runtime import StationRuntime
 from pyrsos.transport.scheduler import Quality
@@ -69,7 +70,7 @@ class StationPort:
     tracker: JobTracker = field(init=False)
     _grant: Grant | None = None
     _job: int | None = None
-    violations: list[object] = field(default_factory=list)
+    violations: list[object] = field(default_factory=lambda: Recent(LINES))
     # hears what the modem reports with each received frame: (SNR in dB, mode)
     on_link: Callable[[float | None, int], None] | None = None
     # hear each burst given to the modem and each frame it received (decision 0147)
