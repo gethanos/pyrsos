@@ -23,7 +23,7 @@ it knows its operator, and where it opens to the local network; and there was no
    into the user's own `%LOCALAPPDATA%\Pyrsos`. The gateway takes that one before any other. One older than 4.6 is refused, since it
    does not reach every radio (0153).
 6. **One line installs a station,** as on Linux: `tools/try.ps1` with `station`. It installs and updates Pyrsos, and starts setup in the
-   browser until there is a station file. The page names this line for updating on Windows.
+   browser until there is a station file. The page names this line for updating on Windows. *Added since in 0162: an installer.*
 
 ## Evidence
 

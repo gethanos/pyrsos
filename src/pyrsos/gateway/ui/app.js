@@ -127,7 +127,7 @@ async function signInHere() {
 async function api(method, path, body, extraHeaders) {
   const response = await request(method, path, body, extraHeaders);
   // Another run of the gateway: a page on its own computer gets a new token.
-  return response.status === 401 && state.mode !== "setup" && await signInHere()
+  return response.status === 401 && await signInHere()
     ? replyOf(await request(method, path, body, extraHeaders)) : replyOf(response);
 }
 
@@ -144,8 +144,7 @@ function request(method, path, body, extraHeaders) {
 
 async function replyOf(response) {
   if (response.status === 401) {
-    // In setup the code gives a new one, and the page asks for it.
-    signOut(state.mode === "setup" ? "" : t("Your access token is not valid any more."));
+    signOut(t("Your access token is not valid any more."));
     throw new Error("unauthorised");
   }
   let data = null;
@@ -190,7 +189,7 @@ function signOut(message) {
   state.socket = null;
   state.sessions = [];
   renderCalls(); // nobody is told of a call on a page that is signed out
-  if (state.mode === "setup") showClaim(message);
+  if (state.mode === "setup") showNotHere();
   else showLogin(message);
 }
 
@@ -425,6 +424,8 @@ function renderNewer(newer) {
   $("newertext").textContent = !newer.answered ? t("It could not check. Is this computer on the internet?")
     : newer.newer ? t("Version {version} is available.", { version: newer.latest })
     : newer.newer === false ? t("You have the newest version.") : "";
+  $("newerline").hidden = !newer.update;
+  $("newerinstaller").hidden = !!newer.update;
   $("newercommand").textContent = newer.update;
   if (newer.notes) $("newernotes").href = newer.notes;
 }
@@ -1334,7 +1335,7 @@ function callText(session) {
   if (state.transmitting) return t("Transmitting, try {n} of {of}.", which);
   if (call.waits && goesAnyway(session)) return t("The call goes out in a moment.");
   if (state.channelBusy) return t("The channel is busy: try {n} of {of} waits.", which);
-  if (call.waits || !call.left_s) return t("Waiting for a free channel, try {n} of {of}.", which);
+  if (call.waits || !call.left_s) return t("Listening before the call, try {n} of {of}.", which);
   const left = { seconds: call.left_s };
   return t("Listening for an answer.") + " " + (call.try < call.tries ? t("Next try in {seconds} s.", left) : t("Gives up in {seconds} s.", left));
 }
@@ -1646,9 +1647,6 @@ const setup = {
 };
 
 const SETUP_ERRORS = {
-  setup_code_wrong: t("That code is not right. Type it as the gateway printed it."),
-  setup_code_unavailable: t("That code was used, or discarded after wrong ones: restart the gateway for a new code."),
-  client_name_taken: t("That name is in use: choose another."),
   setup_local_only: t("Setup works only from the station itself, or through an SSH tunnel to it."),
   setup_finished: t("The station file is saved; setup is over."),
   radio_busy: t("The radio is busy with another test. Wait for it to end."),
@@ -1664,16 +1662,15 @@ function setupDetail(result) {
 
 function hideAll() {
   $("language").disabled = false;
-  for (const id of ["login", "app", "claim", "setup"]) $(id).hidden = true;
+  for (const id of ["login", "app", "nothere", "setup"]) $(id).hidden = true;
   for (const id of ["signout", "helpbutton", "statusbutton", "stopbutton", "transmit", "stream"]) $(id).hidden = true;
 }
 
-function showClaim(message) {
+// Setup is open to the user at the gateway's own computer alone (decision 0163).
+function showNotHere() {
   hideAll();
   named("Pyrsos gateway setup", "");
-  $("claim").hidden = false;
-  $("claimerror").textContent = message || "";
-  $("code").focus();
+  $("nothere").hidden = false;
 }
 
 function options(select, items, chosen) {
@@ -1699,30 +1696,13 @@ function listInto(id, lines, className) {
   );
 }
 
-async function claim(event) {
-  event.preventDefault();
-  const body = { code: $("code").value.trim(), name: $("clientname").value.trim() };
-  const result = await api("POST", "/api/v1/setup/claim", body).catch(() => null);
-  if (!result) {
-    $("claimerror").textContent = t("The gateway did not answer.");
-    return;
-  }
-  if (result.status !== 200) {
-    $("claimerror").textContent = setupDetail(result);
-    return;
-  }
-  sessionStorage.setItem(TOKEN_KEY, result.data.token);
-  $("code").value = "";
-  showSetup();
-}
-
 async function showSetup() {
   const [opts, profiles] = await Promise.all([
     api("GET", "/api/v1/setup/options"),
     api("GET", "/api/v1/setup/profiles"),
   ]).catch(() => [null, null]);
   if (!opts || opts.status !== 200) {
-    if (opts) showClaim(setupDetail(opts));
+    if (opts) showNotHere();
     return;
   }
   hideAll();
@@ -2172,8 +2152,8 @@ async function begin() {
   if (probe && probe.status === 503) reason = ((await probe.json().catch(() => null)) || {}).detail;
   if (reason === "setup_mode") {
     state.mode = "setup";
-    if (token()) showSetup();
-    else showClaim("");
+    if (await signInHere()) showSetup();
+    else showNotHere();
     return;
   }
   if (token() || await signInHere()) start();
@@ -2263,7 +2243,6 @@ document.addEventListener("DOMContentLoaded", () => {
   setInterval(() => {
     if (!$("app").hidden) loadNewer(); // the gateway looks once a day, if it may
   }, 3600000);
-  $("claimform").addEventListener("submit", claim);
   $("setupform").addEventListener("submit", setUp);
   for (const id of ["radio", "port"]) $(id).addEventListener("change", radioChanged);
   for (const id of ["callsign", "device", "radioport", "ptt", "rate", "card"]) {

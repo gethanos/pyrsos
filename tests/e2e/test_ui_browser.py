@@ -759,7 +759,7 @@ def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-unty
         assert a.is_hidden("#sendanyway")
         channel["transmitting"], waits["waits"] = False, True
         a.locator("#sendanyway").wait_for(timeout=10_000)
-        assert "Waiting for a free channel, try 1 of 5." in a.inner_text("#peerstate")
+        assert "Listening before the call, try 1 of 5." in a.inner_text("#peerstate")
         channel["channel_busy"] = True
         a.locator("#peerstate", has_text="The channel is busy: try 1 of 5 waits.").wait_for()
         assert a.is_visible("#sendanyway")
@@ -784,6 +784,32 @@ def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-unty
             "#peerstate", has_text=re.compile(r"Listening for an answer\. Next try in \d")
         ).wait_for(timeout=20_000)
         assert not errors
+        browser.close()
+
+
+def test_the_page_says_how_this_pyrsos_is_updated(demo) -> None:  # type: ignore[no-untyped-def]
+    # A line for the terminal, or the new installer where one put it there (decision 0162).
+    port, _ = demo
+    newer = {
+        "daily": True,
+        "answered": True,
+        "newer": True,
+        "latest": "9.0.0",
+        "notes": "https://example.org/9.0.0",
+        "update": "a line",
+    }
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        page = browser.new_page()
+        page.route("**/api/v1/newer", lambda route: route.fulfill(json=newer))
+        for line in ("a line", None):
+            newer["update"] = line
+            sign_in(page, port)
+            page.click("#newerpill")
+            page.locator("#newernotes").wait_for(timeout=10_000)
+            assert page.is_visible("#newerline") is (line is not None)
+            assert page.is_visible("#newerinstaller") is (line is None)
+            page.click("#statusclose")
         browser.close()
 
 

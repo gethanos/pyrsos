@@ -40,17 +40,9 @@
     </form>
   </section>
 
-  <section class="setup" id="claim" hidden>
+  <section class="setup" id="nothere" hidden>
     <h1>Set up this station</h1>
-    <p class="muted">This gateway has no station file yet. Type the setup code it printed in its terminal when it started. The code works once.</p>
-    <form id="claimform" autocomplete="off">
-      <label for="code">Setup code</label>
-      <input id="code" spellcheck="false" required>
-      <label for="clientname">A name for this browser</label>
-      <input id="clientname" value="browser" maxlength="64" required>
-      <button class="btn primary" type="submit">Continue</button>
-      <p class="error" id="claimerror" role="alert"></p>
-    </form>
+    <p class="muted">This gateway has no station file yet. Open this page on the computer where the gateway runs, as the user who started it, or through an SSH tunnel to it.</p>
   </section>
 
   <section class="setup" id="setup" hidden>
@@ -246,8 +238,11 @@
       <a class="small" id="newernotes" target="_blank" rel="noreferrer" hidden>What is new</a>
     </p>
     <div id="newerupdate" hidden>
-      <p class="small">To update, stop the gateway and run in its terminal:</p>
-      <pre class="file" id="newercommand"></pre>
+      <div id="newerline">
+        <p class="small">To update, stop the gateway and run in its terminal:</p>
+        <pre class="file" id="newercommand"></pre>
+      </div>
+      <p class="small" id="newerinstaller">To update, open <i>What is new</i>, get <b>Pyrsos-Setup.exe</b>, end Pyrsos at the flame beside the clock, and run it. Your station and your messages stay.</p>
     </div>
     <label class="switch"><span>Check once a day<small>It asks GitHub and sends nothing about your station.</small></span> <input type="checkbox" role="switch" id="newerdaily"></label>
   </div>

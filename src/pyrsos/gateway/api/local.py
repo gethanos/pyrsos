@@ -68,6 +68,17 @@ def refusal(
     return None
 
 
+def not_the_operator(
+    caller: tuple[str, int] | None, headers: dict[str, str], port: int, own_scheme: str = "http"
+) -> str | None:
+    """Why a request is not one from the user the gateway runs as, at this computer, or
+    None if it is: that user needs no token (decisions 0145 and 0163)."""
+    why = refusal(caller, headers, port, own_scheme)
+    if why is None and caller is not None and not of_this_user(caller, port):
+        return "the connection belongs to another user of this computer"
+    return why
+
+
 def of_this_user(caller: tuple[str, int], server_port: int) -> bool:
     """Whether the connection from this address and port of this computer belongs to
     the user the gateway runs as. Another user's program, or a proxy that runs as a
@@ -110,4 +121,4 @@ def _end(text: str) -> tuple[Address, int]:
     return _plain(str(ipaddress.ip_address(raw))), int(port, 16)
 
 
-__all__ = ["is_loopback", "of_this_user", "refusal"]
+__all__ = ["is_loopback", "not_the_operator", "of_this_user", "refusal"]

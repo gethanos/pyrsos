@@ -31,6 +31,6 @@ was made with a command in a terminal. Most operators use the gateway on its own
 - A proxy that runs as the gateway's own user and says nothing of itself in its headers is taken for this computer.
 - Another device reaches the gateway only when the station file opens it to the network, with TLS (specification 13.2).
   *Changed in 0146: on the page, and TLS is needed beyond the local network only.*
-- Setup still asks for the code that the gateway prints (decision 0094).
+- Setup still asks for the code that the gateway prints (decision 0094). *Changed since in 0163: it does not.*
 
 *Changed in 0155: Windows names the owner of a connection as well.*

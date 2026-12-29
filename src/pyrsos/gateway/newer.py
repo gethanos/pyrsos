@@ -16,6 +16,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+from pyrsos.gateway import packaged
 from pyrsos.gateway.store import Store
 
 log = logging.getLogger("pyrsos.gateway")
@@ -23,7 +24,7 @@ log = logging.getLogger("pyrsos.gateway")
 RELEASES = "https://api.github.com/repos/gethanos/pyrsos/releases?per_page=10"
 NOTES = "https://github.com/gethanos/pyrsos/releases/tag/v"
 TOOLS = "https://raw.githubusercontent.com/gethanos/pyrsos/main/tools"
-UPDATE = (
+UPDATE_LINE = (
     'powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm'
     f' {TOOLS}/try.ps1))) station"'
     if sys.platform == "win32"
@@ -112,5 +113,6 @@ class Newer:
             "newer": None if own is None or found is None else found > own,
             "latest": text,
             "notes": None if text is None else NOTES + text,
-            "update": UPDATE,
+            # None: with a new installer, from the page of the notes
+            "update": UPDATE_LINE if packaged.folder() is None else None,
         }

@@ -13,7 +13,10 @@ host; it carries no ``Forwarded``, ``X-Forwarded-For`` or ``X-Real-IP``; and an
 403 ``setup_local_only`` and is logged. Request bodies must be JSON, and no
 CORS headers are sent.
 
-Every setup endpoint but the claim needs the claimed operator token. They are
+Every setup endpoint needs an operator's token. The page asks for it by itself,
+``POST /api/v1/local``, and only the user the gateway runs as gets one, at this
+computer, as from a gateway with a station (decisions 0145 and 0163). It is good for
+this run of setup mode and is not stored. The endpoints are
 the terminal wizard's steps on the same shared module (``station_setup.py``):
 the installed Hamlib and its models, the radio profiles, the radios found,
 checking a full set of choices (the station file shown exactly as it will be
@@ -25,27 +28,17 @@ after it; setup mode never holds it.
 
 Saving (``POST /api/v1/setup/save``) creates the station file, never replacing
 one, reads it back, and starts the gateway from it in the same process, on the
-same port and store, so the token stays valid; the answer comes once that
+same port and store; the answer comes once that
 start-up has finished, and setup mode then ends. A start-up that refuses ends
 the gateway with status 1 and leaves the saved file.
-
-The setup code (``SetupCode``) is 128 random bits made for each run, kept in
-memory only and printed on standard output, never logged or stored. Claiming
-it issues the first operator token; checking the code, counting a wrong one and
-consuming a right one happen in one step under one lock. Five wrong codes
-discard it until the gateway is started again; a claimed code cannot be claimed
-again.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import hmac
 import logging
-import secrets
 import tempfile
-import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,6 +58,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from pyrsos.gateway import packaged
 from pyrsos.gateway.api.app import (
     CLOSE_TRY_AGAIN,
     SECURITY_HEADERS,
@@ -74,9 +68,8 @@ from pyrsos.gateway.api.app import (
     _profile,
     _ui_file,
 )
-from pyrsos.gateway.api.auth import HERE, Client, new_token, token_hash
-from pyrsos.gateway.api.local import refusal
-from pyrsos.gateway.clock import SystemClock
+from pyrsos.gateway.api.auth import Client, Clients
+from pyrsos.gateway.api.local import not_the_operator, refusal
 from pyrsos.gateway.config import ConfigError, GatewayConfig, load_config
 from pyrsos.gateway.logs import LOGGER
 from pyrsos.gateway.ptt_test import ptt_test
@@ -113,67 +106,14 @@ from pyrsos.gateway.store import Store, StoreFailed
 
 SETUP_MODE = "setup_mode"
 LOCAL_ONLY = "setup_local_only"
-CODE_WRONG = "setup_code_wrong"
-CODE_GONE = "setup_code_unavailable"  # claimed, or discarded after too many wrong codes
-NAME_TAKEN = "client_name_taken"
 NOT_JSON = "json_required"
 RADIO_BUSY = "radio_busy"
 CONFIRMATIONS_NEEDED = "confirmations_required"
 SETUP_FINISHED = "setup_finished"
 MODELS_SHOWN = 50
 PTT_TEST_MAX_S = 10
-WRONG_CODES_ALLOWED = 5
 
 log = logging.getLogger(LOGGER)
-
-
-@dataclass
-class SetupCode:
-    """The one-time setup code of this run, in memory only."""
-
-    value: str = field(default_factory=lambda: secrets.token_hex(16))  # 128 bits
-    wrong: int = 0
-    spent: bool = False
-    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
-
-    def shown(self) -> str:
-        """The code as printed: eight groups of four hexadecimal digits."""
-        return "-".join(self.value[i : i + 4] for i in range(0, len(self.value), 4))
-
-    def claim(self, given: str, name: str, store: Store) -> str:
-        """Checks ``given``; a right code issues the first operator token, which is
-        returned once. Raises HTTPException 403 for a wrong or spent code, 409 for a
-        client name in use. Never logs the code, given or right."""
-        typed = "".join(c for c in given.lower() if c not in "- ")
-        with self._lock:
-            if self.spent:
-                raise HTTPException(403, CODE_GONE)
-            if not hmac.compare_digest(typed.encode(), self.value.encode()):
-                self.wrong += 1
-                left = WRONG_CODES_ALLOWED - self.wrong
-                if left <= 0:
-                    self.spent = True
-                    log.warning(
-                        "setup: wrong setup code; the code is discarded after %d wrong codes,"
-                        " restart the gateway for a new one",
-                        WRONG_CODES_ALLOWED,
-                    )
-                else:
-                    log.warning("setup: wrong setup code (%d more allowed)", left)
-                raise HTTPException(403, CODE_WRONG)
-            if name == HERE or store.client_by_name(name) is not None:
-                raise HTTPException(409, NAME_TAKEN)
-            token = new_token()
-            store.client_add(name, "operator", token_hash(token), SystemClock().utc_s())
-            self.spent = True
-            log.info("setup: the setup code was claimed by client %r (operator)", name)
-            return token
-
-
-class ClaimIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    code: str = Field(min_length=1, max_length=64)
-    name: str = Field(min_length=1, max_length=64)
 
 
 class ChoicesIn(BaseModel):
@@ -217,7 +157,6 @@ class SetupMode:
 
     store: Store
     port: int
-    code: SetupCode = field(default_factory=SetupCode)
     hamlib: Hamlib = field(default_factory=Hamlib)
     profiles: Mapping[str, RadioProfile] = field(default_factory=load_profiles)
     find_devices: Callable[[], Discovery] | None = None
@@ -342,7 +281,7 @@ def create_setup_app(setup: SetupMode) -> FastAPI:
         request: Request, call_next: Callable[[Request], Awaitable[Response]]
     ) -> Response:
         path = request.url.path
-        if path.startswith("/api/") and not path.startswith("/api/v1/setup/"):
+        if path.startswith("/api/") and not path.startswith(("/api/v1/setup/", "/api/v1/local")):
             response: Response = JSONResponse(status_code=503, content={"detail": SETUP_MODE})
         elif path.startswith("/api/v1/setup/") and (
             why := refusal(request.scope.get("client"), dict(request.headers), setup.port)
@@ -367,30 +306,23 @@ def create_setup_app(setup: SetupMode) -> FastAPI:
             raise HTTPException(404, "not found")
         return Response(_ui_file(name), media_type=UI_FILES[name])
 
-    @app.post("/api/v1/setup/claim")
-    async def claim(request: Request) -> dict[str, Any]:
-        _json_body(request)
-        try:
-            body = ClaimIn.model_validate_json(await request.body())
-        except ValidationError as e:
-            detail = [{k: x[k] for k in ("type", "loc", "msg") if k in x} for x in e.errors()]
-            raise HTTPException(422, detail) from None
-        token = setup.code.claim(body.code, body.name, setup.store)
-        return {"name": body.name, "role": "operator", "token": token}
+    clients = Clients(setup.store)
+
+    @app.post("/api/v1/local")
+    async def local(request: Request) -> dict[str, str]:
+        why = not_the_operator(request.scope["client"], dict(request.headers), setup.port)
+        if why is not None:
+            log.warning("setup: no sign-in: %s", why)
+            raise HTTPException(403, LOCAL_ONLY)
+        return {"token": clients.here()}
 
     async def operator(authorization: Annotated[str | None, Header()] = None) -> Client:
-        """The claimed token, or any operator token in the store."""
         scheme, _, token = (authorization or "").partition(" ")
-        found = (
-            setup.store.client_by_token(token_hash(token))
-            if scheme.lower() == "bearer" and token
-            else None
-        )
-        if found is None:
+        client = clients.known(token) if scheme.lower() == "bearer" else None
+        if client is None:
             raise HTTPException(
                 401, "a valid bearer token is required", {"WWW-Authenticate": "Bearer"}
             )
-        client = Client(*found)
         if not client.may("operator"):
             raise HTTPException(403, "needs the operator role")
         return client
@@ -586,17 +518,15 @@ def create_setup_app(setup: SetupMode) -> FastAPI:
 
 
 def announce(setup: SetupMode, hostname: str, station_file: str) -> str:
-    """What setup mode prints on standard output: the address, the code, the way
-    in from another machine, and the terminal wizard, which sets up a station as
-    well (decision 0094, point 8). Printed, never logged."""
+    """What setup mode prints on standard output: the address, the way in from another
+    machine, and the terminal wizard, which sets up a station as well (decision 0094,
+    point 8)."""
     p = setup.port
     return (
         "Setup mode: no station file yet.\n"
-        f"  Open http://127.0.0.1:{p}/ in a browser on this machine and type the setup code.\n"
-        f"  Setup code: {setup.code.shown()}\n"
+        f"  Open http://127.0.0.1:{p}/ in a browser on this machine.\n"
         "  From another machine, open an SSH tunnel and use the same address there:\n"
         f"    ssh -L {p}:127.0.0.1:{p} {hostname}\n"
-        "  The code works once, in this run only.\n"
         "  Or set up in a terminal instead, with the gateway stopped:\n"
-        f"    uv run python -m pyrsos.gateway.setup {station_file}\n"
+        f"    {packaged.python()} -m pyrsos.gateway.setup {station_file}\n"
     )

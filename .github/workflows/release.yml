@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Puts the Windows installer, and the sources of the programs of others in it, on the page of
+# a release when that is published (decision 0162).
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write # to add files to the release
+
+env:
+  UV_VERSION: "0.13.5"
+
+jobs:
+  installer:
+    name: The Windows installer
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+          enable-cache: false # nothing that another run left goes into a release
+      - run: sudo apt-get update && sudo apt-get install -y nsis
+      - run: uv run --no-project python tools/installer/build.py --to "$RUNNER_TEMP/dist"
+      - run: gh release upload "$TAG" dist/Pyrsos-Setup.exe dist/sources.zip
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}

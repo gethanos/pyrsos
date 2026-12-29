@@ -1,234 +1,112 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
-# Testing Pyrsos
+# Using and testing Pyrsos
 
-Thank you for testing. The demo is a **simulation**: two Pyrsos gateways run on your computer and
-talk through the Pyrsos simulator. Nothing is transmitted and no radio is needed. The sections
-after it are for a real radio, on Linux.
+Thank you for testing. Pyrsos is experimental: use it on the air for testing only.
 
-## Set up
+- [With a radio, on Windows](#windows)
+- [With a radio, on Linux](#linux)
+- [Without a radio](#without-a-radio)
+- [First steps](#first-steps) on the page
+- [A contact between two stations](#a-contact-between-two-stations)
+- [Sending what happened](#sending-what-happened)
+- [Commands and details](#commands-and-details), only if you need them
+- [Verifying your radio](#verifying-your-radio), for a radio that nobody has tried
 
-One line installs what is missing, clones Pyrsos into `pyrsos` in your home directory and starts
-the demo; run it again to update. On Linux or macOS:
+## Before you start with a radio
 
-```bash
-curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh
-```
+1. **Connect an antenna or a dummy load.** The radio can transmit for a moment when its port is opened.
+2. **Set a low power** for the first tests.
+3. **Close other programs that use the radio.** Only one at a time can have its port.
 
-On Windows, in PowerShell:
+## Windows
 
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.ps1 | iex"
-```
+For 64-bit Windows 10 and 11. The radio or its cable needs its maker's driver, so that a COM port shows in the Device Manager.
 
-Or by hand, with git and [uv](https://docs.astral.sh/uv/) installed (on Windows, one command per
-line):
+1. Get `Pyrsos-Setup.exe` from the [releases](https://github.com/gethanos/pyrsos/releases) and run it. The next release is the first that
+   has it; [until then](#the-installer-before-a-release).
+2. If Windows says that it protected your PC, press **More info**, then **Run anyway**. The file is not signed.
+3. Start **Pyrsos** from the Start menu. Its page opens in the browser.
+4. Choose your radio, enter your callsign and press **Set up**.
 
-```bash
-git clone https://github.com/gethanos/pyrsos.git && cd pyrsos
-uv sync --extra gateway
-uv run python -m pyrsos.demo --fresh
-```
+While the station runs, there is a **flame beside the clock**. A double click opens the page. A right click has the report, the log and
+**Exit**. The station goes on when you close the browser, and may answer calls or send beacons: to end it, choose Exit.
 
-It prints two addresses (DEMO1 and DEMO2). Open each one in its own browser tab. **Help** in the
-interface explains everything on the page.
-The page is in English and in Greek: it follows your browser, and the list at its top changes it.
+**To update,** choose Exit and run the newer `Pyrsos-Setup.exe`. **To remove it,** use Windows' list of installed apps. Your station and your
+messages stay in your user folder either way.
 
-## Things to try
+Hamlib and Python are included. If other programs brought their own, nothing changes for them.
 
-Note what you expected and what happened; both matter.
+## Linux
 
-1. **First contact.** Wait until each station appears under *Stations* (about half a minute).
-   It should say heard, no two-way contact yet, with an SNR. Press **Connect** on DEMO1, write
-   to DEMO2, reply from DEMO2.
-2. **A message before a session.** Restart with `--fresh` and write from DEMO1 to DEMO2 before
-   connecting. It should say *Queued, waiting for a session*, then go out when you connect.
-3. **Close in the middle.** Send a long message and press **Close** while it is *Sending*.
-   Connect again: it should go through *Waiting to retry* to *Delivered*, and arrive once.
-4. **A poor band.** Restart with `--loss 0.2` and send several messages both ways. Every message
-   should end *Delivered*, and arrive once.
-5. **Restarts.** Stop the demo (Ctrl+C) mid-conversation and start it again *without* `--fresh`:
-   the conversation should still be there, and anything unsent should go once you connect.
-6. **A station that is not there.** Under *Call a station*, connect to `Q9ZZ`. It should say
-   *Never heard* and *Calling*, and end in a reported failure, while other sessions keep
-   working.
-7. **The page closed.** Close DEMO1's tab and write to it from DEMO2. Open its address again: the
-   message should be there.
-8. **Text.** Greek, emoji, long lines, empty lines: what you send should arrive exactly.
-9. **Answering.** On DEMO2, untick *Answer calls automatically*, close the session and connect from
-   DEMO1 again. DEMO2 should say *DEMO1 is calling*. Accept once, decline once, and once do nothing
-   for a minute: that call should then be under *Missed calls*.
+1. Install Hamlib: `sudo apt install libhamlib-utils` on Debian, Ubuntu and Raspberry Pi OS, `sudo dnf install hamlib` on Fedora,
+   `sudo pacman -S hamlib` on Arch.
+2. Run this line in a terminal. It installs Pyrsos and starts it:
 
-## Station setup with your radio (Linux)
+   ```bash
+   curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh -s station
+   ```
 
-You need Hamlib: Arch `sudo pacman -S hamlib`, Debian and Ubuntu
-`sudo apt install libhamlib-utils`, Fedora `sudo dnf install hamlib`.
+3. Open the address it prints in a browser on the same computer. For a computer without a screen, it prints an SSH line too.
+4. Choose your radio, enter your callsign and press **Set up**.
 
-**Connect an antenna or a dummy load first.** Opening a serial port raises its RTS and DTR lines
-for a moment, before the gateway lowers them; on some stations that moment is enough to key the
-radio, and no setting can prevent it. So setup asks you to confirm the load before it opens a port
-that can key the radio: one with PTT on RTS or DTR, or one behind an interface or adapter, since
-the gateway cannot see how those are wired. For a radio with hardware handshake that its USB
-identity does not name, including Yaesu radios on their own USB, setup also asks you to confirm
-that the cable does not key the radio on RTS. If it does, answer no: the radio would transmit for
-as long as the port is open, and setup leaves the port closed.
+Ctrl+C ends the station. The same line updates Pyrsos and starts it again.
 
-Close any other program that uses the radio's serial port, connect the radio and switch it on.
-Then start setup:
+## Without a radio
 
-```bash
-curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh -s station
-```
+The demo runs two stations on your computer. Nothing is transmitted.
 
-With no file there, it starts in setup mode and prints an address and a setup code. Open the
-address in a browser and type the code. Choose your radio and enter your callsign; for a radio
-behind a USB serial adapter or interface cable, type its model under *Which radio?*, and for one
-not found at all, use *My radio isn't listed*. Press **Set up**. The gateway tests the radio,
-writes the station file (`~/pyrsos-station.toml`) and starts the station; **Status** shows what
-it uses. If the radio does not answer, nothing is saved and the page says what to check. If you
-later plug the radio's sound card into another USB port, **Status** shows it there: press **Use it**.
+- **Windows:** **Pyrsos demo** in the Start menu.
+- **Linux or macOS:**
 
-Without a browser, the terminal wizard does the same:
-`uv run python -m pyrsos.gateway.setup ~/pyrsos-station.toml`, from the `pyrsos` directory.
+  ```bash
+  curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh
+  ```
 
-**Stop** on the station's page ends any transmission at once and keeps the station from
-transmitting until an operator presses **Recover** in **Status**, after checking the radio. Status
-opens by itself for the operator who pressed Stop. If the
-radio was off or lost meanwhile, wait for the gateway's "the radio answers again" line first;
-until then Recover says the radio does not answer.
+Open both pages, press **Connect** on one and write. Things to try, and to report if they do not work:
 
-Please report the radio, how it is connected, the Hamlib version (`rigctl --version`), whether
-setup found the radio and the right sound card, and anything that looked wrong, with the
-gateway's output.
+1. Write before you connect. The message waits, and goes out when you connect.
+2. Press **Close** while a long message is on its way, then connect again. It should arrive once.
+3. Stop the demo in the middle and start it again. The conversation should still be there.
+4. Call `Q9ZZ`, which does not exist. The call should give up and say so.
+5. Untick *Answer calls automatically*, and call that station from the other: accept once, decline once, and once do nothing.
 
-## Station setup with your radio (Windows)
+## First steps
 
-New. One station has run on it so far, with a Xiegu G90 ([results](docs/radios/xiegu-g90.md)). Make the first tests at low power
-into a dummy load. You need Windows 10 or 11 on a 64-bit PC, and the driver of your cable or radio, so that
-its COM port shows in the Device Manager.
+1. **Choose a band.** The gateway sets the radio's frequency and mode, and finds the receive level.
+2. **Set the transmit level, once:** **Status**, **Check the transmit level**. The radio sends short bursts; type the highest power it shows
+   for each. Listen first, since the bursts do not wait for a clear channel. With another power on the radio, do it again.
+3. **Call a station:** type its callsign and press **Connect**.
+4. **To be seen without a call,** turn on **Let other stations see this one**. The radio then sends a short beacon by itself every 10 to 17
+   minutes.
 
-What [Linux](#station-setup-with-your-radio-linux) says about the load, the RTS and DTR lines and other programs on the radio's
-port holds here too. Connect the radio, switch it on, and type in PowerShell:
-
-```powershell
-powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.ps1))) station"
-```
-
-It installs git and uv if they are missing, Pyrsos into the folder `pyrsos` of your user folder, and Hamlib 4.7.1 for Pyrsos
-alone. Then it starts setup in the browser, as on Linux. The station file is `pyrsos-station.toml` in your user folder. The same
-line updates Pyrsos and starts the station later.
-
-- **The sound card belongs to Pyrsos** while the gateway runs: other programs cannot play on it or record from it, and Windows'
-  sounds do not go on the air.
-- **To stop,** press Ctrl+C in its window, or close the window, which then stays for two or three seconds. A transmission is ended
-  first.
-- **Other devices:** when you open the gateway to the local network, Windows asks whether to let Python through its firewall.
-  Allow it for private networks.
-- **The clock,** before a contact: `w32tm /query /status` tells when Windows last set it.
-
-The commands in the rest of this document that start with `uv run` work in PowerShell from the `pyrsos` folder, with
-`$HOME\pyrsos-station.toml` in place of `~/pyrsos-station.toml`.
-
-## The PTT test and the gateway on your radio
-
-**The PTT test transmits.** Set the radio to its lowest power, connect a dummy load, and enable
-its transmit time-out timer if it has one. From the `pyrsos` directory:
-
-```bash
-uv run python -m pyrsos.gateway.ptt_test ~/pyrsos-station.toml
-```
-
-It asks you to confirm the dummy load and transmits for 2 seconds on the frequency shown. It
-should end with "PTT released and read back released".
-
-If the program dies while the radio transmits: with PTT on RTS or DTR, the line drops when the
-program ends, however it ends, and the radio returns to receive. With PTT by CAT, nothing on the
-computer can unkey the radio once the program is gone; only its time-out timer or its power switch
-ends it. If your cable keys the radio on RTS, choose **RTS** as the PTT
-method in setup, under **Advanced**.
-
-To run the gateway again later (it runs until Ctrl-C):
-
-```bash
-uv run python -m pyrsos.gateway ~/pyrsos-station.toml
-```
-
-It prints what to open and how. On that computer, or through an SSH tunnel to it, the page needs no sign-in.
-
-**Status**, **Check for a newer version** says whether there is a newer release, and how to update. The gateway also looks
-by itself, once a day while the page is open, until you turn that off there. It sends nothing about your station.
+- **Stop** ends a transmission at once. The station then sends nothing until you press **Recover** under **Status**.
+- **Pause** keeps the station quiet, for example while you change the antenna.
+- **Send anyway** sends one call although the channel seems busy.
 
 ### Other devices
 
-On the gateway's computer open **Status**, **Advanced**, **Other devices** and turn on **Open to the local network**. The
-page shows an address such as `http://192.168.1.20:8080/`: open it on the phone or the other computer. Then name the device,
-press **Make a token** and type or paste the token there once. You can revoke it in the same place. If the address does not
-answer, let TCP port 8080 through the computer's firewall.
+To use the page from a phone or another computer at home: **Status**, **Advanced**, **Other devices**, turn on **Open to the local network**,
+name the device and press **Make a token**. Open the address that the page shows on the device, and type the token there once. If the
+address does not open, let TCP port 8080 through the computer's firewall; on Windows, allow Python for private networks when Windows asks.
 
-This is not encrypted, so do it at home and not on a network you share with strangers. Without a certificate the gateway
-refuses every address that is not on a local network.
-
-A certificate is optional. To use `https`, make one, with your computer's address in place of 192.168.1.20:
-
-```bash
-cd ~ && openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=pyrsos" \
-  -addext "subjectAltName=IP:192.168.1.20" -keyout pyrsos.key -out pyrsos.crt
-```
-
-Add `tls_cert = "pyrsos.crt"` and `tls_key = "pyrsos.key"` under `[api]` in the station file and start the gateway again. Its
-addresses, also on its own computer, then begin with `https`, and each browser warns once, since you made the certificate
-yourself.
-
-**Modem.** It is experimental. It has keyed one radio, the Xiegu G90
-([results](docs/radios/xiegu-g90.md)), and has not yet carried a message between two radios.
-Setup turns it on when the radio's sound card is connected. The modem library comes with Pyrsos for 64-bit
-Linux, on x86-64 and ARM; on another computer, build it as [native/modem](native/modem/README.md) says. On
-the page, choose a **band**: the radio goes to its calling frequency, in the data mode, and the gateway
-finds the receive level. When a station calls yours, the page asks you to accept or decline, or answers
-by itself if you tick *Answer calls automatically*.
-The transmit level starts very low. **Status**, then **Check the transmit level**, finds the right one
-for your radio, cable and sound card with some short bursts, into an antenna or a dummy load. Type in the
-highest power your radio shows for each. Listen
-first, since the bursts do not wait for a clear channel. The level belongs to the power the radio is set
-to: with another power, check it again. Without a browser, with the gateway stopped:
-
-```bash
-uv run python -m pyrsos.gateway.set_levels ~/pyrsos-station.toml
-```
-
-**Built-in tuner.** If Hamlib can start the radio's own tuner, the page has a **Tune** button beside the
-band. `kind = "none"` under `[tuner]` in the station file takes it away. Without a browser, with the gateway
-running and an antenna or a dummy load connected:
-
-```bash
-U=http://127.0.0.1:8080/api/v1; T=$(curl -s -X POST $U/local | cut -d'"' -f4)
-curl -s -X POST -H "Authorization: Bearer $T" -H "Content-Type: application/json" \
-  -d '{"frequency_hz": 14200000}' $U/radio/tune
-```
-
-The radio tunes as with its TUNE key, at its tuning power, which may be more than its power
-setting.
+The connection is not encrypted: use it at home, not on a network you share with strangers.
 
 ## A contact between two stations
 
-For two operators who are both at their radios and can reach each other another way, such as by phone. No message has
-passed between two real radios yet, so expect surprises, and write them down.
+For two operators who are both at their radios and can reach each other another way, such as by phone. No message has passed between two
+real radios yet, so expect surprises.
 
-**Before.** Both stations:
+**Before,** on both sides:
 
-- install the same version: run the one line of [Station setup](#station-setup-with-your-radio-linux) again, and compare
-  `git -C ~/pyrsos rev-parse --short HEAD`;
-- set the power you will use, then **Status**, **Check the transmit level**;
-- have the computer's clock right: the two records are compared by it. `timedatectl` should say
-  `System clock synchronized: yes`;
-- choose a frequency that your licence and the band plan allow for this signal, and listen to it first. **Use the dial's
-  frequency** makes any frequency the one Pyrsos works on. Both dials have to agree within 50 Hz;
-- **to be seen without a call,** on the version of `main`: turn on **Let other stations see this one**, under the stations. The
-  first beacon goes out within a few minutes, the next ones 10 to 17 minutes apart. The page says when. The other
-  station should list yours under **Stations**, with the signal-to-noise ratio. The radio transmits by itself while this is on.
+- the same version, as **Status** shows it;
+- the transmit level checked at the power you will use;
+- the computer's clock right, since the two records are compared by it;
+- a frequency that your licence and the band plan allow for this signal. Listen to it first. **Use the dial's frequency** makes any
+  frequency the one Pyrsos works on; the two dials have to agree within 50 Hz.
 
-**The contact.** Note the time in UTC at each step, and what each page says.
+**The contact.** Note the time in UTC at each step.
 
-1. One station calls: **Connect**, with the other's callsign. The other accepts.
+1. One station calls and the other accepts.
 2. One short message each way. Each should become *Delivered*, and arrive once.
 3. A long message, then three short ones in a row.
 4. **Close**. Then the other station calls.
@@ -238,33 +116,60 @@ If a call is not answered, let it end by itself: the record shows whether the ot
 
 ## Sending what happened
 
-The gateway keeps a record beside the station's store: every burst it sent, every frame it heard with its mode and
-signal-to-noise ratio, each event and each line of its log, up to 25 MB. **The text of messages is not in it,** yours or anyone's:
-of a message it says only when it went, in how many parts, how large they were and what became of them. After a test, on each
-station's computer:
+The station keeps a record of the signals it sent and heard, with times and strength. **The text of messages is never in it;** the
+callsigns are. Nothing is sent by itself: you decide.
+
+- **Windows:** right-click the flame, **Report after a test**.
+- **Linux:** `cd ~/pyrsos && uv run python -m pyrsos.gateway.report ~/pyrsos-station.toml`
+
+It makes one file in your user folder, `pyrsos-report-CALLSIGN-DATE-TIME.zip`. Open an issue on GitHub, choose **Test report**, attach
+the file, and add your radio, how it is connected, the power, the antenna and what you saw. If you can, send the files of both stations.
+
+If something is broken, choose **Bug report** and say what you did, what you expected and what happened. Security problems go privately, as
+[SECURITY.md](SECURITY.md) describes.
+
+## Commands and details
+
+None of this is needed to use Pyrsos.
+
+**How commands begin.** On Linux, `uv run python`, in the `pyrsos` folder. On Windows, in PowerShell, `& "$env:LOCALAPPDATA\Programs\Pyrsos\python\python.exe"`
+in its place, and `$HOME\pyrsos-station.toml` for the station file. End Pyrsos first.
+
+| | |
+| --- | --- |
+| Set up in a terminal, also where the page does not open | `uv run python -m pyrsos.gateway.setup ~/pyrsos-station.toml` |
+| Find the transmit level | `uv run python -m pyrsos.gateway.set_levels ~/pyrsos-station.toml` |
+| Test PTT for 2 s. **It transmits:** lowest power, dummy load | `uv run python -m pyrsos.gateway.ptt_test ~/pyrsos-station.toml` |
+| Start the station on Linux without updating it | `uv run python -m pyrsos.gateway ~/pyrsos-station.toml` |
+| The demo on a poor band, with empty stores | `uv run python -m pyrsos.demo --loss 0.2 --fresh` |
+
+**PTT.** If your cable can key the radio, use RTS or DTR, under **Advanced** in setup: the line drops when the program ends, however it ends.
+With PTT by CAT, a radio can stay in transmit if the program dies; only its time-out timer or its power switch then ends it.
+
+**Files,** in your user folder: `pyrsos-station.toml` has the settings, `gateway.sqlite3` the messages, `gateway.record.jsonl` the record, up to
+25 MB. In the settings, `record = false` under `[log]` turns the record off, and `kind = "none"` under `[tuner]` takes the **Tune** button away.
+
+**The sound card** belongs to Pyrsos on Windows while the station runs: other programs cannot use it, and Windows' sounds do not go on the air.
+
+**`https`** is optional. Make a certificate, with your computer's address in place of 192.168.1.20:
 
 ```bash
-cd ~/pyrsos && uv run python -m pyrsos.gateway.report ~/pyrsos-station.toml
+cd ~ && openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=pyrsos" \
+  -addext "subjectAltName=IP:192.168.1.20" -keyout pyrsos.key -out pyrsos.crt
 ```
 
-It packs the record, the log if you keep one, the station file and the versions into one file beside the station file, and prints
-its name: `pyrsos-report-CALLSIGN-DATE-TIME.zip`. The gateway may go on running. No text of a message, no token and no key is in it. The callsigns that
-were heard are. To bring it from a
-Raspberry Pi to the computer you are at:
+Add `tls_cert = "pyrsos.crt"` and `tls_key = "pyrsos.key"` under `[api]` in the settings and start the station again. Each browser warns once,
+since you made the certificate yourself.
 
-```bash
-scp USER@ADDRESS:pyrsos-report-*.zip .
+### The installer before a release
+
+Every change of `main` builds one. Signed in to GitHub, open the newest green run under
+[Actions, CI](https://github.com/gethanos/pyrsos/actions/workflows/ci.yml?query=branch%3Amain), and `Pyrsos-Setup` at its end. Or, with git and
+uv, this line in PowerShell installs `main` and starts the station in that window:
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.ps1))) station"
 ```
-
-Send the files of both stations together, with a few lines about each: the radio and how it is connected, the power, the antenna,
-where the station was, and the times you noted. To look into a record yourself, with the newest lines last:
-
-```bash
-tail -n 40 ~/gateway.record.jsonl                      # everything
-grep '"kind": "heard"' ~/gateway.record.jsonl | tail   # what was heard
-```
-
-`record = false` under `[log]` in the station file turns the record off.
 
 ## Verifying your radio
 
@@ -282,7 +187,7 @@ of those as a bug.
 - A dummy load rated for the radio's tuning power, the radio at its lowest power, your hand near
   its power switch.
 - Two terminals, both in the `pyrsos` directory, after `git pull && uv sync --extra gateway`.
-- A station file from [setup](#station-setup-with-your-radio-linux), and a copy for each PTT
+- A station file from [setup](#linux), and a copy for each PTT
   method your interface offers:
 
   ```bash
@@ -369,19 +274,3 @@ record whether the radio finished it.
 
 **Sending the results.** Open an issue, choose **Radio verification**, and paste each step's
 output; a skipped step is fine, say so.
-
-## Reporting
-
-Open an issue and choose **Test report** or **Bug report**, with:
-
-- the version (`git rev-parse --short HEAD`), your system and Python version (`uv run python -V`);
-- the command you started with;
-- what you did, what you expected, what happened, and the terminal output;
-- with a radio: the radio, how it is connected, and [the station's report](#sending-what-happened).
-
-Security problems go privately as [SECURITY.md](SECURITY.md) describes.
-
-## Not yet
-
-A message between two real radios, and moving off the calling frequency on a real radio. **Until field testing is complete, use on the air is for
-testing,** and no message should depend on it. Operators use it at their own responsibility.

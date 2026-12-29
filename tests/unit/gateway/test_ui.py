@@ -112,5 +112,5 @@ def test_the_interface_is_named_for_what_it_serves() -> None:
     script = resources.files("pyrsos.gateway.ui").joinpath("app.js").read_text(encoding="utf-8")
     assert "<title>Pyrsos-IM</title>" in page and '<span id="brandname">Pyrsos-IM</span>' in page
     assert 'named(s.radio === "sim" ? "Pyrsos-IM" : "Pyrsos gateway", s.callsign)' in script
-    assert script.count('named("Pyrsos gateway setup", "")') == 2  # the claim and setup
+    assert script.count('named("Pyrsos gateway setup", "")') == 2  # with and without it
     assert '$("helpdemo").hidden = !demo' in script

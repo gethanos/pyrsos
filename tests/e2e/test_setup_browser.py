@@ -3,7 +3,7 @@
 
 The first test runs the gateway's own process without a station file and sets
 it up through its web interface against an emulated Kenwood TS-480 through
-Hamlib's real rigctld, from the setup code to the running station, in the same
+Hamlib's real rigctld, from the choice of the radio to the running station, in the same
 page and with the same token. The emulator's serial port is a pseudo-terminal
 without modem lines, so the gateway runs with the emulator's recorded lines in
 their place, as the gateway's own process test does; real lines are the
@@ -57,14 +57,6 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def setup_code(gateway: subprocess.Popen[str]) -> str:
-    assert gateway.stdout is not None
-    for line in gateway.stdout:
-        if "Setup code:" in line:
-            return line.split("Setup code:")[1].strip()
-    raise AssertionError("the gateway printed no setup code")
-
-
 def another_device_comes_in(browser: Any, page: Any) -> None:
     """The operator opens the gateway to the local network, without a certificate, and
     another device signs in there (decision 0146)."""
@@ -108,7 +100,6 @@ def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
             env={**os.environ, "PYTHONUNBUFFERED": "1"},
         )
         try:
-            code = setup_code(gateway)
             with sync_api.sync_playwright() as p:
                 browser = launch(p)
                 page: Any = browser.new_page()
@@ -119,10 +110,7 @@ def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
                         break
                     except sync_api.Error:
                         page.wait_for_timeout(200)
-                # Setup mode: the page asks for the setup code, not a token.
-                page.locator("#claim").wait_for(timeout=10_000)
-                page.fill("#code", code.lower())  # typed as it comes
-                page.click("#claimform button")
+                # On this computer setup asks for no code and no token (decision 0163).
                 page.locator("#setup").wait_for(timeout=10_000)
                 # The gateway's own page, not the demo's application.
                 assert page.inner_text("#brandname") == "Pyrsos gateway setup"
@@ -292,8 +280,6 @@ def served(
                 page: Any = browser.new_page()
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.goto(f"http://127.0.0.1:{port}/")
-                page.fill("#code", setup.code.value)
-                page.click("#claimform button")
                 page.locator("#setup").wait_for(timeout=10_000)
                 yield page
                 browser.close()
@@ -301,6 +287,19 @@ def served(
             server.should_exit = True
             thread.join(10)
         assert errors == []
+
+
+def test_setup_does_not_open_for_another_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyrsos.gateway.api import local
+    from tests.unit.gateway.test_setup import found
+
+    with served(tmp_path, found) as page:
+        monkeypatch.setattr(local, "of_this_user", lambda caller, port: False)
+        page.reload()
+        page.locator("#nothere").wait_for(timeout=10_000)
+        assert page.is_hidden("#setup") and page.is_hidden("#login")
 
 
 def test_one_radio_found_is_chosen_and_set_up_with_one_button(tmp_path: Path) -> None:

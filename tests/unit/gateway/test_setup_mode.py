@@ -1,36 +1,27 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Setup mode: the four checks, the one-time code and the claim (decision 0094,
-points 1 to 3 and 7)."""
+"""Setup mode: the four checks and who may set up (decisions 0094 and 0163)."""
 
 import asyncio
 import logging
 import sys
-import threading
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from pyrsos.gateway.__main__ import main, run
-from pyrsos.gateway.api.auth import HERE, token_hash
+from pyrsos.gateway.api import local
+from pyrsos.gateway.api.auth import HERE
 from pyrsos.gateway.api.local import is_loopback, refusal
-from pyrsos.gateway.api.setup_mode import (
-    WRONG_CODES_ALLOWED,
-    SetupCode,
-    SetupMode,
-    announce,
-    create_setup_app,
-)
+from pyrsos.gateway.api.setup_mode import SetupMode, announce, create_setup_app
 from pyrsos.gateway.logs import LOGGER
 from pyrsos.gateway.station_setup import STORE_NAME
 from pyrsos.gateway.store import Store
 
 PORT = 8080
 LOCAL = ("127.0.0.1", 50000)
-JSON = {"Content-Type": "application/json"}
 
 
 @pytest.fixture
@@ -60,7 +51,9 @@ def logged() -> Iterator[list[str]]:
 
 
 @pytest.fixture
-def setup(store: Store) -> SetupMode:
+def setup(store: Store, monkeypatch: pytest.MonkeyPatch) -> SetupMode:
+    # The test client's connections are nobody's.
+    monkeypatch.setattr(local, "of_this_user", lambda caller, port: True)
     return SetupMode(store, PORT)
 
 
@@ -70,10 +63,8 @@ def http(
     return TestClient(create_setup_app(setup), base_url=f"http://{host}", client=client)
 
 
-def claim(c: TestClient, code: str, name: str = "browser", **headers: str) -> Any:
-    return c.post(
-        "/api/v1/setup/claim", json={"code": code, "name": name}, headers={**JSON, **headers}
-    )
+def ask(c: TestClient, **headers: str) -> Any:
+    return c.post("/api/v1/local", headers=headers)
 
 
 # ----------------------------------------------------------- the four checks
@@ -160,32 +151,25 @@ def test_a_failed_check_answers_403_and_is_logged(setup: SetupMode, logged: list
         http(setup, host="evil.example:8080"),
     ]
     for c in cases:
-        r = claim(c, setup.code.value)
+        r = ask(c)
         assert (r.status_code, r.json()) == (403, {"detail": "setup_local_only"})
-    r = claim(http(setup), setup.code.value, **{"X-Forwarded-For": "1.2.3.4"})
-    assert r.status_code == 403
-    r = claim(http(setup), setup.code.value, Origin="http://evil.example")
-    assert r.status_code == 403
-    assert setup.code.wrong == 0 and not setup.code.spent  # refused before the code is read
-    assert sum(line.startswith("setup: refused") for line in logged) == 4
+        assert c.get("/api/v1/setup/radios").status_code == 403
+    assert ask(http(setup), **{"X-Forwarded-For": "1.2.3.4"}).status_code == 403
+    assert ask(http(setup), Origin="http://evil.example").status_code == 403
+    assert sum(line.startswith("setup: refused") for line in logged) == 2
+    assert sum(line.startswith("setup: no sign-in") for line in logged) == 4
 
 
 def test_no_cors_headers_and_json_only(setup: SetupMode) -> None:
     c = http(setup)
     r = c.options(
-        "/api/v1/setup/claim",
+        "/api/v1/setup/check",
         headers={"Origin": "http://evil.example", "Access-Control-Request-Method": "POST"},
     )
     assert "access-control-allow-origin" not in r.headers
-    form = c.post("/api/v1/setup/claim", data={"code": setup.code.value, "name": "x"})
+    signed_in = {"Authorization": f"Bearer {ask(c).json()['token']}"}
+    form = c.post("/api/v1/setup/check", data={"device": "x"}, headers=signed_in)
     assert (form.status_code, form.json()) == (415, {"detail": "json_required"})
-    text = c.post(
-        "/api/v1/setup/claim",
-        content=f'{{"code": "{setup.code.value}", "name": "x"}}',
-        headers={"Content-Type": "text/plain"},
-    )
-    assert text.status_code == 415
-    assert not setup.code.spent
 
 
 # ------------------------------------------------------------ setup mode serves
@@ -219,116 +203,38 @@ def test_the_event_stream_closes_in_setup_mode(setup: SetupMode) -> None:
     assert closed.value.code == 1013
 
 
-# ------------------------------------------------------------------- the code
+# ------------------------------------------------------------------ who sets up
 
 
-def test_the_code_has_128_bits_and_differs_each_run() -> None:
-    a, b = SetupCode(), SetupCode()
-    assert len(a.value) == 32 and int(a.value, 16) >= 0
-    assert a.value != b.value
-    assert a.shown().replace("-", "") == a.value and a.shown().count("-") == 7
-
-
-def test_a_right_code_issues_the_first_operator_token(setup: SetupMode, store: Store) -> None:
-    r = claim(http(setup), setup.code.shown().upper(), name="laptop")
-    assert r.status_code == 200
-    body = r.json()
-    assert body["name"] == "laptop" and body["role"] == "operator"
-    token = body["token"]
-    assert store.client_by_token(token_hash(token))[1:] == ("laptop", "operator")
-    raw = store.db.execute("SELECT token_hash FROM api_client").fetchall()
-    assert raw == [(token_hash(token),)]  # the hash only, never the token
-
-
-def test_the_name_of_this_computer_cannot_be_claimed(setup: SetupMode, store: Store) -> None:
-    r = claim(http(setup), setup.code.value, name=HERE)  # it could never be revoked
-    assert r.status_code == 409 and store.client_by_name(HERE) is None
-    assert claim(http(setup), setup.code.value, name="laptop").status_code == 200
-
-
-def test_a_claimed_code_cannot_be_claimed_again(setup: SetupMode) -> None:
+def test_the_user_at_this_computer_sets_up_without_a_code(setup: SetupMode, store: Store) -> None:
     c = http(setup)
-    assert claim(c, setup.code.value).status_code == 200
-    r = claim(c, setup.code.value, name="second")
-    assert (r.status_code, r.json()) == (403, {"detail": "setup_code_unavailable"})
+    assert c.get("/api/v1/setup/options").status_code == 401  # a token, though one for the asking
+    token = ask(c).json()["token"]
+    signed_in = {"Authorization": f"Bearer {token}"}
+    assert c.get("/api/v1/setup/options", headers=signed_in).status_code == 200
+    assert store.client_by_name(HERE)[1:] == (HERE, "operator")
+    assert token not in str(store.db.execute("SELECT * FROM api_client").fetchall())
+    # The token is this run's: the next one gives another.
+    assert ask(http(SetupMode(store, PORT))).json()["token"] != token
 
 
-def test_five_wrong_codes_discard_it(setup: SetupMode, logged: list[str]) -> None:
-    c = http(setup)
-    for _ in range(WRONG_CODES_ALLOWED):
-        r = claim(c, "0" * 32)
-        assert (r.status_code, r.json()) == (403, {"detail": "setup_code_wrong"})
-    r = claim(c, setup.code.value)
-    assert (r.status_code, r.json()) == (403, {"detail": "setup_code_unavailable"})
-    assert any("discarded" in line for line in logged)
+def test_another_user_of_this_computer_does_not_set_up(
+    setup: SetupMode, monkeypatch: pytest.MonkeyPatch, logged: list[str]
+) -> None:
+    monkeypatch.setattr(local, "of_this_user", lambda caller, port: False)
+    r = ask(http(setup))
+    assert (r.status_code, r.json()) == (403, {"detail": "setup_local_only"})
+    assert any("another user" in line for line in logged)
 
 
-def test_a_name_in_use_does_not_spend_the_code(setup: SetupMode, store: Store) -> None:
-    store.client_add("laptop", "viewer", token_hash("old"), None)
-    c = http(setup)
-    r = claim(c, setup.code.value, name="laptop")
-    assert (r.status_code, r.json()) == (409, {"detail": "client_name_taken"})
-    assert claim(c, setup.code.value, name="browser").status_code == 200
+def test_the_token_is_not_logged(setup: SetupMode, logged: list[str]) -> None:
+    token = ask(http(setup)).json()["token"]
+    assert not any(token in line for line in logged)
 
 
-def test_the_code_is_never_logged(setup: SetupMode, logged: list[str]) -> None:
-    c = http(setup)
-    wrong = "abcd" * 8
-    claim(c, wrong)
-    token = claim(c, setup.code.value).json()["token"]
-    for secret in (setup.code.value, setup.code.shown(), wrong, token):
-        assert not any(secret in line for line in logged)
-    assert any("claimed" in line for line in logged)
-
-
-def test_claims_at_once_are_taken_one_by_one(store: Store) -> None:
-    code = SetupCode()
-    tokens: list[str] = []
-    refused: list[int] = []
-    start = threading.Barrier(7)
-
-    def attempt(i: int) -> None:
-        start.wait()
-        try:
-            tokens.append(code.claim(code.value if i < 4 else "f" * 32, f"c{i}", store))
-        except HTTPException as e:
-            refused.append(e.status_code)
-
-    threads = [threading.Thread(target=attempt, args=(i,)) for i in range(7)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert len(tokens) == 1  # three wrong codes cannot discard it
-    assert refused == [403] * 6
-    assert code.spent and code.wrong <= 3
-
-
-def test_wrong_codes_at_once_are_each_counted(store: Store) -> None:
-    code = SetupCode()
-    start = threading.Barrier(WRONG_CODES_ALLOWED - 1)
-
-    def attempt() -> None:
-        start.wait()
-        with pytest.raises(HTTPException):
-            code.claim("f" * 32, "x", store)
-
-    threads = [threading.Thread(target=attempt) for _ in range(WRONG_CODES_ALLOWED - 1)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert code.wrong == WRONG_CODES_ALLOWED - 1 and not code.spent
-    assert code.claim(code.value, "laptop", store).startswith("pyr_")
-
-
-# ------------------------------------------------------- printed, never logged
-
-
-def test_the_announcement_names_address_code_and_tunnel(setup: SetupMode) -> None:
+def test_the_announcement_names_the_address_and_the_tunnel(setup: SetupMode) -> None:
     text = announce(setup, "hamrasp", "station.toml")
-    assert "http://127.0.0.1:8080/" in text
-    assert setup.code.shown() in text
+    assert "http://127.0.0.1:8080/" in text and "code" not in text
     assert "ssh -L 8080:127.0.0.1:8080 hamrasp" in text
     assert "python -m pyrsos.gateway.setup station.toml" in text  # the other way (0094, 8)
     assert "not finished" not in text
@@ -344,7 +250,7 @@ def test_a_missing_station_file_starts_setup_mode(
 
     seen: list[tuple[Path, int]] = []
 
-    async def fake_setup(path: Path, port: int) -> int:
+    async def fake_setup(path: Path, port: int, opens: Any) -> int:
         seen.append((path, port))
         return 0
 
@@ -360,7 +266,7 @@ def test_a_file_that_exists_never_starts_setup_mode(
 
     import pyrsos.gateway.__main__ as gateway
 
-    async def no_setup(path: Path, port: int) -> int:
+    async def no_setup(path: Path, port: int, opens: Any) -> int:
         raise AssertionError("setup mode with a station file")
 
     monkeypatch.setattr(gateway, "setup_mode", no_setup)
@@ -385,7 +291,7 @@ def test_port_is_for_setup_mode_only(tmp_path: Path) -> None:
         main([str(tmp_path / "none.toml"), "--port", "0"])
 
 
-def test_the_process_in_setup_mode_prints_the_code_and_stops_on_a_signal(tmp_path: Path) -> None:
+def test_the_process_in_setup_mode_signs_in_and_stops_on_a_signal(tmp_path: Path) -> None:
     import json
     import os
     import signal
@@ -408,20 +314,11 @@ def test_the_process_in_setup_mode_prints_the_code_and_stops_on_a_signal(tmp_pat
         creationflags=0x200 if sys.platform == "win32" else 0,  # a group of its own, for Ctrl-Break
     )
     try:
-        assert gateway.stdout is not None and gateway.stderr is not None
-        code = None
-        for line in gateway.stdout:
-            if "Setup code:" in line:
-                code = line.split("Setup code:")[1].strip()
-                break
-        assert code is not None
+        assert gateway.stderr is not None
         answer = None
         for _ in range(150):  # up to about 30 s for the server
             request = urllib.request.Request(
-                f"http://127.0.0.1:{port}/api/v1/setup/claim",
-                data=json.dumps({"code": code, "name": "browser"}).encode(),
-                headers={"Content-Type": "application/json"},
-                method="POST",
+                f"http://127.0.0.1:{port}/api/v1/local", data=b"", method="POST"
             )
             try:
                 with urllib.request.urlopen(request, timeout=2) as r:
@@ -431,18 +328,15 @@ def test_the_process_in_setup_mode_prints_the_code_and_stops_on_a_signal(tmp_pat
                 assert not isinstance(e, urllib.error.HTTPError), e
                 assert gateway.poll() is None
                 time.sleep(0.2)
-        assert answer is not None and answer["role"] == "operator"
+        assert answer is not None and answer["token"].startswith("pyr_")
         if sys.platform == "win32":
             gateway.send_signal(signal.CTRL_BREAK_EVENT)
         else:
             gateway.send_signal(signal.SIGTERM)
         assert gateway.wait(timeout=20) == 0
         log = gateway.stderr.read()
-        assert "setup mode on 127.0.0.1" in log and "claimed" in log
-        assert code not in log and code.replace("-", "") not in log
-        assert not path.exists()  # nothing but the client is stored before a save
-        with Store(path.parent / "gateway.sqlite3") as store:
-            assert store.client_by_token(token_hash(answer["token"])) is not None
+        assert "setup mode on 127.0.0.1" in log and answer["token"] not in log
+        assert not path.exists()  # nothing of the station is stored before a save
     finally:
         if gateway.poll() is None:
             gateway.kill()
