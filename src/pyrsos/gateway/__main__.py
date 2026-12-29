@@ -507,8 +507,8 @@ async def serve(running: Running) -> int:
                     told = True
                 await serve_app(app, api, (ended, network.changed), sockets)
     finally:
-        ending.cancel()
-        manager.cancel()
+        ended.set()
+        await ending  # it cancels the radio's side once: a second time would cut its end short
         (result,) = await asyncio.gather(manager, return_exceptions=True)
         broken = isinstance(result, Exception)
         if broken:
