@@ -222,6 +222,15 @@ jobs:
           PYRSOS_DIR: ${{ runner.temp }}/try
           PYRSOS_NO_START: "1"
         run: sh tools/try.sh
+      - name: The one-line setup of a station, and the Hamlib it installs (tools/try.sh)
+        if: runner.os != 'Windows'
+        env:
+          PYRSOS_DIR: ${{ runner.temp }}/try
+          PYRSOS_NO_START: "1"
+        run: |
+          if command -v rigctld; then exit 1; fi
+          sh -s station < tools/try.sh
+          rigctl --version
       - name: The one-line setup in Windows PowerShell 5.1 (tools/try.ps1)
         if: runner.os == 'Windows'
         env:

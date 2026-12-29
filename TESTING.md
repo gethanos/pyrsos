@@ -38,16 +38,15 @@ Hamlib and Python are included. If other programs brought their own, nothing cha
 
 ## Linux
 
-1. Install Hamlib: `sudo apt install libhamlib-utils` on Debian, Ubuntu and Raspberry Pi OS, `sudo dnf install hamlib` on Fedora,
-   `sudo pacman -S hamlib` on Arch.
-2. Run this line in a terminal. It installs Pyrsos and starts it:
+1. Run this line in a terminal. It installs Pyrsos and starts it. If git or Hamlib is missing, it gets them from your distribution
+   (Debian, Ubuntu, Raspberry Pi OS, Fedora, Arch) and asks for your password:
 
    ```bash
    curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh -s station
    ```
 
-3. Open the address it prints in a browser on the same computer. For a computer without a screen, it prints an SSH line too.
-4. Choose your radio, enter your callsign and press **Set up**.
+2. Open the address it prints in a browser on the same computer. For a computer without a screen, it prints an SSH line too.
+3. Choose your radio, enter your callsign and press **Set up**.
 
 Ctrl+C ends the station. The same line updates Pyrsos and starts it again.
 

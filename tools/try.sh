@@ -13,8 +13,9 @@
 # the gateway with the station file ~/pyrsos-station.toml: in setup mode while
 # that file does not exist, from it once it does. Run it again to update.
 # PYRSOS_DIR names another directory, PYRSOS_STATION another station file;
-# PYRSOS_NO_START=1 stops before anything starts. Everything runs as the user;
-# nothing asks for root.
+# PYRSOS_NO_START=1 stops before anything starts. Everything runs as the user, but for
+# one thing: on Linux, git and Hamlib come from the distribution if they are missing, and
+# sudo then asks for the password. The command is shown first.
 
 set -eu
 
@@ -24,14 +25,48 @@ fail() {
     exit 1
 }
 
-# A real radio needs Linux, Hamlib and access to serial ports; looked for before
-# anything is installed.
+missing() { ! command -v "$1" >/dev/null 2>&1; }
+
+as_root() { # not with this script's stdin, where the rest of it may be
+    say "${sudo:+sudo }$*"
+    $sudo "$@" </dev/null
+}
+
+# What comes from the distribution: git, and for a real radio Hamlib.
+packages() {
+    wanted=
+    if missing git; then wanted=git; fi
+    if [ "$mode" = station ] && missing rigctld; then wanted="$wanted hamlib"; fi
+    [ -n "$wanted" ] || return 0
+    sudo=sudo
+    [ "$(id -u)" != 0 ] || sudo=
+    if [ -n "$sudo" ] && missing sudo; then
+        fail "this needs$(printf ' %s' $wanted) from your distribution, and there is no sudo here. \
+Install it as root, then run this again."
+    fi
+    failed="this could not be installed; see the message above."
+    say "installing$(printf ' %s' $wanted) from your distribution; it may ask for your password"
+    if ! missing apt-get; then # Debian, Ubuntu, Raspberry Pi OS
+        case "$wanted" in *hamlib) wanted="${wanted%hamlib}libhamlib-utils" ;; esac
+        as_root apt-get update -q || say "going on with the lists of packages that are here"
+        as_root apt-get install -y -q $wanted || fail "$failed"
+    elif ! missing dnf; then # Fedora
+        as_root dnf install -y $wanted || fail "$failed"
+    elif ! missing pacman; then # Arch
+        as_root pacman -S --needed --noconfirm $wanted || fail "$failed"
+    else
+        fail "this needs$(printf ' %s' $wanted). Install it with your package manager, then run this again."
+    fi
+    hash -r
+    if missing git || { [ "$mode" = station ] && missing rigctld; }; then
+        fail "the packages are installed, but git or Hamlib's rigctld is not found."
+    fi
+}
+
+# A real radio needs Linux and access to serial ports.
 station_ready() {
     [ "$(uname -s)" = Linux ] || fail "a station with a real radio runs on Linux for now. \
 Without 'station', this starts the demo, which runs here."
-    command -v rigctld >/dev/null 2>&1 || fail "Hamlib is needed: sudo apt install libhamlib-utils \
-(Debian, Ubuntu, Raspberry Pi OS), sudo dnf install hamlib (Fedora) or sudo pacman -S hamlib (Arch), \
-then run this again."
     case " $(id -nG) " in
     *" dialout "* | *" uucp "*) ;;
     *) say "your user is not in the dialout (or uucp) group, which serial ports usually need:" \
@@ -56,8 +91,7 @@ main() {
     *) fail "unknown choice '$1': nothing for the demo, or 'station' for a real radio." ;;
     esac
 
-    command -v git >/dev/null 2>&1 || fail "git is needed. Install it with your package manager \
-(for example sudo apt install git, sudo dnf install git or sudo pacman -S git), then run this again."
+    packages
 
     if ! command -v uv >/dev/null 2>&1; then
         command -v curl >/dev/null 2>&1 || fail "curl is needed to install uv."

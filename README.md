@@ -46,14 +46,14 @@ stations and the radio in this picture are simulated.*
 
 ### Linux, also on a Raspberry Pi
 
-1. Install [Hamlib](https://hamlib.github.io/): `sudo apt install libhamlib-utils` on Debian, Ubuntu and Raspberry Pi OS,
-   `sudo dnf install hamlib` on Fedora, `sudo pacman -S hamlib` on Arch.
-2. Run this line in a terminal, and open the address it prints:
+1. Run this line in a terminal. It installs everything it needs, [Hamlib](https://hamlib.github.io/) too, and may ask for your
+   password:
 
    ```bash
    curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh -s station
    ```
 
+2. Open the address it prints.
 3. Choose your radio, enter your callsign and press **Set up**.
 
 The modem comes with Pyrsos, on both. [TESTING.md](TESTING.md) has the first steps on the page, a contact between two stations,
