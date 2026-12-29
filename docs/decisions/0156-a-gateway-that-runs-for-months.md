@@ -9,7 +9,8 @@
 
 A gateway is meant to run for months. Lists of what happened grew for as long as the program ran. The transport's alone took about 0.4 MB a
 day in simulation, and stations last heard long ago stayed in memory. The setup in the terminal wrote into the station file itself, so with
-`--force` a full disk could leave half a file.
+`--force` a full disk could leave half a file. And the gateway did not notice when its modem or its connection manager ended by a fault of
+the program: its page went on, with nothing behind it.
 
 ## Decisions
 
@@ -22,6 +23,10 @@ day in simulation, and stations last heard long ago stayed in memory. The setup 
    later one.
 4. **The setup in the terminal writes the station file in one step,** as the setup in the browser does (0094). With `--force` the old file
    stays until the new one was read back, and is then replaced.
+5. **The gateway ends as a whole when the modem's or the radio's side breaks off.** Neither ends by itself: a radio that does not answer and
+   a sound card that is gone are waited for, as before. What is left is a fault of the program, after which nothing more is known about its
+   state. The gateway then stops transmitting, reads PTT back, closes the port, writes the fault with its traceback in the log and exits
+   with status 1. It does not start again by itself.
 
 ## Evidence
 

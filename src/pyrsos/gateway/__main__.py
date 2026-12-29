@@ -91,6 +91,15 @@ GRACE_S = 3  # for what is under way on the page when the listening ends
 SHUTDOWN_S = 5.0  # for a transmission's early end and its readback
 
 
+class BrokenOff(Exception):
+    """A part of the gateway that runs for as long as it does has ended by itself."""
+
+    def __init__(self, part: asyncio.Task[None]) -> None:
+        why = None if part.cancelled() else part.exception()
+        super().__init__(f"{part.get_name()} of the gateway broke off: {why!r}")
+        self.__cause__ = why
+
+
 @dataclass
 class Running:
     """A started gateway: what start-up opened, the radio side and the API's view."""
@@ -103,14 +112,17 @@ class Running:
     async def run(self) -> None:
         """The connection manager, and the station on its modem, until cancelled. The
         radio outlives the modem: a transmission under way is ended first, and PTT
-        read back."""
-        radio = asyncio.create_task(self.radio.run())
+        read back. Neither ever ends by itself: if one does, that is a fault of the
+        program, and the other does not go on without it (decision 0156)."""
+        radio = asyncio.create_task(self.radio.run(), name="the radio's side")
         modem = None
         if self.modem is not None:
             self.modem.runtime.start()
-            modem = asyncio.create_task(self.modem.run())
-        try:
-            await asyncio.wait({radio})  # until cancelled, which leaves both running
+            modem = asyncio.create_task(self.modem.run(), name="the modem's side")
+        both = {radio} if modem is None else {radio, modem}
+        try:  # until cancelled, which leaves both running
+            ended, _ = await asyncio.wait(both, return_when=asyncio.FIRST_COMPLETED)
+            raise BrokenOff(ended.pop())
         finally:
             controller = self.radio.controller
             if modem is not None and controller is not None:
@@ -450,9 +462,10 @@ def running_note(config: GatewayConfig, hostname: str, urls: Sequence[str] = ())
     return "\n".join(lines) + "\n"
 
 
-async def serve(running: Running) -> None:
+async def serve(running: Running) -> int:
     """The connection manager and the API, until SIGINT or SIGTERM. When the operator opens
-    the gateway to the local network, or closes it, only the listening starts again."""
+    the gateway to the local network, or closes it, only the listening starts again.
+    Returns the exit status: 1 when a part of the gateway broke off."""
     config, log = running.started.config, running.started.logger
     api, network = config.api, running.gateway.network
     assert network is not None
@@ -466,6 +479,7 @@ async def serve(running: Running) -> None:
         else f"modem {running.started.config.modem.kind}",
     )
     app, ended, told = create_app(running.gateway), asyncio.Event(), False
+    manager.add_done_callback(lambda _: ended.set())  # broken off: it ends as a whole
     try:
         with on_signal(ended):
             while not ended.is_set():
@@ -483,9 +497,13 @@ async def serve(running: Running) -> None:
                 await serve_app(app, api, (ended, network.changed), sockets)
     finally:
         manager.cancel()
-        await asyncio.gather(manager, return_exceptions=True)
+        (result,) = await asyncio.gather(manager, return_exceptions=True)
+        broken = isinstance(result, Exception)
+        if broken:
+            log.error("%s", result, exc_info=result)
         await running.close()
         log.info("stopped; the radio's port is closed")
+    return int(broken)
 
 
 async def setup_mode(path: Path, port: int) -> int:
@@ -511,8 +529,7 @@ async def setup_mode(path: Path, port: int) -> int:
     finally:
         store.close()
     if setup.running is not None:
-        await serve(setup.running)
-        return 0
+        return await serve(setup.running)
     if setup.refused is not None:
         print(f"gateway: {setup.refused}", file=sys.stderr)
         return 1
@@ -531,8 +548,7 @@ async def run(path: str | Path, port: int = SETUP_PORT) -> int:
     except StartupError as e:
         print(f"gateway: {e}", file=sys.stderr)
         return 1
-    await serve(running)
-    return 0
+    return await serve(running)
 
 
 def main(argv: Sequence[str]) -> int:

@@ -27,6 +27,7 @@ connection manager predated 0087: it restarted `rigctld` alone and read PTT to c
    lost port itself, before any recovery. The radio is then closed and opened again by the
    station file's path, the `by-id` name that follows a replugged device to its new number, only
    to recover, after a pause that doubles up to a limit.
+   *Added in 0156: a fault of the program that ends the connection manager ends the gateway.*
 3. **Recovery is the controller's readback.** A reopened radio that answers is healthy, but
    transmission stays inhibited until the controller's readback finds PTT released. The connection
    manager lifts only an inhibit the radio's health explains: a radio fault, a radio that did not
