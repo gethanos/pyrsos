@@ -613,8 +613,8 @@ def test_the_page_says_in_words_why_nothing_may_be_transmitted(demo) -> None:  #
         a.locator("#transmit", has_text="Transmitting blocked: see Status").wait_for(timeout=10_000)
         a.evaluate(
             "state.sessions = [{id: 9, peer: 'QK1A', state: 'request_sent', responder: false,"
-            " call: {try: 1, of: 5, tries: 5, waits: true}}];"
-            " state.channelBusy = true; state.peer = 'QK1A'; renderPeerState()"
+            " call: {try: 1, tries: 5, waits: true}}];"
+            " state.peer = 'QK1A'; renderPeerState()"
         )
         assert "Transmitting is stopped: see Status." in a.inner_text("#peerstate")
         assert a.locator("#sendanyway").get_attribute("hidden") is not None
@@ -716,14 +716,26 @@ def test_tune_is_a_button_beside_the_band(demo) -> None:  # type: ignore[no-unty
 
 
 def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-untyped-def]
-    # Decision 0130: offered only while a call waits on a busy channel.
+    # Decisions 0130 and 0159: offered for as long as a call waits, whether or not
+    # something is heard at that second.
     port, _ = demo
-    channel = {"channel_busy": False, "transmitting": False}
+    channel: dict[str, Any] = {"channel_busy": False, "transmitting": False}
+    waits = {"waits": False}
+
+    def sessions(route: Any) -> None:
+        if route.request.method != "GET":
+            route.continue_()
+            return
+        shown = route.fetch().json()
+        for one in shown:
+            if one.get("call"):
+                one["call"].update(waits)
+        route.fulfill(json=shown)
+
     posted: list[str] = []
 
     def anyway(route: Any) -> None:
         posted.append(route.request.url)
-        channel["channel_busy"] = False
         route.fulfill(status=202, json={"id": 1, "state": "sending"})
 
     with sync_api.sync_playwright() as p:
@@ -735,6 +747,7 @@ def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-unty
             "**/api/v1/status",
             lambda route: route.fulfill(json={**route.fetch().json(), **channel}),
         )
+        a.route("**/api/v1/sessions", sessions)
         a.route("**/api/v1/sessions/*/send-anyway", anyway)
         sign_in(a, port)
         a.fill("#connectform input", "QK1A")
@@ -744,12 +757,24 @@ def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-unty
         channel["transmitting"] = True
         a.locator("#peerstate", has_text="Transmitting").wait_for(timeout=10_000)
         assert a.is_hidden("#sendanyway")
-        channel.update(channel_busy=True, transmitting=False)
+        channel["transmitting"], waits["waits"] = False, True
         a.locator("#sendanyway").wait_for(timeout=10_000)
-        assert "The channel is busy: try 1 of 5 waits." in a.inner_text("#peerstate")
-        a.click("#sendanyway")
-        a.locator("#sendanyway").wait_for(state="hidden", timeout=10_000)
-        assert len(posted) == 1
+        assert "Waiting for a free channel, try 1 of 5." in a.inner_text("#peerstate")
+        channel["channel_busy"] = True
+        a.locator("#peerstate", has_text="The channel is busy: try 1 of 5 waits.").wait_for()
+        assert a.is_visible("#sendanyway")
+        for change, says in (
+            ({"modem_unavailable": "no card"}, "The modem is unavailable: see Status."),
+            ({"modem_unavailable": None, "paused": True}, "The station is paused."),
+        ):
+            channel.update(change)
+            a.locator("#peerstate", has_text=says).wait_for(timeout=10_000)
+            assert a.is_hidden("#sendanyway")
+        channel["paused"] = False
+        a.locator("#sendanyway").click()
+        a.locator("#peerstate", has_text="The channel is busy").wait_for(timeout=10_000)
+        assert a.is_hidden("#sendanyway") and len(posted) == 1  # once for each try
+        channel["channel_busy"], waits["waits"] = False, False
         # Decision 0140: how long until the next try, second by second.
         a.locator(
             "#peerstate", has_text=re.compile(r"Listening for an answer\. Next try in \d")
