@@ -870,6 +870,24 @@ def test_a_tune_ends_when_the_radio_reads_back_released() -> None:
     sim.run()  # the watchdog finds the tune ended
 
 
+@pytest.mark.parametrize("tunes", [True, False])
+def test_a_refused_tune_goes_by_ptt_read_back(tunes: bool) -> None:
+    # Decision 0159: the G90 answered the tuner's command with a timeout and tuned all the
+    # same. The gateway took it for a fault, read PTT keyed, and nothing could be
+    # transmitted until the operator recovered it.
+    _, radio, ctl = setup()
+    radio.tune_length, radio.tune_answer = 3 if tunes else 0, "refused (Hamlib error -5)"
+    if tunes:
+        assert tuned(ctl)
+    else:
+        with pytest.raises(TxDenied) as denied:
+            tuned(ctl)
+        assert denied.value.reason == "tune_refused"
+        assert str(denied.value.__cause__) == "refused (Hamlib error -5)"
+    assert ctl.idle and ctl.inhibited is None
+    assert ctl.log[-1][1] == ("tuned" if tunes else "tune refused")
+
+
 @dataclass(slots=True)
 class Asks(SlowReads):
     """At each readback of a tune, asks the controller for another transmission."""

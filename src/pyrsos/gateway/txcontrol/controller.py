@@ -88,8 +88,11 @@ Only then ``KEYING``, with the watchdog armed: its command starts the radio's tu
 which then transmits on its own; ``KEYED`` while PTT reads back keyed, read
 again and again; ``ENDED`` once a readback finds it released, its key-down time
 counted to that readback. The controller never unkeys a tune: the radio ends
-it. A tune still keyed when the watchdog fires at the key-down limit takes the
-fault path as ``tune_overrun``; the radio may go on tuning, and the inhibit
+it. A radio that refuses the command may tune all the same (decision 0159), so the
+readbacks decide: one that finds PTT keyed shows the tune, and one that finds it
+released before any did ends the grant as ``tune_refused``, with nothing inhibited,
+since PTT is known to be released. A tune still keyed when the watchdog fires at the
+key-down limit takes the fault path as ``tune_overrun``; the radio may go on tuning, and the inhibit
 holds until a readback finds PTT released. That readback finding it keyed keeps
 ``tune_overrun``, since the radio may still be tuning. An adapter fault refuses
 new transmissions but does not touch a tune already started: the modem never
@@ -533,7 +536,7 @@ class TxController:
         limit = min(grant.request.est_airtime_ms, self.policy.duty.max_keydown_ms)
         self.scheduler.schedule(now + limit, lambda: self._watchdog(grant))
         try:
-            await self._radio_op("tune", self.radio.tune)
+            refused = await self._radio_op("tune", self.radio.tune)
         except Exception as e:  # released and inhibited: refuse the grant
             raise TxDenied("radio_unhealthy") from e
         if grant.phase is not Phase.KEYING:
@@ -549,11 +552,15 @@ class TxController:
                 return False  # past the key-down limit, or a fault, during the readback
             if released:
                 break
+            refused = None  # it tunes, whatever it answered
         end = self._now()
         grant.ended_at = end
         self.policy.duty.record(now, end)
         grant.phase = Phase.ENDED
         self._grant = None
+        if refused is not None:
+            self.log.append((end, "tune refused"))
+            raise TxDenied("tune_refused") from RuntimeError(refused)
         self.log.append((end, "tuned"))
         return True
 

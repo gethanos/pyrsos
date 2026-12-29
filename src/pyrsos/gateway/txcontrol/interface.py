@@ -66,9 +66,10 @@ class Ptt(Protocol):
         """Sets the radio to ``dial_hz`` for a tune; raises unless it then reads
         that frequency back."""
 
-    async def tune(self) -> None:
-        """Starts the radio's tuner, which transmits until it ends on its own;
-        raises when the radio has no tuner to start."""
+    async def tune(self) -> str | None:
+        """Starts the radio's tuner, which transmits until it ends on its own. Returns
+        what the radio answered if it refused, which some do and tune all the same;
+        raises when it did not answer."""
 
 
 class TxGrant(Protocol):

@@ -138,11 +138,18 @@ class RadioPtt:
         if refused:
             self.tune_note = f"{refused}the radio reads {dial} Hz, as asked"
 
-    async def tune(self) -> None:
+    async def tune(self) -> str | None:
         """Starts the radio's tuner by CAT, whatever the PTT method: the radio then
         transmits on its own until its tune ends."""
         self.keyed = True  # before the command: the tune may start and then fail
-        await self.client.command("vfo_op", "TUNE")
+        try:
+            await self.client.command("vfo_op", "TUNE")
+        except RigctldError as e:
+            if e.code is None:
+                raise  # no answer, or the connection lost: nothing is known
+            self.tune_note = f"{self.tune_note}; {e}" if self.tune_note else str(e)
+            return str(e)
+        return None
 
     def release(self) -> None:
         if self.ptt in LINE_PTT:

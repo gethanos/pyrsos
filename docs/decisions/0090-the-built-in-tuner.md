@@ -41,7 +41,8 @@ A tune on an antenna with a poor match lasts longer than into a dummy load; that
    health: any of them refusing a transmission by then ends the grant without starting the tuner. An
    adapter fault during a tune leaves the tune to the radio. PTT is then read back, after the
    readback's own settling period (0088), until it reads released: that completes the tune, and its
-   key-down time counts to that readback.
+   key-down time counts to that readback. *Added in 0159: this holds for a radio that refuses the
+   tuner's command too.*
 3. **The key-down limit is a fault threshold, not a cutoff.** A tune's maximum duration (spec 13.3)
    is the station file's `limits.max_key_down_s`, 30 s unless set otherwise: no tuner-specific
    setting is added. It is reserved in the duty cycle before the tune starts, and it counts from the

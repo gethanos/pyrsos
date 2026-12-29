@@ -296,6 +296,8 @@ def _assembled(
         assert modem is not None
         if station.paused or station.paused_by_operator:
             return "paused"
+        if controller.inhibited is not None:
+            return "inhibited"
         return "ok" if modem.port.send_anyway(key) else "not_calling"
 
     version, commit = build_info()

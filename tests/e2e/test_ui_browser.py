@@ -589,6 +589,48 @@ def test_stop_leads_to_recover(demo, role: str) -> None:  # type: ignore[no-unty
         browser.close()
 
 
+def test_the_page_says_in_words_why_nothing_may_be_transmitted(demo) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0159: the header said "ptt_stuck", and a call was offered to be sent anyway.
+    port, _ = demo
+    transmit = {"transmit": "ptt_stuck"}
+
+    def status(route: Any) -> None:
+        now = {**route.fetch().json(), **transmit, "radio": "rigctld", "channel_busy": True}
+        route.fulfill(json=now)
+
+    def radio(route: Any) -> None:
+        now = {**route.fetch().json(), **transmit, "kind": "rigctld", "name": "Xiegu G90"}
+        route.fulfill(json={**now, "ptt": "rts"})
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page()
+        errors: list[str] = []
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        a.route("**/api/v1/status", status)
+        a.route("**/api/v1/radio", radio)
+        sign_in(a, port)
+        a.locator("#transmit", has_text="Transmitting blocked: see Status").wait_for(timeout=10_000)
+        a.evaluate(
+            "state.sessions = [{id: 9, peer: 'QK1A', state: 'request_sent', responder: false,"
+            " call: {try: 1, of: 5, tries: 5, waits: true}}];"
+            " state.channelBusy = true; state.peer = 'QK1A'; renderPeerState()"
+        )
+        assert "Transmitting is stopped: see Status." in a.inner_text("#peerstate")
+        assert a.locator("#sendanyway").get_attribute("hidden") is not None
+        a.evaluate("state.blocked = false; renderPeerState()")
+        assert a.locator("#sendanyway").get_attribute("hidden") is None
+        a.click("#statusbutton")
+        a.locator("#status[open]").wait_for(timeout=10_000)
+        assert "if it is in receive, press Recover" in a.inner_text("#statuslist")
+        assert a.is_visible("#recoverbutton")
+        transmit["transmit"] = "radio_fault"
+        a.evaluate("showStatus()")
+        a.locator("#statuslist", has_text="goes on by itself").wait_for(timeout=10_000)
+        assert not errors
+        browser.close()
+
+
 def test_tune_is_a_button_beside_the_band(demo) -> None:  # type: ignore[no-untyped-def]
     # Decision 0134, with the answers and events of a gateway on a real radio.
     port, _ = demo
