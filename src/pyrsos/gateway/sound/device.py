@@ -40,6 +40,7 @@ from pyrsos.codec.clock import Clock
 from pyrsos.gateway.levels import Heard, dbfs
 from pyrsos.gateway.sound.convert import MODEM_RATE, Resampler
 from pyrsos.gateway.sound.stream import SoundError, Stream
+from pyrsos.recent import LINES, Recent
 
 UNCERTAINTY_MS = 20  # provisional until T7.10
 POLL_S = 0.010
@@ -128,7 +129,7 @@ class SoundDevice:
         self.on_lost = on_lost
         self.loop = loop if loop is not None else asyncio.get_running_loop()
         self.listener: Listener | None = None
-        self.notes: list[str] = []  # what went wrong without losing the device
+        self.notes: list[str] = Recent(LINES)  # what went wrong without losing the device
         self.gain = 1.0
         self._loudness: deque[tuple[float, float]] = deque(maxlen=LEVEL_PIECES)
         self._out, self._in = playback.format, capture.format

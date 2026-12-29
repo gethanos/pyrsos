@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 
 from pyrsos.adapters.datac.block import RateCode, RateItem
 from pyrsos.adapters.datac.profile import LADDER, ROBUST_MODE
+from pyrsos.recent import LINES, Recent
 
 FAST_MODE = 1
 
@@ -72,7 +73,7 @@ class RateControl:
     def __init__(self) -> None:
         self._links: dict[int, _Link] = {}
         self._permitted = frozenset(LADDER)
-        self.log: list[tuple[int, str]] = []  # (Session ID, what changed)
+        self.log: list[tuple[int, str]] = Recent(LINES)  # (Session ID, what changed)
 
     def _link(self, session_id: int) -> _Link:
         link = self._links.pop(session_id, None) or _Link()

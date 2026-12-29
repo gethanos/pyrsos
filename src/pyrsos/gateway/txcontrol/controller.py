@@ -151,6 +151,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from pyrsos.codec.clock import Clock
 from pyrsos.gateway.txcontrol.dutycycle import DutyCycle
 from pyrsos.gateway.txcontrol.interface import Ptt, TxDenied, TxRequest
+from pyrsos.recent import LINES, Recent
 
 # Inhibits only the operator lifts (decision 0096); the rest the gateway lifts once
 # the radio answers and PTT reads back released.
@@ -305,7 +306,8 @@ class TxController:
         # (finding 44; decision 0079). Without a modem there is no adapter to wait
         # for (decision 0089).
         self.adapter_down: str | None = "not_ready" if modem else None
-        self.log: list[tuple[int, str]] = []  # (time, what happened), for tests and captures
+        # (time, what happened), for tests and captures
+        self.log: list[tuple[int, str]] = Recent(LINES)
         self._grant: Grant | None = None  # the grant holding the radio
         self._in_flight = 0  # radio operations sent and not yet returned
         self._faults = 0  # times the fault path has run
