@@ -402,7 +402,7 @@ def test_setup_in_the_browser_saves_and_the_gateway_runs_on_the_same_port(
     tmp_path: Path,
 ) -> None:
     # Decision 0094, point 6: from setup mode to a running gateway in the same
-    # process, on the same port and store, the claimed token still valid.
+    # process, on the same port and store. The page asks each for its token.
     port = free_port()
     path = tmp_path / "station" / "station.toml"
     with KenwoodRadio() as radio:
@@ -420,25 +420,16 @@ def test_setup_in_the_browser_saves_and_the_gateway_runs_on_the_same_port(
             env={**os.environ, "PYTHONUNBUFFERED": "1"},
         )
         try:
-            assert gateway.stdout is not None
-            code = None
-            for line in gateway.stdout:
-                if "Setup code:" in line:
-                    code = line.split("Setup code:")[1].strip()
-                    break
-            assert code is not None
-            claimed = None
+            signed_in = None
             for _ in range(150):  # up to about 30 s for the server
                 try:
-                    claimed = request_json(
-                        port, "/api/v1/setup/claim", {"code": code, "name": "op"}
-                    )
+                    signed_in = request_json(port, "/api/v1/local", {})
                     break
                 except (urllib.error.URLError, ConnectionError) as e:
                     assert not isinstance(e, urllib.error.HTTPError), e
                     time.sleep(0.2)
-            assert claimed is not None
-            token = claimed["token"]
+            assert signed_in is not None
+            token = signed_in["token"]
             choices = {
                 "device": radio.path,
                 "hamlib_model": TS480,
@@ -453,11 +444,12 @@ def test_setup_in_the_browser_saves_and_the_gateway_runs_on_the_same_port(
             status = None
             for _ in range(150):  # the setup server stops, the gateway's starts
                 try:
-                    status = request_json(port, "/api/v1/status", token=token)
-                    break
+                    request_json(port, "/api/v1/status", token=token)
                 except (urllib.error.URLError, ConnectionError) as e:
-                    if isinstance(e, urllib.error.HTTPError):
-                        assert e.code == 503, e  # setup mode, not yet the gateway
+                    if isinstance(e, urllib.error.HTTPError) and e.code == 401:  # the gateway
+                        token = request_json(port, "/api/v1/local", {})["token"]
+                        status = request_json(port, "/api/v1/status", token=token)
+                        break
                     time.sleep(0.2)
             assert status is not None and status["modem"] is False
             assert status["transmit"] == "ok"  # PTT read back released at start-up

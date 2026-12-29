@@ -33,7 +33,7 @@ the radio's port are closed, which drops its lines, and the store is closed.
 Started with a station file path where no file exists, the gateway runs in
 setup mode instead (decision 0094; ``api/setup_mode.py``): it opens the store
 the station file will name, beside it, listens on 127.0.0.1 only on ``--port``
-(default 8080), prints the address and a one-time setup code, and opens no
+(default 8080), prints the address, and opens no
 radio. A file that exists is never replaced: one that does not load refuses
 start-up as before. ``--port`` is for setup mode only; a station file names its
 own port.
@@ -523,8 +523,7 @@ async def serve(running: Running) -> int:
 async def setup_mode(path: Path, port: int) -> int:
     """Setup mode until SIGINT or SIGTERM, or until a station file is saved
     (decision 0094); then the gateway runs from that file on the same port, or
-    ends with status 1 when its start-up refuses it. The code goes to standard
-    output only, never to the log."""
+    ends with status 1 when its start-up refuses it."""
     log = setup_logging(LogConfig())
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

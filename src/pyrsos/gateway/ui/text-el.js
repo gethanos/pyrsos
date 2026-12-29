@@ -43,10 +43,7 @@ TEXTS.el = {
 
     // --------------------------------------------------------------------- setup
     "Set up this station": "Ρύθμιση του σταθμού",
-    "This gateway has no station file yet. Type the setup code it printed in its terminal when it started. The code works once.": "Αυτό το Gateway δεν έχει ακόμη αρχείο σταθμού. Πληκτρολογήστε τον κωδικό ρύθμισης που εμφάνισε στο τερματικό όταν ξεκίνησε. Ο κωδικός ισχύει μία φορά.",
-    "Setup code": "Κωδικός ρύθμισης",
-    "A name for this browser": "Ένα όνομα για αυτόν τον browser",
-    "Continue": "Συνέχεια",
+    "This gateway has no station file yet. Open this page on the computer where the gateway runs, as the user who started it, or through an SSH tunnel to it.": "Αυτό το Gateway δεν έχει ακόμη αρχείο σταθμού. Ανοίξτε τη σελίδα στον υπολογιστή όπου τρέχει το Gateway, με τον χρήστη που το ξεκίνησε, ή μέσω SSH tunnel προς αυτόν.",
     "Choose your radio and enter your callsign. The gateway does the rest.": "Επιλέξτε τον ασύρματό σας και πληκτρολογήστε το διακριτικό σας. Το Gateway αναλαμβάνει τα υπόλοιπα.",
     "Radio": "Ασύρματος",
     "No radio found.": "Δεν βρέθηκε ασύρματος.",
@@ -80,9 +77,6 @@ TEXTS.el = {
     "The radio transmits now: watch its transmit indicator.": "Ο ασύρματος εκπέμπει τώρα: παρακολουθήστε την ένδειξη εκπομπής του.",
     "Save without a passed connection test": "Αποθήκευση χωρίς επιτυχημένη δοκιμή σύνδεσης",
     "Save the station file anyway": "Αποθήκευση του αρχείου σταθμού παρ' όλα αυτά",
-    "That code is not right. Type it as the gateway printed it.": "Ο κωδικός δεν είναι σωστός. Πληκτρολογήστε τον όπως τον εμφάνισε το Gateway.",
-    "That code was used, or discarded after wrong ones: restart the gateway for a new code.": "Ο κωδικός έχει ήδη χρησιμοποιηθεί ή ακυρώθηκε μετά από λανθασμένες προσπάθειες. Επανεκκινήστε το Gateway για νέο κωδικό.",
-    "That name is in use: choose another.": "Το όνομα χρησιμοποιείται ήδη. Επιλέξτε άλλο.",
     "Setup works only from the station itself, or through an SSH tunnel to it.": "Η ρύθμιση γίνεται μόνο από τον ίδιο τον υπολογιστή του σταθμού ή μέσω SSH tunnel προς αυτόν.",
     "The station file is saved; setup is over.": "Το αρχείο σταθμού αποθηκεύτηκε και η ρύθμιση ολοκληρώθηκε.",
     "The radio is busy with another test. Wait for it to end.": "Ο ασύρματος είναι απασχολημένος με άλλη δοκιμή. Περιμένετε να τελειώσει.",

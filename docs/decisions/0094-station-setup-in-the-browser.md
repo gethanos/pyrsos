@@ -48,7 +48,8 @@ it must be reachable only by the person at the station.
    header, never in a cookie; request bodies must be JSON (`Content-Type:
    application/json`), which a form on another site cannot send without the browser asking the
    gateway first; and the gateway sends no CORS headers, so that request is refused.
-3. **The setup code.** Setup mode makes one code of 128 random bits for each run of the
+3. *Changed since in 0163: there is no setup code any more.*
+   **The setup code.** Setup mode makes one code of 128 random bits for each run of the
    gateway and keeps it in memory only; it is printed on standard output with the address
    and is not written to the gateway's log or to the store. `POST /api/v1/setup/claim` with the code and a client name:
    - compares the code in constant time, counts a wrong one, consumes a right one and issues

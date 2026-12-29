@@ -13,8 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from pyrsos.gateway.api import app as app_module
-from pyrsos.gateway.api import windows_user
+from pyrsos.gateway.api import local, windows_user
 from pyrsos.gateway.api.app import create_app
 from pyrsos.gateway.api.auth import HERE, HOUR_MS, Clients, token_hash
 from pyrsos.gateway.api.local import of_this_user
@@ -35,7 +34,7 @@ def api(tmp_path: Path):  # type: ignore[no-untyped-def]
 def page(
     api: Api, monkeypatch: pytest.MonkeyPatch, peer: str = "127.0.0.1", mine: bool = True
 ) -> TestClient:
-    monkeypatch.setattr(app_module, "of_this_user", lambda caller, port: mine)
+    monkeypatch.setattr(local, "of_this_user", lambda caller, port: mine)
     return TestClient(create_app(api.gw), base_url=HOME, client=(peer, 50000))
 
 

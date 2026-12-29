@@ -58,7 +58,7 @@ from pyrsos.codec.callsign import is_canonical
 from pyrsos.codec.clock import Clock
 from pyrsos.codec.constants import QSY_MAX_CANDIDATES
 from pyrsos.gateway.api.auth import HERE, Client, Clients
-from pyrsos.gateway.api.local import of_this_user, refusal
+from pyrsos.gateway.api.local import not_the_operator
 from pyrsos.gateway.beacons import Beacons
 from pyrsos.gateway.calls import Calls
 from pyrsos.gateway.config import GatewayConfig
@@ -548,9 +548,7 @@ def create_app(gw: Gateway) -> FastAPI:
     async def local(request: Request) -> dict[str, str]:
         """The token of the page on this computer (decision 0145)."""
         caller, port = request.scope["client"], request.scope["server"][1]
-        why = refusal(caller, dict(request.headers), port, request.url.scheme)
-        if why is None and not of_this_user(caller, port):
-            why = "the connection belongs to another user of this computer"
+        why = not_the_operator(caller, dict(request.headers), port, request.url.scheme)
         if why is not None:
             log.debug("no sign-in without a token: %s", why)
             raise HTTPException(403, NOT_HERE)
