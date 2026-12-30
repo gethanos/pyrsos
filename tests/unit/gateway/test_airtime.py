@@ -162,6 +162,26 @@ def test_a_record_that_does_not_fit_waits_until_it_does(pair: Pair) -> None:
     assert a.apps.goes_on_in_ms(app) is None
 
 
+def test_a_record_that_the_peer_would_not_take_has_no_time_planned(
+    pair: Pair, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = ready(pair)
+    a, send = pair.a, pair.a.runtime.send_record
+
+    def smaller(
+        key: int, channel: int, data: bytes, expires_in_ms: int | None = None
+    ) -> int | None:
+        return send(key, channel, data, expires_in_ms) if len(data) <= 100 else None
+
+    monkeypatch.setattr(a.runtime, "send_record", smaller)
+    a.apps.airtime.add(app, ALLOWED_MS - used(pair) - planned(pair, 1_000) - 100)
+    a.apps.send(app, "large", B, bytes(1_000))  # there is time for it alone
+    a.apps.send(app, "small", B, b"this one fits")
+    pair.run(60)
+    assert a.outcomes()[1:] == [("large", "not_sent", "record_size"), ("small", "accepted", None)]
+    assert a.apps.goes_on_in_ms(app) is None
+
+
 def test_more_time_lets_it_go_on_at_once(pair: Pair) -> None:
     app = ready(pair)
     a = pair.a

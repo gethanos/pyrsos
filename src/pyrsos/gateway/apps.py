@@ -316,13 +316,13 @@ class Apps:
                 held.discard(where)
             if not fits:
                 continue
-            self._planned[sent.app] = self._planned.get(sent.app, 0) + need_ms
             self._move(sent, "sending", None)  # before it can be on the air
             record = self.runtime.send_record(link.session, link.channel, waiting.data)
             if record is None:  # larger than the peer takes
                 self._over(sent, "not_sent", "record_size")
             else:
                 self._under_way[(link.session, link.channel, record)] = sent
+                self._planned[sent.app] = self._planned.get(sent.app, 0) + need_ms
                 del self._waiting[sent]
             held.discard(where)
 
