@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+set -e
+# A station that runs may be transmitting: its files are not changed under it.
+[ "$1" = remove ] || exit 0
+for program in /proc/[0-9]*/exe; do
+    case "$(readlink "$program" 2>/dev/null || true)" in
+        /opt/pyrsos/*)
+            echo "Pyrsos is running. End it (on its page: Status, End Pyrsos), then remove it again." >&2
+            exit 1
+            ;;
+    esac
+done

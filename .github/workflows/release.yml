@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Puts the Windows installer, and the sources of the programs of others in it, on the page of
-# a release when that is published (decision 0162).
+# Puts the Windows installer, the sources of the programs of others in it, and the packages for
+# Debian on the page of a release when that is published (decisions 0162, 0166).
 name: Release
 
 on:
@@ -15,7 +15,7 @@ env:
 
 jobs:
   installer:
-    name: The Windows installer
+    name: The installer and the packages
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,7 +30,10 @@ jobs:
       - run: uv run --no-project python tools/installer/build.py --to "$RUNNER_TEMP/dist" --release "$TAG"
         env:
           TAG: ${{ github.event.release.tag_name }}
-      - run: gh release upload "$TAG" dist/Pyrsos-Setup-*.exe dist/sources.zip
+      - run: uv run --no-project python -m tools.installer.deb --to "$RUNNER_TEMP/dist" --release "$TAG"
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+      - run: gh release upload "$TAG" dist/Pyrsos-Setup-*.exe dist/pyrsos_*.deb dist/sources.zip
         working-directory: ${{ runner.temp }}
         env:
           GH_TOKEN: ${{ github.token }}

@@ -37,6 +37,16 @@ PARTS = {
         "cpython-3.12.13%2B20260718-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
         "0d422a1439ec308e03f47df551bc30f5994727c456e414b026d202bcda9b7c1c",
     ),
+    "python-linux-amd64.tar.gz": (
+        f"{GITHUB}/astral-sh/python-build-standalone/releases/download/20260718/"
+        "cpython-3.12.13%2B20260718-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+        "5854aa6ec71cad00334d5065633c210b2e7feb40956767a59a91791cadcf0b79",
+    ),
+    "python-linux-arm64.tar.gz": (
+        f"{GITHUB}/astral-sh/python-build-standalone/releases/download/20260718/"
+        "cpython-3.12.13%2B20260718-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz",
+        "f226576b91491ffa5739aa85726521e9031f4d87f80627d64ed348ac77cb31e9",
+    ),
     "python-license.rst": (
         "https://raw.githubusercontent.com/python/cpython/v3.12.13/Doc/license.rst",
         "341832873fd316a37927e79385093fbbfd40a467428480835fe435a80cadf4e5",
@@ -60,7 +70,7 @@ LEFT_OUT = (
     *("Scripts", "include", "libs", "tcl", "Lib/site-packages"),
     *("Lib/ensurepip", "Lib/idlelib", "Lib/lib2to3", "Lib/msilib", "Lib/pydoc_data"),
     *("Lib/tkinter", "Lib/turtledemo", "Lib/turtle.py", "Lib/venv"),
-    *("DLLs/_ctypes_test.pyd", "DLLs/_msi.pyd", "DLLs/_tkinter.pyd"),
+    *("DLLs/_ctypes_test.pyd", "DLLs/_test*.pyd", "DLLs/_msi.pyd", "DLLs/_tkinter.pyd"),
     *("DLLs/tcl86t.dll", "DLLs/tk86t.dll"),
 )
 HAMLIB_PROGRAMS = ("rigctl.exe", "rigctld.exe", "*.dll")
@@ -86,38 +96,41 @@ def fetch(name: str, folder: Path) -> Path:
     return path
 
 
-def python_folder(parts: Path, into: Path) -> Path:
-    with tarfile.open(fetch("python.tar.gz", parts)) as t:
+def python_folder(parts: Path, into: Path, part: str, left_out: Sequence[str]) -> Path:
+    with tarfile.open(fetch(part, parts)) as t:
         t.extractall(into, filter="data")
     python = into / "python"
-    for name in LEFT_OUT:
-        path = python / name
-        if path.is_dir():
-            shutil.rmtree(path)
-        else:
-            path.unlink()
-    for test in (python / "DLLs").glob("_test*"):
-        test.unlink()
+    for name in left_out:
+        found = list(python.glob(name))
+        if not found:
+            raise SystemExit(f"build: {name} is not in {part}")
+        for path in found:
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink()
     shutil.copy(fetch("python-license.rst", parts), python / "LICENSE-parts.rst")
     return python
 
 
-def packages(site: Path, work: Path) -> None:
-    """The packages of uv.lock for a station on Windows, and Pyrsos."""
+def packages(site: Path, work: Path, platform: str, library: str) -> None:
+    """The packages of uv.lock for a station on that platform, and Pyrsos with that modem
+    library alone."""
     wanted = work / "requirements.txt"
     extras = ("--extra", "gateway", "--extra", "modem")
     project = ("--no-dev", "--no-emit-project")
     run("uv", "export", "-q", "--locked", *extras, *project, "-o", wanted)
     install = ("uv", "pip", "install", "-q", "--target", site, "--python-version", PYTHON)
-    windows = ("--python-platform", "x86_64-pc-windows-msvc", "--link-mode", "copy")
-    run(*install, *windows, "--only-binary", ":all:", "--require-hashes", "-r", wanted)
+    there = ("--python-platform", platform, "--link-mode", "copy")
+    run(*install, *there, "--only-binary", ":all:", "--require-hashes", "-r", wanted)
     run("uv", "build", "-q", "--wheel", "--out-dir", work / "wheel")
-    run(*install, *windows, "--no-deps", *(work / "wheel").glob("*.whl"))
+    run(*install, *there, "--no-deps", *(work / "wheel").glob("*.whl"))
     shutil.rmtree(site / "bin", ignore_errors=True)  # commands for a terminal
     for tests in [p for p in (site / "numpy").rglob("tests") if p.is_dir()]:
         shutil.rmtree(tests)
-    for other in (site / "pyrsos/adapters/datac/lib").glob("*linux*"):
-        other.unlink()
+    for other in (site / "pyrsos/adapters/datac/lib").glob("pyrsos-modem-*"):
+        if other.name != library:
+            other.unlink()
 
 
 def hamlib_folder(parts: Path, into: Path) -> None:
@@ -133,12 +146,22 @@ def hamlib_folder(parts: Path, into: Path) -> None:
     shutil.rmtree(into / "unpacked")
 
 
-def compiled(python: Path) -> None:
+def compiled(python: Path, library: str, place: str) -> None:
     """Python's byte code, made now: nothing is written into the installation later, and the
-    first start is as fast as the next. The names in it are those of the installation."""
+    first start is as fast as the next. The names in it are those of an installation in
+    ``place``."""
     compiler = ("uv", "run", "--no-project", "--python", PYTHON, "python", "-m", "compileall")
-    names = ("-s", str(python.parent), "-p", "Pyrsos")
-    run(*compiler, "-q", "-j", "0", "--invalidation-mode", "unchecked-hash", *names, python / "Lib")
+    names = ("-s", str(python.parent), "-p", place)
+    run(
+        *compiler,
+        "-q",
+        "-j",
+        "0",
+        "--invalidation-mode",
+        "unchecked-hash",
+        *names,
+        python / library,
+    )
 
 
 def commit() -> str:
@@ -146,16 +169,21 @@ def commit() -> str:
     return run("git", "rev-parse", "--short=12", "HEAD").strip() + changed
 
 
-def file_name(version: str, commit: str, release: str | None) -> str:
-    if release is None:
-        return f"Pyrsos-Setup-{version}-{commit.replace(' ', '-')}.exe"
-    if release != f"v{version}":
+def version_of(release: str | None) -> str:
+    """The version, which the tag of a release has to name."""
+    version: str = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+    if release not in (None, f"v{version}"):
         raise SystemExit(f"build: the tag {release} does not name version {version}")
-    return f"Pyrsos-Setup-{version}.exe"
+    return version
+
+
+def file_name(version: str, commit: str, release: str | None) -> str:
+    between = "" if release else f"-{commit.replace(' ', '-')}"
+    return f"Pyrsos-Setup-{version}{between}.exe"
 
 
 def build(to: Path, keep: Path | None, release: str | None = None) -> Path:
-    version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+    version = version_of(release)
     built_from = commit()
     out = to.resolve() / file_name(version, built_from, release)
     to.mkdir(parents=True, exist_ok=True)
@@ -164,10 +192,11 @@ def build(to: Path, keep: Path | None, release: str | None = None) -> Path:
         parts = keep or work / "parts"
         parts.mkdir(parents=True, exist_ok=True)
         whole = work / "whole"
-        python = python_folder(parts, whole)
-        packages(python / "Lib/site-packages", work)
+        python = python_folder(parts, whole, "python.tar.gz", LEFT_OUT)
+        site = python / "Lib/site-packages"
+        packages(site, work, "x86_64-pc-windows-msvc", "pyrsos-modem-win32-AMD64.dll")
         hamlib_folder(parts, whole)
-        compiled(python)
+        compiled(python, "Lib", "Pyrsos")
         (whole / "pyrsos-commit.txt").write_text(built_from + "\n", "ascii")
         shutil.copy(HERE / "pyrsos.ico", whole)
         shutil.copy(ROOT / "LICENSE", whole / "LICENSE.txt")

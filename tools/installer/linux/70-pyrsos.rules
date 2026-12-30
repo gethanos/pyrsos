@@ -1,0 +1,2 @@
+# The user at this computer may use the USB serial port of a radio (decision 0166).
+SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*|ttyACM[0-9]*", TAG+="uaccess"

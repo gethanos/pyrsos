@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+set -e
+[ "$1" = configure ] || exit 0
+
+if command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload >/dev/null 2>&1 || true
+    udevadm trigger --subsystem-match=tty --action=change >/dev/null 2>&1 || true
+fi
+
+# Without a desktop, as over SSH, a serial port needs the group.
+user="${SUDO_USER:-}"
+[ -z "${PKEXEC_UID:-}" ] || user="$(id -nu "$PKEXEC_UID" 2>/dev/null || true)"
+if [ -n "$user" ] && [ "$user" != root ] && getent group dialout >/dev/null &&
+    ! id -nG "$user" | tr ' ' '\n' | grep -qx dialout; then
+    usermod -a -G dialout "$user"
+    echo "$user may now use serial ports (the group dialout), from the next login on."
+fi

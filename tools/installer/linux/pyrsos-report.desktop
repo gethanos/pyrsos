@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pyrsos, report after a test
+Name[el]=Pyrsos, αναφορά μετά από δοκιμή
+Comment=Packs the record of the station into a file, without the text of messages
+Comment[el]=Κάνει το αρχείο με τα σήματα του σταθμού, χωρίς το κείμενο των μηνυμάτων
+Exec=/opt/pyrsos/python/bin/python3 -I -m pyrsos.start_menu report
+Icon=pyrsos
+Terminal=false
+StartupNotify=false
+Categories=Network;HamRadio;

@@ -4,7 +4,8 @@
 Thank you for testing. Pyrsos is experimental: use it on the air for testing only.
 
 - [With a radio, on Windows](#windows)
-- [With a radio, on Linux](#linux)
+- [With a radio, on Debian, Ubuntu or Raspberry Pi OS](#debian-ubuntu-or-raspberry-pi-os)
+- [With a radio, on other Linux](#other-linux)
 - [Without a radio](#without-a-radio)
 - [First steps](#first-steps) on the page
 - [A contact between two stations](#a-contact-between-two-stations)
@@ -23,23 +24,46 @@ Thank you for testing. Pyrsos is experimental: use it on the air for testing onl
 For 64-bit Windows 10 and 11. The radio or its cable needs its maker's driver, so that a COM port shows in the Device Manager.
 
 1. Download the `.exe` file from the [releases](https://github.com/gethanos/pyrsos/releases) and run it. The next release is the first that
-   has it; [until then](#the-installer-before-a-release).
+   has it; [until then](#the-packages-before-a-release).
 2. If Windows says that it protected your PC, press **More info**, then **Run anyway**. The file is not signed.
 3. Start **Pyrsos** from the Start menu. Its page opens in the browser.
 4. Choose your radio, enter your callsign and press **Set up**.
 
 While the station runs, there is a **flame beside the clock**. A double click opens the page. A right click has the report, the log and
-**Exit**. The station goes on when you close the browser, and may answer calls or send beacons: to end it, choose Exit.
+**Exit**. The station goes on when you close the browser, and may answer calls or send beacons: to end it, choose Exit,
+or **Status**, **End Pyrsos** on the page.
 
 **To update,** choose Exit and run the newer `.exe` file. **To remove it,** use Windows' list of installed apps. Your station and your
 messages stay in your user folder either way.
 
 Hamlib and Python are included. If other programs brought their own, nothing changes for them.
 
-## Linux
+## Debian, Ubuntu or Raspberry Pi OS
+
+For Debian 12, Ubuntu 24.04, Raspberry Pi OS from 2023, or later, all 64-bit.
+
+1. Download the `.deb` file from the [releases](https://github.com/gethanos/pyrsos/releases): `amd64` for a PC, `arm64` for a Raspberry Pi.
+   The next release is the first that has it; [until then](#the-packages-before-a-release).
+2. In a terminal, in the folder where the file is:
+
+   ```bash
+   sudo apt install ./pyrsos_*.deb
+   ```
+
+3. Start **Pyrsos** from the menu of programs. Its page opens in the browser. On a computer without a screen, log in again, type `pyrsos`,
+   and use the SSH line that it prints.
+4. Choose your radio, enter your callsign and press **Set up**.
+
+The station goes on when you close the browser, and may answer calls or send beacons. To end it: **Status**, **End Pyrsos** on the page, or
+Ctrl+C where you typed `pyrsos`.
+
+**To update,** end Pyrsos and install the newer file the same way. **To remove it,** `sudo apt remove pyrsos`. Your station and your messages
+stay in your user folder either way.
+
+## Other Linux
 
 1. Run this line in a terminal. It installs Pyrsos and starts it. If git or Hamlib is missing, it gets them from your distribution
-   (Debian, Ubuntu, Raspberry Pi OS, Fedora, Arch) and asks for your password:
+   (Fedora, Arch, Debian and what builds on them) and asks for your password:
 
    ```bash
    curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh -s station
@@ -54,8 +78,8 @@ Ctrl+C ends the station. The same line updates Pyrsos and starts it again.
 
 The demo runs two stations on your computer. Nothing is transmitted.
 
-- **Windows:** **Pyrsos demo** in the Start menu.
-- **Linux or macOS:**
+- **Windows, or Linux with the `.deb` file:** **Pyrsos demo** in the menu.
+- **Other Linux, or macOS:**
 
   ```bash
   curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh
@@ -119,7 +143,8 @@ The station keeps a record of the signals it sent and heard, with times and stre
 callsigns are. Nothing is sent by itself: you decide.
 
 - **Windows:** right-click the flame, **Report after a test**.
-- **Linux:** `cd ~/pyrsos && uv run python -m pyrsos.gateway.report ~/pyrsos-station.toml`
+- **Linux with the `.deb` file:** **Pyrsos, report after a test** in the menu, or `pyrsos report`.
+- **Other Linux:** `cd ~/pyrsos && uv run python -m pyrsos.gateway.report ~/pyrsos-station.toml`
 
 It makes one file in your user folder, `pyrsos-report-CALLSIGN-DATE-TIME.zip`. Open an issue on GitHub, choose **Test report**, attach
 the file, and add your radio, how it is connected, the power, the antenna and what you saw. If you can, send the files of both stations.
@@ -131,7 +156,7 @@ If something is broken, choose **Bug report** and say what you did, what you exp
 
 None of this is needed to use Pyrsos.
 
-**How commands begin.** On Linux, `uv run python`, in the `pyrsos` folder. On Windows, in PowerShell, `& "$env:LOCALAPPDATA\Programs\Pyrsos\python\python.exe"`
+**How commands begin.** With the `.deb` file, `pyrsos help` lists them. On other Linux, `uv run python`, in the `pyrsos` folder. On Windows, in PowerShell, `& "$env:LOCALAPPDATA\Programs\Pyrsos\python\python.exe"`
 in its place, and `$HOME\pyrsos-station.toml` for the station file. End Pyrsos first.
 
 | | |
@@ -160,10 +185,11 @@ cd ~ && openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=pyrsos" 
 Add `tls_cert = "pyrsos.crt"` and `tls_key = "pyrsos.key"` under `[api]` in the settings and start the station again. Each browser warns once,
 since you made the certificate yourself.
 
-### The installer before a release
+### The packages before a release
 
-Every change of `main` builds one. Signed in to GitHub, open the newest green run under
-[Actions, CI](https://github.com/gethanos/pyrsos/actions/workflows/ci.yml?query=branch%3Amain), and `Pyrsos-Setup` at its end. Or, with git and
+Every change of `main` builds them. Signed in to GitHub, open the newest green run under
+[Actions, CI](https://github.com/gethanos/pyrsos/actions/workflows/ci.yml?query=branch%3Amain), and at its end
+`Pyrsos-Setup` for Windows or `pyrsos-deb`. Or, on Windows, with git and
 uv, this line in PowerShell installs `main` and starts the station in that window:
 
 ```powershell
