@@ -371,6 +371,15 @@ def _assembled(
             log.warning("transmission on %d Hz cut after %.1f s: %s", frequency, seconds, why)
 
     controller.on_ended = ended
+
+    def inhibit(reason: str | None, detail: str) -> None:
+        events.publish("radio.transmit", {"state": reason or "ok"})
+        if reason is None:
+            log.info("transmitting is possible again")
+        else:
+            log.warning("transmitting is blocked: %s%s", reason, f" ({detail})" if detail else "")
+
+    controller.on_inhibit = inhibit
     if modem is not None:
         port, levels = modem.port, modem.levels
 

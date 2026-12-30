@@ -128,6 +128,10 @@ limit, where ``tune_overrun`` stays, as for ``recovered()``: the radio may still
 be finishing its tune. The readback counts as in
 flight, so nothing keys and no second recovery starts while it runs.
 
+**An inhibit is told.** ``on_inhibit`` hears of every change: the reason and what failed, or
+None once it is lifted, whoever lifts it. It hears of it after PTT was released, and what goes
+wrong in it changes nothing here.
+
 **A station without a modem.** The adapter's latch holds keying until the
 modem says it is ready (spec 13.3). A station with no modem configured has no
 adapter to wait for and no channel assessment to make: what it keys, such as
@@ -300,6 +304,9 @@ class TxController:
         self.on_ended: Callable[[Grant, str | None], None] | None = None
         # Hears each reading of the dial before a transmission.
         self.on_dial: Callable[[int], None] | None = None
+        # Hears of each change of the inhibit and what failed; None: it is lifted.
+        self.on_inhibit: Callable[[str | None, str], None] | None = None
+        self._inhibit_told: str | None = None
         self.inhibited: str | None = None  # reason, until recovered()
         self.holds: set[str] = set()  # why the station sends nothing by itself now
         # The adapter restarting or failed (spec 13.3): latched apart from the radio's
@@ -449,7 +456,7 @@ class TxController:
                 self.log.append((self._now(), f"{what} failed: {e}"))
             else:
                 self.log.append((self._now(), f"{what} cancelled"))
-            self._drop((keep_reason and self.inhibited) or "ptt_unverified")
+            self._drop((keep_reason and self.inhibited) or "ptt_unverified", self.log[-1][1])
             raise
         finally:
             self._in_flight -= 1
@@ -664,10 +671,23 @@ class TxController:
         radio's own health says when it answers again."""
         self._drop("radio_fault")
 
-    def _drop(self, reason: str) -> None:
-        """The fault path: stops transmitting at once. The inhibit is latched first,
-        so no failure of the release itself can leave the controller able to key
-        (decision 0071)."""
+    def _drop(self, reason: str, detail: str = "") -> None:
+        """The fault path, and then its reason is told; ``detail``: what failed."""
+        self._stop_at_once(reason)
+        self._tell_inhibit(detail)
+
+    def _tell_inhibit(self, detail: str = "") -> None:
+        told, self._inhibit_told = self._inhibit_told, self.inhibited
+        if self.on_inhibit is None or self.inhibited == told:
+            return
+        try:
+            self.on_inhibit(self.inhibited, detail)
+        except Exception as e:
+            self.log.append((self._now(), f"telling of the inhibit failed: {e}"))
+
+    def _stop_at_once(self, reason: str) -> None:
+        """Stops transmitting. The inhibit is latched first, so no failure of the release
+        itself can leave the controller able to key (decision 0071)."""
         now = self._now()
         held = self.inhibited
         if held == "emergency_stop" or (held in HELD and reason not in HELD):
@@ -737,6 +757,7 @@ class TxController:
             return "ptt_stuck"
         self.inhibited = None
         self.log.append((self._now(), "recovered"))
+        self._tell_inhibit()
         return "ok"
 
     def _now(self) -> int:

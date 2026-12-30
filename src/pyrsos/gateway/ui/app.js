@@ -1057,6 +1057,7 @@ function openStream() {
     else if (family === "message" || family === "record") reloadSoon(["messages"]);
     else if (family === "radio") reloadAll();
     if (event.type === "radio.modem_ready" && $("status").open) modemReady();
+    if (event.type === "radio.transmit" && $("status").open) showStatus();
   };
   socket.onclose = (closed) => {
     if (state.socket !== socket) return; // signed out

@@ -25,6 +25,7 @@ Types, as spec 13.2 names them:
 - ``radio.modem_ready``: the modem has its sound card, at the start or again;
 - ``radio.tune_started``, then ``radio.tune_completed`` or ``radio.tune_failed``:
   a tune of the radio's built-in tuner (decision 0090);
+- ``radio.transmit``: transmitting is blocked, ``state`` says why, or possible again, "ok";
 - ``radio.working`` and ``radio.paused``: the dial is on the frequency the operator
   chose, or left it (decision 0119); ``radio.working`` also after a tune there, and
   ``radio.paused`` again at each further change of the dial or the mode (decision 0134);
