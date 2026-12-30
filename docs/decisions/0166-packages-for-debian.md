@@ -37,5 +37,7 @@ The one line stays for other distributions.
 ## Limits
 
 - **No station has run from it with a radio yet.** On a Raspberry Pi it has not run at all; CI runs it on another computer of that architecture.
+  *Changed since: a station with a G90 has run from the arm64 package on a Raspberry Pi (docs/radios/xiegu-g90.md). The amd64 package has not run
+  with a radio.*
 - 64-bit systems only.
 - It is not signed.

@@ -192,3 +192,19 @@ These with the radio set to 10 W and the card at 3 percent. The check of the tra
 - In the very first start the gateway was once more than a second behind the sound card, for 5.7 s, and recovered by itself. The cause is not
   known.
 - Nobody answered a call in this test, so no message was exchanged. Setup of a new station was not tried with it.
+
+## SV1TEU, 2026-12-30: from the package on a Raspberry Pi
+
+- Raspberry Pi OS, 64-bit, Hamlib 4.6.2, PTT by RTS. The nightly build of 98fe9a7 (version 0.4.0), installed with `apt` over a station that the one
+  line had set up, and started from its icon. The results are those of the station's record.
+
+| Step | Result |
+|---|---|
+| Start | The station file, the frequency and the transmit level of before were taken over |
+| The sound card in another USB port than at setup | The page said which card was missing; **Use it** brought the modem back at once |
+| Tune, twice on 14.113 MHz | 2.6 s each |
+| Stop during a call | Cut after 0.9 s; nothing was sent until Recover |
+| A beacon and a call, 2.7 s each | Whole |
+| **End Pyrsos** on the page, during a transmission | Cut after 0.3 s; the radio's port closed 1.9 s after that |
+
+- Nobody answered a call in this test, so no message was exchanged.
