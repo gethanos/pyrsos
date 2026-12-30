@@ -55,3 +55,6 @@ The line in PowerShell stays, for `main` and for who develops.
 - 64-bit Windows 10 and 11 only.
 - The driver of the radio or its cable is not in it.
 - It does not look for updates by itself beyond what 0149 does, and installs none.
+
+*Added since: a library that is still held, by a program that has just ended or by a virus scanner, is tried for 5 seconds before the
+installer asks whether Pyrsos runs.*

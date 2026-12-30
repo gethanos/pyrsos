@@ -26,7 +26,9 @@ PLACE = Path(os.environ.get("LOCALAPPDATA", ""), "Programs", "Pyrsos")
 PYTHON = PLACE / "python" / "python.exe"
 LOG = Path(os.environ.get("LOCALAPPDATA", ""), "Pyrsos", "station.log")
 WM_CLOSE, WM_COMMAND = 0x10, 0x111
-NEXT_BUTTON = 1
+NEXT_BUTTON, RETRY_BUTTON = 1, 4
+WM_GETTEXT, IF_NOT_HUNG = 0x0D, 2
+FIRST_CHILD, NEXT_SIBLING = 5, 2
 USER = ctypes.WinDLL("user32")  # type: ignore[attr-defined,unused-ignore]
 ICONS = Path(os.environ.get("APPDATA", ""), "Microsoft/Windows/Start Menu/Programs/Pyrsos")
 PARTS = """
@@ -86,25 +88,39 @@ def ended(program: subprocess.Popen[bytes]) -> bool:
         return False
 
 
-def next_is_there(page: int) -> bool:
-    return bool(USER.IsWindowEnabled(USER.GetDlgItem(page, NEXT_BUTTON)))
+def texts(window: int) -> list[str]:
+    """What stands on a window of another program, for the log of a test that failed."""
+    found, child = [], USER.GetWindow(window, FIRST_CHILD)
+    while child:
+        text, length = ctypes.create_unicode_buffer(500), ctypes.c_size_t()
+        USER.SendMessageTimeoutW(
+            child, WM_GETTEXT, len(text), text, IF_NOT_HUNG, 1_000, ctypes.byref(length)
+        )
+        if text.value:
+            found.append(text.value)
+        child = USER.GetWindow(child, NEXT_SIBLING)
+    return found
 
 
 def by_hand(installer: str) -> bool:
-    """Through the installer's pages: Install, then Finish with its box ticked. A press on a
-    page that has just changed can be lost, so the button is pressed for as long as there is
-    one that can be."""
+    """Through the installer's pages: Install, then Finish with its box ticked. A question on
+    the way, whether a file that was in use is free now, gets Retry."""
     program = subprocess.Popen([installer])
-
-    def over() -> bool:
-        page = USER.FindWindowW("#32770", "Pyrsos Setup")
-        if page and next_is_there(page):
-            USER.PostMessageW(page, WM_COMMAND, NEXT_BUTTON, 0)
-            time.sleep(2)
-        return program.poll() is not None
-
     try:
-        return bool(within(180, over)) and program.returncode == 0
+        for _ in range(90):  # 3 minutes
+            time.sleep(2)  # a page that has just changed loses what is pressed
+            if program.poll() is not None:
+                return program.returncode == 0
+            window = USER.FindWindowW("#32770", "Pyrsos Setup")
+            for button in (NEXT_BUTTON, RETRY_BUTTON):
+                if window and USER.IsWindowEnabled(USER.GetDlgItem(window, button)):
+                    if button == RETRY_BUTTON:
+                        print("  asked:", *texts(window), sep=" | ", flush=True)
+                    USER.PostMessageW(window, WM_COMMAND, button, 0)
+                    break
+        window = USER.FindWindowW("#32770", "Pyrsos Setup")
+        print("  still there:", *(texts(window) if window else []), sep=" | ", flush=True)
+        return False
     finally:
         program.kill()  # one that is still there would keep this waiting without end
         program.wait()

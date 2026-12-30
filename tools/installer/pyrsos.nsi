@@ -67,14 +67,21 @@ LangString REPORT ${LANG_GREEK} "Pyrsos, αναφορά μετά από δοκι
 LangString STAYS ${LANG_ENGLISH} "Pyrsos is removed. Your station file and your messages stay in your user folder: pyrsos-station.toml, and the files whose names begin with gateway."
 LangString STAYS ${LANG_GREEK} "Το Pyrsos απεγκαταστάθηκε. Το αρχείο του σταθμού και τα μηνύματά σας παραμένουν στον φάκελο του χρήστη σας: το pyrsos-station.toml και τα αρχεία που το όνομά τους αρχίζει από gateway."
 
-; A library that a program uses cannot be opened for writing.
+; A library that a program uses cannot be opened for writing. One that has just ended, or a virus
+; scanner that reads it, holds it for a moment: it is tried for 5 seconds before anything is asked.
 !macro NOT_WHILE_IT_RUNS
+  StrCpy $1 0
   ${DoWhile} ${FileExists} "$INSTDIR\python\python312.dll"
     ClearErrors
     FileOpen $0 "$INSTDIR\python\python312.dll" a
     ${IfNot} ${Errors}
       FileClose $0
       ${ExitDo}
+    ${EndIf}
+    ${If} $1 < 10
+      IntOp $1 $1 + 1
+      Sleep 500
+      ${Continue}
     ${EndIf}
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(RUNS)" /SD IDCANCEL IDRETRY +3
     SetErrorLevel 2
