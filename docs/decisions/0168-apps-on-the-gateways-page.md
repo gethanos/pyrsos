@@ -142,7 +142,8 @@ The figures of points 17, 19 and 23 are first values, a matter of the gateway an
   connection to the gateway is named only while there is none. Operators see it always, users once there is an app, viewers
   never. An app that is open stays so while the operator is in Pyrsos-IM. An app that is off can be opened, to read what it has.
 - **The bar of an open app** has its name, the stations with a session, and what holds the app up. Pressed, they open a menu: a field for a callsign, and the stations heard, which
-  narrow to what is typed, so that the operator connects without leaving the app. The app itself cannot do it (point 16). An incoming call is shown in every area.
+  narrow to what is typed. With a session it has QSY too, and the bar tells what became of it. So the operator
+  does both without leaving the app. The app itself cannot (point 16). An incoming call is shown in every area.
 - **A light** on Pyrsos-IM or on Apps says that something new came there while the operator looked at the other, and on Apps also that an app
   that is not open has new messages.
 - **The page warns** when an app has 80 percent of the records or the bytes that the store keeps for it.

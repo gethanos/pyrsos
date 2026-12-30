@@ -142,6 +142,8 @@ textarea{resize:vertical}
 .applinks .list{margin:8px 0 0;max-height:45vh;overflow-y:auto}
 .applinks p{margin:8px 0 0}
 .applinks input{padding:6px 10px;min-width:0}
+#appmoveform{margin-top:8px}
+#appmoveform[hidden]{display:none}
 @media (max-width:720px){.linkmenu{position:static}.applinks{left:18px}}
 .appframe{flex:1;min-height:0;display:flex}
 .appframe iframe{flex:1;border:0;background:#fff;color-scheme:light}

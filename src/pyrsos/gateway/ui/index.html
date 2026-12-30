@@ -257,6 +257,10 @@
             </form>
             <ul class="list" id="appstations"></ul>
             <p class="small" id="noappstations">No stations heard yet.</p>
+            <form class="inline" id="appmoveform" title="Both stations move to another frequency" hidden>
+              <input id="appmovekhz" type="number" min="1" step="any" aria-label="QSY to" placeholder="kHz" required>
+              <button class="btn ghost small" type="submit">QSY</button>
+            </form>
           </div>
         </div>
         <span class="small" id="applinktext" role="status"></span>

@@ -1278,21 +1278,33 @@ function renderPeerState() {
 
 // The two stations of a session go to another frequency together (decision 0133). What
 // happened is told by the session's events, and stays until the next move or session.
+function mayMove(session) {
+  const told = state.moves.get(session.id);
+  return session.can_move && state.role === "operator" && !(told && told.under_way);
+}
+
+// What became of the last QSY of a session, with the button that asks for it again.
+function moveState(session) {
+  const told = state.moves.get(session.id);
+  if (!told) return [];
+  if (!told.again || !mayMove(session)) return [told.text];
+  return [told.text, " ", button(t("Try again"), () => askToMove(session, told.hz))];
+}
+
 function renderMove() {
   const session = state.peer ? sessionWith(state.peer) : null;
-  const told = session && state.moves.get(session.id);
-  const may = !!session && session.can_move && state.role === "operator" && !(told && told.under_way);
+  const may = !!session && mayMove(session);
   $("movebutton").hidden = !may || !$("moveform").hidden;
   if (!may) $("moveform").hidden = true;
-  $("movestate").hidden = !told;
-  if (!told) return;
-  $("movestate").replaceChildren(told.text);
-  if (may && told.again) $("movestate").append(" ", button(t("Try again"), () => askToMove(session, told.hz)));
+  const parts = session ? moveState(session) : [];
+  $("movestate").hidden = !parts.length;
+  $("movestate").replaceChildren(...parts);
 }
 
 function tellMove(id, change) {
   state.moves.set(id, { ...state.moves.get(id), under_way: false, again: false, ...change });
   renderMove();
+  renderAppLink();
 }
 
 async function askToMove(session, hz) {
@@ -1340,10 +1352,9 @@ function openMove() {
   $("movekhz").focus();
 }
 
-function submitMove(event) {
+function submitMove(event, session, input) {
   event.preventDefault();
-  const session = sessionWith(state.peer);
-  if (session) askToMove(session, Math.round(Number($("movekhz").value) * 1000));
+  if (session) askToMove(session, Math.round(Number(input.value) * 1000));
 }
 
 function calling(session) {
@@ -2235,7 +2246,7 @@ document.addEventListener("DOMContentLoaded", () => {
     chooseAnswering({ ring: $("ring").checked });
   });
   $("movebutton").addEventListener("click", openMove);
-  $("moveform").addEventListener("submit", submitMove);
+  $("moveform").addEventListener("submit", (event) => submitMove(event, sessionWith(state.peer), $("movekhz")));
   $("movecancel").addEventListener("click", () => { $("moveform").hidden = true; renderMove(); });
   $("statusadvanced").addEventListener("toggle", watchLevels);
   $("levelstab").addEventListener("click", () => chooseAdvanced("level"));

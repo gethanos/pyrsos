@@ -168,8 +168,9 @@ function renderAppLink() {
   link.disabled = !operator;
   link.hidden = !operator && !up.length && !other;
   const ended = !live.length && state.called ? state.ended.get(state.called) : "";
-  $("applinktext").textContent = other
-    ? sessionLabel(other) + "…" + (calling(other) ? " " + callText(other) : "") : ended || "";
+  const moved = live.map(moveState).find((parts) => parts.length);
+  $("applinktext").replaceChildren(...(other
+    ? [sessionLabel(other) + "…" + (calling(other) ? " " + callText(other) : "")] : moved || [ended || ""]));
   if ($("applinks").hidden) return;
   // Those with a session first, then the last heard; what is typed narrows them.
   const typed = $("appconnectpeer").value.trim().toUpperCase();
@@ -181,6 +182,7 @@ function renderAppLink() {
   const found = calls.filter((call) => call.includes(typed));
   $("appstations").replaceChildren(...found.map((call) => stationRow(call, false)));
   $("noappstations").hidden = calls.length > 0;
+  $("appmoveform").hidden = !live.some(mayMove);
 }
 
 function showAppLinks(shown) {
@@ -425,15 +427,16 @@ document.addEventListener("DOMContentLoaded", () => {
     // Ready to type, but no keyboard over the list on a phone.
     if (matchMedia("(pointer:fine)").matches) $("appconnectpeer").focus();
   });
+  $("appmoveform").addEventListener("submit", (event) => submitMove(event, state.sessions.find(mayMove), $("appmovekhz")));
   $("appconnectpeer").addEventListener("input", renderAppLink);
   // A choice closes the menu, and so does a press anywhere else; one in the app's frame
-  // takes the focus from the page. A row's button keeps its click, so it is seen on the way down.
+  // takes the focus from the page. Buttons keep their click, so it is seen on the way down.
   $("applinks").addEventListener("click", (event) => {
     if (event.target.closest("button")) showAppLinks(false);
   }, true);
   document.addEventListener("click", (event) => {
     if (!event.composedPath().includes($("linkmenu"))) showAppLinks(false);
-  });
+  }, true);
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") showAppLinks(false);
   });
