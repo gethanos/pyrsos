@@ -172,5 +172,5 @@ def test_the_settings_of_every_radio_are_translated(code: str) -> None:
     folder = Path(pyrsos.gateway.__file__).parent / "radio" / "profiles"
     for path in sorted(folder.glob("*.toml")):
         for line in tomllib.loads(path.read_text(encoding="utf-8"))["checklist"]:
-            menu = re.fullmatch(r"(SET >|Menu \d+) .*: [A-Z() ]+", line)
+            menu = re.fullmatch(r"(SET >|Menu [\d-]+) .*: [A-Z() ]+", line)
             assert menu or any(re.fullmatch(e, line) for e in known), (path.name, line)

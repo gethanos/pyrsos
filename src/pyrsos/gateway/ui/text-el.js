@@ -363,6 +363,7 @@ TEXTS.el = {
     "Check again": "Νέος έλεγχος",
     "Done: {level} %.": "Ολοκληρώθηκε: {level} %.",
     "Done: {level} %, about {power} W.": "Ολοκληρώθηκε: {level} %, περίπου {power} W.",
+    "That is the sound card's loudest. If the radio gives less power than it is set to, raise the level of its data input, in the radio's menu, and check again.": "Αυτή είναι η μέγιστη στάθμη της κάρτας ήχου. Αν ο ασύρματος δίνει λιγότερη ισχύ από όση έχετε ορίσει, ανεβάστε τη στάθμη της εισόδου δεδομένων από το μενού του και κάντε ξανά τον έλεγχο.",
     "If you change the power on the radio, run this check again.": "Αν αλλάξετε την ισχύ στον ασύρματο, κάντε ξανά αυτόν τον έλεγχο.",
     "Even the lowest level is too loud for the radio. Lower the level of its data input, in the radio's menu, and check again.": "Ακόμη και η χαμηλότερη στάθμη είναι πολύ δυνατή για τον ασύρματο. Χαμηλώστε τη στάθμη της εισόδου δεδομένων από το μενού του και κάντε ξανά τον έλεγχο.",
     "The radio shows no power. Check the audio cable, the radio's data mode and the level of its data input, then check again.": "Ο ασύρματος δεν δείχνει ισχύ. Ελέγξτε το καλώδιο ήχου, το mode δεδομένων και τη στάθμη της εισόδου δεδομένων του ασυρμάτου και κάντε ξανά τον έλεγχο.",

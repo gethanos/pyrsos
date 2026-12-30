@@ -1052,6 +1052,9 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
         a.locator("#checktext", has_text="What was the highest power?").wait_for(timeout=10_000)
         assert a.input_value("#power") == ""
         a.click("#powernone")
+        done = "{level: 100, power_w: 2, loudest: %s}"
+        assert "raise the level of its data input" in a.evaluate(f"checkDone({done % 'true'})")
+        assert "data input" not in a.evaluate(f"checkDone({done % 'false'})")
         a.locator("#checktext", has_text="Done: 30 %, about 7.5 W. If you change").wait_for(
             timeout=10_000
         )

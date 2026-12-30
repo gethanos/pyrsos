@@ -32,6 +32,7 @@ a call the page said only "Calling", for up to three minutes, so the operator co
    power rose as much as the level did, to within 1.5 dB, which is more than a reading to the whole watt is wrong at a few watts. With
    the readings above, and with those of 2026-12-25 at 10 W, it ends at the same level, 33 dB below the card's loudest. The page
    and the terminal ask alike, and the API takes `answer` as a number, 0 for no power.
+   *Changed in 0169: one reading that is behind no longer ends the check; the next, louder burst confirms it.*
 5. **A burst of the check is one block of the robust mode in use,** so 5.4 s on a narrow channel.
 6. **During a call the page shows which try it is, of how many, and what comes next:** that the station transmits, waits for a
    free channel, or listens, with the seconds until the next try or until the call is given up. `GET /api/v1/sessions` has

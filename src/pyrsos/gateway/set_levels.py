@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from pyrsos.gateway.__main__ import Running, open_station
-from pyrsos.gateway.levels import CHECK_ENDS, LOOK_S, Levels, NoCard, TransmitCheck
+from pyrsos.gateway.levels import CHECK_ENDS, LOOK_S, LOUDEST, Levels, NoCard, TransmitCheck
 from pyrsos.gateway.setup import SetupError, Terminal, Ui, yes_no
 from pyrsos.gateway.startup import StartupError
 from pyrsos.gateway.station_setup import LOAD_CONFIRMATION
@@ -162,6 +162,8 @@ async def _asked(running: Running, levels: Levels, ui: _InThread) -> None:
         power = "" if check.watts is None else f", about {check.watts:g} W"
         ui.say(f"  Done: {check.level} %{power}. If you change the power on the radio, run")
         ui.say("  this check again.")
+        if check.loudest:
+            ui.say(f"  {LOUDEST}")
     else:
         ui.say(f"  {CHECK_ENDS[check.state]}")
 

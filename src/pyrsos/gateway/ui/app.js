@@ -242,6 +242,7 @@ const CHECK_ENDS = {
 function checkDone(found) {
   const values = { level: found.level, power: found.power_w };
   return (found.power_w === null ? t("Done: {level} %.", values) : t("Done: {level} %, about {power} W.", values))
+    + (found.loudest ? " " + t("That is the sound card's loudest. If the radio gives less power than it is set to, raise the level of its data input, in the radio's menu, and check again.") : "")
     + " " + t("If you change the power on the radio, run this check again.");
 }
 

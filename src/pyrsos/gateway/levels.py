@@ -45,7 +45,8 @@ from pyrsos.gateway.sound.volume import Mixer
 START_DB = -36.0  # of the loudest: where a level that was not checked is, and a check starts
 SOFTWARE_DB = 40  # the range of the modem's own level, where the card has no volume
 SEARCH_DB, RISE_DB = 6.0, 3.0  # a check's steps, until the radio shows power and then
-LIMITED_DB = 1.5  # so much less power than the level asks for: more than a meter is misread
+LIMITED_DB = 1.5  # so much less power than the level asks for: the radio may be at its limit
+FURTHER_DB = 1.0  # and so much less again with the next burst: it is
 BACK_DB = 12.0  # down to where it starts again, if its first burst was at the limit
 STEP_ERROR_DB = 0.5  # a card's steps seldom meet a level exactly
 LOUD_PEAK_DBFS = -1.0  # at or above it the sound was clipped, or nearly
@@ -67,6 +68,12 @@ CHECK_ENDS = {  # how a check of the transmit level ends without one
         " its data input, then check again."
     ),
 }
+
+
+LOUDEST = (  # after a check that ends there: the radio did not come to its limit
+    "That is the sound card's loudest. If the radio gives less power than it is set to,"
+    " raise the level of its data input, in the radio's menu, and check again."
+)
 
 
 class Settings(NamedTuple):
@@ -129,9 +136,12 @@ class TransmitCheck:
     The bursts get louder step by step, and the power should rise as much as the level
     does: 3 dB is twice the power. Where it stays ``LIMITED_DB`` behind, the radio limits
     the sound, which spoils the signal, although its power may still rise a little. The
-    level is the last one before that (decision 0140). It goes by the power because every
+    level is the last one before that (decision 0140). One reading does not decide it, since
+    a small power is easily misread: one more, louder burst does. At the limit its power is
+    further behind; after a wrong reading it is not, and the check goes on from it
+    (decision 0169). It goes by the power because every
     radio shows it; what an ALC meter shows, and which way it moves, differs between them.
-    If the second burst that shows power is behind already, the first may have been at the
+    If the second burst that shows power is at the limit already, the first may have been at the
     limit: the level is a step below it when the burst before it showed none, and otherwise
     the check starts again from further below."""
 
@@ -142,6 +152,7 @@ class TransmitCheck:
         self._silent = False  # the burst before the first power showed none
         self._clean: dict[int, float] = {}  # the levels whose power rose as it should: watts
         self._gain_db = -math.inf  # the most power for a level, among those
+        self._doubted: tuple[int, float] | None = None  # the last burst was behind: watts
 
     @property
     def first(self) -> bool:
@@ -153,25 +164,45 @@ class TransmitCheck:
         """What the operator read at the present level; None if that was not tried."""
         return self._clean.get(self.level)
 
+    @property
+    def loudest(self) -> bool:
+        """The card can play no louder, so only the radio's own input level is left."""
+        return self.loudness.db[self.level] == 0
+
     def answer(self, watts: float) -> None:
         """The highest power the last burst showed; 0: none at all."""
         if self.state != "asking":
             return
         if watts > 0:
-            gain_db = 10 * math.log10(watts) - self.loudness.db[self.level]
-            if self._gain_db - gain_db >= LIMITED_DB:
-                self._limited()
+            behind_db = self._gain_db - self._gain(self.level, watts)
+            if self._doubted is not None:
+                level, before = self._doubted
+                if behind_db - (self._gain_db - self._gain(level, before)) >= FURTHER_DB:
+                    self._limited()
+                    return
+                self._clean[level], self._doubted = before, None
+                self._gain_db = self._gain(self.level, watts)
+            elif behind_db >= LIMITED_DB:
+                if self.loudest:
+                    self._limited()
+                    return
+                self._doubted = self.level, watts
+                self.level = self.loudness.louder(self.level, RISE_DB)
                 return
-            self._gain_db = max(self._gain_db, gain_db)
+            self._gain_db = max(self._gain_db, self._gain(self.level, watts))
             self._clean[self.level] = watts
         else:
             self._silent = self._silent or self.first
-        if self.loudness.db[self.level] == 0:
+        if self.loudest:
             self.state = "no_power" if self.first else "done"
         else:
             self.level = self.loudness.louder(self.level, SEARCH_DB if self.first else RISE_DB)
 
+    def _gain(self, level: int, watts: float) -> float:
+        return 10 * math.log10(watts) - self.loudness.db[level]
+
     def _limited(self) -> None:
+        self._doubted = None
         lowest = min(self._clean)
         if len(self._clean) > 1:
             self.level, self.state = max(self._clean), "done"

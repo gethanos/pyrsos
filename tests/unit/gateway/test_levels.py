@@ -431,6 +431,7 @@ def test_the_check_ends_below_the_radios_limit(
         check.answer(watts(STEPS.db[check.level], limit_db, silent_below_db))
     assert check.state == state and bursts <= 14
     assert level_db is None or STEPS.db[check.level] == level_db
+    assert check.loudest == (level_db == 0 or state == "no_power")
 
 
 @pytest.mark.parametrize("read", [(4, 7, 11, 15, 17, 20, 20), (4, 8, 10, 10)])
@@ -441,7 +442,7 @@ def test_the_check_ends_where_a_real_radio_begins_to_limit(read: tuple[int, ...]
     while check.state == "asking":
         check.answer(read[bursts])
         bursts += 1
-    assert check.state == "done" and STEPS.db[check.level] == -33 and bursts == 3
+    assert check.state == "done" and STEPS.db[check.level] == -33 and bursts == 4
     assert check.watts == read[1]
 
 
@@ -449,12 +450,31 @@ def test_a_check_that_starts_at_the_limit_starts_again_from_below() -> None:
     card = Loudness([-60.0 + 0.6 * p for p in range(101)])
     check = TransmitCheck(card)
     first = check.level
-    check.answer(5)
-    check.answer(5)
+    for _ in range(3):
+        check.answer(5)
     assert check.state == "asking" and check.first
     assert round(card.db[check.level] - card.db[first]) == -12
     check.answer(0)
-    check.answer(5)
-    check.answer(5)  # the burst before it showed no power: the limit is between
+    for _ in range(3):
+        check.answer(5)  # the burst before it showed no power: the limit is between
     assert check.state == "done" and card.db[check.level] < card.db[first] - 6
     assert check.watts is None  # that level itself was not tried
+
+
+@pytest.mark.parametrize(
+    ("read", "kept"),
+    [
+        ((0.2, 0.4, 0.8, 1.1, 3.2, 6.4, 12, 16, 17, 17), 12),  # one reading too low
+        ((0.3, 0.4, 0.8, 1.6, 3.2, 6.4, 12, 16, 17, 17), 12),  # the first one too high
+        ((0.2, 0.4, 0.8, 1.6, 1.7, 1.7), 1.6),  # a radio that is set to so little
+    ],
+)
+def test_one_small_power_misread_does_not_end_the_check(
+    read: tuple[float, ...], kept: float
+) -> None:
+    # Decision 0169: a Yaesu FT-991 whose check ended at 1.5 W gave 10 W at a higher level.
+    check, bursts = TransmitCheck(STEPS), 0
+    while check.state == "asking":
+        check.answer(read[bursts])
+        bursts += 1
+    assert check.state == "done" and check.watts == kept
