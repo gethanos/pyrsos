@@ -1,0 +1,203 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The endpoints for apps (decision 0168). An operator adds, updates, turns on and off and
+removes them; users read and finish an app's records, send new ones and keep its settings. A
+gateway without apps answers 503 with the stable error ``no_apps``."""
+
+import base64
+import binascii
+import logging
+from collections.abc import Callable
+from typing import Annotated, Any
+
+from fastapi import FastAPI, Header, HTTPException, Path, Query, Request, Response
+from pydantic import BaseModel, ConfigDict, Field
+
+from pyrsos.codec.callsign import is_canonical
+from pyrsos.gateway.api.auth import Client
+from pyrsos.gateway.appfile import NotAnApp, read_app
+from pyrsos.gateway.apps import RECORD_MAX, SETTINGS_MAX, AppRefused, Apps
+from pyrsos.gateway.logs import LOGGER
+from pyrsos.gateway.store import SentRecord, StoredApp
+
+APP_FILES = "/api/v1/apps"  # the one path whose request may hold a whole app
+CURSOR_MAX = 2**63 - 1
+Number = Annotated[int, Path(ge=1, le=CURSOR_MAX)]
+PAGE = 100  # records in one answer; 20,000 bytes each at most
+
+log = logging.getLogger(LOGGER)
+
+
+class AppOnIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    on: bool = Field(strict=True)
+
+
+class AppRecordIn(BaseModel):
+    """``data`` is in base64."""
+
+    model_config = ConfigDict(extra="forbid")
+    to: str = Field(min_length=1, max_length=12)
+    data: str = Field(min_length=1, max_length=4 * (RECORD_MAX // 3 + 1))
+
+
+class AppSettingsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    settings: str = Field(max_length=SETTINGS_MAX)
+
+
+def _app(a: StoredApp) -> dict[str, Any]:
+    return {
+        "id": a.id,
+        "name": a.name,
+        "release": a.release,
+        "author": a.author,
+        "licence": a.licence,
+        "profile": f"0x{a.profile.profile_id:04X}",
+        "version": a.profile.version,
+        "identity": a.identity.hex(),
+        "on": a.on,
+        "records": a.records,
+        "records_bytes": a.records_bytes,
+    }
+
+
+def _sent(s: SentRecord) -> dict[str, Any]:
+    return {"id": s.id, "key": s.key, "to": s.peer, "state": s.state, "reason": s.reason}
+
+
+def add_app_routes(
+    app: FastAPI,
+    apps: Callable[[], Apps | None],
+    User: Any,
+    Operator: Any,
+    rate_limit: Callable[[Client], None],
+) -> None:
+    def served() -> Apps:
+        found = apps()
+        if found is None:
+            raise HTTPException(503, "no_apps")
+        return found
+
+    @app.exception_handler(AppRefused)
+    async def refused(request: Request, exc: AppRefused) -> Response:
+        status = {"no_such_app": 404, "record_size": 422, "too_many_waiting": 429}
+        code = status.get(exc.code, 409)
+        body = f'{{"detail":"{exc.code}"}}'
+        return Response(body, code, media_type="application/json")
+
+    @app.get(APP_FILES)
+    async def all_apps(c: User) -> list[dict[str, Any]]:
+        return [_app(a) for a in served().all()]
+
+    @app.post(APP_FILES, status_code=201)
+    async def add(
+        request: Request, response: Response, c: Operator, update: bool = False
+    ) -> dict[str, Any]:
+        """The body is the app's file. A new app is off; another release of one that is here
+        is taken with ``update`` only."""
+        known = served()
+        try:
+            file = read_app(await request.body())
+        except NotAnApp as e:
+            raise HTTPException(422, str(e)) from None
+        added = known.add(file, update)
+        if update:
+            response.status_code = 200
+        log.info("app %r, %s, added by %r", added.name, added.release, c.name)
+        return _app(added)
+
+    @app.patch("/api/v1/apps/{number}")
+    async def turn(number: Number, body: AppOnIn, c: Operator) -> dict[str, Any]:
+        turned = served().turn(number, body.on)
+        log.info("app %r turned %s by %r", turned.name, "on" if body.on else "off", c.name)
+        return _app(turned)
+
+    @app.delete("/api/v1/apps/{number}", status_code=204)
+    async def remove(number: Number, c: Operator, with_records: bool = False) -> None:
+        """409 ``records_waiting`` if the app has records it is not finished with, unless they
+        may go too."""
+        served().remove(number, with_records)
+        log.info("app %d removed by %r", number, c.name)
+
+    @app.get("/api/v1/apps/{number}/records")
+    async def records(
+        number: Number, c: User, after: Annotated[int, Query(ge=0, le=CURSOR_MAX)] = 0
+    ) -> dict[str, Any]:
+        """Those the app is not finished with, oldest first; ``more``: ask again after the
+        last one."""
+        known = served()
+        known.get(number)
+        found = known.store.app_records(number, after, PAGE + 1)
+        return {
+            "records": [
+                {
+                    "id": r.id,
+                    "from": r.peer,
+                    "arrived": r.arrived,
+                    "data": base64.b64encode(r.data).decode(),
+                }
+                for r in found[:PAGE]
+            ],
+            "more": len(found) > PAGE,
+        }
+
+    @app.delete("/api/v1/apps/{number}/records", status_code=204)
+    async def discard(number: Number, c: Operator) -> None:
+        known = served()
+        known.get(number)
+        gone = known.store.app_finished(number, None)
+        log.info("%d records of app %d discarded by %r", gone, number, c.name)
+
+    @app.delete("/api/v1/apps/{number}/records/{record}", status_code=204)
+    async def finished(number: Number, record: Number, c: User) -> None:
+        """The app is finished with the record. Said twice, it is no fault."""
+        known = served()
+        known.get(number)
+        known.store.app_finished(number, record)
+
+    @app.post("/api/v1/apps/{number}/records", status_code=202)
+    async def send(
+        number: Number,
+        body: AppRecordIn,
+        c: User,
+        response: Response,
+        idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+    ) -> dict[str, Any]:
+        """Sends a record to a station with which a session is open. What becomes of it
+        follows as ``app.result`` in the events."""
+        known = served()
+        if not idempotency_key or len(idempotency_key) > 128:
+            raise HTTPException(400, "an Idempotency-Key header of 1 to 128 characters is required")
+        if not is_canonical(body.to):
+            raise HTTPException(422, "not a valid callsign")
+        try:
+            data = base64.b64decode(body.data, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(422, "the data is not base64") from None
+        if known.store.app_sent_by_key(number, idempotency_key) is None:
+            rate_limit(c)
+        sent, new = known.send(number, idempotency_key, body.to, data)
+        if not new:
+            response.status_code = 200
+        return _sent(sent)
+
+    @app.get("/api/v1/apps/{number}/sent")
+    async def sent(number: Number, c: User) -> list[dict[str, Any]]:
+        """The last records the app sent and what became of them, newest first."""
+        known = served()
+        known.get(number)
+        return [_sent(s) for s in known.store.app_sent(number, PAGE)]
+
+    @app.get("/api/v1/apps/{number}/settings")
+    async def settings(number: Number, c: User) -> dict[str, str]:
+        known = served()
+        known.get(number)
+        return {"settings": known.store.app_settings(number)}
+
+    @app.put("/api/v1/apps/{number}/settings", status_code=204)
+    async def keep_settings(number: Number, body: AppSettingsIn, c: User) -> None:
+        known = served()
+        known.get(number)
+        if len(body.settings.encode()) > SETTINGS_MAX:
+            raise HTTPException(422, f"more than {SETTINGS_MAX} bytes")
+        known.store.set_app_settings(number, body.settings)

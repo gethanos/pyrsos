@@ -155,4 +155,42 @@ MIGRATIONS: dict[int, str] = {
         next        INTEGER NOT NULL CHECK (next BETWEEN 0 AND 65535)
     )
     """,
+    17: """
+    -- Apps that an operator added (decision 0168)
+    CREATE TABLE app (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        profile     INTEGER NOT NULL UNIQUE,
+        version     INTEGER NOT NULL,          -- of its data format
+        identity    BLOB    NOT NULL UNIQUE,
+        name        TEXT    NOT NULL,
+        release     TEXT    NOT NULL,
+        author      TEXT    NOT NULL,
+        licence     TEXT    NOT NULL,
+        page        TEXT    NOT NULL,          -- the file
+        running     INTEGER NOT NULL DEFAULT 0,
+        settings    TEXT    NOT NULL DEFAULT ''  -- the app's own
+    );
+    -- Records received for an app, until it is finished with them
+    CREATE TABLE app_record (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        app         INTEGER NOT NULL REFERENCES app (id) ON DELETE CASCADE,
+        peer        TEXT    NOT NULL,
+        arrived     INTEGER,                   -- UTC Unix seconds, NULL if unknown
+        data        BLOB    NOT NULL
+    );
+    CREATE INDEX app_record_app ON app_record (app, id);
+    -- Records that an app sent: its key, kept before anything is queued (spec 13.2), and what
+    -- became of them, not what was in them
+    CREATE TABLE app_sent (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        app         INTEGER NOT NULL REFERENCES app (id) ON DELETE CASCADE,
+        key         TEXT    NOT NULL,
+        peer        TEXT    NOT NULL,
+        digest      BLOB    NOT NULL,          -- SHA-256 of the data
+        state       TEXT    NOT NULL CHECK (state IN ('queued', 'sending', 'accepted',
+                        'rejected', 'delivery_unknown', 'not_sent')),
+        reason      TEXT,
+        UNIQUE (app, key)
+    )
+    """,
 }

@@ -9,8 +9,12 @@
 | Step | | Points | State |
 | --- | --- | --- | --- |
 | 1 | Transport: channels opened and closed while a session runs | 5 and 7 to 9, as far as the transport goes | done |
-| 2 | Gateway: the box, the store, the airtime, the page | the rest | not begun |
-| 3 | An example app and a guide for developers | | not begun |
+| 2 | Gateway: the apps and their data | 5 to 16, without the page | done |
+| 3 | Gateway: the box, and the apps on the page | 1 to 4, and what the page says and asks | not begun |
+| 4 | Gateway: the airtime | 17 to 23 | not begun |
+| 5 | An example app and a guide for developers | | not begun |
+
+Until step 4 is made, only the demo has apps, where nothing is transmitted. A gateway with a radio answers `no_apps`.
 
 ## Context
 
@@ -91,7 +95,7 @@ The figures of points 17, 19 and 23 are first values, a matter of the gateway an
 ### Numbers
 
 24. **Experimental numbers are not registered.** A developer picks one from 0x8000 to 0xFFFF at random. Spec 15.3 says "first come, first served"
-    today; it changes with step 2.
+    today; it changes with step 5.
 25. **A registered number that is withdrawn stays in the registry, marked, and is not given to another app.**
 
 ## Step 1, the transport
@@ -103,10 +107,28 @@ The figures of points 17, 19 and 23 are first values, a matter of the gateway an
   there is none. It asks for nothing if this station does not serve the application, the session is not connected or is about to move to another
   frequency, or 8 channels are in use. `close_channel` closes one.
 - `on_channel` tells what became of a channel: open, refused with the peer's status or without an answer, closed.
+- After a CHANNEL\_OPEN the peer has the floor, as after a POLL (decision 0038), so that nothing else this station sends meets its
+  answer.
 - After a refusal nothing asks again by itself. The next request takes another number (decision 0026).
 - Pyrsos-IM uses none of this and is as before: its channel is asked for with the session.
 - A station of release 0.4.0 and one with this step, on the real modem in simulation at 10 dB, steady and fading, each calling the
   other: the older one refuses the new channel with status 1, and records of Pyrsos-IM go on in both directions.
+
+## Step 2, the apps and their data
+
+- **The file** (`gateway/appfile.py`). The block of JSON is a `script` element of type `application/json` with the id `pyrsos-app`. It holds
+  `name`, `release`, `author` and `licence`, of at most 60 characters each, `profile` as `"0x9A41"`, `version` from 1 to 255, and `identity`, 16
+  hexadecimal digits. Only experimental numbers are taken, since no registered one belongs to an app. An identity that comes with another number
+  is refused.
+- **The store** keeps the file, the app's settings, at most 32 KiB, the records it is not finished with, at most 1,000 or 2 MB for each app, and
+  for the last 1,000 it sent the key, the outcome and a digest, not the data.
+- **Sending** (`gateway/apps.py`). A record is kept under a key that the app chooses, before anything is queued (spec 13.2). It waits for its
+  channel, and through a recovery of the link or a move to another frequency. It ends as "not sent" if the channel is refused, no channel is
+  free, the session ends or the app is turned off before it left. After a restart of the gateway, what waited was not sent, and what was being sent
+  is "delivery unknown".
+- **The API**, under `/api/v1/apps`: operators add, update, turn on and off and remove apps, and discard records; users read and finish
+  records, send new ones and keep the settings. Events are `app.changed`, `app.record` and `app.result`. The request
+  that brings a file may have 1 MiB, every other one 64 KiB as before.
 
 ## Left for later
 

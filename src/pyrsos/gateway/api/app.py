@@ -58,8 +58,11 @@ from pyrsos.codec.callsign import is_canonical
 from pyrsos.codec.clock import Clock
 from pyrsos.codec.constants import QSY_MAX_CANDIDATES
 from pyrsos.gateway import ending
+from pyrsos.gateway.api.apps import APP_FILES, add_app_routes
 from pyrsos.gateway.api.auth import HERE, Client, Clients
 from pyrsos.gateway.api.local import not_the_operator
+from pyrsos.gateway.appfile import FILE_MAX
+from pyrsos.gateway.apps import Apps
 from pyrsos.gateway.beacons import Beacons
 from pyrsos.gateway.calls import Calls
 from pyrsos.gateway.config import GatewayConfig
@@ -179,6 +182,7 @@ class Gateway:
     calls: Calls | None = field(init=False, default=None)  # None without a modem
     beacons: Beacons | None = field(init=False, default=None)  # the same
     newer: Newer | None = None  # None: nothing to look for, as in the demo
+    apps: Apps | None = None  # None: this gateway has none (decision 0168)
     clients: Clients = field(init=False)
     _recent: dict[int, deque[int]] = field(default_factory=dict)
 
@@ -435,7 +439,8 @@ MAX_BODY = 65_536  # bytes of any request body; a message is at most 4,096 (deci
 class BodyLimit:
     """Refuses a request body over MAX_BODY with 413 before anything parses it, and
     before authentication, so no client can make the gateway read or parse an
-    arbitrarily large body (decision 0071). The server holds a message on the event
+    arbitrarily large body (decision 0071). The file of an app may be larger (decision
+    0168). The server holds a message on the event
     stream to the same size."""
 
     def __init__(self, app: Any, limit: int = MAX_BODY) -> None:
@@ -445,8 +450,9 @@ class BodyLimit:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        limit = FILE_MAX if scope["path"] == APP_FILES else self.limit
         declared = dict(scope.get("headers") or []).get(b"content-length")
-        if declared is not None and (not declared.isdigit() or int(declared) > self.limit):
+        if declared is not None and (not declared.isdigit() or int(declared) > limit):
             await _refuse(send)
             return
         seen, refused = 0, False
@@ -456,7 +462,7 @@ class BodyLimit:
             message = await receive()
             if message["type"] == "http.request" and not refused:
                 seen += len(message.get("body", b""))
-                if seen > self.limit:  # answer now, and tell the app the client left
+                if seen > limit:  # answer now, and tell the app the client left
                     refused = True
                     await _refuse(send)
                     return {"type": "http.disconnect"}
@@ -1133,6 +1139,8 @@ def create_app(gw: Gateway) -> FastAPI:
         if not new:
             response.status_code = 200  # the same submission again: its current state
         return _outbound(gw.store.outbox_entry(entry.id))
+
+    add_app_routes(app, lambda: gw.apps, User, Operator, lambda c: _rate_limit(gw, c))
 
     @app.websocket("/api/v1/events")
     async def events(ws: WebSocket) -> None:

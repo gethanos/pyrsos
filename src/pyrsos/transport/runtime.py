@@ -1844,7 +1844,7 @@ class StationRuntime:
     def _sent(self, frame: Frame) -> None:
         """A frame is on the air: the machines that track it learn so."""
         header = frame.header
-        if isinstance(header, SessionHeader) and header.poll:
+        if _polls(frame) or header.type is FrameType.CHANNEL_OPEN:  # the peer answers now
             self._floor_until = self.now() + self.cfg.poll_floor_ms
         carries_callsign = isinstance(header, DiscoveryHeader) or header.type in (
             FrameType.DISCONNECT,
