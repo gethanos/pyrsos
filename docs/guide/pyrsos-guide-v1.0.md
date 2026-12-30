@@ -759,7 +759,7 @@ A scenario is a Python function of a seed: it builds the stations and their conf
 15. The Windows installer is built, and on Windows installed, used and removed (`tools/ci/installer_smoke.py`, decision 0162).
 16. The packages for Debian are built, and on x86-64 and on ARM installed, used and removed (`tools/ci/deb_smoke.py`, decision 0166).
 
-The nightly workflow runs the long checks, each test with a 2-hour limit (decision 0061): 100,000 fuzzed inputs per decoder, the session scenarios over 2,000 seeds, the record scenario over 2,000, the M5 scenario over 200, and 500,000 mutated frames through both codecs. Two more jobs run the station tests on real modems: Pyrsos-DATAC (decision 0117), on a narrow channel too (decision 0137), and ARDOP, which is built from its pinned source there and nowhere else in CI (decision 0121).
+The nightly workflow runs the long checks, each test with a 2-hour limit (decision 0061): 100,000 fuzzed inputs per decoder, the session scenarios over 2,000 seeds, the record scenario over 2,000, the M5 scenario over 200, and 500,000 mutated frames through both codecs. Two more jobs run the station tests on real modems: Pyrsos-DATAC (decision 0117), on a narrow channel too (decision 0137), and ARDOP, which is built from its pinned source there and nowhere else in CI (decision 0121). When all of it passes and `main` has something newer, the Windows installer and the packages are built from it and published as the pre-release `nightly` (decision 0167).
 
 ## 8. Task plan
 
@@ -924,6 +924,7 @@ Rules for every task:
 | T7.24 | The gateway as a whole on Windows: start and end, sign-in on the same computer, the local network, and the one-line installation of a station (decision 0155) | On the G90: a station installed by the one line, set up in the browser, and a call that goes out whole; stopped with Ctrl+C and by closing its window, the radio returns to receive |
 | T7.25 | An installer for Windows: one file, and icons in the Start menu (decision 0162) | CI installs it on Windows and uses it; on the G90: a station installed by it, set up in the browser, and a call that goes out whole |
 | T7.26 | Packages for Debian, Ubuntu and Raspberry Pi OS, and an end on the page (decisions 0165, 0166) | CI installs each on its own architecture and uses it; on the G90 with a Raspberry Pi: a station installed by it, set up in the browser, and a call that goes out whole |
+| T7.27 | A nightly build to download, beside the releases (decision 0167) | It goes out only after the long tests of `main`, and only while `main` talks on the air with the last release |
 
 T7.12 and T7.17 to T7.21 need no radio and do not wait for T7.10 or T7.11. T7.13 to T7.16 come before T7.11, in
 their order: the registered profile has every mode a station has to listen for.

@@ -24,7 +24,7 @@ Thank you for testing. Pyrsos is experimental: use it on the air for testing onl
 For 64-bit Windows 10 and 11. The radio or its cable needs its maker's driver, so that a COM port shows in the Device Manager.
 
 1. Download the `.exe` file from the [releases](https://github.com/gethanos/pyrsos/releases) and run it. The next release is the first that
-   has it; [until then](#the-packages-before-a-release).
+   has it; [until then](#the-nightly-build).
 2. If Windows says that it protected your PC, press **More info**, then **Run anyway**. The file is not signed.
 3. Start **Pyrsos** from the Start menu. Its page opens in the browser.
 4. Choose your radio, enter your callsign and press **Set up**.
@@ -43,7 +43,7 @@ Hamlib and Python are included. If other programs brought their own, nothing cha
 For Debian 12, Ubuntu 24.04, Raspberry Pi OS from 2023, or later, all 64-bit.
 
 1. Download the `.deb` file from the [releases](https://github.com/gethanos/pyrsos/releases): `amd64` for a PC, `arm64` for a Raspberry Pi.
-   The next release is the first that has it; [until then](#the-packages-before-a-release).
+   The next release is the first that has it; [until then](#the-nightly-build).
 2. In a terminal, in the folder where the file is:
 
    ```bash
@@ -185,12 +185,14 @@ cd ~ && openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=pyrsos" 
 Add `tls_cert = "pyrsos.crt"` and `tls_key = "pyrsos.key"` under `[api]` in the settings and start the station again. Each browser warns once,
 since you made the certificate yourself.
 
-### The packages before a release
+### The nightly build
 
-Every change of `main` builds them. Signed in to GitHub, open the newest green run under
-[Actions, CI](https://github.com/gethanos/pyrsos/actions/workflows/ci.yml?query=branch%3Amain), and at its end
-`Pyrsos-Setup` for Windows or `pyrsos-deb`. Or, on Windows, with git and
-uv, this line in PowerShell installs `main` and starts the station in that window:
+The [release](https://github.com/gethanos/pyrsos/releases/latest) is the version to use. The
+[nightly build](https://github.com/gethanos/pyrsos/releases/tag/nightly) has the newest changes, for those who want to try them: the same
+three files, made each night from `main` if its long tests pass. It talks on the air with stations that run the last release. Pyrsos tells you of
+new releases only, not of nightly builds.
+
+For who develops: with git and uv, this line in PowerShell installs `main` and starts the station in that window:
 
 ```powershell
 powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.ps1))) station"

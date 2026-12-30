@@ -16,6 +16,7 @@ env:
 jobs:
   installer:
     name: The installer and the packages
+    if: startsWith(github.event.release.tag_name, 'v') # the nightly build brings its own
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
