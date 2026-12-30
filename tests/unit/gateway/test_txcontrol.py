@@ -641,6 +641,43 @@ def test_a_readback_that_fails_or_times_out_inhibits() -> None:
     assert recovered(ctl)
 
 
+def test_every_change_of_the_inhibit_is_told_once() -> None:
+    # Whoever lifts it: a page that is told of the fault alone shows it for ever.
+    radio, ctl = failing_setup()
+    told: list[tuple[str | None, str]] = []
+
+    def hear(reason: str | None, detail: str) -> None:
+        assert not radio.keyed  # PTT is released first
+        told.append((reason, detail))
+
+    ctl.on_inhibit = hear
+    radio.readback_raises = True
+    asyncio.run(transmit(ctl))
+    unverified = ("ptt_unverified", "PTT read-back failed: read-back: no answer")
+    assert told == [unverified]
+    assert not recovered(ctl) and told == [unverified]  # as before: nothing new
+    radio.readback_raises = False
+    assert recovered(ctl) and told == [unverified, (None, "")]
+    asyncio.run(ctl.emergency_stop())
+    ctl.radio_fault()  # held as it is
+    assert told[2:] == [("emergency_stop", "")]
+    assert asyncio.run(ctl.recover()) == "ok" and told[3:] == [(None, "")]
+
+
+def test_a_listener_that_fails_changes_nothing() -> None:
+    radio, ctl = failing_setup()
+
+    def fails(reason: str | None, detail: str) -> None:
+        raise OSError("the log's disk is full")
+
+    ctl.on_inhibit = fails
+    radio.unkey_raises = True
+    asyncio.run(transmit(ctl))
+    assert not radio.keyed and ctl.inhibited == "ptt_unverified"
+    radio.unkey_raises = False
+    assert recovered(ctl) and ctl.inhibited is None
+
+
 def test_recovery_waits_for_a_readback_still_in_progress() -> None:
     # A fault during a transmission's readback inhibits at once; recovery may not
     # start a second readback and clear the inhibit while the first still runs.

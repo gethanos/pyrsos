@@ -314,6 +314,9 @@ def test_a_radio_that_does_not_answer_at_start_up_is_inhibited_then_recovered(
                     break
                 await asyncio.sleep(0.05)
             assert controller.inhibited is None
+            # The page hears of it (its header showed the block for ever).
+            told = [e.data for e in running.gateway.events.kept if e.type == "radio.transmit"]
+            assert told[-1] == {"state": "ok"}
             assert "radio" not in running.started.faults.active
         finally:
             manager.cancel()

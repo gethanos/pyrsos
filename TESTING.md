@@ -212,7 +212,7 @@ of those as a bug.
 - A dummy load rated for the radio's tuning power, the radio at its lowest power, your hand near
   its power switch.
 - Two terminals, both in the `pyrsos` directory, after `git pull && uv sync --extra gateway`.
-- A station file from [setup](#linux), and a copy for each PTT
+- A station file from setup, and a copy for each PTT
   method your interface offers:
 
   ```bash

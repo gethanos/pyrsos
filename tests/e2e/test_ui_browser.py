@@ -627,6 +627,16 @@ def test_the_page_says_in_words_why_nothing_may_be_transmitted(demo) -> None:  #
         transmit["transmit"] = "radio_fault"
         a.evaluate("showStatus()")
         a.locator("#statuslist", has_text="goes on by itself").wait_for(timeout=10_000)
+        # The gateway lifts it by itself: the header and the open Status follow the event.
+        transmit["transmit"] = "ok"
+        a.evaluate(
+            "state.socket.onmessage({data: JSON.stringify("
+            "{type: 'radio.transmit', seq: state.seq, data: {state: 'ok'}})})"
+        )
+        a.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
+        a.locator("#statuslist", has_text="goes on by itself").wait_for(
+            state="hidden", timeout=10_000
+        )
         assert not errors
         browser.close()
 
