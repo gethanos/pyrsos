@@ -21,6 +21,8 @@ the field tests of M8 may show that something in it has to change.
 2. **Version 1 is settled with the field tests of M8.** Until then a release may change what goes over the air, and the version stays 1.
    Two stations need the same release, unless its notes say that nothing of this has changed. The notes of every release say which
    of the two it is. After that, such a change takes a new version.
+   *Added since in 0167: `docs/registry/on-the-air.toml` names the oldest release that `main` talks with, and a change that ends that
+   goes out as a release.*
 3. **`0x8002` is given up** and not used for another profile. No release has sent it. A station on a build of `main` from before opens
    no session with a newer one until it is updated.
 4. **The vectors have the frames in parts as well,** with what a receiver makes of their bursts: 5 cases in which the frames arrive

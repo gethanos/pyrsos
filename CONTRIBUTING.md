@@ -55,6 +55,12 @@ its history row, and every change goes into it. At a release the marker comes of
 and the date goes in; the next change opens the next revision as a draft
 (decision 0078).
 
+## Changes on the air
+`docs/registry/on-the-air.toml` names the oldest release that `main` talks with. If a station
+with the last release and one with your change would not understand each other, set `talks_with`
+there to the next version. Such a change goes out in a release, never in a nightly build alone
+(decision 0167).
+
 ## Style
 Conventional Commits (`feat(codec): ...`), `ruff`, `mypy --strict`,
 SPDX header in every file, spec section references next to every rule.

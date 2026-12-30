@@ -3,7 +3,7 @@
 # cases (the M1 gate budget), the other property tests with 10,000, and the
 # session, record, QSY and many-station scenarios with 2,000 seeds each (the M3 and M4 gates, and
 # Q01 to Q05 and the twelve stations of M6). A failure becomes a regression test with its minimal input or seed (decisions 0014,
-# 0031).
+# 0031). When all of it passes, what main has that is newer can be downloaded (decision 0167).
 name: Nightly
 
 on:
@@ -215,3 +215,48 @@ jobs:
           tests/sim/test_m5_scenario.py
           --deselect tests/sim/test_shared_channel.py::test_what_was_heard_on_the_old_frequency_does_not_count_after_a_retune
           -p no:cacheprovider --timeout=10800
+
+  downloads:
+    name: "The nightly build, to download"
+    needs: [fuzz, modem, second-modem]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency: nightly-build
+    permissions:
+      contents: write # for the release named nightly, and its tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the tags say what the last release is
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+          enable-cache: false # nothing that another run left goes into a download
+      - name: Is there a build to publish?
+        id: asked
+        run: uv run --no-project python -m tools.ci.on_the_air nightly >> "$GITHUB_OUTPUT"
+        env:
+          UV_LOCKED: "false"
+      - name: The installer and the packages
+        if: steps.asked.outputs.publish == 'true'
+        run: |
+          sudo apt-get update && sudo apt-get install -y nsis
+          uv run --no-project python tools/installer/build.py --to "$RUNNER_TEMP/dist"
+          uv run --no-project python -m tools.installer.deb --to "$RUNNER_TEMP/dist"
+        env:
+          UV_LOCKED: "false" # the scripts name --locked themselves, where there is a project
+      - name: In the place of the one before
+        if: steps.asked.outputs.publish == 'true'
+        run: |
+          if gh release view nightly > /dev/null 2>&1; then
+            gh release delete nightly --cleanup-tag --yes
+          fi
+          gh release create nightly --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "Nightly build" --notes-file docs/releases/nightly.md \
+            "$RUNNER_TEMP"/dist/Pyrsos-Setup-*.exe "$RUNNER_TEMP"/dist/pyrsos_*.deb \
+            "$RUNNER_TEMP/dist/sources.zip"
+        env:
+          GH_TOKEN: ${{ github.token }}

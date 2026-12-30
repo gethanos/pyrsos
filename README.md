@@ -40,7 +40,7 @@ stations and the radio in this picture are simulated.*
 ### Windows 10 or 11
 
 1. Download the `.exe` file from the [releases](https://github.com/gethanos/pyrsos/releases) and run it. *The next release is the first that has it
-   ([until then](TESTING.md#the-installer-before-a-release)).*
+   ([until then](TESTING.md#the-nightly-build)).*
 2. Start **Pyrsos** from the Start menu. Its page opens in the browser.
 3. Choose your radio, enter your callsign and press **Set up**.
 
@@ -48,7 +48,7 @@ stations and the radio in this picture are simulated.*
 
 1. Download the `.deb` file from the [releases](https://github.com/gethanos/pyrsos/releases), `amd64` for a PC or `arm64` for a Raspberry
    Pi, and install it in its folder with `sudo apt install ./pyrsos_*.deb`. *The next release is the first that has it
-   ([until then](TESTING.md#the-packages-before-a-release)).*
+   ([until then](TESTING.md#the-nightly-build)).*
 2. Start **Pyrsos** from the menu of programs, or type `pyrsos` in a terminal and open the address it prints.
 3. Choose your radio, enter your callsign and press **Set up**.
 
