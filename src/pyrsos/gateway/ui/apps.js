@@ -14,7 +14,7 @@ const IN_SESSION = ["connected", "link_recovery", "qsy"];
 const APP_REFUSED = {
   number_in_use: t("Another app has the same number. Remove that one first."),
   another_number: t("This is another release of an app that is here, but with another number. Remove the old one first."),
-  records_waiting: t("The old release has data that it has not finished with, and the new one may not understand it. Open the app first, or discard the data."),
+  records_waiting: t("The app has new messages that this release may not understand. Open the app first, or discard them."),
   no_such_app: t("The app is not here any more."),
 };
 const NOT_SENT = {
@@ -25,19 +25,38 @@ const NOT_SENT = {
   no_channel_free: t("This station has no channel free."),
 };
 
-const apps = { list: null, open: null, load: 0, question: null };
+const apps = { list: null, open: null, load: 0, question: null, news: { im: false, apps: false } };
 
 function showArea(area) {
   $("app").hidden = area !== "im";
   $("apps").hidden = area !== "apps";
   $("imtab").setAttribute("aria-pressed", String(area === "im"));
   $("appstab").setAttribute("aria-pressed", String(area === "apps"));
+  apps.news[area] = false; // it is being looked at
+  renderNews();
+}
+
+// A light on the area that has something new while the other one is looked at, and on Apps
+// also for as long as an app that is not open has new messages.
+function renderNews() {
+  const waits = (apps.list || []).some((a) => a.records && !(apps.open && apps.open.id === a.id));
+  for (const [id, news] of [["imtab", apps.news.im], ["appstab", apps.news.apps || waits]]) {
+    $(id).classList.toggle("news", news);
+    $(id).title = news ? t("New messages") : "";
+  }
+}
+
+function newsIn(area) {
+  if (!$(area === "im" ? "app" : "apps").hidden) return;
+  apps.news[area] = true;
+  renderNews();
 }
 
 // Signed out, or in setup: there are no apps.
 function hideApps() {
   closeApp();
   apps.list = null;
+  apps.news = { im: false, apps: false };
   $("areas").hidden = $("apps").hidden = true;
 }
 
@@ -54,6 +73,7 @@ async function loadApps() {
   if (!apps.list) return;
   $("noapps").hidden = apps.list.length > 0;
   $("applist").replaceChildren(...apps.list.map((a) => appRow(a, operator)));
+  renderNews();
   const open = apps.open;
   if (open && !apps.list.some((a) => a.id === open.id && a.release === open.release)) closeApp();
   else if (open && open.started) bringRecords(open); // what an interruption held back
@@ -64,11 +84,10 @@ function appRow(a, operator) {
   text.className = "grow";
   text.append(span(a.name, "who"), span(a.release + " · " + a.author, "what"));
   if (a.records) {
-    const size = Math.max(1, Math.round(a.records_bytes / 1000));
-    const waits = a.nearly_full
-      ? t("{n} {n|record|records} not finished with, {size} kB. Nearly full: open the app, or discard them.", { n: a.records, size })
-      : t("{n} {n|record|records} not finished with, {size} kB", { n: a.records, size });
-    text.append(span(waits, "what small" + (a.nearly_full ? " wait" : "")));
+    const news = a.nearly_full
+      ? t("{n} new {n|message|messages}. Its space is nearly full: open the app, or discard them.", { n: a.records })
+      : t("{n} new {n|message|messages}", { n: a.records });
+    text.append(span(news, "what wait"));
   }
   const parts = [text];
   if (operator) {
@@ -79,18 +98,18 @@ function appRow(a, operator) {
     on.setAttribute("role", "switch");
     on.checked = a.on;
     on.addEventListener("change", () => changeApp("PATCH", a, "", { on: on.checked }));
-    label.append(t("On"), on);
+    label.append(a.on ? t("On") : t("Off"), on);
     parts.push(label);
   }
   parts.push(button(t("Open"), () => openApp(a)));
   if (operator && a.records) {
     parts.push(button(t("Discard"), () => askFirst(
-      t("Discard the data that {name} has not finished with?", { name: a.name }), t("Discard"),
+      t("Discard the new messages of {name}, unread?", { name: a.name }), t("Discard"),
       () => changeApp("DELETE", a, "/records"))));
   }
   if (operator) {
     const question = a.records
-      ? t("Remove {name} and all its data? It has not finished with {n} {n|record|records}.", { name: a.name, n: a.records })
+      ? t("Remove {name} and all its data? It has {n} new {n|message|messages}.", { name: a.name, n: a.records })
       : t("Remove {name} and all its data?", { name: a.name });
     parts.push(button(t("Remove"), () => askFirst(question, t("Remove"),
       () => changeApp("DELETE", a, "?with_records=" + (a.records > 0)))));
@@ -161,6 +180,7 @@ async function openApp(a) {
   $("appchoice").hidden = true;
   $("appopen").hidden = false;
   $("appframe").replaceChildren(frame);
+  renderNews();
 }
 
 function closeApp() {
@@ -168,6 +188,7 @@ function closeApp() {
   $("appframe").replaceChildren();
   $("appopen").hidden = true;
   $("appchoice").hidden = false;
+  renderNews();
 }
 
 // The frame's origin is no address, so there is none to name: what goes to it is only what
@@ -191,6 +212,7 @@ function appStations() {
 
 function appEvent(kind, data) {
   const open = apps.open;
+  if (kind === "record") newsIn("apps");
   if (kind === "result" && open && open.id === data.app) {
     if (data.state === "not_sent" && NOT_SENT[data.reason]) $("appstate").textContent = NOT_SENT[data.reason];
     else if (data.state === "accepted") $("appstate").textContent = "";

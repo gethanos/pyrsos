@@ -1059,7 +1059,8 @@ function openStream() {
     else if (family === "link") reloadSoon(["stations"]); // a new measurement
     else if (family === "message" || family === "record") reloadSoon(["messages"]);
     else if (family === "radio") reloadAll();
-    else if (family === "app") appEvent(event.type.slice(4), event.data);
+    if (event.type === "message.received") newsIn("im");
+    if (family === "app") appEvent(event.type.slice(4), event.data);
     if (event.type === "radio.modem_ready" && $("status").open) modemReady();
     if (event.type === "radio.transmit" && $("status").open) showStatus();
   };

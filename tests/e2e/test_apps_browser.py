@@ -76,6 +76,7 @@ def test_two_stations_use_an_app(demo: Any) -> None:
             page.locator("#applist li", has_text="Notes").wait_for(timeout=10_000)
             assert page.inner_text("#apperror") == ""
             assert not page.is_checked("#applist input")  # a new one is off
+            assert page.inner_text("#applist label") == "Off"
         a.click("#applist button:has-text('Open')")
         app = a.frame_locator("#appframe iframe")
         for said in (
@@ -92,6 +93,7 @@ def test_two_stations_use_an_app(demo: Any) -> None:
         assert a.locator("#appframe iframe").count() == 0
         a.check("#applist input")
         a.locator("#applist input:checked").wait_for(timeout=10_000)
+        a.locator("#applist label", has_text="On").wait_for(timeout=10_000)
         a.click("#applist button:has-text('Open')")
         app.get_by_text("I am DEMO1, settings [metric], stations []").wait_for(timeout=10_000)
         app.get_by_text("nobody: no_session").wait_for(timeout=10_000)
@@ -113,14 +115,26 @@ def test_two_stations_use_an_app(demo: Any) -> None:
         frame.evaluate("sendNote('DEMO2', 'k2', 'Καλησπέρα')")
         app.get_by_text("result k2: accepted null").wait_for(timeout=60_000)
         assert a.inner_text("#appstate") == ""
-        b.locator("#applist li", has_text="1 record not finished with").wait_for(timeout=10_000)
+        b.locator("#applist li", has_text="1 new message").wait_for(timeout=10_000)
+        b.click("#imtab")
+        b.locator("#appstab.news").wait_for(timeout=10_000)  # a light until it is opened
+        b.click("#appstab")
         # It is there for the app whenever it is opened, until the app is finished with it.
         b.click("#applist button:has-text('Open')")
         got = b.frame_locator("#appframe iframe")
         got.get_by_text("from DEMO1: Καλησπέρα", exact=True).wait_for(timeout=10_000)
         got.get_by_text("finished ok").wait_for(timeout=10_000)
         b.click("#appclose")
-        b.locator("#applist li", has_text="not finished with").wait_for(state="detached")
+        b.locator("#applist li", has_text="new message").wait_for(state="detached")
+        b.locator("#appstab.news").wait_for(state="detached")
+        a.click("#imtab")
+        a.click("#stations li:has-text('DEMO2') .grow")
+        a.fill("#text", "And a message")
+        a.click("#compose button[type=submit]")
+        b.locator("#imtab.news").wait_for(timeout=60_000)
+        b.click("#imtab")
+        assert b.locator(".news").count() == 0
+        b.click("#appstab")
 
         # The same app from another file: only after a yes. Then it goes, with its data.
         add_app(b, app_file(NOTES, release="1.1"))
