@@ -1,0 +1,141 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+# 0168 Apps on the gateway's page
+
+- Task: T7.28
+- Status: accepted; made in steps, see below
+- Wire impact: no frame changes. The identity of point 5 is a channel parameter of the application (spec 5.7), defined here. The
+  text of spec 15.3 changes (point 24)
+
+| Step | | Points | State |
+| --- | --- | --- | --- |
+| 1 | Transport: channels opened and closed while a session runs | 5 and 7 to 9, as far as the transport goes | done |
+| 2 | Gateway: the box, the store, the airtime, the page | the rest | not begun |
+| 3 | An example app and a guide for developers | | not begun |
+
+## Context
+
+The transport serves any application, but the gateway offers Pyrsos-IM only. A developer who wants another one has to change the
+gateway. The gateway controls a transmitter, so code from others must not run inside it, and an application must not be able to occupy a
+frequency.
+
+## Decisions
+
+### The app and its box
+
+1. **An app is one HTML file** of at most 1 MB, with its scripts, styles and pictures inside, and a block of JSON that names it: name,
+   version of the release, application profile and its version, identity (point 5), author, licence. An operator adds it from a file.
+2. **It runs in the browser, in a sandboxed frame,** with an origin of its own that is no address. The policy sent with it allows nothing but
+   its own scripts, by their hash, its styles, and pictures inside the file. The gateway's page allows frames from the gateway only, so
+   that the frame cannot move to another address. The gateway puts a line at the start of each script that removes WebRTC, which the policy
+   does not stop.
+3. **It speaks with the gateway's page only,** by messages. The page gives it: the station's callsign, the stations with a session, sending a
+   record, the records that came, the outcome of those it sent, the airtime left, and a small store for its own settings, since the browser
+   gives it none.
+4. **It gets nothing else:** no messages of Pyrsos-IM, token, settings, call, frequency, tune or PTT.
+
+### Which app is meant
+
+5. **An app has an identity of 8 bytes,** which its developer chooses at random once, when he makes the app. Every later release keeps it;
+   another app gets another one. It goes as a critical parameter, base type 0x10, with the opening of a channel and with its answer, once
+   for each channel. A station that has another app with the same number refuses the channel with status 2, before any data of the app has
+   passed. The identity prevents a mix-up. It proves nothing about who made the app.
+6. **The gateway takes the number and the identity from the installed file,** never from what the app says.
+7. **The version is that of the data format,** not of the app's release. It has to be the same on both sides.
+8. **The page says what the other station's answer means, and no more.** Status 1: "The other station does not have this app, or it is
+   off." Status 2: "The other station has another version of this app, or another app with the same number." Status 3: "The other station has
+   no channel free."
+
+### On, off and removed
+
+9. **An app is on, off, or removed.** A new one is off. Opening or closing the browser changes nothing. On: the station accepts its channels.
+   Off: its channels close, records under way get the outcome that the transport reports for a closed channel (spec 7.1), and what
+   was received stays.
+10. **A file never replaces an app silently.** With the same identity it is offered as an update, which keeps the data. If the
+    update has another version of the data format, it is refused while records wait that the app has not finished with: the new release might
+    not understand them. The operator opens the app first, or discards them. With the same number and another identity a file is refused until
+    the first app is removed.
+11. **Removing deletes the app's data.** If there are records that the app has not finished with, the page says how many and asks.
+
+### Records
+
+12. **The gateway answers ACCEPTED once the record is in the app's store on disk,** also when no browser is open. It means that the record is
+    kept, not that somebody has seen it. Records do not expire.
+13. **A record stays until the app says that it is finished with it.** Handing it to the browser is not enough: if the browser closes or
+    fails before that, the app gets the record again when it is opened next. An app has to expect a record twice.
+14. **If the store fails or is full, the record is refused as 0x84,** which may be sent again. The page shows for each app how many records
+    wait and how much space they take, and can discard them.
+15. **A record whose outcome is unknown may have arrived.** An app that lets its user send again has to mark its records, so that the other side
+    recognises a repeat. The gateway cannot check this; the example app shows it.
+16. **An app sends only to a station with an open session.** It does not call. A channel is opened with the first record and used again
+    until the session ends.
+
+### Airtime
+
+17. **An app has 5 minutes of transmission in any 60 minutes.** What counts is the time its records are on the air at this station, repeats
+    included. In a burst shared with others it is its part. Acknowledgements of what the other station sends do not count.
+18. **A record starts only if its time in the mode of the moment, without repeats, fits what is left.** If repeats use up the rest, the record is
+    cancelled before the next burst and its outcome is the one the transport reports, usually "delivery unknown"; apps have no outcomes of
+    their own. A burst is never cut for this.
+19. **The page says why the app waits and when it goes on.** "Allow more" adds 5 minutes to what the app may use in
+    the 60 minutes that follow. What it has used stays counted.
+20. **The time used is kept in the store and holds over a restart.** If the computer does not know the time after a restart, what was used before
+    counts as used just now.
+21. **The limits of the station (spec 13.3), Pause and Stop come first.** No allowance passes them. Stop ends the records of
+    apps like all others, and none starts again by itself.
+22. **Messages of Pyrsos-IM go before records of apps** (spec 7.9), from one burst to the next.
+23. **To start with: 4,000 bytes a record and 8 waiting for each app.** Without repeats, 4,000 bytes take about 45 s in mode 1, 2 min 15 s in
+    mode 0, and about 9 minutes on a narrow channel, where point 18 therefore refuses them.
+
+The figures of points 17, 19 and 23 are first values, a matter of the gateway and not of the protocol. Field tests decide.
+
+### Numbers
+
+24. **Experimental numbers are not registered.** A developer picks one from 0x8000 to 0xFFFF at random. Spec 15.3 says "first come, first served"
+    today; it changes with step 2.
+25. **A registered number that is withdrawn stays in the registry, marked, and is not given to another app.**
+
+## Step 1, the transport
+
+- `StationRuntime.serve` and `withdraw`: an application is served from now on, or no longer, in the sessions that are open too. Withdrawn, its
+  channels close with reason 0 and their records end as spec 7.1 says. A channel asked for or accepted during session setup, for an
+  application that is gone when the session is up, closes at once.
+- `open_channel` gives the channel that is there, open or being opened, whichever station asked for it, and asks the peer for a new one only if
+  there is none. It asks for nothing if this station does not serve the application, the session is not connected or is about to move to another
+  frequency, or 8 channels are in use. `close_channel` closes one.
+- `on_channel` tells what became of a channel: open, refused with the peer's status or without an answer, closed.
+- After a refusal nothing asks again by itself. The next request takes another number (decision 0026).
+- Pyrsos-IM uses none of this and is as before: its channel is asked for with the session.
+- A station of release 0.4.0 and one with this step, on the real modem in simulation at 10 dB, steady and fading, each calling the
+  other: the older one refuses the new channel with status 1, and records of Pyrsos-IM go on in both directions.
+
+## Left for later
+
+Programs outside the browser, an app that calls by itself, an online list, updates over the internet, several versions of one app at
+once. Pyrsos-IM stays as it is.
+
+## Tested so far, outside the repository
+
+These are the browsers that were tried, not a guarantee. The test becomes a part of CI with the box itself, so that a change of the page or of
+a browser that opens it is seen. Until the box has been in use for a while, apps are marked experimental on the page.
+
+A page that tries to get out of the box, against a copy of points 2 to 4. As a check, the same page in a weak box got out in 17 to 19 ways.
+
+| Browser | Closed box |
+| --- | --- |
+| Chrome 158, Linux, over HTTP and over HTTPS | Nothing got out, WebRTC included |
+| The same as a phone, emulated, over HTTP | Nothing got out, WebRTC included |
+| WebKitGTK 2.52, the engine of Safari, on Linux | Nothing got out. This build has no WebRTC, so that part is open |
+| Firefox 162 on a real Android phone | Nothing got out, WebRTC included |
+| Firefox 160, Linux | Nothing got out, WebRTC included |
+| Safari on a real iPhone or Mac; Chrome on a real phone | Not tested |
+
+## Limits
+
+- The box is as good as the browser. A fault in a browser can open it.
+- An app can annoy inside its frame, and can keep its browser tab busy.
+- The gateway cannot tell whether a person pressed Send. The airtime limit holds either way.
+- What an app sends is in the clear, as everything in version 1 of the protocol.
+
+## Open
+
+- Whether an app that is served by the gateway may have any licence. This needs a qualified answer before anything is promised in public.

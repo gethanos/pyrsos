@@ -104,6 +104,7 @@ from pyrsos.state import (
     ChannelsState,
     ChannelUnknown,
     ChannelUp,
+    CloseChannel,
     Connect,
     DatagramConfig,
     DatagramReceived,
@@ -131,6 +132,7 @@ from pyrsos.state import (
     MoveRequested,
     Notify,
     Offence,
+    OpenChannel,
     Phase,
     PollPeer,
     PresenceTable,
@@ -303,6 +305,20 @@ class ChannelLink:
     channel: int
     app: ProfileRef
     peer_params: tuple[tuple[int, bytes], ...]  # the peer's parameter TLVs (spec 6.4)
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelChange:
+    """What became of a channel of an application: "open", "refused" or "closed". A refusal
+    carries the peer's status (spec 7.1), or None if no answer came. A channel that ends with
+    its session is not reported: the session is."""
+
+    session: int
+    peer: str
+    channel: int
+    app: ProfileRef
+    state: str
+    status: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -512,9 +528,11 @@ class StationRuntime:
         # (time, key, RecordWithdrawn)
         self.withdrawn_records: list[tuple[int, int, Any]] = Recent(OUTCOMES)
         self._refused = 0  # records and datagrams that could not start, so far
+        self.apps = config.apps  # those served now: ``serve`` and ``withdraw`` change them
         self._applications: dict[ProfileRef, RecordHandler] = {}
         self._result_listeners: list[Callable[[RecordResult], None]] = []
         self._note_listeners: list[Callable[[int | None, str], None]] = []
+        self._channel_listeners: list[Callable[[ChannelChange], None]] = []
         self._station_listeners: list[Callable[[str, str, bool], None]] = []
         self._beacon_listeners: list[Callable[[], None]] = []
         self._rx_measure: tuple[float | None, int | None, int | None] | None = None
@@ -1267,6 +1285,7 @@ class StationRuntime:
         session = self.sessions.get(key) if key is not None else None
         if session is None:
             return
+        self._channel_changed(session, note)
         if note.kind == "request" and session.responder:
             open_sessions = sum(
                 1
@@ -1285,6 +1304,19 @@ class StationRuntime:
         elif note.kind == "channel_open" and note.reason is not None:
             self._post(("receiver", session.key), ChannelUp(note.reason))
             self._post(("datagrams", session.key), ChannelUp(note.reason))
+
+    def _channel_changed(self, session: Session, note: Notify) -> None:
+        kind, _, state = note.kind.partition("_")
+        if kind != "channel" or note.reason is None or session.channels is None:
+            return  # nothing about a channel, or one that this station could not even ask for
+        channel = session.channels.get(note.reason)
+        assert channel is not None
+        status = note.retry_after_s if state == "refused" else None  # its second number
+        change = ChannelChange(
+            session.key, session.peer, channel.number, channel.app, state, status
+        )
+        for listener in self._channel_listeners:
+            listener(change)
 
     # ================================================================ QSY
 
@@ -1425,13 +1457,13 @@ class StationRuntime:
                 return half
 
     def _own_params(self, app: ProfileRef) -> tuple[Tlv, ...]:
-        support = next((a for a in self.cfg.apps if a.app == app), None)
+        support = next((a for a in self.apps if a.app == app), None)
         return () if support is None else support.params
 
     def _acceptance(self, session: Session) -> AcceptRequest:
         request = session.state.request
         assert request is not None
-        results = tuple(answer_to(c.app, c.params, self.cfg.apps) for c in request.channels)
+        results = tuple(answer_to(c.app, c.params, self.apps) for c in request.channels)
         return AcceptRequest(self._fresh_half(session.peer, initiator=False), results)
 
     def _session_up(self, session: Session) -> None:
@@ -1441,7 +1473,7 @@ class StationRuntime:
         )
         session.up = True
         session.channels_machine = Channels(
-            ChannelConfig(session.responder, state.session_id, self.cfg.apps)
+            ChannelConfig(session.responder, state.session_id, self.apps)
         )
         session.channels = ChannelsState()
         session.errors_machine = ErrorReporter(state.session_id, session.responder)
@@ -1914,6 +1946,59 @@ class StationRuntime:
     def register_application(self, app: ProfileRef, handler: RecordHandler) -> None:
         """Every complete record on a channel of ``app`` goes to ``handler`` (spec 7.5)."""
         self._applications[app] = handler
+
+    def serve(self, support: AppSupport, handler: RecordHandler) -> None:
+        """From now on this station serves the application ``support``, in the sessions that
+        are open too: it accepts the channels that a peer opens for it, and may open some
+        itself (decision 0168)."""
+        others = tuple(a for a in self.apps if a.app != support.app)
+        self._serve_only((*others, support))
+        self.register_application(support.app, handler)
+
+    def withdraw(self, app: ProfileRef) -> None:
+        """This station no longer serves ``app``: a new channel for it is refused, and its
+        channels close. Their records end as with every channel that closes (spec 7.1)."""
+        self._serve_only(tuple(a for a in self.apps if a.app != app))
+        for session in self.sessions.values():
+            for channel in () if session.channels is None else session.channels.of(app):
+                self._post(("channels", session.key), CloseChannel(channel.number))
+        self._drain()
+        self._applications.pop(app, None)
+
+    def _serve_only(self, apps: tuple[AppSupport, ...]) -> None:
+        self.apps = apps
+        for session in self.sessions.values():
+            if session.channels_machine is not None:
+                config = replace(session.channels_machine.config, apps=apps)
+                session.channels_machine = Channels(config)
+
+    def open_channel(self, key: int, app: ProfileRef) -> int | None:
+        """A channel of ``app`` in the session ``key``: the one that is there, open or being
+        opened, or else a new one that the peer is asked for. Returns its number, or None if
+        none can be asked for: ``app`` is not served here, the session is not connected or is
+        about to move, or it has no channel free. ``on_channel`` tells the peer's answer.
+
+        Not from inside the runtime's own event handling, as for send_record."""
+        if self._draining:
+            raise RuntimeError("open_channel called from inside an event handler; schedule it")
+        session = self.sessions.get(key)
+        if session is None or session.channels is None or session.quiescing is not None:
+            return None
+        if session.state.phase is not Phase.CONNECTED:
+            return None
+        if not session.channels.of(app):
+            self._post(("channels", key), OpenChannel(app))
+            self._drain()
+        return next((c.number for c in session.channels.of(app)), None)
+
+    def close_channel(self, key: int, channel: int) -> None:
+        """Closes a channel of the session ``key``; its records end as spec 7.1 says."""
+        self._post(("channels", key), CloseChannel(channel))
+        self._drain()
+
+    def on_channel(self, listener: Callable[[ChannelChange], None]) -> None:
+        """``listener`` hears of every channel that opens, is refused or closes."""
+        self._channel_listeners.append(listener)
 
     def _deliver(self, key: int, record: RecordComplete) -> None:
         session = self.sessions.get(key)

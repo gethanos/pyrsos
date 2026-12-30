@@ -108,6 +108,15 @@ class ChannelsState:
     def open_numbers(self) -> list[int]:
         return sorted(n for n, c in self.channels.items() if c.phase is ChannelPhase.OPEN)
 
+    def of(self, app: ProfileRef) -> list[Channel]:
+        """The channels of ``app`` that are open, then those this station is opening."""
+        return [
+            self.channels[n]
+            for phase in (ChannelPhase.OPEN, ChannelPhase.OPENING)
+            for n in sorted(self.channels)
+            if self.channels[n].app == app and self.channels[n].phase is phase
+        ]
+
     def _with(self, channel: Channel) -> ChannelsState:
         return replace(self, channels=MappingProxyType({**self.channels, channel.number: channel}))
 
@@ -237,7 +246,8 @@ class Channels:
             own, peer = (req.params, res.params) if ours else (res.params, req.params)
             channel = Channel(number, req.app, ChannelPhase.OPEN, ours, own, peer)
             new = new._with(channel)
-            if ours and (support is None or not _understood(res.params, support)):
+            # An application may have been withdrawn since the channel was asked for or accepted.
+            if support is None or (ours and not _understood(res.params, support)):
                 step = self._close(new, number, ChannelCloseReason.APPLICATION_ERROR)
                 new, actions = step.state, [*actions, *step.actions]
             else:
