@@ -5,7 +5,8 @@
 
 Each station has its own store, runtime, Pyrsos-IM and web interface on its own
 port (http://127.0.0.1:8081 and :8082 by default). The simulator runs in real
-time; nothing is transmitted and no radio is used. On start the demo prints a
+time; nothing is transmitted and no radio is used. An example app, a weather report, is on
+at both. On start the demo prints a
 sign-in token for each station's operator; open both addresses in two browser
 windows and talk from one to the other.
 """
@@ -16,6 +17,7 @@ import argparse
 import asyncio
 import secrets
 from dataclasses import dataclass
+from importlib import resources
 from pathlib import Path
 
 from pyrsos.codec import ProfileRef
@@ -24,6 +26,7 @@ from pyrsos.codec.tlv import LinkProfiles
 from pyrsos.demo.simstation import RuntimeStation, runtime_station
 from pyrsos.gateway.api.app import MAX_BODY, Gateway, create_app
 from pyrsos.gateway.api.auth import new_token, token_hash
+from pyrsos.gateway.appfile import read_app
 from pyrsos.gateway.apps import Apps
 from pyrsos.gateway.clock import SystemClock
 from pyrsos.gateway.config import GatewayConfig, RadioConfig
@@ -80,6 +83,17 @@ def reset(data: Path) -> int:
     return removed
 
 
+def add_example(apps: Apps, new: bool) -> None:
+    """The example app: on in a ``new`` store, and brought up to date in one that has it. An
+    operator who removed it does not get it again."""
+    file = read_app(resources.files("pyrsos.demo").joinpath("weather-report.html").read_bytes())
+    here = next((a for a in apps.all() if a.identity == file.identity), None)
+    if here is None and new:
+        apps.turn(apps.add(file).id, True)
+    elif here is not None and here.release != file.release and not here.records:
+        apps.add(file, update=True)
+
+
 def build(
     data: Path, seed: int, loss: float, utc_s: int | None = None
 ) -> tuple[Simulation, list[DemoStation]]:
@@ -91,6 +105,7 @@ def build(
     version, commit = build_info()
     stations = []
     for call in CALLS:
+        new = not store_files(data, call)[0].is_file()
         store = Store(data / f"{call.lower()}.sqlite3")
         # The warm-up below moves the simulated clocks on by WARM_UP_MS at once, so
         # they start that much in the past and show real time after it.
@@ -105,6 +120,7 @@ def build(
         im = ImService(runtime, store)
         events = EventBus(runtime.clock.utc_s, monotonic_ms=runtime.clock.monotonic_ms)
         apps = Apps(runtime, store)
+        add_example(apps, new)
         events.attach(runtime, im, apps=apps)
         adapter_station.port.on_link = events.link_metrics
         adapter_station.port.on_metrics = events.adapter_metrics

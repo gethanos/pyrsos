@@ -68,7 +68,10 @@ def test_two_stations_use_an_app(demo: Any) -> None:
             sign_in(page, at)
             assert page.is_visible("#app") and page.is_hidden("#apps")
             page.click("#appstab")
-            assert page.is_hidden("#app") and page.is_visible("#noapps")
+            assert page.is_hidden("#app")
+            page.click("#applist button:has-text('Remove')")  # the demo's example
+            page.click("#appyes")
+            page.locator("#noapps").wait_for(timeout=10_000)
         add_app(a, {"name": "x.html", "mimeType": "text/html", "buffer": b"<p>no app"})
         a.locator("#apperror", has_text="This file is not an app").wait_for(timeout=10_000)
         for page in (a, b):
@@ -152,6 +155,45 @@ def test_two_stations_use_an_app(demo: Any) -> None:
     assert errors == []
 
 
+@pytest.mark.timeout(240)
+def test_the_demo_has_a_weather_report(demo: Any) -> None:
+    port, _ = demo
+    errors: list[str] = []
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a, b = browser.new_page(), browser.new_context(locale="el").new_page()
+        for page, at in ((a, port), (b, port + 1)):
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            sign_in(page, at)
+            page.click("#appstab")
+            assert page.is_checked("#applist input")
+            page.click("#applist li button")
+        app, greek = (page.frame_locator("#appframe iframe") for page in (a, b))
+        app.get_by_text("No session is open.").wait_for(timeout=10_000)
+        greek.get_by_text("Αποστολή αναφοράς").wait_for(timeout=10_000)
+        a.click("#imtab")
+        a.locator("#stations li", has_text="DEMO2").wait_for(timeout=60_000)
+        a.fill("#connectpeer", "demo2")
+        a.click("#connectform button")
+        a.locator("#stations li", has_text="Connected").wait_for(timeout=60_000)
+        a.click("#appstab")
+        app.locator("#to option").wait_for(state="attached", timeout=10_000)
+        app.locator("#send").click()
+        assert app.locator("#sent li").count() == 0  # it asks for the temperature
+        app.locator("#temperature").fill("21.5")
+        app.locator("#remark").fill("Αίθριος <b>")
+        app.locator("#send").click()
+        app.get_by_text("DEMO2: stored at the other station").wait_for(timeout=60_000)
+        greek.get_by_text("21.5 °C, Αίθριος <b>").wait_for(timeout=10_000)
+        b.click("#appclose")
+        b.wait_for_timeout(1_500)
+        assert "νέο μήνυμα" not in b.inner_text("#applist")
+        b.click("#applist li button")
+        greek.get_by_text("21.5 °C, Αίθριος <b>").wait_for(timeout=10_000)  # it was kept
+        browser.close()
+    assert errors == []
+
+
 @pytest.fixture
 def outside() -> Iterator[tuple[int, str, set[str]]]:
     """The rest of the world: an HTTP server and a UDP port, and what reached them. ``/open``
@@ -215,7 +257,7 @@ def test_an_app_does_not_get_out_of_its_box(demo: Any, outside: Any) -> None:
         a = browser.new_page()
         sign_in(a, port)
         add_app(a, app_file(escape(net, stun)))
-        a.click("#applist button:has-text('Open')")
+        a.click("#applist li:has-text('Notes') button:has-text('Open')")
         body = a.frame_locator("#appframe iframe").locator("body[data-said]")
         body.wait_for(timeout=15_000)
         said = json.loads(body.get_attribute("data-said"))

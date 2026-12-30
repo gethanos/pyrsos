@@ -12,7 +12,7 @@
 | 2 | Gateway: the apps and their data | 5 to 16, without the page | done |
 | 3 | Gateway: the box, and the apps on the page | 1 to 4, and what the page says and asks | done |
 | 4 | Gateway: the airtime | 17 to 23 | not begun |
-| 5 | An example app and a guide for developers | | not begun |
+| 5 | An example app and a guide for developers | | the example is done, the guide not begun |
 
 Until step 4 is made, only the demo has apps, where nothing is transmitted. A gateway with a radio answers `no_apps`.
 
@@ -159,6 +159,12 @@ The figures of points 17, 19 and 23 are first values, a matter of the gateway an
 - **An app cannot keep the gateway busy:** the page answers one question at a time, at most 20 a second, saves settings at most once a second, and
   refuses what an app asks while 50 questions wait.
 - The airtime left (point 3) comes with step 4.
+
+## Step 5, the example app
+
+`demo/weather-report.html` sends weather reports between two stations, and shows how an app marks what it sends (point 15), keeps what came before
+it says that it is finished, and takes the colours of the gateway's page and its language. It is on at both stations of the demo from the
+start. An operator who removes it does not get it again.
 
 ## Left for later
 

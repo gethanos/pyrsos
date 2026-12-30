@@ -2,6 +2,8 @@
 """The demo's two gateways, end to end through their APIs, in simulated time
 (T5.7; decision 0059). The browser test does the same through the interface."""
 
+import re
+from importlib import resources
 from pathlib import Path
 
 import pytest
@@ -9,6 +11,9 @@ from fastapi.testclient import TestClient
 
 from pyrsos.demo.__main__ import CALLS, WARM_UP_MS, build, main
 from pyrsos.gateway.api.app import create_app
+from pyrsos.gateway.appfile import read_app
+
+EXAMPLE = Path(str(resources.files("pyrsos.demo").joinpath("weather-report.html")))
 
 
 def test_two_gateways_talk_through_their_apis(tmp_path: Path) -> None:
@@ -172,3 +177,36 @@ def test_a_reopened_demo_never_reuses_a_message_uid(tmp_path: Path) -> None:
     assert sent.status_code == 202 and int(sent.json()["uid"], 16) != before
     for s in second:
         s.store.close()
+
+
+def test_the_example_app_is_there_from_the_start_until_it_is_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def apps() -> list[list[tuple[str, str, bool]]]:
+        _, stations = build(tmp_path, seed=1, loss=0.0)
+        found = [[(a.name, a.release, a.on) for a in s.store.apps()] for s in stations]
+        for s in stations:
+            s.store.close()
+        return found
+
+    release = read_app(EXAMPLE.read_bytes()).release
+    here = [("Weather report", release, True)]
+    assert apps() == [here, here]
+    _, (a, b) = build(tmp_path, seed=1, loss=0.0)
+    assert a.gateway.apps is not None and b.gateway.apps is not None
+    a.gateway.apps.remove(1)
+    b.gateway.apps.turn(1, False)
+    for s in (a, b):
+        s.store.close()
+    assert apps() == [[], [("Weather report", release, False)]]  # as the operator left it
+    text = EXAMPLE.read_text(encoding="utf-8").replace(f'"release": "{release}"', '"release": "9"')
+    (tmp_path / "weather-report.html").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(resources, "files", lambda package: tmp_path)
+    assert apps() == [[], [("Weather report", "9", False)]]
+
+
+def test_the_example_app_has_the_colours_of_the_page() -> None:
+    style = resources.files("pyrsos.gateway.ui").joinpath("app.css").read_text(encoding="utf-8")
+    named = re.compile(r"--[\w-]+:\s*(#[0-9a-f]+|rgba\([^)]+\))")
+    colours = named.findall(EXAMPLE.read_text(encoding="utf-8"))
+    assert len(colours) == 18 and set(colours) <= set(named.findall(style))
