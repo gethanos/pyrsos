@@ -175,4 +175,4 @@ These with the radio set to 10 W and the card at 3 percent. The check of the tra
 | Tune on 14.113, 7.116 and 3.606 MHz | 2.6 to 5.6 s. Once the tuner's command was answered with Hamlib's error -5 and PTT read keyed, which blocked transmitting until Recover (0159) |
 
 - The radio answers the frequency command before a tune with Hamlib's error -9 or -5 here too, and takes the frequency.
-- Nobody answered a call: no message has passed between two radios.
+- Nobody answered a call in this test, so no message was exchanged.

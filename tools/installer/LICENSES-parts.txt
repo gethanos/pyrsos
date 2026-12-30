@@ -1,4 +1,4 @@
-What Pyrsos-Setup.exe installs, and its licences (decision 0162)
+What the installer of Pyrsos installs, and its licences (decision 0162)
 
 - Pyrsos, under the GNU Affero General Public License, version 3 or later: LICENSE.txt. Its
   source is https://github.com/gethanos/pyrsos, at the commit that pyrsos-commit.txt names.

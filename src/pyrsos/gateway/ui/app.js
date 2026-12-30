@@ -398,7 +398,26 @@ async function showStatus() {
       return [dt, dd];
     }),
   );
+  $("endactions").hidden = !s.can_end;
   if (!$("status").open) $("status").showModal();
+}
+
+// A station that an icon started has no terminal to end it in (decision 0165).
+async function endPyrsos() {
+  const path = state.mode === "setup" ? "/api/v1/setup/end" : "/api/v1/end";
+  const result = await api("POST", path).catch(() => null);
+  if (!result || result.status !== 202) {
+    const said = result ? detail(result) : t("The gateway did not answer.");
+    $(state.mode === "setup" ? "setuperror" : "statusresult").textContent = said;
+    return;
+  }
+  if ($("status").open) $("status").close();
+  if (state.socket) state.socket.close();
+  state.socket = null;
+  state.mode = "ended";
+  hideAll();
+  for (const id of ["pausebutton", "newerpill"]) $(id).hidden = true;
+  $("ended").hidden = false;
 }
 
 // Advanced shows one thing at a time.
@@ -1662,7 +1681,7 @@ function setupDetail(result) {
 
 function hideAll() {
   $("language").disabled = false;
-  for (const id of ["login", "app", "nothere", "setup"]) $(id).hidden = true;
+  for (const id of ["login", "app", "nothere", "setup", "ended"]) $(id).hidden = true;
   for (const id of ["signout", "helpbutton", "statusbutton", "stopbutton", "transmit", "stream"]) $(id).hidden = true;
 }
 
@@ -1709,6 +1728,7 @@ async function showSetup() {
   named("Pyrsos gateway setup", "");
   $("setup").hidden = false;
   setup.options = opts.data;
+  $("setupend").hidden = !opts.data.can_end;
   setup.profiles = {};
   for (const p of profiles.status === 200 ? profiles.data : []) setup.profiles[p.id] = p;
   options($("ptt"), setup.options.ptt_methods.map((m) => [m, m.toUpperCase()]), "cat");
@@ -2183,6 +2203,8 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("stopbutton").addEventListener("click", stopTransmitting);
   $("recoverbutton").addEventListener("click", recoverTransmit);
+  $("endpyrsos").addEventListener("click", endPyrsos);
+  $("setupend").addEventListener("click", endPyrsos);
   $("cardbutton").addEventListener("click", useCard);
   $("band").addEventListener("change", chooseBand);
   $("tunebutton").addEventListener("click", tune);

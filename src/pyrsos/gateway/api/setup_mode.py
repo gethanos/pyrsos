@@ -58,7 +58,7 @@ from fastapi import (
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from pyrsos.gateway import packaged
+from pyrsos.gateway import ending, packaged
 from pyrsos.gateway.api.app import (
     CLOSE_TRY_AGAIN,
     SECURITY_HEADERS,
@@ -371,8 +371,20 @@ def create_setup_app(setup: SetupMode) -> FastAPI:
     @app.get("/api/v1/setup/options")
     async def options(_: Client = allowed) -> dict[str, Any]:
         """The PTT methods and CAT rates setup takes, so a front end offers no
-        other."""
-        return {"ptt_methods": list(PTT_METHODS), "serial_speeds": list(SERIAL_SPEEDS)}
+        other; and whether the page may end the program."""
+        return {
+            "ptt_methods": list(PTT_METHODS),
+            "serial_speeds": list(SERIAL_SPEEDS),
+            "can_end": ending.from_the_page(),
+        }
+
+    @app.post("/api/v1/setup/end", status_code=202)
+    async def end(_: Client = allowed) -> dict[str, str]:
+        """Ends a setup that an icon started, with nothing saved (decision 0165)."""
+        if not ending.from_the_page():
+            raise HTTPException(409, "not_from_an_icon")
+        ending.end_soon()
+        return {"state": "ending"}
 
     @app.get("/api/v1/setup/profiles")
     async def profiles(_: Client = allowed) -> list[dict[str, Any]]:

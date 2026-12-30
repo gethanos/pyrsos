@@ -289,6 +289,24 @@ def served(
         assert errors == []
 
 
+def test_setup_from_an_icon_can_be_ended_on_the_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyrsos.gateway import ending
+    from tests.unit.gateway.test_setup import found
+
+    ended: list[bool] = []
+    monkeypatch.setattr(ending, "end_soon", lambda: ended.append(True))
+    with served(tmp_path, found) as page:
+        assert page.is_hidden("#setupend")
+        ending.page_may_end()
+        page.reload()
+        page.click("#setupend")
+        page.locator("#ended").wait_for(timeout=10_000)
+        assert page.is_hidden("#setup") and ended == [True]
+    monkeypatch.setattr(ending, "_from_the_page", False)
+
+
 def test_setup_does_not_open_for_another_user(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

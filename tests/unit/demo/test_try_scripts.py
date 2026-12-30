@@ -224,21 +224,73 @@ def test_a_station_file_named_relatively_is_named_from_where_the_line_runs(
     assert f"pyrsos.gateway {here / 'mine.toml'}" in done.stdout
 
 
-@linux_sh
-def test_station_without_hamlib_stops_before_anything_is_installed(
-    world: dict[str, Path], tmp_path: Path
-) -> None:
-    # Only what the script looks with before it fails: no rigctld on the path.
-    bare = tmp_path / "bare"
-    bare.mkdir()
-    for tool in ("uname", "id"):
+def bare(world: dict[str, Path]) -> Path:
+    """A folder with the tools the script uses, and a sudo that notes what it is asked and
+    installs a rigctld and a git that do nothing; no Hamlib and no git but these."""
+    folder = world["home"] / "bare"
+    folder.mkdir()
+    for tool in ("sh", "uname", "cat", "ln"):
         found = shutil.which(tool)
         assert found is not None
-        (bare / tool).symlink_to(found)
-    done = run_sh(world, "station", path=str(bare))
-    assert done.returncode != 0
-    assert "Hamlib is needed" in done.stderr and "libhamlib-utils" in done.stderr
+        (folder / tool).symlink_to(found)
+    (folder / "uv").symlink_to(world["bin"] / "uv")
+    write_program(
+        folder / "id", "case $1 in -u) echo 1000;; -nG) echo a dialout;; *) echo me;; esac"
+    )
+    real = shutil.which("git")
+    write_program(
+        folder / "sudo",
+        f'echo "$*" >> {world["home"]}/asked; cat; [ ! -e {world["home"]}/refused ] || exit 1\n'
+        'case "$*" in *update*) exit 1 ;; esac\n'
+        f"ln -sf {real} {folder}/git; ln -sf {folder}/uv {folder}/rigctld",
+    )
+    return folder
+
+
+def write_program(path: Path, text: str) -> None:
+    path.write_text(f"#!/bin/sh\n{text}\n", encoding="utf-8")
+    path.chmod(0o755)
+
+
+INSTALLS = {
+    "apt-get": ["apt-get update -q", "apt-get install -y -q git libhamlib-utils"],
+    "dnf": ["dnf install -y git hamlib"],
+    "pacman": ["pacman -S --needed --noconfirm git hamlib"],
+}
+
+
+@linux_sh
+@pytest.mark.parametrize("manager", INSTALLS)
+def test_station_gets_what_is_missing_from_the_distribution(
+    world: dict[str, Path], manager: str
+) -> None:
+    folder = bare(world)
+    write_program(folder / manager, "exit 0")
+    done = run_sh(world, "station", path=str(folder))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (world["home"] / "asked").read_text().splitlines() == INSTALLS[manager]
+    assert f"sudo {INSTALLS[manager][-1]}" in done.stdout  # said before it is done
+    assert (world["clone"] / "b.txt").exists()
+    (world["home"] / "asked").unlink()
+    assert run_sh(world, "station", path=str(folder)).returncode == 0
+    assert not (world["home"] / "asked").exists()  # everything is there: no password
+
+
+@linux_sh
+def test_the_demo_wants_no_hamlib_and_a_refusal_stops_it(world: dict[str, Path]) -> None:
+    folder = bare(world)
+    write_program(folder / "dnf", "exit 0")
+    (world["home"] / "refused").touch()
+    done = run_sh(world, path=str(folder))
+    assert done.returncode != 0 and "could not be installed" in done.stderr
+    assert (world["home"] / "asked").read_text() == "dnf install -y git\n"
     assert not (world["clone"] / "b.txt").exists()  # nothing pulled
+
+
+@linux_sh
+def test_without_a_known_package_manager_it_says_what_is_missing(world: dict[str, Path]) -> None:
+    done = run_sh(world, "station", path=str(bare(world)))
+    assert done.returncode != 0 and "this needs git hamlib" in done.stderr
 
 
 def with_hamlib(world: dict[str, Path]) -> str:

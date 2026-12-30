@@ -1,0 +1,31 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Pyrsos in a terminal (decision 0166).
+set -eu
+
+python="/opt/pyrsos/python/bin/python3 -I -m"
+station="${PYRSOS_STATION:-$HOME/pyrsos-station.toml}"
+
+what="${1:-station}"
+[ $# = 0 ] || shift
+case "$what" in
+    station) exec $python pyrsos.gateway "$station" "$@" ;;
+    demo) exec $python pyrsos.demo "$@" ;;
+    setup) exec $python pyrsos.gateway.setup "$station" "$@" ;;
+    levels) exec $python pyrsos.gateway.set_levels "$station" "$@" ;;
+    ptt-test) exec $python pyrsos.gateway.ptt_test "$station" "$@" ;;
+    report) exec $python pyrsos.gateway.report "$station" "$@" ;;
+    tokens) exec $python pyrsos.gateway.tokens "$station" "$@" ;;
+esac
+cat <<'END'
+pyrsos              the station: open the address it prints, Ctrl+C ends it
+pyrsos demo         two stations on this computer, without a radio
+pyrsos setup        set the station up in the terminal
+pyrsos levels       find the transmit level. It transmits
+pyrsos ptt-test     test PTT for 2 s. It transmits
+pyrsos report       pack the record of the station into a file
+pyrsos tokens       the tokens of other devices
+
+The station file is ~/pyrsos-station.toml; PYRSOS_STATION names another one.
+END
+case "$what" in help | -h | --help) ;; *) exit 2 ;; esac

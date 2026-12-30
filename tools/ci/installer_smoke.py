@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Installs Pyrsos on Windows as an operator would and uses it (decision 0162).
 
-    python tools/ci/installer_smoke.py Pyrsos-Setup.exe
+    python tools/ci/installer_smoke.py INSTALLER.exe
 
 The installation is silent. Then the icon's program starts the station, which has no file
 yet, and its page is there; a second start ends by itself; the installer refuses while it

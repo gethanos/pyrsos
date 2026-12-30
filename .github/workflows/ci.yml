@@ -222,6 +222,15 @@ jobs:
           PYRSOS_DIR: ${{ runner.temp }}/try
           PYRSOS_NO_START: "1"
         run: sh tools/try.sh
+      - name: The one-line setup of a station, and the Hamlib it installs (tools/try.sh)
+        if: runner.os != 'Windows'
+        env:
+          PYRSOS_DIR: ${{ runner.temp }}/try
+          PYRSOS_NO_START: "1"
+        run: |
+          if command -v rigctld; then exit 1; fi
+          sh -s station < tools/try.sh
+          rigctl --version
       - name: The one-line setup in Windows PowerShell 5.1 (tools/try.ps1)
         if: runner.os == 'Windows'
         env:
@@ -356,7 +365,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Pyrsos-Setup
-          path: ${{ runner.temp }}/dist/Pyrsos-Setup.exe
+          path: ${{ runner.temp }}/dist/Pyrsos-Setup-*.exe
           retention-days: 14
 
   installed:
@@ -372,12 +381,56 @@ jobs:
         with:
           name: Pyrsos-Setup
           path: ${{ runner.temp }}
-      - run: python tools/ci/installer_smoke.py "$env:RUNNER_TEMP\Pyrsos-Setup.exe"
+      - run: python tools/ci/installer_smoke.py (Get-Item "$env:RUNNER_TEMP\Pyrsos-Setup-*.exe").FullName
+
+  packages:
+    name: "16 The packages for Debian"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+      - run: uv run --no-project python -m tools.installer.deb --to "$RUNNER_TEMP/dist"
+        env:
+          UV_LOCKED: "false" # the script names --locked itself, where there is a project
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pyrsos-deb
+          path: ${{ runner.temp }}/dist/pyrsos_*.deb
+          retention-days: 14
+
+  packages-installed:
+    name: "16 The packages on ${{ matrix.architecture }}"
+    needs: packages
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, architecture: amd64 }
+          - { os: ubuntu-24.04-arm, architecture: arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pyrsos-deb
+          path: ${{ runner.temp }}
+      - run: sudo apt-get update
+      - run: python3 tools/ci/deb_smoke.py "$RUNNER_TEMP"/pyrsos_*_"$ARCHITECTURE".deb
+        env:
+          ARCHITECTURE: ${{ matrix.architecture }}
 
   gates:
     name: CI gates
     if: always()
-    needs: [lint, types, imports, vectors, tests, dco, rust, gateway-extra, demo, browser, modem, modem-library, installer, installed]
+    needs: [lint, types, imports, vectors, tests, dco, rust, gateway-extra, demo, browser, modem, modem-library, installer, installed, packages, packages-installed]
     runs-on: ubuntu-24.04
     steps:
       - name: All gates green

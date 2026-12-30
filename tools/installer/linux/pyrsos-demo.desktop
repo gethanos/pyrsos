@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pyrsos demo
+Name[el]=Επίδειξη του Pyrsos
+Comment=Two stations on this computer, without a radio
+Comment[el]=Δύο σταθμοί σε αυτόν τον υπολογιστή, χωρίς ασύρματο
+Exec=/opt/pyrsos/python/bin/python3 -I -m pyrsos.start_menu demo
+Icon=pyrsos
+Terminal=false
+StartupNotify=false
+Categories=Network;HamRadio;

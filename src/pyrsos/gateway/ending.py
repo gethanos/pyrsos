@@ -13,6 +13,24 @@ from collections.abc import Callable, Iterator
 from functools import cache
 from typing import Any
 
+_from_the_page = False  # whether the page may end the program
+
+
+def page_may_end() -> None:
+    """The program was started by an icon, so that no terminal is there to end it in."""
+    global _from_the_page
+    _from_the_page = True
+
+
+def from_the_page() -> bool:
+    return _from_the_page
+
+
+def end_soon() -> None:
+    """As Ctrl-C would, once the page has its answer."""
+    asyncio.get_running_loop().call_later(0.3, signal.raise_signal, signal.SIGINT)
+
+
 CLOSED, LOGGED_OFF, SHUT_DOWN = 2, 5, 6  # what Windows tells a program in a console
 
 
@@ -81,4 +99,4 @@ def _watch_the_console() -> Any:
     return handler  # kept for as long as the program runs
 
 
-__all__ = ["on_signal"]
+__all__ = ["end_soon", "from_the_page", "on_signal", "page_may_end"]

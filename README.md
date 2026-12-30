@@ -39,30 +39,38 @@ stations and the radio in this picture are simulated.*
 
 ### Windows 10 or 11
 
-1. Run `Pyrsos-Setup.exe` from the [releases](https://github.com/gethanos/pyrsos/releases). *The next release is the first that has it
+1. Download the `.exe` file from the [releases](https://github.com/gethanos/pyrsos/releases) and run it. *The next release is the first that has it
    ([until then](TESTING.md#the-installer-before-a-release)).*
 2. Start **Pyrsos** from the Start menu. Its page opens in the browser.
 3. Choose your radio, enter your callsign and press **Set up**.
 
-### Linux, also on a Raspberry Pi
+### Debian, Ubuntu or Raspberry Pi OS
 
-1. Install [Hamlib](https://hamlib.github.io/): `sudo apt install libhamlib-utils` on Debian, Ubuntu and Raspberry Pi OS,
-   `sudo dnf install hamlib` on Fedora, `sudo pacman -S hamlib` on Arch.
-2. Run this line in a terminal, and open the address it prints:
+1. Download the `.deb` file from the [releases](https://github.com/gethanos/pyrsos/releases), `amd64` for a PC or `arm64` for a Raspberry
+   Pi, and install it in its folder with `sudo apt install ./pyrsos_*.deb`. *The next release is the first that has it
+   ([until then](TESTING.md#the-packages-before-a-release)).*
+2. Start **Pyrsos** from the menu of programs, or type `pyrsos` in a terminal and open the address it prints.
+3. Choose your radio, enter your callsign and press **Set up**.
+
+### Other Linux
+
+1. Run this line in a terminal. It installs everything it needs, [Hamlib](https://hamlib.github.io/) too, and may ask for your
+   password:
 
    ```bash
    curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh -s station
    ```
 
+2. Open the address it prints.
 3. Choose your radio, enter your callsign and press **Set up**.
 
-The modem comes with Pyrsos, on both. [TESTING.md](TESTING.md) has the first steps on the page, a contact between two stations,
+The modem comes with Pyrsos. [TESTING.md](TESTING.md) has the first steps on the page, a contact between two stations,
 and how to send what happened.
 
 ### Without a radio
 
-The demo runs two stations on your computer, and nothing is transmitted. On Windows it is **Pyrsos demo** in the Start menu. On Linux or
-macOS:
+The demo runs two stations on your computer, and nothing is transmitted. It is **Pyrsos demo** in the menu. On other
+Linux systems and macOS:
 
 ```bash
 curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh
@@ -82,24 +90,23 @@ uv run python -m pyrsos.gateway ~/pyrsos-station.toml     # a station with a rea
 ## Where it stands
 
 The latest release is [0.3.0](docs/releases/v0.3.0.md), experimental: the first with a modem, next to
-a real radio on Linux. The next one brings a station on Windows, with an installer.
+a real radio on Linux. The next one brings a station on Windows, with an installer, and packages for Debian.
 
 | | |
 | --- | --- |
 | **Protocol** | Sessions, reliable records, datagrams, flow control and recovery work, tested over thousands of simulated runs. Two independent codecs, in Python and Rust, agree on every golden vector |
 | **Pyrsos-IM** | Messaging between two gateways, with a web interface in English and Greek and an API. The operator answers calls, or lets the station do it, and can let it send a beacon now and then, so that others see it is there. Each message is stored once, across lost links and restarts |
 | **Station setup** | In the browser or a terminal, on Linux and on Windows: choose the radio, enter the callsign, press **Set up**. 23 radio profiles, and any other radio Hamlib supports by hand. Verified on hardware so far: the [Xiegu G90](docs/radios/xiegu-g90.md) |
-| **First modem** | [Pyrsos-DATAC](docs/profiles/pyrsos-datac.md), an open modem built on the codec2 data waveforms, with short bursts for calls and acknowledgements and a narrow signal of 300 Hz for bands such as 30 m. Its definition is registered as the first Pyrsos link profile. Two gateways exchange messages through it in simulation, and calls from a real radio were decoded by a receiver near its antenna. Not tested over a distance |
+| **First modem** | [Pyrsos-DATAC](docs/profiles/pyrsos-datac.md), an open modem built on the codec2 data waveforms, with short bursts for calls and acknowledgements and a narrow signal of 300 Hz for bands such as 30 m. Its definition is registered as the first Pyrsos link profile. Two gateways exchange messages through it in simulation, and calls from a real radio were decoded by a receiver near its antenna. Its field tests are under way |
 | **At the radio** | The gateway controls PTT and checks its release, pauses while the dial is elsewhere, and has Tune, Pause, Stop and Recover on its page. On the G90 with PTT by RTS, the radio returned to receive after a lost sound card, a pulled USB cable and a killed gateway. With PTT by CAT, a killed gateway left it transmitting until it was switched off: use RTS or DTR where the cable can |
 | **Many stations** | Twelve busy stations on one calling frequency, each pair moving to a frequency of its own: 99.8% of the records are accepted on steady paths and 99.4% on fading ones, in simulation; without a move, 91.2% and 83.7% ([report](docs/reports/m7-many-stations.md)) |
 
-**Next:** a message between two real radios. The [task
+**Next:** contacts between real stations, over real paths. The [task
 plan](docs/guide/pyrsos-guide-v1.0.md#8-task-plan) has the details, and the [decision
 notes](docs/decisions/) the reasons.
 
-> ⚠️ **Not field-tested yet.** No message has passed between two real radios. Until field testing is
-> complete, use on the air is for testing, and no message should depend on it. Operators use it at
-> their own responsibility.
+> ⚠️ **Field tests are under way.** Until they are complete, use on the air is for testing, and no
+> message should depend on it. Operators use it at their own responsibility.
 
 ## Documents
 

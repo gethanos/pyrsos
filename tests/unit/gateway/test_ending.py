@@ -73,3 +73,14 @@ def test_the_console_ends_whoever_runs_last(monkeypatch: pytest.MonkeyPatch) -> 
     assert ending._console_ends(ending.CLOSED) and told == ["b", "waits"]
     ending._closing.clear()
     assert not ending._console_ends(ending.CLOSED)  # nobody runs: Windows ends the program
+
+
+def test_what_the_page_asks_ends_the_gateway_as_ctrl_c_does() -> None:
+    async def go() -> None:
+        ended = asyncio.Event()
+        with ending.on_signal(ended):
+            ending.end_soon()
+            assert not ended.is_set()  # the page gets its answer first
+            await asyncio.wait_for(ended.wait(), 5)
+
+    asyncio.run(go())

@@ -3,8 +3,8 @@
 
 The values mirror docs/registry/link-profiles.toml, and tests check that they
 agree with it, with the document and with the waveform. The profile is registered
-(decision 0142), and its version 1 is settled with the field tests. It is not
-tested on RF: until field testing is complete, its use there is for testing.
+(decision 0142), and its version 1 is settled with the field tests. Until
+they are complete, its use on the air is for testing.
 """
 
 from dataclasses import dataclass

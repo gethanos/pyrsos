@@ -787,6 +787,36 @@ def test_the_operator_sends_a_call_anyway(demo) -> None:  # type: ignore[no-unty
         browser.close()
 
 
+def test_the_page_ends_a_station_that_an_icon_started(demo) -> None:  # type: ignore[no-untyped-def]
+    port, _ = demo
+    asked: list[str] = []
+
+    def end(route: Any) -> None:
+        asked.append(route.request.method)
+        route.fulfill(status=202, json={"state": "ending"})
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        page = browser.new_page()
+        sign_in(page, port)
+        page.click("#statusbutton")
+        page.locator("#status[open]").wait_for(timeout=10_000)
+        assert page.is_hidden("#endpyrsos")  # this demo has a terminal
+        page.route(
+            "**/api/v1/status",
+            lambda route: route.fulfill(json={**route.fetch().json(), "can_end": True}),
+        )
+        page.route("**/api/v1/end", end)
+        page.click("#statusclose")
+        page.click("#statusbutton")
+        page.click("#endpyrsos")
+        page.locator("#ended").wait_for(timeout=10_000)
+        page.wait_for_timeout(1_500)  # it does not try to come back
+        assert page.is_visible("#ended") and page.is_hidden("#app") and page.is_hidden("#stream")
+        assert asked == ["POST"]
+        browser.close()
+
+
 def test_the_page_says_how_this_pyrsos_is_updated(demo) -> None:  # type: ignore[no-untyped-def]
     # A line for the terminal, or the new installer where one put it there (decision 0162).
     port, _ = demo
