@@ -700,7 +700,7 @@ What M5 built around the runtime, each part with the decision that records it:
 | `apps/im/` | Pyrsos-IM codec, calling frequencies, inbox and outbox: the UID stored before any send, states as spec 10.4, one conditional update per change | 0049, 0051, 0064, 0132 |
 | `gateway/im.py` | Joins inbox, outbox, runtime and store; sends through the scheduler, never from inside the runtime's event handling | 0051, 0063 |
 | `gateway/api/` | REST API: bearer tokens, roles, idempotency keys, rate limits, localhost unless opened to the local network, TLS beyond it; no token on the gateway's own computer | 0054, 0055, 0145, 0146 |
-| `gateway/apps.py`, `appfile.py`, `api/apps.py` | Apps that an operator adds: the file that names one, its records and settings in the store, sending over a channel of its own, and the endpoints. In the demo only so far | 0168 |
+| `gateway/apps.py`, `appfile.py`, `appbox.py`, `api/apps.py`, `ui/apps.js` | Apps that an operator adds: the file that names one, its records and settings in the store, sending over a channel of its own, the endpoints, the box it runs in and its place on the page. In the demo only so far | 0168 |
 | `gateway/network.py` | Where the gateway listens: its own computer, or the local network by the operator's choice, which starts the listening again and not the radio | 0146 |
 | `transport/sequence.py` | The numbers of a station's discovery frames, kept over a restart | 0161 |
 | `recent.py` | Lists of what happened lately, for operators and tests, with an upper limit | 0156 |

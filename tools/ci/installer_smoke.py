@@ -19,7 +19,6 @@ import sys
 import time
 import urllib.request
 from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +26,9 @@ PLACE = Path(os.environ.get("LOCALAPPDATA", ""), "Programs", "Pyrsos")
 PYTHON = PLACE / "python" / "python.exe"
 LOG = Path(os.environ.get("LOCALAPPDATA", ""), "Pyrsos", "station.log")
 WM_CLOSE, WM_COMMAND = 0x10, 0x111
-NEXT_BUTTON = 1
+NEXT_BUTTON, RETRY_BUTTON = 1, 4
+WM_GETTEXT, IF_NOT_HUNG = 0x0D, 2
+FIRST_CHILD, NEXT_SIBLING = 5, 2
 USER = ctypes.WinDLL("user32")  # type: ignore[attr-defined,unused-ignore]
 ICONS = Path(os.environ.get("APPDATA", ""), "Microsoft/Windows/Start Menu/Programs/Pyrsos")
 PARTS = """
@@ -87,20 +88,61 @@ def ended(program: subprocess.Popen[bytes]) -> bool:
         return False
 
 
-def next_is_there(page: int) -> bool:
-    return bool(USER.IsWindowEnabled(USER.GetDlgItem(page, NEXT_BUTTON)))
+def windows_of(program: subprocess.Popen[bytes]) -> list[int]:
+    """The windows of ``program`` that a user could use now. By their process and not by their
+    title: that of the installer changes from page to page."""
+    found: list[int] = []
+
+    def one(window: int, _: int) -> bool:
+        owner = ctypes.c_ulong()
+        USER.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        usable = USER.IsWindowVisible(window) and USER.IsWindowEnabled(window)
+        if owner.value == program.pid and usable:
+            found.append(window)
+        return True
+
+    kind = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)  # type: ignore[attr-defined,unused-ignore]
+    USER.EnumWindows(kind(one), 0)
+    return found
+
+
+def says(window: int) -> str:
+    """The title of a window and what stands on it, for the log."""
+    found = [window]
+    child = USER.GetWindow(window, FIRST_CHILD)
+    while child:
+        found.append(child)
+        child = USER.GetWindow(child, NEXT_SIBLING)
+    texts = []
+    for part in found:
+        text, length = ctypes.create_unicode_buffer(500), ctypes.c_size_t()
+        USER.SendMessageTimeoutW(
+            part, WM_GETTEXT, len(text), text, IF_NOT_HUNG, 1_000, ctypes.byref(length)
+        )
+        texts.append(text.value.strip())
+    return " | ".join(filter(None, texts)) or "a window without a text"
 
 
 def by_hand(installer: str) -> bool:
-    """Through the installer's pages: Install, then Finish with its box ticked."""
-    with subprocess.Popen([installer]) as program:
-        for _ in range(2):
-            page = within(60, lambda: USER.FindWindowW("#32770", "Pyrsos Setup"))
-            time.sleep(2)  # the page has just changed
-            if not page or not within(120, partial(next_is_there, page)):
-                return False
-            USER.PostMessageW(page, WM_COMMAND, NEXT_BUTTON, 0)
-        return program.wait(20) == 0
+    """Through the installer's pages: Install, then Finish with its box ticked. A question on
+    the way gets Retry. The log has what was pressed on, and what was there at the end."""
+    program = subprocess.Popen([installer])
+    try:
+        for _ in range(90):  # 3 minutes
+            time.sleep(2)  # a page that has just changed loses what is pressed
+            if program.poll() is not None:
+                return program.returncode == 0
+            for window in windows_of(program):
+                for button in (NEXT_BUTTON, RETRY_BUTTON):
+                    if USER.IsWindowEnabled(USER.GetDlgItem(window, button)):
+                        print("  pressed on:", says(window), flush=True)
+                        USER.PostMessageW(window, WM_COMMAND, button, 0)
+                        break
+        print("  still there:", *map(says, windows_of(program)), sep="\n    ", flush=True)
+        return False
+    finally:
+        program.kill()  # one that is still there would keep this waiting without end
+        program.wait()
 
 
 def main() -> int:

@@ -1,0 +1,247 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- An example app for the Pyrsos gateway: stations exchange weather reports. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weather report</title>
+<script type="application/json" id="pyrsos-app">
+{
+  "name": "Weather report",
+  "release": "0.2",
+  "author": "SV1TEU",
+  "licence": "AGPL-3.0-or-later",
+  "profile": "0xBA52",
+  "version": 1,
+  "identity": "2e60514053d6cf6b"
+}
+</script>
+<style>
+  /* The colours of the gateway's page, dark and light. */
+  :root {
+    --back: #0f1b38; --field: #0a1330; --accent: #f2a33a; --on-accent: #1a1205; --good: #66d4e3;
+    --bad: #e8662f; --text: #ece5d3; --muted: #a8b0c4; --line: rgba(236,229,211,.14);
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --back: #e7ecf4; --field: #f4f6fa; --accent: #b9620b; --on-accent: #fff; --good: #0f7d8c;
+      --bad: #b8431a; --text: #16203d; --muted: #4b5672; --line: rgba(22,32,61,.16);
+      color-scheme: light;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.5 "IBM Plex Sans", system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 20px; background: var(--back); color: var(--text); }
+  h2 { font: 400 22px "Source Serif 4", Georgia, serif; margin: 28px 0 10px; }
+  h2:first-child { margin-top: 0; }
+  form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  label { display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
+  input, select { font: inherit; font-size: 16px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; min-width: 0; }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  button { font: 500 15px "IBM Plex Sans", system-ui, sans-serif; color: var(--on-accent); background: var(--accent); border: 0; border-radius: 10px; padding: 10px 16px; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .wide { grid-column: 1 / -1; }
+  #note { color: var(--muted); font-size: 14px; }
+  #note:empty { display: none; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  li { padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; }
+  li small { display: block; color: var(--muted); font-size: 13px; }
+  li.accepted small { color: var(--good); }
+  li.not_sent small, li.delivery_unknown small { color: var(--bad); }
+  .none { color: var(--muted); font-size: 14px; margin: 0; }
+  ul:not(:empty) + .none { display: none; }
+</style>
+</head>
+<body>
+<h2>Send a report</h2>
+<form id="form">
+  <label>To <select id="to" required></select></label>
+  <label>Temperature, °C <input id="temperature" type="number" step="0.1" min="-90" max="60" required></label>
+  <label>Pressure, hPa <input id="pressure" type="number" min="850" max="1090"></label>
+  <label>Wind, km/h <input id="wind" type="number" min="0" max="400"></label>
+  <label class="wide">Remark <input id="remark" maxlength="100"></label>
+  <button class="wide" id="send" type="button" disabled>Send</button>
+</form>
+<p id="note" role="status">Open this file in the Apps area of a Pyrsos gateway.</p>
+
+<h2>Sent</h2>
+<ul id="sent"></ul>
+<p class="none">Nothing yet.</p>
+<h2>Received</h2>
+<ul id="received"></ul>
+<p class="none">Nothing yet.</p>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+// ---- The page's language, which the gateway tells: what is not here stays in English.
+const TEXTS = { el: {
+  "Send a report": "Αποστολή αναφοράς", "To": "Προς", "Temperature, °C": "Θερμοκρασία, °C",
+  "Pressure, hPa": "Πίεση, hPa", "Wind, km/h": "Άνεμος, km/h", "Remark": "Παρατήρηση", "Send": "Αποστολή",
+  "Sent": "Απεσταλμένες", "Received": "Ληφθείσες", "Nothing yet.": "Τίποτα ακόμη.",
+  "wind": "άνεμος", "an earlier report": "παλαιότερη αναφορά",
+  "waiting": "σε αναμονή", "on its way": "στέλνεται", "stored at the other station": "αποθηκεύτηκε στον άλλο σταθμό",
+  "not sent": "δεν στάλθηκε", "not known whether it arrived": "άγνωστο αν έφτασε",
+  "This app is off. Turn it on in the list of apps.": "Η εφαρμογή είναι ανενεργή. Ενεργοποιήστε την από τη λίστα εφαρμογών.",
+  "There is no session with this station any more.": "Δεν υπάρχει πια σύνδεση με αυτόν τον σταθμό.",
+  "Eight reports wait already. Try again later.": "Περιμένουν ήδη οκτώ αναφορές. Δοκιμάστε αργότερα.",
+  "No session is open. Connect to a station in Pyrsos-IM first.": "Δεν υπάρχει ανοιχτή σύνδεση. Συνδεθείτε πρώτα με έναν σταθμό από το Pyrsos-IM.",
+  "The gateway refused it.": "Το Gateway δεν το δέχτηκε.",
+} };
+let texts = {};
+const t = (english) => texts[english] || english;
+function translate(language) {
+  texts = TEXTS[language] || {};
+  document.documentElement.lang = TEXTS[language] ? language : "en";
+  const all = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (all.nextNode()) {
+    const text = all.currentNode.data.trim();
+    if (texts[text]) all.currentNode.data = all.currentNode.data.replace(text, texts[text]);
+  }
+}
+
+// ---- Speaking with the gateway's page: a question gets an answer with its number.
+let number = 0;
+const waiting = new Map();
+function ask(what, more) {
+  return new Promise((resolve) => {
+    waiting.set(++number, resolve);
+    parent.postMessage({ ask: what, id: number, ...more }, "*");
+  });
+}
+addEventListener("message", (event) => {
+  if (event.source !== parent) return;
+  const m = event.data;
+  if (m.answer !== undefined) {
+    const resolve = waiting.get(m.answer);
+    waiting.delete(m.answer);
+    if (resolve) resolve(m);
+  }
+  if (m.tell === "stations") showStations(m.stations);
+  if (m.tell === "record") receive(m);
+  if (m.tell === "result") showResult(m.key, m.state);
+});
+
+// ---- What the app keeps between two openings: the last reports it received.
+let kept = [];
+
+const STATES = {
+  queued: "waiting",
+  sending: "on its way",
+  accepted: "stored at the other station",
+  not_sent: "not sent",
+  delivery_unknown: "not known whether it arrived",
+};
+const PROBLEMS = {
+  app_off: "This app is off. Turn it on in the list of apps.",
+  no_session: "There is no session with this station any more.",
+  too_many_waiting: "Eight reports wait already. Try again later.",
+};
+
+function showStations(stations) {
+  $("to").replaceChildren(...stations.map((s) => new Option(s)));
+  $("send").disabled = !stations.length;
+  $("note").textContent = stations.length ? ""
+    : t("No session is open. Connect to a station in Pyrsos-IM first.");
+}
+
+function reportText(r) {
+  const parts = [r.temperature + " °C"];
+  if (r.pressure != null) parts.push(r.pressure + " hPa");
+  if (r.wind != null) parts.push(t("wind") + " " + r.wind + " km/h");
+  if (r.remark) parts.push(r.remark);
+  return parts.join(", ");
+}
+
+// textContent and never innerHTML: this text came from another station.
+function line(list, text, under) {
+  const li = document.createElement("li");
+  const small = document.createElement("small");
+  small.textContent = under;
+  li.append(text, small);
+  $(list).prepend(li);
+  return li;
+}
+
+function showReceived() {
+  $("received").replaceChildren();
+  for (const r of kept) {
+    const when = r.time ? new Date(r.time * 1000).toLocaleString(document.documentElement.lang) : "";
+    line("received", reportText(r), [r.from, when].filter(Boolean).join(", "));
+  }
+}
+
+async function receive(m) {
+  let r = null;
+  try {
+    r = JSON.parse(new TextDecoder().decode(m.data));
+  } catch { /* not a report */ }
+  // The same report can come twice: its own mark tells. What came is checked like any input.
+  const good = r && typeof r.mark === "string" && Number.isFinite(r.temperature);
+  if (good && !kept.some((k) => k.mark === r.mark && k.from === m.from)) {
+    kept.push({
+      mark: r.mark, from: m.from, time: m.arrived ?? 0, temperature: r.temperature,
+      pressure: Number.isFinite(r.pressure) ? r.pressure : null,
+      wind: Number.isFinite(r.wind) ? r.wind : null,
+      remark: String(r.remark ?? "").slice(0, 100),
+    });
+    kept = kept.slice(-50);
+    showReceived();
+  }
+  // First keep it, then say that the app is finished with the record.
+  const saved = await ask("save", { settings: JSON.stringify(kept) });
+  if (!saved.error) await ask("finished", { record: m.id });
+}
+
+const lines = new Map(); // key -> its line under Sent, and to whom it went
+function showSent(key, to, text) {
+  lines.set(key, { li: line("sent", text, to), to });
+}
+function showResult(key, state) {
+  const found = lines.get(key);
+  if (!found) return;
+  found.li.className = state;
+  found.li.lastChild.textContent = found.to + ": " + t(STATES[state] || state);
+}
+
+// The box lets no form be submitted, so this is a button like any other.
+$("send").addEventListener("click", async () => {
+  if (!$("form").reportValidity()) return;
+  const value = (id) => $(id).value === "" ? null : Number($(id).value);
+  const mark = Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => b.toString(16).padStart(2, "0")).join("");
+  const report = { mark, temperature: value("temperature"), pressure: value("pressure"), wind: value("wind"), remark: $("remark").value.trim() };
+  const to = $("to").value;
+  const data = new TextEncoder().encode(JSON.stringify(report));
+  $("send").disabled = true;
+  showSent(mark, to, reportText(report));
+  showResult(mark, "queued");
+  const answer = await ask("send", { to, key: mark, data });
+  $("send").disabled = !$("to").options.length;
+  if (answer.error) {
+    showResult(mark, "not_sent");
+    $("note").textContent = PROBLEMS[answer.error] ? t(PROBLEMS[answer.error]) : t("The gateway refused it.") + " (" + answer.error + ")";
+  } else {
+    $("note").textContent = "";
+    $("remark").value = "";
+  }
+});
+
+ask("start").then((s) => {
+  translate(s.language);
+  try {
+    kept = JSON.parse(s.settings || "[]");
+  } catch {
+    kept = [];
+  }
+  showReceived();
+  for (const r of s.sent.slice(0, 10).reverse()) {
+    showSent(r.key, r.to, t("an earlier report"));
+    showResult(r.key, r.state);
+  }
+  showStations(s.stations);
+});
+</script>
+</body>
+</html>

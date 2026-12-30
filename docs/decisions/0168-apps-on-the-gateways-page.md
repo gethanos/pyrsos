@@ -10,9 +10,9 @@
 | --- | --- | --- | --- |
 | 1 | Transport: channels opened and closed while a session runs | 5 and 7 to 9, as far as the transport goes | done |
 | 2 | Gateway: the apps and their data | 5 to 16, without the page | done |
-| 3 | Gateway: the box, and the apps on the page | 1 to 4, and what the page says and asks | not begun |
+| 3 | Gateway: the box, and the apps on the page | 1 to 4, and what the page says and asks | done |
 | 4 | Gateway: the airtime | 17 to 23 | not begun |
-| 5 | An example app and a guide for developers | | not begun |
+| 5 | An example app and a guide for developers | | the example is done, the guide not begun |
 
 Until step 4 is made, only the demo has apps, where nothing is transmitted. A gateway with a radio answers `no_apps`.
 
@@ -130,6 +130,42 @@ The figures of points 17, 19 and 23 are first values, a matter of the gateway an
   records, send new ones and keep the settings. Events are `app.changed`, `app.record` and `app.result`. The request
   that brings a file may have 1 MiB, every other one 64 KiB as before.
 
+## Step 3, the box and the apps on the page
+
+- **The box** (`gateway/appbox.py`). An operator or a user opens an app, and the gateway gives the page an address for its frame that is good
+  once, for a minute, since a browser sends no token with a frame. The policy names the hash of each script with the line in front of it that
+  removes WebRTC. A script that a browser reads otherwise than the gateway does has another hash and does not run. A script cannot be
+  loaded, written into the page or put into an attribute such as `onclick`. A form is not submitted either: an app has a button of its own for
+  that.
+- **The area Apps** is beside Pyrsos-IM, on a line under the header, for a gateway that has apps. The header keeps what an operator needs at once:
+  the language is at the foot of the page, and the connection to the gateway is named only while there is none.
+  Operators see it always, users once there is an app, viewers
+  never. An app that is open stays so while the operator is in Pyrsos-IM. An app that is off can be opened, to read what it has.
+- **A light** on Pyrsos-IM or on Apps says that something new came there while the operator looked at the other, and on Apps also that an app
+  that is not open has new messages.
+- **The page warns** when an app has 80 percent of the records or the bytes that the store keeps for it.
+- **Messages** (`ui/apps.js`). The app sends `{ask, id, ...}` to its parent window and gets `{answer: id, ...}`, or `{answer: id, error}`:
+
+| The app asks | with | and gets |
+| --- | --- | --- |
+| `start` | | `callsign`, `stations` with a session, `language` of the page, `settings`, and `sent`, the last 100 it sent with `key`, `to`, `state` and `reason` |
+| `send` | `to`, `key`, `data` as a `Uint8Array` of 1 to 4,000 bytes | `state` and `reason` |
+| `finished` | `record`, its number | |
+| `save` | `settings`, a text | |
+
+- After `start` the page tells the app, without being asked, `{tell: "record", id, from, arrived, data}` for each record that it is not
+  finished with, `{tell: "result", key, state, reason}` and `{tell: "stations", stations}`. Everything before `start` is refused as
+  `not_started`.
+- **An app cannot keep the gateway busy:** the page answers one question at a time, at most 20 a second, saves settings at most once a second, and
+  refuses what an app asks while 50 questions wait.
+- The airtime left (point 3) comes with step 4.
+
+## Step 5, the example app
+
+`demo/weather-report.html` sends weather reports between two stations, and shows how an app marks what it sends (point 15), keeps what came before
+it says that it is finished, and takes the colours of the gateway's page and its language. It is on at both stations of the demo from the
+start. An operator who removes it does not get it again.
+
 ## Left for later
 
 Programs outside the browser, an app that calls by itself, an online list, updates over the internet, several versions of one app at
@@ -137,8 +173,9 @@ once. Pyrsos-IM stays as it is.
 
 ## Tested so far, outside the repository
 
-These are the browsers that were tried, not a guarantee. The test becomes a part of CI with the box itself, so that a change of the page or of
-a browser that opens it is seen. Until the box has been in use for a while, apps are marked experimental on the page.
+These are the browsers that were tried, not a guarantee. The test is a part of CI now, with Chromium and the gateway's own page
+(`tests/e2e/test_apps_browser.py`), so that a change of the page or of the browser that opens the box is seen. It also tries WebRTC from a module, from
+an attribute and by a class that is left. Until the box has been in use for a while, apps are marked experimental on the page.
 
 A page that tries to get out of the box, against a copy of points 2 to 4. As a check, the same page in a weak box got out in 17 to 19 ways.
 

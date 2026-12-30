@@ -6,6 +6,7 @@ gateway without apps answers 503 with the stable error ``no_apps``."""
 import base64
 import binascii
 import logging
+import secrets
 from collections.abc import Callable
 from typing import Annotated, Any
 
@@ -14,14 +15,18 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from pyrsos.codec.callsign import is_canonical
 from pyrsos.gateway.api.auth import Client
+from pyrsos.gateway.appbox import boxed
 from pyrsos.gateway.appfile import NotAnApp, read_app
 from pyrsos.gateway.apps import RECORD_MAX, SETTINGS_MAX, AppRefused, Apps
 from pyrsos.gateway.logs import LOGGER
-from pyrsos.gateway.store import SentRecord, StoredApp
+from pyrsos.gateway.store import APP_BYTES, APP_RECORDS, SentRecord, StoredApp
 
 APP_FILES = "/api/v1/apps"  # the one path whose request may hold a whole app
 CURSOR_MAX = 2**63 - 1
 Number = Annotated[int, Path(ge=1, le=CURSOR_MAX)]
+TICKET_MS = 60_000  # how long an address that opens an app is good, once
+TICKETS = 100
+NEARLY = 0.8  # of what the store keeps for one app
 PAGE = 100  # records in one answer; 20,000 bytes each at most
 
 log = logging.getLogger(LOGGER)
@@ -58,6 +63,7 @@ def _app(a: StoredApp) -> dict[str, Any]:
         "on": a.on,
         "records": a.records,
         "records_bytes": a.records_bytes,
+        "nearly_full": a.records >= NEARLY * APP_RECORDS or a.records_bytes >= NEARLY * APP_BYTES,
     }
 
 
@@ -118,6 +124,34 @@ def add_app_routes(
         may go too."""
         served().remove(number, with_records)
         log.info("app %d removed by %r", number, c.name)
+
+    tickets: dict[str, tuple[int, int]] = {}  # the app, and until when
+
+    @app.post("/api/v1/apps/{number}/open")
+    async def open_app(number: Number, c: User) -> dict[str, str]:
+        """An address for the app's frame, good once: a browser sends no token with it."""
+        known = served()
+        known.get(number)
+        now = known.runtime.clock.monotonic_ms()
+        for old in [t for t, (_, until) in tickets.items() if until <= now]:
+            del tickets[old]
+        if len(tickets) >= TICKETS:
+            raise HTTPException(429, "too many apps opened at once")
+        ticket = secrets.token_urlsafe(24)
+        tickets[ticket] = number, now + TICKET_MS
+        return {"path": f"/apps/{ticket}"}
+
+    @app.get("/apps/{ticket}", include_in_schema=False)
+    async def app_page(ticket: str) -> Response:
+        number, until = tickets.pop(ticket, (0, 0))
+        known = served()
+        good = known.runtime.clock.monotonic_ms() < until
+        found = known.store.app_page(number) if good else None
+        if found is None:
+            raise HTTPException(404, "not found")
+        page, policy = boxed(found)
+        headers = {"Content-Security-Policy": policy}
+        return Response(page, media_type="text/html; charset=utf-8", headers=headers)
 
     @app.get("/api/v1/apps/{number}/records")
     async def records(

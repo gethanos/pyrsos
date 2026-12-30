@@ -17,7 +17,7 @@ import pyrsos.gateway
 
 UI = resources.files("pyrsos.gateway.ui")
 PAGE = UI.joinpath("index.html").read_text(encoding="utf-8")
-SCRIPT = UI.joinpath("app.js").read_text(encoding="utf-8")
+SCRIPT = "\n".join(UI.joinpath(n).read_text(encoding="utf-8") for n in ("app.js", "apps.js"))
 LANGUAGE = UI.joinpath("language.js").read_text(encoding="utf-8")
 CODES = sorted(
     set(re.findall(r'(\w\w): "', LANGUAGE.split("LANGUAGES = ")[1].split("}")[0])) - {"en"}

@@ -405,6 +405,7 @@ UI_FILES = {
     "index.html": "text/html; charset=utf-8",
     "app.css": "text/css; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
+    "apps.js": "text/javascript; charset=utf-8",
     "language.js": "text/javascript; charset=utf-8",
     "text-el.js": "text/javascript; charset=utf-8",
     **{
@@ -416,12 +417,13 @@ UI_FILES = {
         )
     },
 }
-# Only this gateway's own files and connections; no frames, no plugins, no
-# third-party anything (decision 0059).
+# Only this gateway's own files and connections, no plugins, no third-party anything (decision
+# 0059). Frames are the gateway's too: an app's box can be moved to no other address (0168).
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; "
-        "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        "connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'self'; "
+        "frame-ancestors 'none'"
     ),
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",

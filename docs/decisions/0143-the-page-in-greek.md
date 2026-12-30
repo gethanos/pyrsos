@@ -31,3 +31,5 @@ asks whether a dummy load is connected.
 
 - Greek is the only other language yet.
 - The reason a radio or a sound card gives, where it comes from the system or from Hamlib, stays in English.
+
+*Changed in 0168: the language is chosen at the foot of the page.*

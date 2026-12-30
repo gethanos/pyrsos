@@ -3,7 +3,9 @@
 endpoints (decision 0168)."""
 
 import base64
+import hashlib
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,7 @@ from fastapi.testclient import TestClient
 from pyrsos.codec import ProfileRef
 from pyrsos.gateway.api.app import Gateway, create_app
 from pyrsos.gateway.api.auth import new_token, token_hash
+from pyrsos.gateway.appbox import NO_WEBRTC, boxed
 from pyrsos.gateway.appfile import FILE_MAX, NotAnApp, read_app
 from pyrsos.gateway.apps import RECORD_MAX, AppRefused, Apps
 from pyrsos.gateway.config import GatewayConfig, RadioConfig
@@ -171,7 +174,9 @@ def test_a_record_goes_from_app_to_app_beside_a_message(pair: Pair) -> None:
         {"app": app, "id": 1, "from": A},
         {"app": app, "id": 2, "from": A},
     ]
-    assert {d["state"] for k, d in a.told if k == "result"} == {"accepted"}
+    assert [d for k, d in a.told if k == "result"] == [
+        {"app": app, "key": key, "state": "accepted", "reason": None} for key in ("k1", "k2")
+    ]
     # B answers on the channel that is there.
     b.apps.send(app, "k", A, b"thanks")
     pair.run(60)
@@ -479,6 +484,7 @@ def test_an_apps_life_over_the_endpoints(api: Api) -> None:
         "on": False,
         "records": 0,
         "records_bytes": 0,
+        "nearly_full": False,
     }
     again = api.ask("POST", "", content=page())
     assert (again.status_code, again.json()["detail"]) == (409, "is_an_update")
@@ -587,3 +593,71 @@ def test_the_store_of_an_earlier_release_gets_the_tables(tmp_path: Path) -> None
     db.close()
     with Store(path) as store:
         assert store.apps() == [] and store.version == 17
+
+
+# -------------------------------------------------------------------- the box
+
+
+def scripts_that_run(html: str, policy: str) -> list[str]:
+    """The scripts of a page that its policy lets run, as a browser decides it."""
+    found = re.findall(r"<script[^>]*>(.*?)</script", html, flags=re.S | re.I)
+    allowed = re.findall(r"'sha256-([^']+)'", policy)
+    digests = [base64.b64encode(hashlib.sha256(s.encode()).digest()).decode() for s in found]
+    return [s for s, digest in zip(found, digests, strict=True) if digest in allowed]
+
+
+def test_every_script_of_an_app_starts_without_webrtc() -> None:
+    html, policy = boxed(
+        "<!doctype html>\r\n<!-- a <script> that is none -->"
+        '<script type="application/json" id="pyrsos-app">{"a": 1}</script>'
+        "<script>one();\r\n</script><SCRIPT type='module' data-x='>'>two()</SCRIPT >"
+        "<p title='<script>'>three</p><script>one();\n</script>"
+    )
+    assert '<script type="application/json" id="pyrsos-app">{"a": 1}</script>' in html
+    assert f"<script>{NO_WEBRTC}one();\n</script>" in html
+    assert f"data-x='>'>{NO_WEBRTC}two()</SCRIPT >" in html
+    assert all(s.startswith(NO_WEBRTC) for s in scripts_that_run(html, policy))
+    assert "unsafe" not in policy.split("script-src")[1].split(";")[0] and "\r" not in html
+    for rule in ("sandbox allow-scripts;", "default-src 'none';", "frame-ancestors 'self'"):
+        assert rule in policy
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<p>nothing runs</p>",
+        "<script>never closed",
+        "<script never closed",
+        "<!-- <script>x()</script>",
+        "<script data-x='application/json'>x()</script>",
+        "<script>x()</scriptx>",
+        "<" * 200_000 + "<script '" * 50_000,
+    ],
+)
+def test_a_page_read_otherwise_runs_nothing_unprepared(text: str) -> None:
+    html, policy = boxed(text)
+    assert all(s.startswith(NO_WEBRTC) for s in scripts_that_run(html, policy))
+
+
+def test_an_app_is_opened_by_an_address_that_is_good_once(api: Api) -> None:
+    api.a.add()
+    assert api.ask("POST", "/1/open", "viewer").status_code == 403
+    assert api.ask("POST", "/7/open").status_code == 404
+    path = api.ask("POST", "/1/open", "user").json()["path"]
+    served = api.http.get(path)  # without a token, as a frame asks
+    assert served.status_code == 200 and "Καιρός" in served.text
+    assert served.headers["content-security-policy"].startswith("sandbox allow-scripts;")
+    assert served.headers["cache-control"] == "no-store"
+    assert api.http.get(path).status_code == 404
+    late = api.ask("POST", "/1/open").json()["path"]
+    api.run(61)
+    assert api.http.get(late).status_code == 404 == api.http.get("/apps/guess").status_code
+
+
+def test_a_store_that_is_nearly_full_says_so(api: Api) -> None:
+    app = api.a.add()
+    for n in range(799):
+        api.a.store.app_keep(app, B, bytes([n % 256]), None)
+    assert api.ask("GET", "").json()[0]["nearly_full"] is False
+    api.a.store.app_keep(app, B, b"x", None)
+    assert api.ask("GET", "").json()[0]["nearly_full"] is True

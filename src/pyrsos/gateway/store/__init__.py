@@ -2,6 +2,8 @@
 """The gateway's persistent store (spec 13.4)."""
 
 from pyrsos.gateway.store.sqlite import (
+    APP_BYTES,
+    APP_RECORDS,
     AppRecord,
     MissedCall,
     SentRecord,
@@ -12,6 +14,8 @@ from pyrsos.gateway.store.sqlite import (
 )
 
 __all__ = [
+    "APP_BYTES",
+    "APP_RECORDS",
     "AppRecord",
     "MissedCall",
     "SentRecord",
