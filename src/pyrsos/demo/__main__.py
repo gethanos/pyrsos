@@ -24,6 +24,7 @@ from pyrsos.codec.tlv import LinkProfiles
 from pyrsos.demo.simstation import RuntimeStation, runtime_station
 from pyrsos.gateway.api.app import MAX_BODY, Gateway, create_app
 from pyrsos.gateway.api.auth import new_token, token_hash
+from pyrsos.gateway.apps import Apps
 from pyrsos.gateway.clock import SystemClock
 from pyrsos.gateway.config import GatewayConfig, RadioConfig
 from pyrsos.gateway.events import EventBus
@@ -103,13 +104,14 @@ def build(
         # message the UID of one an earlier run already sent (decision 0082).
         im = ImService(runtime, store)
         events = EventBus(runtime.clock.utc_s, monotonic_ms=runtime.clock.monotonic_ms)
-        events.attach(runtime, im)
+        apps = Apps(runtime, store)
+        events.attach(runtime, im, apps=apps)
         adapter_station.port.on_link = events.link_metrics
         adapter_station.port.on_metrics = events.adapter_metrics
         config = GatewayConfig(
             call, RadioConfig("sim", "Pyrsos-SIM"), data / f"{call.lower()}.sqlite3"
         )
-        gateway = Gateway(config, runtime, store, im, version, commit, events=events)
+        gateway = Gateway(config, runtime, store, im, version, commit, events=events, apps=apps)
         store.client_revoke_prefix("demo operator")  # a new token every run
         token = new_token()
         store.client_add(

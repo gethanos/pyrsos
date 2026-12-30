@@ -23,11 +23,16 @@ from typing import NamedTuple
 
 from pyrsos.apps.im import InboxUnavailable, Message
 from pyrsos.apps.im.outbox import OutboxEntry, State
+from pyrsos.codec import ProfileRef
+from pyrsos.gateway.appfile import AppFile
 from pyrsos.gateway.store.migrations import MIGRATIONS
 from pyrsos.transport.halves import StoreUnavailable, UsedHalf
 
 BUSY_TIMEOUT_MS = 5_000
 MISSED_CALLS = 50  # stations on the list of missed calls
+APP_RECORDS = 1_000  # that wait for one app, at most
+APP_BYTES = 2_000_000  # that they take
+APP_SENT = 1_000  # sent records of one app whose keys and outcomes are kept
 
 
 _PAGE_TOP = 2**63 - 1  # above every SQLite row ID: the first page
@@ -37,6 +42,39 @@ class MissedCall(NamedTuple):
     peer: str
     time: int | None  # UTC Unix seconds of the last one; None: the clock was not set
     calls: int
+
+
+class StoredApp(NamedTuple):
+    """An app that an operator added, without its page (decision 0168)."""
+
+    id: int
+    profile: ProfileRef
+    identity: bytes
+    name: str
+    release: str
+    author: str
+    licence: str
+    on: bool
+    records: int  # that it is not finished with
+    records_bytes: int
+
+
+class AppRecord(NamedTuple):
+    id: int
+    peer: str
+    arrived: int | None  # UTC Unix seconds; None: the clock was not set
+    data: bytes
+
+
+class SentRecord(NamedTuple):
+    """A record that an app sent, and what became of it."""
+
+    id: int
+    key: str
+    peer: str
+    digest: bytes
+    state: str
+    reason: str | None
 
 
 class StoreError(Exception):
@@ -55,6 +93,13 @@ def _signed(uid: int) -> int:
 
 def _unsigned(uid: int) -> int:
     return uid + (1 << 64) if uid < 0 else uid
+
+
+_SENT = "id, key, peer, digest, state, reason"
+
+
+def _texts(file: AppFile) -> tuple[str, ...]:
+    return file.name, file.release, file.author, file.licence, file.page
 
 
 def _serialized[**P, R](method: Callable[P, R]) -> Callable[P, R]:
@@ -538,6 +583,151 @@ class Store:
     def set_looks_daily(self, daily: bool) -> None:
         self.db.execute(
             "INSERT OR REPLACE INTO newer_version (only, daily) VALUES (1, ?)", (int(daily),)
+        )
+
+    # ------------------------------------------------------ apps (decision 0168)
+
+    @_serialized
+    def apps(self) -> list[StoredApp]:
+        """In the order they were added."""
+        rows = self.db.execute(
+            "SELECT app.id, profile, version, identity, name, release, author, licence, running,"
+            " count(r.id), coalesce(sum(length(r.data)), 0)"
+            " FROM app LEFT JOIN app_record r ON r.app = app.id GROUP BY app.id ORDER BY app.id"
+        )
+        return [
+            StoredApp(i, ProfileRef(p, v), ident, name, release, author, licence, bool(on), n, size)
+            for i, p, v, ident, name, release, author, licence, on, n, size in rows
+        ]
+
+    @_serialized
+    def app_page(self, app: int) -> str | None:
+        row = self.db.execute("SELECT page FROM app WHERE id = ?", (app,)).fetchone()
+        return None if row is None else str(row[0])
+
+    @_serialized
+    def app_add(self, file: AppFile) -> int:
+        """A new app, which is off. Its number and its identity must be free."""
+        cur = self.db.execute(
+            "INSERT INTO app (profile, version, identity, name, release, author, licence, page)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (file.profile.profile_id, file.profile.version, file.identity, *_texts(file)),
+        )
+        assert cur.lastrowid is not None
+        return cur.lastrowid
+
+    @_serialized
+    def app_update(self, app: int, file: AppFile) -> None:
+        """Another release of ``app``; its data stays."""
+        self.db.execute(
+            "UPDATE app SET version = ?, name = ?, release = ?, author = ?, licence = ?, page = ?"
+            " WHERE id = ?",
+            (file.profile.version, *_texts(file), app),
+        )
+
+    @_serialized
+    def app_turn(self, app: int, on: bool) -> None:
+        self.db.execute("UPDATE app SET running = ? WHERE id = ?", (int(on), app))
+
+    @_serialized
+    def app_remove(self, app: int) -> None:
+        """The app and everything kept for it."""
+        self.db.execute("DELETE FROM app WHERE id = ?", (app,))
+
+    @_serialized
+    def app_settings(self, app: int) -> str:
+        return str(self.db.execute("SELECT settings FROM app WHERE id = ?", (app,)).fetchone()[0])
+
+    @_serialized
+    def set_app_settings(self, app: int, settings: str) -> None:
+        self.db.execute("UPDATE app SET settings = ? WHERE id = ?", (settings, app))
+
+    @_serialized
+    def app_keep(self, app: int, peer: str, data: bytes, arrived_utc_s: int | None) -> int | None:
+        """Keeps a record for ``app``; None if there is no room for it."""
+        cur = self.db.execute(
+            "INSERT INTO app_record (app, peer, arrived, data) SELECT ?, ?, ?, ?"
+            " WHERE (SELECT count(*) < ? AND coalesce(sum(length(data)), 0) + ? <= ?"
+            " FROM app_record WHERE app = ?)",
+            (app, peer, arrived_utc_s, data, APP_RECORDS, len(data), APP_BYTES, app),
+        )
+        return cur.lastrowid if cur.rowcount == 1 else None
+
+    @_serialized
+    def app_records(self, app: int, after: int, limit: int) -> list[AppRecord]:
+        """Those ``app`` is not finished with, oldest first, that came after ``after``."""
+        rows = self.db.execute(
+            "SELECT id, peer, arrived, data FROM app_record WHERE app = ? AND id > ?"
+            " ORDER BY id LIMIT ?",
+            (app, after, limit),
+        )
+        return [AppRecord(*row) for row in rows]
+
+    @_serialized
+    def app_finished(self, app: int, record: int | None) -> int:
+        """Forgets a record of ``app``, or all for None; returns how many."""
+        return self.db.execute(
+            "DELETE FROM app_record WHERE app = ? AND (? IS NULL OR id = ?)",
+            (app, record, record),
+        ).rowcount
+
+    @_serialized
+    def app_send_once(
+        self, app: int, key: str, peer: str, digest: bytes
+    ) -> tuple[SentRecord, bool]:
+        """Keeps the key of a record to send, or finds what it named before; and whether it is
+        new. The oldest that are over make room."""
+        new = (
+            self.db.execute(
+                "INSERT OR IGNORE INTO app_sent (app, key, peer, digest, state)"
+                " VALUES (?, ?, ?, ?, 'queued')",
+                (app, key, peer, digest),
+            ).rowcount
+            == 1
+        )
+        if new:
+            self.db.execute(
+                "DELETE FROM app_sent WHERE app = ? AND state NOT IN ('queued', 'sending')"
+                " AND id <= (SELECT max(id) FROM app_sent WHERE app = ?) - ?",
+                (app, app, APP_SENT),
+            )
+        row = self.db.execute(
+            f"SELECT {_SENT} FROM app_sent WHERE app = ? AND key = ?", (app, key)
+        ).fetchone()
+        return SentRecord(*row), new
+
+    @_serialized
+    def app_sent(self, app: int, limit: int = APP_SENT) -> list[SentRecord]:
+        """The last ones ``app`` sent, newest first."""
+        rows = self.db.execute(
+            f"SELECT {_SENT} FROM app_sent WHERE app = ? ORDER BY id DESC LIMIT ?", (app, limit)
+        )
+        return [SentRecord(*row) for row in rows]
+
+    @_serialized
+    def app_sent_by_key(self, app: int, key: str) -> SentRecord | None:
+        row = self.db.execute(
+            f"SELECT {_SENT} FROM app_sent WHERE app = ? AND key = ?", (app, key)
+        ).fetchone()
+        return None if row is None else SentRecord(*row)
+
+    @_serialized
+    def app_sent_move(self, sent: int, state: str, reason: str | None) -> None:
+        """From a state that is not the last one only."""
+        self.db.execute(
+            "UPDATE app_sent SET state = ?, reason = ? WHERE id = ?"
+            " AND state IN ('queued', 'sending')",
+            (state, reason, sent),
+        )
+
+    @_serialized
+    def app_sent_recover(self) -> None:
+        """After a restart nothing is under way: what waited never left, and what was being sent
+        may have arrived. The data is gone with the last run."""
+        self.db.execute(
+            "UPDATE app_sent SET reason = 'restart', state ="
+            " CASE state WHEN 'queued' THEN 'not_sent' ELSE 'delivery_unknown' END"
+            " WHERE state IN ('queued', 'sending')"
         )
 
     # ------------------------------- calls from other stations (decision 0139)

@@ -1,0 +1,589 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The apps an operator adds: their file, what the store keeps of them, their records and the
+endpoints (decision 0168)."""
+
+import base64
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from pyrsos.codec import ProfileRef
+from pyrsos.gateway.api.app import Gateway, create_app
+from pyrsos.gateway.api.auth import new_token, token_hash
+from pyrsos.gateway.appfile import FILE_MAX, NotAnApp, read_app
+from pyrsos.gateway.apps import RECORD_MAX, AppRefused, Apps
+from pyrsos.gateway.config import GatewayConfig, RadioConfig
+from pyrsos.gateway.events import EventBus
+from pyrsos.gateway.im import ImService
+from pyrsos.gateway.store import Store, StoreFailed
+from pyrsos.gateway.store import sqlite as store_module
+from pyrsos.sim import Simulation
+from pyrsos.state import Phase
+from tests.conformance.test_conformance_im import config
+from tests.sim.test_runtime_in_simulation import A, B, sent_types
+from tests.sim_runtime import runtime_station
+
+WEATHER: dict[str, Any] = {
+    "name": "Weather report",
+    "release": "1.0",
+    "author": "SV1TEU",
+    "licence": "AGPL-3.0-or-later",
+    "profile": "0x9A41",
+    "version": 1,
+    "identity": "5f3c0a9be1d27488",
+}
+
+
+def page(**changes: Any) -> bytes:
+    block = json.dumps({k: v for k, v in {**WEATHER, **changes}.items() if v is not None})
+    return (
+        "<!doctype html><meta charset=utf-8><title>x</title>"
+        f'<script type="application/json" id="pyrsos-app">{block}</script><p>Καιρός</p>'
+    ).encode()
+
+
+# ------------------------------------------------------------------- the file
+
+
+def test_an_app_names_itself() -> None:
+    app = read_app(page(later="ignored"))
+    assert (app.name, app.release, app.author, app.licence) == (
+        "Weather report",
+        "1.0",
+        "SV1TEU",
+        "AGPL-3.0-or-later",
+    )
+    assert app.profile == ProfileRef(0x9A41, 1)
+    assert app.identity == bytes.fromhex("5f3c0a9be1d27488")
+    assert app.page.encode() == page(later="ignored")
+
+
+@pytest.mark.parametrize(
+    ("data", "why"),
+    [
+        (b"", "one block"),
+        (b"<p>a page</p>", "one block"),
+        (page() + page(), "one block"),
+        (b'<script id="pyrsos-app">{}</script>', "one block"),  # the browser would run it
+        (b'<script type="application/json" id="pyrsos-app">{</script>', "not JSON"),
+        (b'<script type="application/json" id="pyrsos-app">[1]</script>', "not a JSON object"),
+        (b"\xff\xfe", "UTF-8"),
+        (page() + b" " * FILE_MAX, "larger"),
+        (page(name=None), "'name'"),
+        (page(name="  "), "'name'"),
+        (page(name="x" * 61), "'name'"),
+        (page(name="two\nlines"), "'name'"),
+        (page(author="SV1TEU\u202egnp"), "'author'"),  # turns the text around
+        (page(release=1), "'release'"),
+        (page(profile="0x0001"), "experimental"),  # Pyrsos-IM's
+        (page(profile="0x7FFF"), "experimental"),
+        (page(profile=0x9A41), "'profile'"),
+        (page(profile="0x9A4"), "'profile'"),
+        (page(version=0), "'version'"),
+        (page(version=256), "'version'"),
+        (page(version=True), "'version'"),
+        (page(identity="5f3c0a9be1d2748"), "'identity'"),
+        (page(identity="0" * 16), "zeros"),
+    ],
+)
+def test_what_is_no_app(data: bytes, why: str) -> None:
+    with pytest.raises(NotAnApp, match=why):
+        read_app(data)
+
+
+# ----------------------------------------------------------- two stations
+
+
+class Station:
+    def __init__(self, sim: Simulation, call: str, path: Path) -> None:
+        self.sim, self.call, self.path = sim, call, path
+        self.station = runtime_station(sim, config(call))
+        self.runtime = self.station.runtime
+        self.store = Store(path)
+        self.im = ImService(self.runtime, self.store)
+        self.apps = Apps(self.runtime, self.store)
+        self.told: list[tuple[str, dict[str, Any]]] = []
+        self.apps.listeners.append(lambda kind, data: self.told.append((kind, data)))
+        self.runtime.start()
+
+    def add(self, on: bool = True, **changes: Any) -> int:
+        app = self.apps.add(read_app(page(**changes))).id
+        self.apps.turn(app, on)
+        return app
+
+    def outcomes(self, app: int = 1) -> list[tuple[str, str, str | None]]:
+        """Oldest first."""
+        return [(s.key, s.state, s.reason) for s in reversed(self.store.app_sent(app))]
+
+    def got(self, app: int = 1) -> list[tuple[str, bytes]]:
+        return [(r.peer, r.data) for r in self.store.app_records(app, 0, 1_000)]
+
+
+class Pair:
+    def __init__(self, tmp_path: Path) -> None:
+        self.sim = Simulation(5)
+        self.a = Station(self.sim, A, tmp_path / "a.sqlite3")
+        self.b = Station(self.sim, B, tmp_path / "b.sqlite3")
+        self.run(130)
+
+    def run(self, seconds: float) -> None:
+        self.sim.run(until_ms=self.sim.now_ms + round(seconds * 1_000))
+
+    def connect(self) -> int:
+        from pyrsos.gateway.im import PYRSOS_IM
+
+        key = self.a.runtime.connect(B, (PYRSOS_IM,))
+        for _ in range(180):
+            self.run(1)
+            peers = [s for s in self.b.runtime.sessions.values() if s.up]
+            if self.a.runtime.sessions[key].up and peers:
+                return key
+        raise AssertionError("no session")
+
+
+@pytest.fixture
+def pair(tmp_path: Path):  # type: ignore[no-untyped-def]
+    p = Pair(tmp_path)
+    yield p
+    p.a.store.close()
+    p.b.store.close()
+
+
+def test_a_record_goes_from_app_to_app_beside_a_message(pair: Pair) -> None:
+    a, b = pair.a, pair.b
+    app = a.add()
+    assert b.add() == app
+    pair.connect()
+    sent, new = a.apps.send(app, "k1", B, b"21.5 C")
+    assert new and sent.state == "queued"  # it waits for its channel
+    a.im.send(B, "hello")
+    a.apps.send(app, "k2", B, b"1013 hPa " * 100)
+    pair.run(120)
+    assert a.outcomes() == [("k1", "accepted", None), ("k2", "accepted", None)]
+    assert b.got() == [(A, b"21.5 C"), (A, b"1013 hPa " * 100)]
+    assert [m.text for _, m, _ in b.store.inbox()] == ["hello"]
+    assert sent_types(pair.sim, A).count(0x26) == 1  # one CHANNEL_OPEN for both
+    assert [d for k, d in b.told if k == "record"] == [
+        {"app": app, "id": 1, "from": A},
+        {"app": app, "id": 2, "from": A},
+    ]
+    assert {d["state"] for k, d in a.told if k == "result"} == {"accepted"}
+    # B answers on the channel that is there.
+    b.apps.send(app, "k", A, b"thanks")
+    pair.run(60)
+    assert a.got() == [(B, b"thanks")] and sent_types(pair.sim, B).count(0x26) == 0
+
+
+def test_a_record_stays_until_the_app_is_finished_with_it(pair: Pair) -> None:
+    a, b = pair.a, pair.b
+    app = a.add()
+    b.add()
+    pair.connect()
+    for n in range(3):
+        a.apps.send(app, f"k{n}", B, bytes([n + 1]))
+    pair.run(120)
+    assert [r.id for r in b.store.app_records(app, 0, 10)] == [1, 2, 3]
+    assert b.store.app_finished(app, 2) == 1 and b.store.app_finished(app, 2) == 0
+    b.store.close()
+    b.store = Store(b.path)  # the gateway started again
+    assert [r.id for r in b.store.app_records(app, 0, 10)] == [1, 3]
+    assert [r.id for r in b.store.app_records(app, 1, 10)] == [3]
+
+
+@pytest.mark.parametrize(
+    ("there", "why"),
+    [
+        (None, "status_1"),
+        ({"on": False}, "status_1"),
+        ({"version": 2}, "status_2"),
+        ({"identity": "00000000000000aa"}, "status_2"),
+    ],
+    ids=["not there", "off", "another version", "another app"],
+)
+def test_the_other_station_refuses(pair: Pair, there: dict[str, Any] | None, why: str) -> None:
+    a, b = pair.a, pair.b
+    app = a.add()
+    if there is not None:
+        b.add(**there)
+    pair.connect()
+    for key in ("k1", "k2"):
+        a.apps.send(app, key, B, b"x")
+    pair.run(60)
+    assert a.outcomes() == [("k1", "not_sent", why), ("k2", "not_sent", why)]
+    a.im.send(B, "still here")
+    pair.run(60)
+    assert len(b.store.inbox()) == 1
+
+
+def test_what_an_app_may_not_send(pair: Pair) -> None:
+    a = pair.a
+    app = a.add(on=False)
+
+    def refused(data: bytes = b"x", key: str = "k", peer: str = B) -> str:
+        with pytest.raises(AppRefused) as e:
+            a.apps.send(app, key, peer, data)
+        return e.value.code
+
+    assert refused() == "app_off"
+    a.apps.turn(app, True)
+    assert refused() == "no_session"
+    pair.b.add()
+    pair.connect()
+    assert refused(b"") == refused(bytes(RECORD_MAX + 1)) == "record_size"
+    a.runtime.channel_busy(True, a.runtime.now())
+    for n in range(8):
+        a.apps.send(app, f"k{n}", B, bytes([n]))
+    assert refused(key="k8") == "too_many_waiting"
+    assert refused(b"other", key="k3") == "key_used"
+    sent, new = a.apps.send(app, "k3", B, bytes([3]))  # the same again
+    assert not new and sent.state == "queued"
+    a.runtime.channel_busy(False, a.runtime.now())
+    pair.run(120)
+    assert [s for _, s, _ in a.outcomes()] == ["accepted"] * 8
+    assert [d for _, d in pair.b.got()] == [bytes([n]) for n in range(8)]
+
+
+def test_turned_off_while_records_wait_and_while_one_is_sent(pair: Pair) -> None:
+    a, b = pair.a, pair.b
+    app = a.add()
+    b.add()
+    pair.connect()
+    a.runtime.channel_busy(True, a.runtime.now())
+    a.apps.send(app, "waits", B, b"x")
+    a.apps.turn(app, False)
+    assert a.outcomes() == [("waits", "not_sent", "app_off")]
+    a.runtime.channel_busy(False, a.runtime.now())
+    pair.run(60)
+    a.apps.turn(app, True)
+    a.apps.send(app, "long", B, bytes(RECORD_MAX))
+    for _ in range(120):
+        pair.run(0.5)
+        if 0x31 in sent_types(pair.sim, A):  # its first part is on the air
+            break
+    a.apps.turn(app, False)
+    pair.run(60)
+    assert a.outcomes()[-1] == ("long", "delivery_unknown", None)
+    assert b.got() == []
+
+
+def test_the_session_ends_before_the_channel_is_open(pair: Pair) -> None:
+    a = pair.a
+    app = a.add()
+    pair.b.add()
+    key = pair.connect()
+    a.runtime.channel_busy(True, a.runtime.now())
+    a.apps.send(app, "k", B, b"x")
+    a.runtime.leave(key)
+    pair.run(1)
+    assert a.outcomes() == [("k", "not_sent", "session_ended")]
+
+
+def test_a_record_waits_while_the_link_recovers(pair: Pair) -> None:
+    a, b = pair.a, pair.b
+    app = a.add()
+    b.add()
+    key = pair.connect()
+    a.station.port.drop_rx = b.station.port.drop_rx = lambda f: True
+    for _ in range(120):
+        pair.run(5)
+        if a.runtime.sessions[key].state.phase is Phase.LINK_RECOVERY:
+            break
+    sent, _ = a.apps.send(app, "k", B, b"after the fade")
+    assert sent.state == "queued"
+    a.station.port.drop_rx = b.station.port.drop_rx = None
+    pair.run(180)
+    assert a.outcomes() == [("k", "accepted", None)]
+    assert b.got() == [(A, b"after the fade")]
+
+
+@pytest.mark.parametrize("why", ["full of records", "full of bytes", "the disk"])
+def test_a_record_that_cannot_be_kept_is_refused(
+    pair: Pair, why: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b = pair.a, pair.b
+    app = a.add()
+    b.add()
+    pair.connect()
+    if why == "full of records":
+        monkeypatch.setattr(store_module, "APP_RECORDS", 1)
+    elif why == "full of bytes":
+        monkeypatch.setattr(store_module, "APP_BYTES", 15)
+    a.apps.send(app, "k1", B, b"ten bytes.")
+    pair.run(60)
+    if why == "the disk":
+
+        def fails(*args: object) -> None:
+            raise StoreFailed("disk I/O error")
+
+        monkeypatch.setattr(b.store, "app_keep", fails)
+    a.apps.send(app, "k2", B, b"ten bytes!")
+    pair.run(60)
+    assert a.outcomes() == [("k1", "accepted", None), ("k2", "rejected", "0x84")]
+    assert b.got() == [(A, b"ten bytes.")]
+
+
+def test_after_a_restart(pair: Pair) -> None:
+    a = pair.a
+    app = a.add()
+    off = a.add(on=False, profile="0xB002", identity="00000000000000bb")
+    for key, state in (("waited", "queued"), ("on the air", "sending"), ("done", "accepted")):
+        a.store.app_send_once(app, key, B, b"")
+        a.store.app_sent_move(a.store.app_sent(app)[0].id, state, None)
+    a.store.set_app_settings(app, "mine")
+    again = Station(Simulation(6), A, a.path)
+    assert [(x.id, x.on) for x in again.apps.all()] == [(app, True), (off, False)]
+    assert again.outcomes() == [
+        ("waited", "not_sent", "restart"),
+        ("on the air", "delivery_unknown", "restart"),
+        ("done", "accepted", None),
+    ]
+    assert again.store.app_settings(app) == "mine"
+    assert ProfileRef(0x9A41, 1) in {s.app for s in again.runtime.apps}
+    assert ProfileRef(0xB002, 1) not in {s.app for s in again.runtime.apps}
+    again.store.close()
+
+
+def test_a_file_never_replaces_an_app_by_itself(pair: Pair) -> None:
+    a = pair.a
+    app = a.add()
+    a.store.set_app_settings(app, "mine")
+
+    def refused(update: bool = False, **changes: Any) -> str:
+        with pytest.raises(AppRefused) as e:
+            a.apps.add(read_app(page(**changes)), update)
+        return e.value.code
+
+    assert refused(release="1.1") == "is_an_update"
+    assert refused(identity="00000000000000aa") == "number_in_use"
+    assert refused(True, identity="00000000000000aa") == "number_in_use"
+    assert refused(True, profile="0x9A42") == "another_number"
+    updated = a.apps.add(read_app(page(release="1.1")), update=True)
+    assert (updated.id, updated.release, updated.on) == (app, "1.1", True)
+    assert a.store.app_settings(app) == "mine"
+    # Another format of the data: only when no record waits that the new release might not know.
+    a.store.app_keep(app, B, b"old format", None)
+    assert refused(True, version=2) == "records_waiting"
+    a.store.app_finished(app, None)
+    a.apps.add(read_app(page(version=2)), update=True)
+    assert {s.app for s in a.runtime.apps if s.app.profile_id == 0x9A41} == {ProfileRef(0x9A41, 2)}
+
+
+def test_removing_an_app(pair: Pair) -> None:
+    a = pair.a
+    app = a.add()
+    a.store.app_keep(app, B, b"unread", None)
+    a.store.app_send_once(app, "k", B, b"")
+    with pytest.raises(AppRefused, match="records_waiting"):
+        a.apps.remove(app)
+    a.apps.remove(app, with_records=True)
+    assert a.apps.all() == [] and a.got(app) == [] and a.store.app_sent(app) == []
+    assert ProfileRef(0x9A41, 1) not in {s.app for s in a.runtime.apps}
+    assert a.add() == app + 1  # a number of the store is not used again
+
+
+def test_old_outcomes_make_room(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(store_module, "APP_SENT", 3)
+    with Store(tmp_path / "s.sqlite3") as store:
+        app = store.app_add(read_app(page()))
+        first, _ = store.app_send_once(app, "k0", B, b"")  # stays under way
+        for n in range(1, 6):
+            sent, new = store.app_send_once(app, f"k{n}", B, b"")
+            assert new
+            store.app_sent_move(sent.id, "accepted", None)
+        kept = [s.key for s in store.app_sent(app, 100)]
+        assert kept == ["k5", "k4", "k3", "k0"]
+
+
+# ------------------------------------------------------------- the endpoints
+
+
+class Api(Pair):
+    def __init__(self, tmp_path: Path) -> None:
+        super().__init__(tmp_path)
+        a = self.a
+        cfg = GatewayConfig(A, RadioConfig("sim"), a.path)
+        self.bus = EventBus()
+        self.bus.attach(a.runtime, a.im, apps=a.apps)
+        self.gw = Gateway(cfg, a.runtime, a.store, a.im, events=self.bus, apps=a.apps)
+        self.http = TestClient(create_app(self.gw))
+        self.headers = {}
+        for role in ("viewer", "user", "operator"):
+            token = new_token()
+            a.store.client_add(role, role, token_hash(token), None)
+            self.headers[role] = {"Authorization": f"Bearer {token}"}
+
+    def ask(self, method: str, path: str, role: str = "operator", **kw: Any) -> Any:
+        headers = {**self.headers[role], **kw.pop("headers", {})}
+        return self.http.request(method, f"/api/v1/apps{path}", headers=headers, **kw)
+
+
+@pytest.fixture
+def api(tmp_path: Path):  # type: ignore[no-untyped-def]
+    p = Api(tmp_path)
+    yield p
+    p.a.store.close()
+    p.b.store.close()
+
+
+ENDPOINTS = [
+    ("GET", "", "user"),
+    ("POST", "", "operator"),
+    ("PATCH", "/1", "operator"),
+    ("DELETE", "/1", "operator"),
+    ("GET", "/1/records", "user"),
+    ("DELETE", "/1/records", "operator"),
+    ("DELETE", "/1/records/1", "user"),
+    ("POST", "/1/records", "user"),
+    ("GET", "/1/sent", "user"),
+    ("GET", "/1/settings", "user"),
+    ("PUT", "/1/settings", "user"),
+]
+
+
+def test_who_may_do_what(api: Api) -> None:
+    below = {"user": "viewer", "operator": "user"}
+    for method, path, needed in ENDPOINTS:
+        assert api.http.request(method, f"/api/v1/apps{path}").status_code == 401
+        assert api.ask(method, path, below[needed]).status_code == 403, (method, path)
+        assert api.ask(method, path, needed).status_code not in (401, 403), (method, path)
+
+
+def test_a_gateway_without_apps(api: Api) -> None:
+    # A station on a real radio, until an app's time on the air has a limit.
+    api.gw.apps = None
+    for method, path, body in (
+        ("GET", "", {}),
+        ("POST", "", {"content": page()}),
+        ("PATCH", "/1", {"json": {"on": True}}),
+    ):
+        r = api.ask(method, path, **body)
+        assert (r.status_code, r.json()["detail"]) == (503, "no_apps")
+
+
+def test_an_apps_life_over_the_endpoints(api: Api) -> None:
+    r = api.ask("POST", "", content=page())
+    assert r.status_code == 201
+    assert r.json() == {
+        "id": 1,
+        "name": "Weather report",
+        "release": "1.0",
+        "author": "SV1TEU",
+        "licence": "AGPL-3.0-or-later",
+        "profile": "0x9A41",
+        "version": 1,
+        "identity": "5f3c0a9be1d27488",
+        "on": False,
+        "records": 0,
+        "records_bytes": 0,
+    }
+    again = api.ask("POST", "", content=page())
+    assert (again.status_code, again.json()["detail"]) == (409, "is_an_update")
+    update = api.ask("POST", "?update=true", content=page(release="1.1"))
+    assert (update.status_code, update.json()["release"]) == (200, "1.1")
+    bad = api.ask("POST", "", content=b"<p>no app")
+    assert bad.status_code == 422 and "one block" in bad.json()["detail"]
+    assert api.ask("PATCH", "/1", json={"on": True}).json()["on"] is True
+    assert api.ask("PATCH", "/2", json={"on": True}).status_code == 404
+    assert api.ask("PUT", "/1/settings", json={"settings": '{"a": 1}'}).status_code == 204
+    assert api.ask("GET", "/1/settings").json() == {"settings": '{"a": 1}'}
+    assert api.ask("PUT", "/1/settings", json={"settings": "é" * 20_000}).status_code == 422
+    api.a.store.app_keep(1, B, b"\x00\xff", 1_700_000_000)
+    assert api.ask("GET", "").json()[0]["records_bytes"] == 2
+    refused = api.ask("DELETE", "/1")
+    assert (refused.status_code, refused.json()["detail"]) == (409, "records_waiting")
+    assert api.ask("DELETE", "/1?with_records=true").status_code == 204
+    assert api.ask("GET", "").json() == []
+
+
+def test_records_over_the_endpoints(api: Api) -> None:
+    api.a.add()
+    api.b.add()
+
+    def send(key: str | None = "k", role: str = "user", **body: Any) -> Any:
+        body = {"to": B, "data": base64.b64encode(b"21.5 C").decode(), **body}
+        headers = {} if key is None else {"Idempotency-Key": key}
+        return api.ask("POST", "/1/records", role, json=body, headers=headers)
+
+    assert send().json()["detail"] == "no_session"
+    api.connect()
+    assert send(None).status_code == 400
+    assert send(data="not base64!").status_code == 422
+    assert send(to="bad call").status_code == 422
+    first = send()
+    assert first.status_code == 202
+    assert first.json() == {"id": 1, "key": "k", "to": B, "state": "queued", "reason": None}
+    api.run(60)
+    again = send()
+    assert (again.status_code, again.json()["state"]) == (200, "accepted")
+    other = send(data="AAAA")
+    assert (other.status_code, other.json()["detail"]) == (409, "key_used")
+    assert [s["state"] for s in api.ask("GET", "/1/sent").json()] == ["accepted"]
+    assert api.b.got() == [(A, b"21.5 C")]  # once
+    api.b.apps.send(1, "k", A, bytes(range(256)))
+    api.run(60)
+    got = api.ask("GET", "/1/records", "user").json()
+    assert got["more"] is False
+    [record] = got["records"]
+    assert (record["from"], base64.b64decode(record["data"])) == (B, bytes(range(256)))
+    assert api.ask("GET", f"/1/records?after={record['id']}").json()["records"] == []
+    for _ in range(2):
+        assert api.ask("DELETE", f"/1/records/{record['id']}", "user").status_code == 204
+    assert api.ask("GET", "/1/records").json()["records"] == []
+    assert [e.type for e in api.bus.kept if e.type.startswith("app.")] == [
+        "app.changed",
+        "app.result",
+        "app.record",
+    ]
+    events = [e for e in api.bus.kept if e.type.startswith("app.")]
+    assert not events[0].visible_to(_client("viewer")) and events[0].visible_to(_client("user"))
+
+
+def _client(role: str) -> Any:
+    from pyrsos.gateway.api.auth import Client
+
+    return Client(1, role, role)
+
+
+def test_many_records_come_in_pages(api: Api) -> None:
+    app = api.a.add()
+    for n in range(150):
+        api.a.store.app_keep(app, B, bytes([n]), None)
+    first = api.ask("GET", "/1/records").json()
+    assert len(first["records"]) == 100 and first["more"] is True
+    rest = api.ask("GET", f"/1/records?after={first['records'][-1]['id']}").json()
+    assert len(rest["records"]) == 50 and rest["more"] is False
+    assert api.ask("DELETE", "/1/records").status_code == 204
+    assert api.ask("GET", "/1/records").json()["records"] == []
+
+
+def test_only_a_file_may_be_large(api: Api) -> None:
+    large = page() + b" " * 500_000
+    assert api.ask("POST", "", content=large).status_code == 201
+    assert api.ask("POST", "", content=large + b" " * FILE_MAX).status_code == 413
+    settings = json.dumps({"settings": "x" * 70_000}).encode()
+    assert api.ask("PUT", "/1/settings", content=settings).status_code == 413
+
+
+def test_numbers_and_text_that_no_store_holds(api: Api) -> None:
+    api.a.add()
+    assert api.ask("DELETE", f"/1/records/{2**70}").status_code == 422
+    assert api.ask("GET", f"/{2**70}/records").status_code == 422
+    lone = b'{"settings": "\\ud800"}'
+    assert api.ask("PUT", "/1/settings", content=lone).status_code == 422
+
+
+def test_the_store_of_an_earlier_release_gets_the_tables(tmp_path: Path) -> None:
+    path = tmp_path / "old.sqlite3"
+    Store(path).close()
+    db = sqlite3.connect(path)
+    for table in ("app_sent", "app_record", "app"):
+        db.execute(f"DROP TABLE {table}")
+    db.execute("PRAGMA user_version = 16")
+    db.commit()
+    db.close()
+    with Store(path) as store:
+        assert store.apps() == [] and store.version == 17

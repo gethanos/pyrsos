@@ -21,6 +21,8 @@ Types, as spec 13.2 names them:
 - ``message.queued``, ``message.sending``, ``message.delivered``,
   ``message.failed``, ``message.pending_retry``: an outbox message changing state;
   ``message.received``: a new message stored in the inbox;
+- ``app.changed``: an app was updated, turned on or off, or removed; ``app.record``: a
+  record came for one; ``app.result``: what became of one it sent (decision 0168);
 - ``radio.fault`` and ``radio.recovered``: a persistent radio, audio or adapter fault;
 - ``radio.modem_ready``: the modem has its sound card, at the start or again;
 - ``radio.tune_started``, then ``radio.tune_completed`` or ``radio.tune_failed``:
@@ -34,7 +36,7 @@ Types, as spec 13.2 names them:
 - ``link.metrics``: what the modem reports about the link.
 
 What a client sees follows its role: viewers get station, session, radio and
-link events; users and operators also get record and message events. An event
+link events; users and operators also get record, message and app events. An event
 stream is only ever a view: nothing a client sends on it can cause a
 transmission.
 
@@ -58,6 +60,7 @@ from typing import Any
 from pyrsos.apps.im.inbox import Received
 from pyrsos.apps.im.outbox import OutboxEntry
 from pyrsos.gateway.api.auth import Client
+from pyrsos.gateway.apps import Apps
 from pyrsos.gateway.im import ImService
 from pyrsos.gateway.logs import FaultLog
 from pyrsos.link_api import Metrics
@@ -73,6 +76,7 @@ NEEDS = {
     "link": "viewer",
     "record": "user",
     "message": "user",
+    "app": "user",
 }
 
 
@@ -172,6 +176,7 @@ class EventBus:
         runtime: StationRuntime | None,
         im: ImService | None,
         faults: FaultLog | None = None,
+        apps: Apps | None = None,
     ) -> None:
         """Publishes what the station runtime, Pyrsos-IM and the fault log report;
         a station without a modem has neither runtime nor Pyrsos-IM (decision 0089)."""
@@ -182,6 +187,8 @@ class EventBus:
         if im is not None:
             im.outbox.listeners.append(self._message)
             im.inbox.listeners.append(self._received)
+        if apps is not None:
+            apps.listeners.append(lambda kind, data: self.publish(f"app.{kind}", data))
         if faults is not None:
             faults.listeners.append(self._fault)
 
