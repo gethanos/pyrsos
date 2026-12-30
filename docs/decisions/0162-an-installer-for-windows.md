@@ -48,6 +48,8 @@ The line in PowerShell stays, for `main` and for who develops.
 
 - **No station has run from it with a radio yet,** and the end by a real shutdown of Windows is not shown. A test tells the icon's window what
   Windows would.
+  *Changed since: a station with a G90 has run from it on Windows 10, and Exit during a transmission ended it in its order
+  (docs/radios/xiegu-g90.md). The end by a shutdown of Windows is still not shown.*
 - Windows may hide the flame behind the arrow beside the clock.
 - Without a terminal nothing else shows that the station runs once the browser is closed, and it may answer calls and send beacons.
 - 64-bit Windows 10 and 11 only.
