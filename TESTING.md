@@ -23,8 +23,7 @@ Thank you for testing. Pyrsos is experimental: use it on the air for testing onl
 
 For 64-bit Windows 10 and 11. The radio or its cable needs its maker's driver, so that a COM port shows in the Device Manager.
 
-1. Download the `.exe` file from the [releases](https://github.com/gethanos/pyrsos/releases) and run it. The next release is the first that
-   has it; [until then](#the-nightly-build).
+1. Download the `.exe` file from the [latest release](https://github.com/gethanos/pyrsos/releases/latest) and run it.
 2. If Windows says that it protected your PC, press **More info**, then **Run anyway**. The file is not signed.
 3. Start **Pyrsos** from the Start menu. Its page opens in the browser.
 4. Choose your radio, enter your callsign and press **Set up**.
@@ -42,8 +41,7 @@ Hamlib and Python are included. If other programs brought their own, nothing cha
 
 For Debian 12, Ubuntu 24.04, Raspberry Pi OS from 2023, or later, all 64-bit.
 
-1. Download the `.deb` file from the [releases](https://github.com/gethanos/pyrsos/releases): `amd64` for a PC, `arm64` for a Raspberry Pi.
-   The next release is the first that has it; [until then](#the-nightly-build).
+1. Download the `.deb` file from the [latest release](https://github.com/gethanos/pyrsos/releases/latest): `amd64` for a PC, `arm64` for a Raspberry Pi.
 2. In a terminal, in the folder where the file is:
 
    ```bash

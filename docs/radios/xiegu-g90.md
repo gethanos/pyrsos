@@ -176,3 +176,19 @@ These with the radio set to 10 W and the card at 3 percent. The check of the tra
 
 - The radio answers the frequency command before a tune with Hamlib's error -9 or -5 here too, and takes the frequency.
 - Nobody answered a call in this test, so no message was exchanged.
+
+## SV1TEU, 2026-12-29: from the installer on Windows
+
+- The same computer, interface and radio, with an antenna; PTT by RTS. Installed by the Windows installer (decision 0162), built from
+  dcbf614, over a station that the one line had set up. The results are the operator's and those of the station's record.
+
+| Step | Result |
+|---|---|
+| Installation and the Pyrsos icon | The station of before was taken over, with its settings; the page opened in the browser |
+| A call, 2.7 s | Whole; receive after it |
+| Exit at the flame, during a transmission | Cut after 0.6 s; the radio's port closed 1.6 s after that |
+| Started again, and the report | Good |
+
+- In the very first start the gateway was once more than a second behind the sound card, for 5.7 s, and recovered by itself. The cause is not
+  known.
+- Nobody answered a call in this test, so no message was exchanged. Setup of a new station was not tried with it.
