@@ -3,7 +3,9 @@
 
 A station goes on after a restart from a number it has not used yet, so that whoever
 heard it shortly before takes its next frame for a new one. The store is told ahead, a
-block at a time: what it holds is beyond every number used, however the program ended.
+block at a time: what it holds is beyond every number used, however the program ended. A store
+that fails meanwhile keeps no frame back, so more numbers may be used than it was told of: a
+restart begins beyond those too.
 A station that cannot go on starts anywhere, and is silent for the discovery idle limit.
 """
 
@@ -16,6 +18,7 @@ from pyrsos.transport.halves import StoreUnavailable
 
 SEQUENCE_SPACE = 65536
 BLOCK = 64  # numbers taken from the store at a time: some may never be used
+SKIPPED = 1024  # by a restart: frames that a run may send after its store has failed
 
 
 class SequenceStore(Protocol):
@@ -38,7 +41,9 @@ class DiscoverySequence:
                 kept = store.discovery_sequence()
             except StoreUnavailable:
                 self.goes_on = False
-        self._next = rng.randrange(SEQUENCE_SPACE) if kept is None else kept % SEQUENCE_SPACE
+        self._next = rng.randrange(SEQUENCE_SPACE)
+        if kept is not None:
+            self._next = (kept + SKIPPED) % SEQUENCE_SPACE
         if self.goes_on and not self._reserve():
             self.goes_on = False
 
