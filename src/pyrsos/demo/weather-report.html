@@ -9,7 +9,7 @@
 <script type="application/json" id="pyrsos-app">
 {
   "name": "Weather report",
-  "release": "0.2",
+  "release": "0.3",
   "author": "SV1TEU",
   "licence": "AGPL-3.0-or-later",
   "profile": "0xBA52",
@@ -87,7 +87,7 @@ const TEXTS = { el: {
   "This app is off. Turn it on in the list of apps.": "Η εφαρμογή είναι ανενεργή. Ενεργοποιήστε την από τη λίστα εφαρμογών.",
   "There is no session with this station any more.": "Δεν υπάρχει πια σύνδεση με αυτόν τον σταθμό.",
   "Eight reports wait already. Try again later.": "Περιμένουν ήδη οκτώ αναφορές. Δοκιμάστε αργότερα.",
-  "No session is open. Connect to a station in Pyrsos-IM first.": "Δεν υπάρχει ανοιχτή σύνδεση. Συνδεθείτε πρώτα με έναν σταθμό από το Pyrsos-IM.",
+  "No session is open. Press Connect above and choose a station.": "Δεν υπάρχει ανοιχτή σύνδεση. Πατήστε Σύνδεση πιο πάνω και επιλέξτε σταθμό.",
   "The gateway refused it.": "Το Gateway δεν το δέχτηκε.",
 } };
 let texts = {};
@@ -144,7 +144,7 @@ function showStations(stations) {
   $("to").replaceChildren(...stations.map((s) => new Option(s)));
   $("send").disabled = !stations.length;
   $("note").textContent = stations.length ? ""
-    : t("No session is open. Connect to a station in Pyrsos-IM first.");
+    : t("No session is open. Press Connect above and choose a station.");
 }
 
 function reportText(r) {

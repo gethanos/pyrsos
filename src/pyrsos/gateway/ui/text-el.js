@@ -154,6 +154,7 @@ TEXTS.el = {
 
     // ------------------------------------------------------------------ stations
     "Stations": "Σταθμοί",
+    "No stations heard yet.": "Δεν έχουν ακουστεί ακόμη σταθμοί.",
     "No stations heard yet. Stations appear here when their signals are heard.": "Δεν έχουν ακουστεί ακόμη σταθμοί. Εμφανίζονται εδώ όταν ληφθεί το σήμα τους.",
     "No modem yet: stations are heard once one is configured.": "Δεν υπάρχει ακόμη modem. Οι σταθμοί θα ακούγονται μόλις ρυθμιστεί.",
     "Call a station": "Κλήση σταθμού",

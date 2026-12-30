@@ -135,6 +135,14 @@ textarea{resize:vertical}
 .applist .statusactions{margin:14px 0 0}
 .appopen{flex:1;min-height:0;display:flex;flex-direction:column}
 #appclose{margin-left:auto}
+#applink::after{content:" \25BE"}
+#applink.up{color:var(--phosphor);border-color:color-mix(in srgb,var(--phosphor) 50%,transparent)}
+.openbar,.linkmenu{position:relative}
+.applinks{position:absolute;z-index:5;top:calc(100% + 6px);left:0;width:270px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--sea);box-shadow:0 8px 24px #0006}
+.applinks .list{margin:8px 0 0;max-height:45vh;overflow-y:auto}
+.applinks p{margin:8px 0 0}
+.applinks input{padding:6px 10px;min-width:0}
+@media (max-width:720px){.linkmenu{position:static}.applinks{left:18px}}
 .appframe{flex:1;min-height:0;display:flex}
 .appframe iframe{flex:1;border:0;background:#fff;color-scheme:light}
 @media (max-width:720px){.apps{height:100%}.applist .list li .grow{flex-basis:100%}}

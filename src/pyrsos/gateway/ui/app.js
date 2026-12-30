@@ -38,6 +38,7 @@ const state = {
   answering: null, // how calls are answered, and the missed ones (decision 0139)
   title: "", // of the page while nobody calls
   ended: new Map(), // peer -> why this station's last call to it did not become a session
+  called: null, // the station this page called last
   ringing: null, // the timer of the sound
   sound: null,
   outbox: [],
@@ -1117,41 +1118,46 @@ function button(text, onClick) {
   return b;
 }
 
-function renderStations() {
-  // One row per station: heard, in a session, or both (decisions 0060, 0068).
-  const list = $("stations");
-  list.replaceChildren();
+// Heard, in a session, or both (decisions 0060, 0068).
+function stationCalls() {
   const calls = new Set(state.stations.map((s) => s.callsign));
   for (const s of state.sessions) if (s.state !== "closed") calls.add(s.peer);
-  const known = new Map(state.stations.map((s) => [s.callsign, s]));
-  for (const call of [...calls].sort()) {
-    const station = known.get(call);
-    const presence = station ? station.presence : "none";
-    const session = sessionWith(call);
-    const text = document.createElement("div");
-    text.className = "grow";
-    text.append(span(call, "who"));
-    if (session) text.append(span(sessionLabel(session), "what" + (session.state === "connected" ? " ok" : "")));
-    for (const line of stationLines(station)) {
-      text.append(span(line.text, "what small" + (line.dim ? " dim" : "")));
-    }
-    const parts = [span("", "dot " + presence), text];
-    if (state.role !== "viewer") {
-      text.classList.add("open");
-      text.title = t("Open the conversation with {call}", { call });
-      text.addEventListener("click", () => openPeer(call));
-    }
-    if (state.role === "operator" && state.modem) {
-      const calls = session && session.state === "request_received"; // it has its own buttons
-      if (session && !calls) parts.push(button(t("Close"), (b) => closeSession(session.id, b)));
-      else if (!session) parts.push(button(t("Connect"), () => connect(call)));
-    }
-    list.append(item(parts));
+  return [...calls].sort();
+}
+
+// In full with its conversation behind it, or the callsign alone, for a menu.
+function stationRow(call, full) {
+  const station = state.stations.find((s) => s.callsign === call);
+  const session = sessionWith(call);
+  const text = document.createElement("div");
+  text.className = "grow";
+  text.append(span(call, "who"));
+  if (session) text.append(span(sessionLabel(session), "what" + (session.state === "connected" ? " ok" : "")));
+  for (const line of full ? stationLines(station) : []) {
+    text.append(span(line.text, "what small" + (line.dim ? " dim" : "")));
   }
+  const parts = [span("", "dot " + (station ? station.presence : "none")), text];
+  if (full && state.role !== "viewer") {
+    text.classList.add("open");
+    text.title = t("Open the conversation with {call}", { call });
+    text.addEventListener("click", () => openPeer(call));
+  }
+  if (state.role === "operator" && state.modem) {
+    const calls = session && session.state === "request_received"; // it has its own buttons
+    if (session && !calls) parts.push(button(t("Close"), (b) => closeSession(session.id, b)));
+    else if (!session) parts.push(button(t("Connect"), () => connect(call)));
+  }
+  return item(parts);
+}
+
+function renderStations() {
+  const calls = stationCalls();
+  $("stations").replaceChildren(...calls.map((call) => stationRow(call, true)));
   // Without a modem nothing is heard: the page says why the list stays empty.
-  $("nostations").hidden = calls.size > 0 || !state.modem;
-  $("nostationsmodem").hidden = calls.size > 0 || state.modem;
-  $("stationcount").textContent = calls.size ? String(calls.size) : "";
+  $("nostations").hidden = calls.length > 0 || !state.modem;
+  $("nostationsmodem").hidden = calls.length > 0 || state.modem;
+  $("stationcount").textContent = calls.length ? String(calls.length) : "";
+  renderAppLink();
 }
 
 function sessionLabel(s) {
@@ -1384,6 +1390,7 @@ function watchChannel() {
       if (shown) shown.call = s.call; // its state follows with the events
     }
     renderPeerState();
+    renderAppLink();
     watchChannel();
   }, 1000);
 }
@@ -1579,6 +1586,7 @@ async function connect(peer) {
     return;
   }
   // Connecting to a station is the start of talking to it (decision 0062).
+  state.called = peer;
   if (state.role !== "viewer") openPeer(peer);
   await loadSessions();
 }
@@ -1629,11 +1637,11 @@ async function send(event) {
   }
 }
 
-async function connectFromForm(event) {
+async function connectFromForm(event, input) {
   event.preventDefault();
-  const peer = $("connectpeer").value.trim().toUpperCase();
+  const peer = input.value.trim().toUpperCase();
   if (!peer) return;
-  $("connectpeer").value = "";
+  input.value = "";
   await connect(peer);
 }
 
@@ -2201,7 +2209,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("signout").addEventListener("click", () => signOut(""));
   $("compose").addEventListener("submit", send);
-  $("connectform").addEventListener("submit", connectFromForm);
+  $("connectform").addEventListener("submit", (event) => connectFromForm(event, $("connectpeer")));
   $("newmsg").addEventListener("click", newMessage);
   $("helpbutton").addEventListener("click", () => $("help").showModal());
   $("statusbutton").addEventListener("click", () => {

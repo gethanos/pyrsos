@@ -153,6 +153,43 @@ async function allowMore(a) {
   await changeApp("POST", a, "/more");
 }
 
+// ----------------------------------------- the session, from the open app's bar
+//
+// An app does not call (decision 0168, point 16): the operator does, here as in Pyrsos-IM,
+// with the same list. A session serves both.
+function renderAppLink() {
+  if (!apps.open) return;
+  const live = state.sessions.filter((s) => s.state !== "closed" && s.state !== "request_received");
+  const up = stationsNow();
+  const other = live.find((s) => !up.includes(s.peer));
+  const link = $("applink"), operator = state.role === "operator" && state.modem;
+  link.classList.toggle("up", up.length > 0);
+  link.textContent = up.length ? up.join(", ") : other ? other.peer : t("Connect");
+  link.disabled = !operator;
+  link.hidden = !operator && !up.length && !other;
+  const ended = !live.length && state.called ? state.ended.get(state.called) : "";
+  $("applinktext").textContent = other
+    ? sessionLabel(other) + "…" + (calling(other) ? " " + callText(other) : "") : ended || "";
+  if ($("applinks").hidden) return;
+  // Those with a session first, then the last heard; what is typed narrows them.
+  const typed = $("appconnectpeer").value.trim().toUpperCase();
+  const age = (call) => {
+    const station = state.stations.find((s) => s.callsign === call);
+    return sessionWith(call) ? -1 : station ? station.heard_age_s : Infinity;
+  };
+  const calls = stationCalls().sort((a, b) => age(a) - age(b));
+  const found = calls.filter((call) => call.includes(typed));
+  $("appstations").replaceChildren(...found.map((call) => stationRow(call, false)));
+  $("noappstations").hidden = calls.length > 0;
+}
+
+function showAppLinks(shown) {
+  if (shown && $("applinks").hidden) $("appconnectpeer").value = "";
+  $("applinks").hidden = !shown;
+  $("applink").setAttribute("aria-expanded", String(shown));
+  renderAppLink();
+}
+
 function askFirst(text, yes, action) {
   apps.question = action;
   $("apperror").textContent = "";
@@ -216,6 +253,7 @@ async function openApp(a) {
   $("appchoice").hidden = true;
   $("appopen").hidden = false;
   $("appframe").replaceChildren(frame);
+  showAppLinks(false);
   renderNews();
 }
 
@@ -382,6 +420,25 @@ document.addEventListener("DOMContentLoaded", () => {
   $("appyes").addEventListener("click", () => answerFirst(true));
   $("appno").addEventListener("click", () => answerFirst(false));
   $("appclose").addEventListener("click", closeApp);
+  $("applink").addEventListener("click", () => {
+    showAppLinks($("applinks").hidden);
+    // Ready to type, but no keyboard over the list on a phone.
+    if (matchMedia("(pointer:fine)").matches) $("appconnectpeer").focus();
+  });
+  $("appconnectpeer").addEventListener("input", renderAppLink);
+  // A choice closes the menu, and so does a press anywhere else; one in the app's frame
+  // takes the focus from the page. A row's button keeps its click, so it is seen on the way down.
+  $("applinks").addEventListener("click", (event) => {
+    if (event.target.closest("button")) showAppLinks(false);
+  }, true);
+  document.addEventListener("click", (event) => {
+    if (!event.composedPath().includes($("linkmenu"))) showAppLinks(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") showAppLinks(false);
+  });
+  window.addEventListener("blur", () => showAppLinks(false));
+  $("appconnectform").addEventListener("submit", (event) => connectFromForm(event, $("appconnectpeer")));
   $("appmore").addEventListener("click", () => {
     if (!apps.open) return;
     apps.open.said = "";

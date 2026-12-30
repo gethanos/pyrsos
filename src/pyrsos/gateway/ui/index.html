@@ -248,6 +248,18 @@
     <div class="appopen" id="appopen" hidden>
       <header class="openbar">
         <h2 id="appname"></h2>
+        <div class="linkmenu" id="linkmenu">
+          <button class="btn ghost small" id="applink" type="button" aria-controls="applinks" aria-expanded="false"></button>
+          <div class="applinks" id="applinks" hidden>
+            <form class="inline" id="appconnectform">
+              <input id="appconnectpeer" aria-label="Call a station" placeholder="Callsign" maxlength="12" spellcheck="false">
+              <button class="btn ghost small" type="submit">Connect</button>
+            </form>
+            <ul class="list" id="appstations"></ul>
+            <p class="small" id="noappstations">No stations heard yet.</p>
+          </div>
+        </div>
+        <span class="small" id="applinktext" role="status"></span>
         <span class="small" id="appstate" role="status"></span>
         <button class="btn ghost small" id="appmore" type="button" hidden title="5 minutes more on the air, in the next 60 minutes">Allow more</button>
         <button class="btn ghost small" id="appclose" type="button">Close</button>
