@@ -18,7 +18,9 @@ from pyrsos.transport.halves import StoreUnavailable
 
 SEQUENCE_SPACE = 65536
 BLOCK = 64  # numbers taken from the store at a time: some may never be used
-SKIPPED = 1024  # by a restart: frames that a run may send after its store has failed
+# By a restart: frames that a run may send after its store has failed. Small enough that a hundred
+# starts within the discovery idle limit still count as newer.
+SKIPPED = 256
 
 
 class SequenceStore(Protocol):

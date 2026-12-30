@@ -32,6 +32,15 @@ def test_a_restart_goes_on_with_a_newer_number_whenever_the_program_ended() -> N
             assert replay.check("SV1TEU", sequence.take(), run) is Verdict.ACCEPT
 
 
+def test_a_hundred_starts_that_nobody_heard_are_still_newer() -> None:
+    kept, replay = Kept(5), DiscoveryReplay(64)
+    sequence = DiscoverySequence(random.Random(1), kept)
+    assert replay.check("SV1TEU", sequence.take(), 0) is Verdict.ACCEPT
+    for run in range(100):  # within the two minutes that a receiver remembers
+        sequence = DiscoverySequence(random.Random(run), kept)
+    assert replay.check("SV1TEU", sequence.take(), 119_000) is Verdict.ACCEPT
+
+
 def test_the_store_is_written_once_for_a_block() -> None:
     kept = Kept()
     sequence = DiscoverySequence(random.Random(1), kept)

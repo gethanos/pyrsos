@@ -21,7 +21,8 @@ having been sent once.
 2. **The store is told ahead, 64 numbers at a time.** What it holds is beyond every number used, however the program ended, and it is written
    once for 64 frames.
    *Added since: a store that fails later in a run keeps no frame back, so more numbers may be used than it was told of. A restart
-   therefore begins 1,024 numbers beyond what the store holds.*
+   therefore begins 256 numbers beyond what the store holds. A hundred starts within two minutes, none of them heard, still count as
+   newer.*
 3. **A new store starts anywhere, without a silence.** It is taken for a station that has not run before.
 4. **A station whose store fails at the start is silent for 120 s, as before,** and so is one without a store, as in the simulations.
 5. **The first beacon still waits.** By then the station has listened for two minutes and knows better how many others there are (0129).
@@ -36,5 +37,5 @@ having been sent once.
 - A station that moves to another computer or to a new store within two minutes of its last transmission may not be heard by those who
   heard it then, until their two minutes are over.
 - The first start with this version finds no number in an older store, and counts as in point 3.
-- *Added since: a run that sends more than 1,024 discovery frames after its store has failed, and is then started again within two minutes with
+- *Added since: a run that sends more than 256 discovery frames after its store has failed, and is then started again within two minutes with
   the store working, may not be heard until those two minutes are over.*
