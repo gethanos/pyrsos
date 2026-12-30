@@ -15,8 +15,8 @@ from typing import Any
 
 import pytest
 
-from pyrsos import start_menu, windows_tray
-from pyrsos.gateway import packaged
+from pyrsos import start_menu
+from pyrsos.gateway import ending, packaged
 from pyrsos.gateway.config import ApiConfig
 from pyrsos.gateway.logs import build_info
 from pyrsos.gateway.newer import UPDATE_LINE, Newer
@@ -80,12 +80,14 @@ class Flame:
 @pytest.fixture
 def flame(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Flame]:
     it = Flame()
-    monkeypatch.setattr(windows_tray, "Tray", it)
-    monkeypatch.setattr(windows_tray, "in_greek", lambda: False)
+    monkeypatch.setattr(start_menu.desk, "Tray", it)
+    monkeypatch.setattr(start_menu.desk, "in_greek", lambda: False)
     monkeypatch.setattr(
-        windows_tray, "say", lambda text, error=False: it.said.append((text, error))
+        start_menu.desk, "say", lambda text, error=False: it.said.append((text, error))
     )
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(ending, "_from_the_page", False)
     monkeypatch.setattr(start_menu.Path, "home", lambda: tmp_path)
     monkeypatch.setattr(sys, "stdout", sys.stdout)
     monkeypatch.setattr(sys, "stderr", sys.stderr)
@@ -230,7 +232,8 @@ def test_the_report_is_made_beside_the_station_file(
     station_file(tmp_path, 8080)
     assert start_menu.main(["report"]) == 0
     (made,) = tmp_path.glob("pyrsos-report-*.zip")
-    assert shown == [f'explorer /select,"{made}"']
+    place = f'explorer /select,"{made}"' if sys.platform == "win32" else ["xdg-open", tmp_path]
+    assert shown == [place]
     ((text, error),) = flame.said
     assert str(made) in text and not error
 
@@ -265,15 +268,26 @@ def test_windows_ends_the_program_from_beside_the_clock(how: str) -> None:
 
 def test_every_text_is_there_in_greek(monkeypatch: pytest.MonkeyPatch) -> None:
     source = Path(start_menu.__file__).read_text(encoding="utf-8")
-    monkeypatch.setattr(windows_tray, "in_greek", lambda: True)
-    for text in ("Open the page", "The station is running", "The demo is running", "Exit"):
+    monkeypatch.setattr(start_menu.desk, "in_greek", lambda: True)
+    for text in (
+        start_menu.HOW_IT_ENDS,
+        "Open the page",
+        "The station is running",
+        "The demo is running",
+        "Exit",
+    ):
         assert start_menu.t(text) != text
     assert source.count(" t(") + source.count("(t(") >= 8
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="a named object of Windows")
-def test_windows_knows_the_first_start_from_the_second() -> None:
+def test_the_system_knows_the_first_start_from_the_second(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     assert start_menu.first() and not start_menu.first()
+
+
+COMMAND = '& "%s" -m' if sys.platform == "win32" else "%s -m"
 
 
 @pytest.fixture
@@ -291,7 +305,7 @@ def test_an_installation_knows_its_commit_its_hamlib_and_its_commands(
     installed: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert build_info()[1] == "0123456789ab"
-    assert token_command("s.toml").startswith(f'& "{installed / "python" / "python.exe"}" -m')
+    assert token_command("s.toml").startswith(COMMAND % (installed / "python" / "python.exe"))
     program = installed / "hamlib" / "bin" / "rigctld.exe"
     program.parent.mkdir(parents=True)
     program.write_bytes(b"")

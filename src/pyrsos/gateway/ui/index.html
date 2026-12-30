@@ -45,6 +45,11 @@
     <p class="muted">This gateway has no station file yet. Open this page on the computer where the gateway runs, as the user who started it, or through an SSH tunnel to it.</p>
   </section>
 
+  <section class="setup" id="ended" hidden>
+    <h1>Pyrsos has ended</h1>
+    <p class="muted">You can close this page. Start Pyrsos again from your computer's menu.</p>
+  </section>
+
   <section class="setup" id="setup" hidden>
     <h1>Set up this station</h1>
     <p class="muted">Choose your radio and enter your callsign. The gateway does the rest.</p>
@@ -87,6 +92,7 @@
       </div>
       <div class="setupfoot">
         <button class="link" id="notlisted" type="button">My radio isn't listed</button>
+        <button class="link" id="setupend" type="button" hidden>End Pyrsos</button>
         <button class="link" id="advancedtoggle" type="button" aria-controls="advanced">Advanced</button>
       </div>
 
@@ -242,10 +248,14 @@
         <p class="small">To update, stop the gateway and run in its terminal:</p>
         <pre class="file" id="newercommand"></pre>
       </div>
-      <p class="small" id="newerinstaller">To update, open <i>What is new</i>, get the new <b>Pyrsos-Setup</b>, end Pyrsos at the flame beside the clock, and run it. Your station and your messages stay.</p>
+      <p class="small" id="newerinstaller">To update, open <i>What is new</i> and download the new file for your computer. End Pyrsos, then open the file. Your station and your messages stay.</p>
     </div>
     <label class="switch"><span>Check once a day<small>It asks GitHub and sends nothing about your station.</small></span> <input type="checkbox" role="switch" id="newerdaily"></label>
   </div>
+  <p class="statusactions" id="endactions" hidden>
+    <button class="btn ghost small" id="endpyrsos" type="button">End Pyrsos</button>
+    <span class="muted small">The station is then off. Start it again from your computer's menu.</span>
+  </p>
   <p class="small" id="statusresult" role="status"></p>
   <details id="statusadvanced" hidden>
     <summary>Advanced</summary>

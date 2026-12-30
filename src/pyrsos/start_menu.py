@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""What the icons of an installed Pyrsos start on Windows (decision 0162).
+"""What the icons of an installed Pyrsos start, on Windows (decision 0162) and Linux (0165).
 
-    pythonw -m pyrsos.start_menu station|demo|report
+    python -m pyrsos.start_menu station|demo|report
 
 ``station`` runs the gateway with the station file in the user's folder and opens its page in the
 browser; without a station file, setup. If the station runs already, it opens the page alone.
-``demo`` runs the demo and opens its two pages. While either runs there is a flame beside the
-clock, with a menu, and no other window. ``report`` packs the station's record and shows where the
-file is. What the gateway logs, and why it stopped, is in a file; a failure is also said."""
+``demo`` runs the demo and opens its two pages. There is no window but the browser: while either
+runs, Windows has a flame beside the clock, with a menu, and the page can end it. ``report``
+packs the station's record and shows where the file is. What the gateway logs, and why it
+stopped, is in a file; a failure is also said."""
 
 from __future__ import annotations
 
@@ -30,11 +31,15 @@ import webbrowser
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
-from pyrsos import windows_tray
-from pyrsos.gateway import packaged, report
+from pyrsos.gateway import ending, packaged, report
 from pyrsos.gateway.__main__ import SETUP_PORT, run
 from pyrsos.gateway.config import ConfigError, load_config
 from pyrsos.gateway.reach import own_url
+
+if sys.platform == "win32":
+    from pyrsos import windows_tray as desk
+else:
+    from pyrsos import linux_desktop as desk
 
 STATION_FILE = "pyrsos-station.toml"
 SETUP_PORTS = range(SETUP_PORT, SETUP_PORT + 20)
@@ -42,6 +47,12 @@ DEMO_PORT = 8081
 ANSWERS_WITHIN_S = 60
 ALREADY_EXISTS = 183
 LAST_LINES = 8
+HOW_IT_ENDS = (
+    "It goes on when you close the browser. To end it, right-click the flame beside the clock and"
+    " choose Exit."
+    if sys.platform == "win32"
+    else "It goes on when you close the browser. To end it, open its page, then Status, End Pyrsos."
+)
 
 GREEK = {
     "Open the page": "Άνοιγμα της σελίδας",
@@ -53,6 +64,9 @@ GREEK = {
     "It goes on when you close the browser. To end it, right-click the flame beside the clock and"
     " choose Exit.": "Συνεχίζει και όταν κλείσετε τον browser. Για να σταματήσει, κάντε δεξί κλικ"
     " στη φλόγα δίπλα στο ρολόι και επιλέξτε Έξοδος.",
+    "It goes on when you close the browser. To end it, open its page, then Status, End"
+    " Pyrsos.": "Συνεχίζει και όταν κλείσετε τον browser. Για να σταματήσει, ανοίξτε τη σελίδα"
+    " του και στο Status πατήστε «Τερματισμός του Pyrsos».",
     "Pyrsos has stopped.": "Το Pyrsos σταμάτησε.",
     "The report is ready. Send this file yourself, if you wish. It says which signals the station"
     " sent and heard, with callsigns. No text of a message is in it.": "Η αναφορά είναι έτοιμη."
@@ -62,7 +76,7 @@ GREEK = {
 
 
 def t(text: str) -> str:
-    return GREEK[text] if windows_tray.in_greek() else text
+    return GREEK[text] if desk.in_greek() else text
 
 
 def answers(url: str) -> bool:
@@ -93,8 +107,16 @@ def open_later(url: str) -> None:
 
 
 def first() -> bool:
-    """Whether no other start of the station is under way; Windows ends this with the program."""
+    """Whether no other start of the station is under way; the system ends this with the program."""
     if sys.platform != "win32":
+        import fcntl
+
+        own_folder().mkdir(parents=True, exist_ok=True)
+        lock = os.open(own_folder() / "station.lock", os.O_CREAT | os.O_RDWR | os.O_CLOEXEC)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # until the program ends
+        except BlockingIOError:
+            return False
         return True
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateMutexW.restype = ctypes.c_void_p  # kept open for as long as the program runs
@@ -114,13 +136,15 @@ def free_port(ports: Sequence[int] = SETUP_PORTS) -> int:
 
 
 def own_folder() -> Path:
-    return Path(os.environ.get("LOCALAPPDATA", Path.home()), "Pyrsos")
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA", Path.home()), "Pyrsos")
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state", "pyrsos")
 
 
 @contextlib.contextmanager
 def logged(name: str) -> Iterator[Path]:
     """What the program says goes into a file, the one of the start before kept beside it:
-    ``pythonw`` has no terminal. What is meant for a terminal alone goes nowhere."""
+    an icon gives it no terminal. What is meant for a terminal alone goes nowhere."""
     path = own_folder() / f"{name}.log"
     path.parent.mkdir(parents=True, exist_ok=True)
     with contextlib.suppress(OSError):  # there is none yet
@@ -134,6 +158,15 @@ def logged(name: str) -> Iterator[Path]:
         yield path
 
 
+def show(path: Path) -> None:
+    """Opens a file, or a folder, as a click on it would."""
+    if sys.platform == "win32":
+        os.startfile(path)
+    else:
+        with contextlib.suppress(OSError):
+            subprocess.run(["xdg-open", path], check=False, capture_output=True)
+
+
 def why(log: Path) -> str:
     """The last lines of the log, for a message."""
     lines = log.read_text("utf-8", "replace").strip().splitlines()[-LAST_LINES:]
@@ -142,6 +175,7 @@ def why(log: Path) -> str:
 
 def with_a_flame(name: str, urls: Sequence[str], work: Callable[[], int]) -> int:
     """``work`` on this thread, which Exit interrupts as Ctrl-C would."""
+    ending.page_may_end()
     with logged(name) as log:
 
         def open_pages() -> None:
@@ -149,7 +183,7 @@ def with_a_flame(name: str, urls: Sequence[str], work: Callable[[], int]) -> int
                 webbrowser.open(url)
 
         def show_log() -> None:
-            os.startfile(log)  # type: ignore[attr-defined,unused-ignore]
+            show(log)
 
         def make_report() -> None:
             threading.Thread(target=pack_report, args=(Path.home() / STATION_FILE,)).start()
@@ -159,13 +193,10 @@ def with_a_flame(name: str, urls: Sequence[str], work: Callable[[], int]) -> int
             items.insert(1, (t("Report after a test"), make_report))
         place = packaged.folder() or Path()
         end = (t("Exit"), _thread.interrupt_main)
-        with windows_tray.Tray(place / "pyrsos.ico", f"Pyrsos, {name}", items, end) as tray:
+        with desk.Tray(place / "pyrsos.ico", f"Pyrsos, {name}", items, end) as tray:
             tray.notify(
                 t(f"The {name} is running"),
-                t(
-                    "It goes on when you close the browser. To end it, right-click the flame"
-                    " beside the clock and choose Exit."
-                ),
+                t(HOW_IT_ENDS),
             )
             try:
                 status = work()
@@ -177,7 +208,7 @@ def with_a_flame(name: str, urls: Sequence[str], work: Callable[[], int]) -> int
                 traceback.print_exc()
                 status = 1
         if status:
-            windows_tray.say(why(log), error=True)
+            desk.say(why(log), error=True)
         return status
 
 
@@ -214,10 +245,13 @@ def pack_report(file: Path) -> int:
     try:
         made = report.write(load_config(file), file.parent)
     except (ConfigError, OSError) as e:
-        windows_tray.say(str(e), error=True)
+        desk.say(str(e), error=True)
         return 1
-    subprocess.run(f'explorer /select,"{made}"', check=False)
-    windows_tray.say(
+    if sys.platform == "win32":
+        subprocess.run(f'explorer /select,"{made}"', check=False)
+    else:
+        show(made.parent)
+    desk.say(
         t(
             "The report is ready. Send this file yourself, if you wish. It says which signals the"
             " station sent and heard, with callsigns. No text of a message is in it."
@@ -235,7 +269,7 @@ STARTS: dict[str, Callable[[Path], int]] = {
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="pythonw -m pyrsos.start_menu")
+    p = argparse.ArgumentParser(prog="python -m pyrsos.start_menu")
     p.add_argument("what", choices=STARTS)
     return STARTS[p.parse_args(argv).what](Path.home() / STATION_FILE)
 

@@ -57,6 +57,7 @@ from pyrsos.apps.im.outbox import OutboxEntry
 from pyrsos.codec.callsign import is_canonical
 from pyrsos.codec.clock import Clock
 from pyrsos.codec.constants import QSY_MAX_CANDIDATES
+from pyrsos.gateway import ending
 from pyrsos.gateway.api.auth import HERE, Client, Clients
 from pyrsos.gateway.api.local import not_the_operator
 from pyrsos.gateway.beacons import Beacons
@@ -610,7 +611,18 @@ def create_app(gw: Gateway) -> FastAPI:
             "radio": gw.config.radio.kind,  # "sim" in the demo, "rigctld" on a real radio
             "sessions": len(open_sessions),
             "you": {"name": c.name, "role": c.role, "here": c.name == HERE},
+            "can_end": c.name == HERE and ending.from_the_page(),
         }
+
+    @app.post("/api/v1/end", status_code=202)
+    async def end(c: Operator) -> dict[str, str]:
+        """Ends a gateway that an icon started (decision 0165): from its own computer only,
+        where it can be started again."""
+        if c.name != HERE or not ending.from_the_page():
+            raise HTTPException(403, NOT_HERE)
+        log.info("ended on the page")
+        ending.end_soon()
+        return {"state": "ending"}
 
     def newer() -> Newer:
         if gw.newer is None:

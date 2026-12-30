@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from pyrsos.gateway import ending
 from pyrsos.gateway.api import local, windows_user
 from pyrsos.gateway.api.app import create_app
 from pyrsos.gateway.api.auth import HERE, HOUR_MS, Clients, token_hash
@@ -284,3 +285,21 @@ def test_a_device_comes_in_although_the_store_cannot_note_it(
         token = clients.issue("phone", "user")
         monkeypatch.setattr(store, "client_used", fails)
         assert token is not None and clients.known(token) is not None
+
+
+def test_the_page_on_this_computer_ends_what_an_icon_started(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Decision 0165. What a terminal started ends in the terminal.
+    ended: list[bool] = []
+    monkeypatch.setattr(ending, "end_soon", lambda: ended.append(True))
+    here = page(api, monkeypatch)
+    operator = bearer(here.post("/api/v1/local").json()["token"])
+    for icon in (False, True):
+        monkeypatch.setattr(ending, "_from_the_page", icon)
+        assert here.get("/api/v1/status", headers=operator).json()["can_end"] is icon
+        assert here.post("/api/v1/end", headers=operator).status_code == (202 if icon else 403)
+    another = api.h("operator")  # another device could not start it again
+    assert not here.get("/api/v1/status", headers=another).json()["can_end"]
+    assert here.post("/api/v1/end", headers=another).status_code == 403
+    assert ended == [True]
