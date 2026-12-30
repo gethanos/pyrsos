@@ -88,38 +88,57 @@ def ended(program: subprocess.Popen[bytes]) -> bool:
         return False
 
 
-def texts(window: int) -> list[str]:
-    """What stands on a window of another program, for the log of a test that failed."""
-    found, child = [], USER.GetWindow(window, FIRST_CHILD)
+def windows_of(program: subprocess.Popen[bytes]) -> list[int]:
+    """The windows of ``program`` that a user could use now. By their process and not by their
+    title: that of the installer changes from page to page."""
+    found: list[int] = []
+
+    def one(window: int, _: int) -> bool:
+        owner = ctypes.c_ulong()
+        USER.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        usable = USER.IsWindowVisible(window) and USER.IsWindowEnabled(window)
+        if owner.value == program.pid and usable:
+            found.append(window)
+        return True
+
+    kind = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)  # type: ignore[attr-defined,unused-ignore]
+    USER.EnumWindows(kind(one), 0)
+    return found
+
+
+def says(window: int) -> str:
+    """The title of a window and what stands on it, for the log."""
+    found = [window]
+    child = USER.GetWindow(window, FIRST_CHILD)
     while child:
+        found.append(child)
+        child = USER.GetWindow(child, NEXT_SIBLING)
+    texts = []
+    for part in found:
         text, length = ctypes.create_unicode_buffer(500), ctypes.c_size_t()
         USER.SendMessageTimeoutW(
-            child, WM_GETTEXT, len(text), text, IF_NOT_HUNG, 1_000, ctypes.byref(length)
+            part, WM_GETTEXT, len(text), text, IF_NOT_HUNG, 1_000, ctypes.byref(length)
         )
-        if text.value:
-            found.append(text.value)
-        child = USER.GetWindow(child, NEXT_SIBLING)
-    return found
+        texts.append(text.value.strip())
+    return " | ".join(filter(None, texts)) or "a window without a text"
 
 
 def by_hand(installer: str) -> bool:
     """Through the installer's pages: Install, then Finish with its box ticked. A question on
-    the way, whether a file that was in use is free now, gets Retry."""
+    the way gets Retry. The log has what was pressed on, and what was there at the end."""
     program = subprocess.Popen([installer])
     try:
         for _ in range(90):  # 3 minutes
             time.sleep(2)  # a page that has just changed loses what is pressed
             if program.poll() is not None:
                 return program.returncode == 0
-            window = USER.FindWindowW("#32770", "Pyrsos Setup")
-            for button in (NEXT_BUTTON, RETRY_BUTTON):
-                if window and USER.IsWindowEnabled(USER.GetDlgItem(window, button)):
-                    if button == RETRY_BUTTON:
-                        print("  asked:", *texts(window), sep=" | ", flush=True)
-                    USER.PostMessageW(window, WM_COMMAND, button, 0)
-                    break
-        window = USER.FindWindowW("#32770", "Pyrsos Setup")
-        print("  still there:", *(texts(window) if window else []), sep=" | ", flush=True)
+            for window in windows_of(program):
+                for button in (NEXT_BUTTON, RETRY_BUTTON):
+                    if USER.IsWindowEnabled(USER.GetDlgItem(window, button)):
+                        print("  pressed on:", says(window), flush=True)
+                        USER.PostMessageW(window, WM_COMMAND, button, 0)
+                        break
+        print("  still there:", *map(says, windows_of(program)), sep="\n    ", flush=True)
         return False
     finally:
         program.kill()  # one that is still there would keep this waiting without end
