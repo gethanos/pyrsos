@@ -471,6 +471,7 @@ TEXTS.el = {
     "System menu, AUX AFOUT VOLUM: how loud the computer hears the radio": "System menu, AUX AFOUT VOLUM: πόσο δυνατά ακούει ο υπολογιστής τον ασύρματο",
     "The gateway keys the radio by the RTS line of the CAT cable, so it stops transmitting even if the gateway stops. If the radio never transmits, your cable has no such line: choose CAT as the PTT method": "Το Gateway ελέγχει την εκπομπή μέσω της γραμμής RTS του καλωδίου CAT, ώστε ο ασύρματος να σταματά να εκπέμπει ακόμη και αν σταματήσει το Gateway. Αν ο ασύρματος δεν εκπέμπει ποτέ, το καλώδιό σας δεν έχει τέτοια γραμμή: επιλέξτε CAT ως μέθοδο PTT",
     "In the radio's menu, set the audio input of the data modes to USB": "Στο μενού του ασυρμάτου, επιλέξτε USB ως είσοδο ήχου για τα mode δεδομένων",
+    "DT GAIN, under F(M-LIST): how strongly the radio takes the computer's sound. If the check of the transmit level finds little power, raise it a little and check again": "DT GAIN, στο F(M-LIST): πόσο δυνατά παίρνει ο ασύρματος τον ήχο του υπολογιστή. Αν ο έλεγχος της στάθμης εκπομπής βρει μικρή ισχύ, ανεβάστε το λίγο και κάντε ξανά τον έλεγχο",
     "The radio shows two serial ports: the gateway uses the one named Enhanced": "Ο ασύρματος εμφανίζει δύο σειριακές θύρες. Το Gateway χρησιμοποιεί αυτή με το όνομα Enhanced",
     "Connect the CAT cable to the ACC jack": "Συνδέστε το καλώδιο CAT στην υποδοχή ACC",
     "Letters, digits and / only, as on the air.": "Μόνο λατινικά γράμματα, αριθμοί και /, όπως στον αέρα.",
