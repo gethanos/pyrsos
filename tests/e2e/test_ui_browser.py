@@ -44,7 +44,7 @@ def launch(p: Any) -> Any:
 def sign_in(page: Any, port: int) -> None:
     """On the gateway's own computer, by itself (decision 0145)."""
     page.goto(f"http://127.0.0.1:{port}/")
-    page.locator("#stream.ok").wait_for(timeout=10_000)
+    page.locator("#stream.ok").wait_for(state="attached", timeout=10_000)
 
 
 def free_port() -> int:
@@ -105,6 +105,7 @@ def test_two_operators_talk_through_the_interface(demo) -> None:  # type: ignore
         a.on("pageerror", lambda e: errors.append(str(e)))
         sign_in(a, port)
         assert a.is_hidden("#login") and a.is_hidden("#signout")
+        assert a.is_hidden("#stream")  # all is well: the header does not say so
         # The demo is Pyrsos-IM on the simulator, and says so.
         assert a.inner_text("#brandname") == "Pyrsos-IM" and a.title() == "Pyrsos-IM · DEMO1"
         assert "Simulation" in a.inner_text("#foot")
@@ -175,7 +176,7 @@ def test_another_device_signs_in_with_a_token_made_here(demo) -> None:  # type: 
         device.locator("#login").wait_for(timeout=10_000)
         device.fill("#token", token)
         device.click("#loginform button")
-        device.locator("#stream.ok").wait_for(timeout=10_000)
+        device.locator("#stream.ok").wait_for(state="attached", timeout=10_000)
         assert device.is_visible("#signout")
         device.close()
         device = away.new_page()  # opened again, it is still signed in
@@ -195,7 +196,7 @@ def test_another_device_signs_in_with_a_token_made_here(demo) -> None:  # type: 
         device.uncheck("#staysignedin")
         device.fill("#token", here.inner_text("#devicetokenvalue"))
         device.click("#loginform button")
-        device.locator("#stream.ok").wait_for(timeout=10_000)
+        device.locator("#stream.ok").wait_for(state="attached", timeout=10_000)
         assert "pyr_" not in str(away.storage_state())
         browser.close()
 
@@ -244,7 +245,7 @@ def test_the_interface_walks_every_page_of_the_messages(demo) -> None:  # type: 
         for text in received:
             a.locator("#msgs li", has_text=text).wait_for(timeout=120_000)
         a.reload()  # a fresh page reads every list again, page by page; the tab stays signed in
-        a.locator("#stream.ok").wait_for(timeout=10_000)
+        a.locator("#stream.ok").wait_for(state="attached", timeout=10_000)
         a.click("#peers li")
         a.locator("#msgs li", has_text="In 3").wait_for(timeout=10_000)
         shown = a.locator("#msgs li").all_inner_texts()
@@ -293,7 +294,7 @@ def test_a_send_the_store_failed_goes_again_with_the_same_key(demo) -> None:  # 
         a.locator("#peer", has_text="DEMO2").wait_for(timeout=10_000)
         a.locator("#msgs li", has_text="QRV?").wait_for(timeout=10_000)
         a.reload()
-        a.locator("#stream.ok").wait_for(timeout=10_000)
+        a.locator("#stream.ok").wait_for(state="attached", timeout=10_000)
         a.click("#peers li")
         a.locator("#msgs li", has_text="QRV?").wait_for(timeout=10_000)
         assert len(keys) == 2 and keys[0] == keys[1]

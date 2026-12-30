@@ -27,6 +27,7 @@ def test_the_interface_is_served_with_a_strict_policy(api: Api) -> None:
         "default-src 'none'",
         "script-src 'self'",
         "connect-src 'self'",
+        "frame-src 'self'",
         "frame-ancestors 'none'",
     ):
         assert rule in csp
@@ -34,6 +35,7 @@ def test_the_interface_is_served_with_a_strict_policy(api: Api) -> None:
     assert page.headers["referrer-policy"] == "no-referrer"
     for name, kind in (
         ("app.js", "text/javascript"),
+        ("apps.js", "text/javascript"),
         ("language.js", "text/javascript"),
         ("text-el.js", "text/javascript"),
         ("app.css", "text/css"),
@@ -64,7 +66,7 @@ def test_the_page_brings_its_fonts(api: Api) -> None:
 
 def test_the_interface_loads_nothing_from_elsewhere() -> None:
     ui = resources.files("pyrsos.gateway.ui")
-    for name in ("index.html", "app.css", "app.js", "language.js", "text-el.js"):
+    for name in ("index.html", "app.css", "app.js", "apps.js", "language.js", "text-el.js"):
         text = ui.joinpath(name).read_text(encoding="utf-8")
         assert not re.search(r"https?://", text), name  # no CDN, no fonts, no trackers
     script = ui.joinpath("app.js").read_text(encoding="utf-8")
@@ -74,11 +76,14 @@ def test_the_interface_loads_nothing_from_elsewhere() -> None:
     assert re.findall(r"kept\.\w+\((\w+)", script) == ["TOKEN_KEY"] * 3
     language = ui.joinpath("language.js").read_text(encoding="utf-8")  # it keeps the language only
     assert re.findall(r"localStorage\.\w+\((\w+)", language) == ["LANGUAGE_KEY"] * 2
-    assert "innerHTML" not in language and "eval(" not in language
+    apps = ui.joinpath("apps.js").read_text(encoding="utf-8")
+    for other in (language, apps):
+        assert "innerHTML" not in other and "eval(" not in other
+    assert "localStorage" not in apps and "token()" not in apps  # an app never sees either
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
-@pytest.mark.parametrize("name", ["app.js", "language.js", "text-el.js"])
+@pytest.mark.parametrize("name", ["app.js", "apps.js", "language.js", "text-el.js"])
 def test_the_script_parses(name: str) -> None:
     path = Path(str(resources.files("pyrsos.gateway.ui").joinpath(name)))
     done = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True)
@@ -88,7 +93,9 @@ def test_the_script_parses(name: str) -> None:
 def test_no_two_functions_of_the_page_have_one_name() -> None:
     """The later one would take the place of the other without a word."""
     ui = resources.files("pyrsos.gateway.ui")
-    text = "\n".join(ui.joinpath(n).read_text("utf-8") for n in ("language.js", "app.js"))
+    text = "\n".join(
+        ui.joinpath(n).read_text("utf-8") for n in ("language.js", "app.js", "apps.js")
+    )
     names = re.findall(r"^(?:async )?function (\w+)", text, flags=re.M)
     assert len(names) > 100 and sorted(names) == sorted(set(names))
 

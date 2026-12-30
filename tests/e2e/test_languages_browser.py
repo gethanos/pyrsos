@@ -59,17 +59,17 @@ def test_the_language_is_chosen_and_kept(demo) -> None:  # type: ignore[no-untyp
         assert heading.inner_text() == "Sign in to this gateway"  # no German: English
         page.fill("#token", token)
         page.click("#loginform button")
-        page.locator("#stream.ok").wait_for(timeout=10_000)
+        page.locator("#stream.ok").wait_for(state="attached", timeout=10_000)
         page.select_option("#language", "el")
-        page.locator("#stream.ok", has_text="Συνδεδεμένο").wait_for(timeout=10_000)
+        page.locator("#transmit", has_text="Έτοιμο για εκπομπή").wait_for(timeout=10_000)
         assert page.locator("#signout").inner_text() == "Αποσύνδεση"  # still signed in
         page.reload()
-        page.locator("#stream.ok", has_text="Συνδεδεμένο").wait_for(timeout=10_000)
+        page.locator("#transmit", has_text="Έτοιμο για εκπομπή").wait_for(timeout=10_000)
         page.click("#signout")
         assert heading.inner_text() == "Σύνδεση σε αυτό το Gateway"
         page.fill("#token", token)
         page.click("#loginform button")
-        page.locator("#stream.ok").wait_for(timeout=10_000)
+        page.locator("#stream.ok").wait_for(state="attached", timeout=10_000)
         page.select_option("#language", "en")
-        page.locator("#stream.ok", has_text="Live").wait_for(timeout=10_000)
+        page.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
         browser.close()

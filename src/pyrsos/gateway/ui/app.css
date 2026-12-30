@@ -118,8 +118,25 @@ textarea{resize:vertical}
 .error{color:var(--flame);margin:0;font-size:14px;min-height:1em}
 .muted{color:var(--muted)} .small{font-size:13px} .center{text-align:center}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.foot{font-size:12px;color:var(--muted);text-align:center;padding:6px;border-top:1px solid var(--line)}
+.foot{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px 16px;font-size:12px;color:var(--muted);padding:5px 18px;border-top:1px solid var(--line)}
 @media (max-width:720px){main{display:block;overflow-y:auto}.app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto}.appbar+.side,.appbar+.side+.thread,.appbar[hidden]+.side,.appbar[hidden]+.side+.thread{grid-row:auto}.side{border-right:0;border-bottom:1px solid var(--line);max-height:40vh}}
+
+/* apps (decision 0168) */
+.areas{display:flex;gap:18px;padding:0 18px;border-bottom:1px solid var(--line);background:var(--deep)}
+.areas button{background:none;border:0;border-bottom:2px solid transparent;padding:7px 2px 6px;color:var(--muted);font:500 14px var(--sans);cursor:pointer}
+.areas button[aria-pressed=true]{color:var(--text);border-color:var(--ember)}
+.apps{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column}
+.applist{width:100%;max-width:640px;margin:0 auto;padding:28px 20px;overflow-y:auto}
+.applist h1{font-family:var(--serif);font-weight:400;font-size:32px;margin:0 0 10px}
+.applist .list li{flex-wrap:wrap}
+.applist .list li .what{white-space:normal}
+.applist .list li label.switch{gap:8px}
+.applist .statusactions{margin:14px 0 0}
+.appopen{flex:1;min-height:0;display:flex;flex-direction:column}
+#appclose{margin-left:auto}
+.appframe{flex:1;min-height:0;display:flex}
+.appframe iframe{flex:1;border:0;background:#fff;color-scheme:light}
+@media (max-width:720px){.apps{height:100%}.applist .list li .grow{flex-basis:100%}}
 
 /* help (decision 0062) */
 .link+.link{margin-left:14px}
@@ -225,7 +242,7 @@ button.pill{background:none;font-family:inherit;cursor:pointer}
 #devicetoken[hidden]{display:none}
 #devicetoken p{margin:0}
 pre.file{margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--night);font:13px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
-.bar select{font-size:13px;padding:2px 8px;border-radius:8px;color:var(--muted)}
+.foot select{font-size:12px;padding:2px 8px;border-radius:8px;color:var(--muted)}
 #advanced label:not(.check){display:block;margin:10px 0 4px}
 :lang(el) .login h1,:lang(el) .setup h1{font-size:27px;line-height:1.25}
 :lang(el) .brand{font-size:18px}

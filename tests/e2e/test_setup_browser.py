@@ -76,7 +76,7 @@ def another_device_comes_in(browser: Any, page: Any) -> None:
     device.locator("#login").wait_for(timeout=10_000)  # not this computer, by its address
     device.fill("#token", page.inner_text("#devicetokenvalue"))
     device.click("#loginform button")
-    device.locator("#stream.ok").wait_for(timeout=10_000)
+    device.locator("#stream.ok").wait_for(state="attached", timeout=10_000)
     # What a browser keeps for https is not needed for a message's key.
     assert device.evaluate("!window.isSecureContext && newKey() !== newKey()")
     page.uncheck("#network")

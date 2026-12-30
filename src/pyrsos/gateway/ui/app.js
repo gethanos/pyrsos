@@ -133,11 +133,12 @@ async function api(method, path, body, extraHeaders) {
 
 function request(method, path, body, extraHeaders) {
   const headers = { Authorization: "Bearer " + token(), ...(extraHeaders || {}) };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const file = body instanceof Blob; // an app, as it is
+  if (body !== undefined) headers["Content-Type"] = file ? "text/html" : "application/json";
   return fetch(path, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined || file ? body : JSON.stringify(body),
     cache: "no-store",
   });
 }
@@ -168,6 +169,7 @@ function detail(result) {
 // ------------------------------------------------------------------ sign in
 
 function showLogin(message) {
+  hideApps();
   $("app").hidden = true;
   $("login").hidden = false;
   $("signout").hidden = true;
@@ -201,7 +203,7 @@ async function start() {
   }
   state.reconnecting = false;
   $("login").hidden = true;
-  $("app").hidden = false;
+  showArea("im");
   $("signout").hidden = result.data.you.here; // it would be signed in again at once
   $("helpbutton").hidden = false;
   $("statusbutton").hidden = false;
@@ -863,7 +865,7 @@ async function reloadAll(status) {
   // The page is the gateway's, and Pyrsos-IM an area on it; the demo is Pyrsos-IM alone.
   $("appbar").hidden = s.radio !== "rigctld" || !s.modem;
   $("helpradio").hidden = $("appbar").hidden;
-  await Promise.all([loadStations(), loadSessions(), loadMessages(), $("appbar").hidden ? null : loadBand()]);
+  await Promise.all([loadStations(), loadSessions(), loadMessages(), $("appbar").hidden ? null : loadBand(), loadApps()]);
 }
 
 async function loadStations() {
@@ -1037,7 +1039,7 @@ function openStream() {
       state.run = event.run;
       if (!resumed || state.seq === null) state.seq = event.seq;
       state.retryMs = 1000;
-      setStream(t("Live"), "ok");
+      setStream("", "ok"); // all is well: nothing to say
       if (state.reconnecting) {
         state.reconnecting = false;
         reloadAll();
@@ -1057,6 +1059,7 @@ function openStream() {
     else if (family === "link") reloadSoon(["stations"]); // a new measurement
     else if (family === "message" || family === "record") reloadSoon(["messages"]);
     else if (family === "radio") reloadAll();
+    else if (family === "app") appEvent(event.type.slice(4), event.data);
     if (event.type === "radio.modem_ready" && $("status").open) modemReady();
     if (event.type === "radio.transmit" && $("status").open) showStatus();
   };
@@ -1081,7 +1084,7 @@ function openStream() {
 
 function setStream(text, kind) {
   const el = $("stream");
-  el.hidden = false;
+  el.hidden = !text;
   el.textContent = text;
   el.className = "pill " + kind;
 }
@@ -1170,6 +1173,7 @@ function renderSessions() {
   renderStations(); // sessions are shown with their stations
   renderThread(); // the conversation's state and its messages' labels follow them
   watchChannel();
+  appStations();
 }
 
 function peers() {
@@ -1682,6 +1686,7 @@ function setupDetail(result) {
 }
 
 function hideAll() {
+  hideApps();
   $("language").disabled = false;
   for (const id of ["login", "app", "nothere", "setup", "ended"]) $(id).hidden = true;
   for (const id of ["signout", "helpbutton", "statusbutton", "stopbutton", "transmit", "stream"]) $(id).hidden = true;

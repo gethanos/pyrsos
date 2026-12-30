@@ -47,6 +47,14 @@ class AppRefused(Exception):
         self.code = code
 
 
+class _Sent(NamedTuple):
+    """A sent record that is not over, as the store and its app know it."""
+
+    id: int
+    app: int
+    key: str
+
+
 class _Waiting(NamedTuple):
     """A record for which no channel is open yet."""
 
@@ -70,8 +78,8 @@ class Apps:
         self.runtime = runtime
         self.store = store
         self.listeners: list[Callable[[str, dict[str, Any]], object]] = []
-        self._waiting: dict[int, _Waiting] = {}  # by the number of the sent record, in order
-        self._under_way: dict[tuple[int, int, int], int] = {}  # session, channel, record
+        self._waiting: dict[_Sent, _Waiting] = {}  # in order
+        self._under_way: dict[tuple[int, int, int], _Sent] = {}  # session, channel, record
         store.app_sent_recover()
         for app in store.apps():
             if app.on:
@@ -183,7 +191,8 @@ class Apps:
                 raise AppRefused("too_many_waiting")
             before, new = self.store.app_send_once(app, key, peer, digest)
             if new:
-                self._waiting[before.id] = _Waiting(found.profile, session.key, data)
+                waiting = _Waiting(found.profile, session.key, data)
+                self._waiting[_Sent(before.id, app, key)] = waiting
                 self._pump()
                 return self.store.app_sent_by_key(app, key) or before, True
         if (before.peer, before.digest) != (peer, digest):
@@ -256,14 +265,14 @@ class Apps:
             reason = None if result.reason is None else f"{result.reason:#04x}"
             self._over(sent, result.outcome, reason)
 
-    def _over(self, sent: int, state: str, reason: str | None) -> None:
+    def _over(self, sent: _Sent, state: str, reason: str | None) -> None:
         self._waiting.pop(sent, None)
         self._move(sent, state, reason)
-        self._tell("result", {"sent": sent, "state": state, "reason": reason})
+        self._tell("result", {"app": sent.app, "key": sent.key, "state": state, "reason": reason})
 
-    def _move(self, sent: int, state: str, reason: str | None) -> None:
+    def _move(self, sent: _Sent, state: str, reason: str | None) -> None:
         try:
-            self.store.app_sent_move(sent, state, reason)
+            self.store.app_sent_move(sent.id, state, reason)
         except StoreFailed as e:  # it is told all the same, and a restart settles the store
             log.error("what became of an app's record is not kept: %s", e)
 

@@ -1,0 +1,221 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Apps on the page, in a real browser against the running demo (decision 0168): an app that
+sends and receives, and one that tries to get out of its box."""
+
+import json
+import socket
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.e2e.test_ui_browser import demo, launch, sign_in, sync_api
+
+__all__ = ["demo"]  # the fixture
+
+BLOCK = {
+    "name": "Notes",
+    "release": "1.0",
+    "author": "QK1A",
+    "licence": "AGPL-3.0-or-later",
+    "profile": "0x9A41",
+    "version": 1,
+    "identity": "5f3c0a9be1d27488",
+}
+APPS = Path(__file__).parent / "apps"
+NOTES = (APPS / "notes.js").read_text(encoding="utf-8")
+
+
+def escape(net: int, stun: str) -> str:
+    script = (APPS / "escape.js").read_text(encoding="utf-8")
+    return script.replace("NET", str(net)).replace("STUN", stun)
+
+
+def own_address() -> str:
+    """Of this computer in its network: a browser does no WebRTC over the loopback alone."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect(("192.0.2.1", 9))  # sends nothing
+        return str(s.getsockname()[0])
+
+
+def app_file(script: str, **changes: Any) -> dict[str, Any]:
+    block = json.dumps({**BLOCK, **changes})
+    text = (
+        "<!doctype html><meta charset=utf-8><title>x</title>"
+        f'<script type="application/json" id="pyrsos-app">{block}</script>'
+        f"<body><p>app</p><script>{script}</script>"
+    )
+    return {"name": "app.html", "mimeType": "text/html", "buffer": text.encode()}
+
+
+def add_app(page: Any, file: dict[str, Any]) -> None:
+    page.click("#appstab")
+    page.set_input_files("#appfile", file)
+
+
+@pytest.mark.timeout(300)
+def test_two_stations_use_an_app(demo: Any) -> None:
+    port, _ = demo
+    errors: list[str] = []
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a, b = browser.new_page(), browser.new_page()
+        for page, at in ((a, port), (b, port + 1)):
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            sign_in(page, at)
+            assert page.is_visible("#app") and page.is_hidden("#apps")
+            page.click("#appstab")
+            assert page.is_hidden("#app") and page.is_visible("#noapps")
+        add_app(a, {"name": "x.html", "mimeType": "text/html", "buffer": b"<p>no app"})
+        a.locator("#apperror", has_text="This file is not an app").wait_for(timeout=10_000)
+        for page in (a, b):
+            add_app(page, app_file(NOTES))
+            page.locator("#applist li", has_text="Notes").wait_for(timeout=10_000)
+            assert page.inner_text("#apperror") == ""
+            assert not page.is_checked("#applist input")  # a new one is off
+        a.click("#applist button:has-text('Open')")
+        app = a.frame_locator("#appframe iframe")
+        for said in (
+            "early: not_started",
+            "I am DEMO1, settings [], stations []",
+            "token: not_understood",
+            "odd: not_understood",
+            "nobody: app_off",
+            "saved ok",
+        ):
+            app.get_by_text(said, exact=True).wait_for(timeout=10_000)
+        assert "Off" in a.inner_text("#appstate")
+        a.click("#appclose")
+        assert a.locator("#appframe iframe").count() == 0
+        a.check("#applist input")
+        a.locator("#applist input:checked").wait_for(timeout=10_000)
+        a.click("#applist button:has-text('Open')")
+        app.get_by_text("I am DEMO1, settings [metric], stations []").wait_for(timeout=10_000)
+        app.get_by_text("nobody: no_session").wait_for(timeout=10_000)
+
+        a.click("#imtab")  # the app stays open behind
+        a.locator("#stations li", has_text="DEMO2").wait_for(timeout=60_000)
+        a.fill("#connectpeer", "demo2")
+        a.click("#connectform button")
+        a.locator("#stations li", has_text="Connected").wait_for(timeout=60_000)
+        a.click("#appstab")
+        app.get_by_text("stations: DEMO2").wait_for(timeout=10_000)
+        frame = next(f for f in a.frames if "/apps/" in f.url)
+        frame.evaluate("sendNote('DEMO2', 'k1', 'hello')")
+        app.get_by_text("result k1: not_sent status_1").wait_for(timeout=60_000)
+        assert "does not have this app, or it is off" in a.inner_text("#appstate")
+
+        b.check("#applist input")
+        b.locator("#applist input:checked").wait_for(timeout=10_000)
+        frame.evaluate("sendNote('DEMO2', 'k2', 'Καλησπέρα')")
+        app.get_by_text("result k2: accepted null").wait_for(timeout=60_000)
+        assert a.inner_text("#appstate") == ""
+        b.locator("#applist li", has_text="1 record not finished with").wait_for(timeout=10_000)
+        # It is there for the app whenever it is opened, until the app is finished with it.
+        b.click("#applist button:has-text('Open')")
+        got = b.frame_locator("#appframe iframe")
+        got.get_by_text("from DEMO1: Καλησπέρα", exact=True).wait_for(timeout=10_000)
+        got.get_by_text("finished ok").wait_for(timeout=10_000)
+        b.click("#appclose")
+        b.locator("#applist li", has_text="not finished with").wait_for(state="detached")
+
+        # The same app from another file: only after a yes. Then it goes, with its data.
+        add_app(b, app_file(NOTES, release="1.1"))
+        b.locator("#appquestion", has_text="is here already").wait_for(timeout=10_000)
+        assert "1.0" in b.inner_text("#applist")
+        b.click("#appyes")
+        b.locator("#applist li", has_text="1.1 · QK1A").wait_for(timeout=10_000)
+        b.click("#applist button:has-text('Remove')")
+        b.click("#appno")
+        assert b.locator("#applist li").count() == 1
+        b.click("#applist button:has-text('Remove')")
+        b.click("#appyes")
+        b.locator("#noapps").wait_for(timeout=10_000)
+        browser.close()
+    assert errors == []
+
+
+@pytest.fixture
+def outside() -> Iterator[tuple[int, str, set[str]]]:
+    """The rest of the world: an HTTP server and a UDP port, and what reached them. ``/open``
+    has the page that wants out in a frame with no policy."""
+    reached: set[str] = set()
+
+    class Net(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            what = self.path.strip("/")
+            body = b""
+            if what == "open":
+                body = b"<!doctype html><iframe sandbox=allow-scripts src=/weak></iframe>"
+            elif what == "weak":
+                page = f"<!doctype html><body><p>x</p><script>{escape(port, stun)}</script>"
+                body = page.encode()
+            else:
+                reached.add(what)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_POST = do_GET
+
+        def log_message(self, *args: Any) -> None: ...
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Net)
+    port = server.server_address[1]
+    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp.bind(("0.0.0.0", 0))
+    stun = f"{own_address()}:{udp.getsockname()[1]}"
+
+    def hear() -> None:
+        while True:
+            try:
+                data = udp.recvfrom(2048)[0]
+            except OSError:
+                return
+            if data == b"end":
+                return
+            reached.add("webrtc")
+
+    threads = [threading.Thread(target=f, daemon=True) for f in (server.serve_forever, hear)]
+    for thread in threads:
+        thread.start()
+    yield port, stun, reached
+    server.shutdown()
+    server.server_close()
+    udp.sendto(b"end", ("127.0.0.1", udp.getsockname()[1]))
+    threads[1].join(5)
+    udp.close()
+
+
+@pytest.mark.timeout(180)
+def test_an_app_does_not_get_out_of_its_box(demo: Any, outside: Any) -> None:
+    port, _ = demo
+    net, stun, reached = outside
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page()
+        sign_in(a, port)
+        add_app(a, app_file(escape(net, stun)))
+        a.click("#applist button:has-text('Open')")
+        body = a.frame_locator("#appframe iframe").locator("body[data-said]")
+        body.wait_for(timeout=15_000)
+        said = json.loads(body.get_attribute("data-said"))
+        a.wait_for_timeout(5_000)  # it tries to leave by itself at the end
+        assert reached == set()
+        secrets = ("page", "token", "storage", "cookies", "window")
+        assert {said[name] for name in secrets} == {"blocked"}
+        assert {v for k, v in said.items() if k.startswith("webrtc")} <= {"blocked", "tried"}
+        assert said["webrtc"] == said["webrtc, blank frame"] == "blocked"
+        assert a.url == f"http://127.0.0.1:{port}/" and len(a.context.pages) == 1
+        assert a.locator("#stream.ok").count() == 1  # the page itself goes on
+
+        # The same page in a weak box gets out, or the test would prove nothing.
+        a.goto(f"http://127.0.0.1:{net}/open")
+        a.wait_for_timeout(3_000)
+        assert {"webrtc", "fetch", "image", "script", "websocket", "handler"} <= reached
+        browser.close()

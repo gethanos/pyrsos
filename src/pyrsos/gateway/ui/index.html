@@ -10,6 +10,7 @@
 <script src="/ui/language.js" defer></script>
 <script src="/ui/text-el.js" defer></script>
 <script src="/ui/app.js" defer></script>
+<script src="/ui/apps.js" defer></script>
 </head>
 <body>
 <header class="bar">
@@ -23,8 +24,11 @@
   <button class="link" id="statusbutton" type="button" hidden>Status</button>
   <button class="link" id="helpbutton" type="button" hidden>Help</button>
   <button class="link" id="signout" type="button" hidden>Sign out</button>
-  <select id="language" aria-label="Language"></select>
 </header>
+<nav class="areas" id="areas" hidden>
+  <button id="imtab" type="button">Pyrsos-IM</button>
+  <button id="appstab" type="button">Apps</button>
+</nav>
 
 <ul class="calls" id="calls" role="alert" hidden></ul>
 <main>
@@ -133,7 +137,7 @@
 
   <div class="app" id="app" hidden>
     <header class="appbar" id="appbar" hidden>
-      <h2>Pyrsos-IM</h2>
+      <h2 id="imname">Pyrsos-IM</h2>
       <label for="band">Band</label>
       <select id="band"></select>
       <button class="btn ghost small" id="tunebutton" type="button" hidden>Tune</button>
@@ -221,6 +225,33 @@
       </form>
     </section>
   </div>
+
+  <section class="apps" id="apps" hidden>
+    <div class="applist" id="appchoice">
+      <h1>Apps</h1>
+      <p class="muted">An app is a file that another developer made. It works in a closed frame of this page and exchanges data with stations that have the same app, over a session that is open. Apps are experimental.</p>
+      <ul class="list" id="applist"></ul>
+      <p class="empty" id="noapps">No apps yet.</p>
+      <p class="statusactions" id="appquestion" role="alert" hidden>
+        <span id="appquestiontext"></span>
+        <button class="btn primary small" id="appyes" type="button"></button>
+        <button class="btn ghost small" id="appno" type="button">Cancel</button>
+      </p>
+      <p class="statusactions" id="appadding" hidden>
+        <button class="btn ghost small" id="appadd" type="button">Add an app from a file</button>
+        <input type="file" id="appfile" accept=".html,text/html" aria-label="App file" hidden>
+      </p>
+      <p class="error" id="apperror" role="alert"></p>
+    </div>
+    <div class="appopen" id="appopen" hidden>
+      <header class="appbar">
+        <h2 id="appname"></h2>
+        <span class="small" id="appstate" role="status"></span>
+        <button class="btn ghost small" id="appclose" type="button">Close</button>
+      </header>
+      <div class="appframe" id="appframe"></div>
+    </div>
+  </section>
 </main>
 <dialog class="help" id="status" aria-labelledby="statustitle">
   <header><h2 id="statustitle">Gateway status</h2><button class="link" id="statusclose" type="button">Close</button></header>
@@ -353,6 +384,9 @@
   <p>Signing out closes this page only. The station keeps running: its sessions stay open and it keeps receiving messages, which are here when you sign in again.</p>
   <p class="muted small" id="helpdemo">This is the Pyrsos-IM demo, running on the Pyrsos simulator: both stations run on this computer, and nothing is transmitted.</p>
 </dialog>
-<footer class="foot" id="foot"></footer>
+<footer class="foot">
+  <span id="foot"></span>
+  <select id="language" aria-label="Language"></select>
+</footer>
 </body>
 </html>
