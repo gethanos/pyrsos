@@ -19,7 +19,6 @@ import sys
 import time
 import urllib.request
 from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -92,15 +91,23 @@ def next_is_there(page: int) -> bool:
 
 
 def by_hand(installer: str) -> bool:
-    """Through the installer's pages: Install, then Finish with its box ticked."""
-    with subprocess.Popen([installer]) as program:
-        for _ in range(2):
-            page = within(60, lambda: USER.FindWindowW("#32770", "Pyrsos Setup"))
-            time.sleep(2)  # the page has just changed
-            if not page or not within(120, partial(next_is_there, page)):
-                return False
+    """Through the installer's pages: Install, then Finish with its box ticked. A press on a
+    page that has just changed can be lost, so the button is pressed for as long as there is
+    one that can be."""
+    program = subprocess.Popen([installer])
+
+    def over() -> bool:
+        page = USER.FindWindowW("#32770", "Pyrsos Setup")
+        if page and next_is_there(page):
             USER.PostMessageW(page, WM_COMMAND, NEXT_BUTTON, 0)
-        return program.wait(20) == 0
+            time.sleep(2)
+        return program.poll() is not None
+
+    try:
+        return bool(within(180, over)) and program.returncode == 0
+    finally:
+        program.kill()  # one that is still there would keep this waiting without end
+        program.wait()
 
 
 def main() -> int:
