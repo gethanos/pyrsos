@@ -730,6 +730,17 @@ class Store:
             " WHERE state IN ('queued', 'sending')"
         )
 
+    @_serialized
+    def app_air_add(self, app: int, at_utc_s: int | None, ms: int, forget_before: int) -> None:
+        """``ms`` on the air for ``app``; what is older than ``forget_before`` goes."""
+        self.db.execute("DELETE FROM app_air WHERE at < ?", (forget_before,))
+        self.db.execute("INSERT INTO app_air (app, at, ms) VALUES (?, ?, ?)", (app, at_utc_s, ms))
+
+    @_serialized
+    def app_air(self) -> list[tuple[int, int | None, int]]:
+        """(app, UTC Unix seconds or None, milliseconds), as they came."""
+        return list(self.db.execute("SELECT app, at, ms FROM app_air ORDER BY rowid"))
+
     # ------------------------------- calls from other stations (decision 0139)
 
     @_serialized

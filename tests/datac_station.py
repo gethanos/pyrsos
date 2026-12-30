@@ -26,8 +26,8 @@ from tests.sim_runtime import BAND_HZ, CHANNEL_PROFILE, SimPort, for_the_modem, 
 class DatacPort(SimPort):
     """The port of the simulated station, with this adapter's airtimes."""
 
-    def on_air_ms(self, frame: bytes, robust: bool) -> int:
-        return self.adapter.airtime_ms(TxJob((frame,), robust=robust, pollable_last=False))
+    def burst_ms(self, frames: tuple[bytes, ...], robust: bool) -> int:
+        return self.adapter.estimated_ms(TxJob(frames, robust=robust, pollable_last=False))
 
 
 @dataclass

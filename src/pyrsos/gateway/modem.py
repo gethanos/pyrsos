@@ -47,7 +47,7 @@ from pyrsos.codec.tlv import LinkProfiles
 from pyrsos.gateway.beacons import SHORTEST_MS
 from pyrsos.gateway.config import GatewayConfig, ModemConfig
 from pyrsos.gateway.devices import DeviceRef
-from pyrsos.gateway.im import im_support
+from pyrsos.gateway.im import PYRSOS_IM, im_support
 from pyrsos.gateway.levels import Kept, Levels, Mixers, burst_for_test
 from pyrsos.gateway.link import fitted, qsy_within_timing
 from pyrsos.gateway.logs import FaultLog
@@ -66,7 +66,7 @@ from pyrsos.state import BeaconConfig, StationConfig
 from pyrsos.state.qsy import QsyConfig
 from pyrsos.state.session import Phase
 from pyrsos.transport.halves import HalfHistory, HalfStore
-from pyrsos.transport.runtime import RuntimeConfig, StationRuntime
+from pyrsos.transport.runtime import Priority, RuntimeConfig, StationRuntime
 from pyrsos.transport.sequence import DiscoverySequence, SequenceStore
 
 FAULT = "modem"
@@ -141,8 +141,8 @@ class ModemPort(StationPort):
     def prepare(self, job: TxJob) -> None:
         self.adapter.prepare(job)
 
-    def on_air_ms(self, frame: bytes, robust: bool) -> int:
-        return self.adapter.airtime_ms(TxJob((frame,), robust=robust, pollable_last=False))
+    def burst_ms(self, frames: tuple[bytes, ...], robust: bool) -> int:
+        return self.adapter.estimated_ms(TxJob(frames, robust=robust, pollable_last=False))
 
     def work_on(self, dial_hz: int | None) -> None:
         """The station works on ``dial_hz`` from now on, and only there; None: it is
@@ -326,6 +326,7 @@ class StationModem:
             RuntimeConfig(
                 station,
                 (im_support(config.im_max_text),),
+                priorities={PYRSOS_IM: Priority.INTERACTIVE},  # before the records of apps
                 beacon=beacon,
                 auto_accept=config.modem.accept_calls,
                 qsy=qsy,

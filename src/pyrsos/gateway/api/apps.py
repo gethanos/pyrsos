@@ -50,7 +50,8 @@ class AppSettingsIn(BaseModel):
     settings: str = Field(max_length=SETTINGS_MAX)
 
 
-def _app(a: StoredApp) -> dict[str, Any]:
+def _app(a: StoredApp, apps: Apps) -> dict[str, Any]:
+    goes_on = apps.goes_on_in_ms(a.id)
     return {
         "id": a.id,
         "name": a.name,
@@ -64,6 +65,8 @@ def _app(a: StoredApp) -> dict[str, Any]:
         "records": a.records,
         "records_bytes": a.records_bytes,
         "nearly_full": a.records >= NEARLY * APP_RECORDS or a.records_bytes >= NEARLY * APP_BYTES,
+        "air_left_s": apps.airtime.left_ms(a.id) // 1_000,
+        "goes_on_in_s": None if goes_on is None else -(-goes_on // 1_000),  # it waits for time
     }
 
 
@@ -93,7 +96,7 @@ def add_app_routes(
 
     @app.get(APP_FILES)
     async def all_apps(c: User) -> list[dict[str, Any]]:
-        return [_app(a) for a in served().all()]
+        return [_app(a, served()) for a in served().all()]
 
     @app.post(APP_FILES, status_code=201)
     async def add(
@@ -110,13 +113,14 @@ def add_app_routes(
         if update:
             response.status_code = 200
         log.info("app %r, %s, added by %r", added.name, added.release, c.name)
-        return _app(added)
+        return _app(added, known)
 
     @app.patch("/api/v1/apps/{number}")
     async def turn(number: Number, body: AppOnIn, c: Operator) -> dict[str, Any]:
-        turned = served().turn(number, body.on)
+        known = served()
+        turned = known.turn(number, body.on)
         log.info("app %r turned %s by %r", turned.name, "on" if body.on else "off", c.name)
-        return _app(turned)
+        return _app(turned, known)
 
     @app.delete("/api/v1/apps/{number}", status_code=204)
     async def remove(number: Number, c: Operator, with_records: bool = False) -> None:
@@ -124,6 +128,14 @@ def add_app_routes(
         may go too."""
         served().remove(number, with_records)
         log.info("app %d removed by %r", number, c.name)
+
+    @app.post("/api/v1/apps/{number}/more")
+    async def allow_more(number: Number, c: Operator) -> dict[str, Any]:
+        """As much time on the air again, in the 60 minutes that follow."""
+        known = served()
+        allowed = known.allow_more(number)
+        log.info("app %r allowed more time on the air by %r", allowed.name, c.name)
+        return _app(allowed, known)
 
     tickets: dict[str, tuple[int, int]] = {}  # the app, and until when
 

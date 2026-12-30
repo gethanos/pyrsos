@@ -127,6 +127,9 @@ class ArdopAdapter(SoundAdapter):
         """How long the job keeps the radio transmitting."""
         return profile.PTT_ON_MS + profile.BURST_MS
 
+    def estimated_ms(self, job: TxJob) -> int:
+        return self.airtime_ms(job)  # it has one mode, so nothing is reserved
+
     def audio_hz(self, job: TxJob) -> tuple[int, int]:
         """The band the job occupies above the dial."""
         return profile.AUDIO_HZ

@@ -55,6 +55,7 @@ from pyrsos.codec.clock import Clock
 from pyrsos.codec.frames import QsyCandidate
 from pyrsos.gateway.api.app import Dial, Gateway, create_app
 from pyrsos.gateway.api.setup_mode import SetupMode, announce, create_setup_app
+from pyrsos.gateway.apps import Apps
 from pyrsos.gateway.clock import SystemClock
 from pyrsos.gateway.config import ApiConfig, GatewayConfig, LogConfig
 from pyrsos.gateway.ending import on_signal
@@ -224,7 +225,7 @@ def _assembled(
     if started.inhibited is not None:
         controller.inhibit(started.inhibited)  # start-up's PTT check (spec 13.3)
     events = EventBus(clock.utc_s, monotonic_ms=clock.monotonic_ms)
-    modem, im = None, None
+    modem, im, apps = None, None, None
     if started.config.modem.kind != "none":
         # Not before: the modem's audio needs NumPy, which other stations do not.
         try:
@@ -243,6 +244,7 @@ def _assembled(
         except Codec2Error as e:
             raise StartupError(f"cannot start the modem: {e}") from e
         im = ImService(modem.runtime, started.store, started.config.im_max_text)
+        apps = Apps(modem.runtime, started.store)
         modem.port.on_link = events.link_metrics
         modem.port.on_metrics = events.adapter_metrics
         modem.port.move = station.move
@@ -253,7 +255,7 @@ def _assembled(
         started.logger.warning(
             "the modem is experimental: until its field tests are complete, use it for testing"
         )
-    events.attach(None if modem is None else modem.runtime, im, started.faults)
+    events.attach(None if modem is None else modem.runtime, im, started.faults, apps)
     if started.config.log.record:
         keep_record(started, events, None if modem is None else modem.port)
 
@@ -313,6 +315,7 @@ def _assembled(
         commit,
         inhibited=lambda: controller.inhibited,
         events=events,
+        apps=apps,
         clock=clock,
         radio_answers=lambda: ptt.healthy,
         tune=station.tune if station.can_tune else None,

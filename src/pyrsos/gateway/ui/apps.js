@@ -23,6 +23,7 @@ const NOT_SENT = {
   status_3: t("The other station has no channel free."),
   no_answer: t("The other station did not answer."),
   no_channel_free: t("This station has no channel free."),
+  airtime: t("This did not go out completely: it needs more time on the air than the app may use. Allow more, then send it again."),
 };
 
 const apps = { list: null, open: null, load: 0, question: null, news: { im: false, apps: false } };
@@ -75,8 +76,23 @@ async function loadApps() {
   $("applist").replaceChildren(...apps.list.map((a) => appRow(a, operator)));
   renderNews();
   const open = apps.open;
-  if (open && !apps.list.some((a) => a.id === open.id && a.release === open.release)) closeApp();
-  else if (open && open.started) bringRecords(open); // what an interruption held back
+  const here = open && apps.list.find((a) => a.id === open.id && a.release === open.release);
+  if (open && !here) closeApp();
+  if (!here) return;
+  renderOpen(here);
+  if (!open.started) return;
+  bringRecords(open); // what an interruption held back
+  if (open.left !== here.air_left_s) {
+    open.left = here.air_left_s;
+    tellApp(open, { tell: "air", left_s: open.left });
+  }
+}
+
+// The bar of the open app: what holds it up, or what became of what it sent.
+function renderOpen(a) {
+  const waits = waitsForAir(a);
+  $("appstate").textContent = !a.on ? t("Off: it sends and receives nothing.") : waits || apps.open.said;
+  $("appmore").hidden = state.role !== "operator" || !a.on || !(waits || apps.open.short);
 }
 
 function appRow(a, operator) {
@@ -89,7 +105,10 @@ function appRow(a, operator) {
       : t("{n} new {n|message|messages}", { n: a.records });
     text.append(span(news, "what wait"));
   }
+  const waits = waitsForAir(a);
+  if (waits) text.append(span(waits, "what wait"));
   const parts = [text];
+  if (operator && waits) parts.push(button(t("Allow more"), () => allowMore(a)));
   if (operator) {
     const label = document.createElement("label");
     label.className = "switch";
@@ -115,6 +134,16 @@ function appRow(a, operator) {
       () => changeApp("DELETE", a, "?with_records=" + (a.records > 0)))));
   }
   return item(parts);
+}
+
+// An app has 5 minutes on the air in any 60; the gateway counts.
+function waitsForAir(a) {
+  if (a.goes_on_in_s === null) return "";
+  return t("It has used its time on the air. It goes on at {time}.", { time: clockTime(Date.now() / 1000 + a.goes_on_in_s) });
+}
+
+async function allowMore(a) {
+  await changeApp("POST", a, "/more");
 }
 
 function askFirst(text, yes, action) {
@@ -174,9 +203,9 @@ async function openApp(a) {
   frame.setAttribute("sandbox", "allow-scripts"); // before it has an address
   frame.title = a.name;
   frame.src = result.data.path;
-  apps.open = { id: a.id, release: a.release, frame, asks: [], busy: false, started: false, last: 0, bringing: false, saved: 0, stations: "" };
+  apps.open = { id: a.id, release: a.release, frame, asks: [], busy: false, started: false, last: 0, bringing: false, saved: 0, stations: "", said: "", short: false, left: null };
   $("appname").textContent = a.name;
-  $("appstate").textContent = a.on ? "" : t("Off: it sends and receives nothing.");
+  renderOpen(a);
   $("appchoice").hidden = true;
   $("appopen").hidden = false;
   $("appframe").replaceChildren(frame);
@@ -214,8 +243,10 @@ function appEvent(kind, data) {
   const open = apps.open;
   if (kind === "record") newsIn("apps");
   if (kind === "result" && open && open.id === data.app) {
-    if (data.state === "not_sent" && NOT_SENT[data.reason]) $("appstate").textContent = NOT_SENT[data.reason];
-    else if (data.state === "accepted") $("appstate").textContent = "";
+    open.said = data.state === "accepted" ? "" : NOT_SENT[data.reason] || "";
+    open.short = data.reason === "airtime";
+    const here = (apps.list || []).find((one) => one.id === open.id);
+    if (here) renderOpen(here);
     tellApp(open, { tell: "result", key: data.key, state: data.state, reason: data.reason });
   }
   clearTimeout(apps.timer);
@@ -252,11 +283,13 @@ const ASKED = {
     if (settings.status !== 200 || sent.status !== 200) throw new Error("no_answer");
     const stations = stationsNow();
     open.stations = String(stations);
+    open.left = (apps.list.find((a) => a.id === open.id) || { air_left_s: 0 }).air_left_s;
     open.started = true;
     open.last = 0;
     setTimeout(() => bringRecords(open)); // behind the answer
     return {
       callsign: state.callsign, stations, language: LANGUAGE, settings: settings.data.settings,
+      air_left_s: open.left,
       sent: sent.data.map((s) => ({ key: s.key, to: s.to, state: s.state, reason: s.reason })),
     };
   },
@@ -342,4 +375,10 @@ document.addEventListener("DOMContentLoaded", () => {
   $("appyes").addEventListener("click", () => answerFirst(true));
   $("appno").addEventListener("click", () => answerFirst(false));
   $("appclose").addEventListener("click", closeApp);
+  $("appmore").addEventListener("click", () => {
+    if (!apps.open) return;
+    apps.open.said = "";
+    apps.open.short = false;
+    allowMore(apps.open);
+  });
 });

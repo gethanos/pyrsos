@@ -37,7 +37,7 @@ from pyrsos.gateway.store import Store
 from pyrsos.sim import Simulation
 from pyrsos.sim.channel import PathModel
 from pyrsos.state import AppSupport, BeaconConfig, StationConfig
-from pyrsos.transport.runtime import RuntimeConfig
+from pyrsos.transport.runtime import Priority, RuntimeConfig
 
 SIM_PROFILE = ProfileRef(0x8001, 1)  # Pyrsos-SIM (Appendix A)
 CALLS = ("DEMO1", "DEMO2")  # not the format of any real callsign
@@ -61,7 +61,12 @@ def station_config(call: str) -> RuntimeConfig:
     # Beacons on, so each station appears in the other's list of stations heard.
     beacon = BeaconConfig(call, Capability.DATAGRAM, 1, (LinkProfiles((SIM_PROFILE,)),))
     return RuntimeConfig(
-        station, (AppSupport(PYRSOS_IM),), auto_accept=True, beacon=beacon, beacons_on=True
+        station,
+        (AppSupport(PYRSOS_IM),),
+        priorities={PYRSOS_IM: Priority.INTERACTIVE},  # before the records of apps
+        auto_accept=True,
+        beacon=beacon,
+        beacons_on=True,
     )
 
 

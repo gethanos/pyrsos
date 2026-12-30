@@ -85,6 +85,8 @@ class StationPort:
     # The adapter's Metrics reports, with their age in milliseconds.
     on_metrics: Callable[[Metrics, int], None] | None = None
     _left: bool = False  # the current job's burst completed on the air
+    _given_ms: int = 0  # when the modem got it, and how long it was on the air then
+    _air_ms: int = 0
     _starting: bool = False  # inside ``transmit``, which can still refuse
     _refused: tuple[str, int | None] | None = None
     _anyway: int | None = None  # the call, by its session's key, to be sent although busy
@@ -107,7 +109,8 @@ class StationPort:
     def prepare(self, job: TxJob) -> None:
         """What the modem can do for the job before the radio is keyed for it."""
 
-    def on_air_ms(self, frame: bytes, robust: bool) -> int:
+    def burst_ms(self, frames: tuple[bytes, ...], robust: bool) -> int:
+        """How long a burst of ``frames`` would be on the air now. It is only asked."""
         raise NotImplementedError
 
     def retune(self, dial_hz: int) -> None:
@@ -122,6 +125,9 @@ class StationPort:
     @property
     def channel_sensing(self) -> bool:
         return self.adapter.capabilities.channel_sensing
+
+    def on_air_ms(self, frame: bytes, robust: bool) -> int:
+        return self.burst_ms((frame,), robust)
 
     def fits(self, frames: tuple[bytes, ...], robust: bool) -> bool:
         return self.adapter.fits(TxJob(frames, robust=robust, pollable_last=False))
@@ -241,6 +247,7 @@ class StationPort:
                 self.runtime.transmitted(False)
             return
         self._grant, self._job, self._left = grant, job_id, False
+        self._given_ms, self._air_ms = self.adapter.clock.monotonic_ms(), 0
         if self.on_sent is not None:
             self.on_sent(job.frames, job.robust, request.dial_hz)
         violation = self.tracker.submitted(job_id, self.adapter.clock.monotonic_ms())
@@ -305,6 +312,10 @@ class StationPort:
                 self.violations.append(violation)
             grant = self._grant
             assert grant is not None
+            if not self._air_ms and (
+                event.state is JobState.TX_COMPLETED or event.state in _TERMINAL
+            ):
+                self._air_ms = self.adapter.clock.monotonic_ms() - self._given_ms
             if event.state is JobState.TX_COMPLETED and not grant.cut:
                 self._left = True  # the whole burst went on the air under the grant
             if event.state in _TERMINAL:
@@ -319,7 +330,7 @@ class StationPort:
 
     async def _report(self, sent: bool) -> None:
         assert self.runtime is not None
-        self.runtime.transmitted(sent)
+        self.runtime.transmitted(sent, self._air_ms)
 
     def _sent(self, state: JobState, grant: Grant) -> bool:
         """Whether a finished job's frame counts as sent (decision 0079). A burst

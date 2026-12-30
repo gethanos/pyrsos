@@ -3,6 +3,7 @@
 sends and receives, and one that tries to get out of its box."""
 
 import json
+import re
 import socket
 import threading
 from collections.abc import Iterator
@@ -185,6 +186,22 @@ def test_the_demo_has_a_weather_report(demo: Any) -> None:
         app.locator("#send").click()
         app.get_by_text("DEMO2: stored at the other station").wait_for(timeout=60_000)
         greek.get_by_text("21.5 °C, Αίθριος <b>").wait_for(timeout=10_000)
+        # The gateway says when an app has to wait for time on the air, and may give it more.
+        waits = {"on": True}
+
+        def short(route: Any) -> None:
+            app = {**route.fetch().json()[0], "goes_on_in_s": 1_500 if waits["on"] else None}
+            route.fulfill(json=[app])
+
+        a.route("**/api/v1/apps", short)
+        a.route("**/api/v1/apps/1/more", lambda route: (waits.update(on=False), route.fallback()))
+        a.evaluate("loadApps()")
+        a.locator("#appstate", has_text=re.compile(r"goes on at \d\d:\d\d")).wait_for(
+            timeout=10_000
+        )
+        a.click("#appmore")
+        a.locator("#appmore").wait_for(state="hidden", timeout=10_000)
+        assert a.inner_text("#appstate") == "" and not waits["on"]
         b.click("#appclose")
         b.wait_for_timeout(1_500)
         assert "νέο μήνυμα" not in b.inner_text("#applist")
