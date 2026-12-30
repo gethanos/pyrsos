@@ -113,6 +113,21 @@ def test_an_application_talks_beside_pyrsos_im() -> None:
     assert {r.outcome for r in (*a.results, *b.results)} == {"accepted"}
 
 
+@pytest.mark.parametrize("seed", range(1, 9))
+def test_nothing_meets_the_answer_to_a_request(seed: int) -> None:
+    # The peer has the floor after a CHANNEL_OPEN: what else waits does not go out at the
+    # moment its answer comes, which would cost both.
+    sim, a, b = connected(seed)
+    for station in (a, b):
+        station.runtime.serve(app(WEATHER), station.take)
+    a.runtime.open_channel(a.key, WEATHER)
+    a.says(b"a message at the same time")
+    sim.run(until_ms=sim.now_ms + 60_000)
+    assert sent_types(sim, A).count(FrameType.CHANNEL_OPEN) == 1
+    assert sent_types(sim, B).count(FrameType.CHANNEL_OPEN_REPLY) == 1
+    assert b.got(IM.app) == [b"a message at the same time"]
+
+
 def test_the_responder_opens_one_too_and_an_open_one_is_used_again() -> None:
     sim, a, b = connected()
     for station in (a, b):

@@ -103,6 +103,8 @@ The figures of points 17, 19 and 23 are first values, a matter of the gateway an
   there is none. It asks for nothing if this station does not serve the application, the session is not connected or is about to move to another
   frequency, or 8 channels are in use. `close_channel` closes one.
 - `on_channel` tells what became of a channel: open, refused with the peer's status or without an answer, closed.
+- After a CHANNEL\_OPEN the peer has the floor, as after a POLL (decision 0038), so that nothing else this station sends meets its
+  answer.
 - After a refusal nothing asks again by itself. The next request takes another number (decision 0026).
 - Pyrsos-IM uses none of this and is as before: its channel is asked for with the session.
 - A station of release 0.4.0 and one with this step, on the real modem in simulation at 10 dB, steady and fading, each calling the
