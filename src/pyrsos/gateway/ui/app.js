@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // The gateway's web interface (T5.7; decision 0059). Plain JavaScript, no
-// external resources. It names itself for what it serves: Pyrsos-IM in the demo,
-// two stations talking through the simulator; the Pyrsos gateway on a real radio
-// and in setup mode, where it is the station's own page. Rules it keeps:
+// external resources. It is the page of the Pyrsos gateway, on a real radio, in setup and
+// in the demo, where two stations talk through the simulator; Pyrsos-IM and the apps are
+// areas on it. Rules it keeps:
 // - the access token is kept for this tab, or for this device if its user wants to stay
 //   signed in, and never in a URL, a log line or the event state; on the gateway's own
 //   computer the page asks the gateway for one by itself (decision 0145). A token made
@@ -79,11 +79,10 @@ const state = {
   mode: "station", // or "setup", while the gateway has no station file
 };
 
-// The name the page goes by: Pyrsos-IM in the demo, the Pyrsos gateway on a real
-// radio and in setup; the footer and the help's last line say the demo only there.
-function named(name, callsign) {
-  const demo = name === "Pyrsos-IM";
-  const shown = { "Pyrsos gateway": t("Pyrsos gateway"), "Pyrsos gateway setup": t("Pyrsos gateway setup") }[name] || name;
+// The name the page goes by. The footer and the help's last line say where nothing is
+// transmitted.
+function named(name, callsign, demo) {
+  const shown = { "Pyrsos gateway": t("Pyrsos gateway"), "Pyrsos gateway setup": t("Pyrsos gateway setup") }[name];
   $("brandname").textContent = shown;
   state.title = callsign ? shown + " · " + callsign : shown; // two stations, two tabs: tell them apart
   renderTitle();
@@ -845,7 +844,7 @@ async function reloadAll(status) {
   $("nomodem").hidden = s.modem;
   $("newmsg").hidden = state.role === "viewer" || !s.modem;
   $("call").textContent = s.callsign;
-  named(s.radio === "sim" ? "Pyrsos-IM" : "Pyrsos gateway", s.callsign);
+  named("Pyrsos gateway", s.callsign, s.radio === "sim");
   // Stopping is for any user or operator of a real radio; recovery is the
   // operator's, in Status (decision 0096).
   $("stopbutton").hidden = s.radio !== "rigctld" || state.role === "viewer";
@@ -862,7 +861,7 @@ async function reloadAll(status) {
   transmit.textContent = missing || (state.pausing ? t("Pausing...") : s.paused ? t("Paused") : t("Transmit ready"));
   transmit.className = "pill " + (missing ? "bad" : s.paused ? "" : "ok");
   $("connectform").hidden = state.role !== "operator" || !s.modem;
-  // The page is the gateway's, and Pyrsos-IM an area on it; the demo is Pyrsos-IM alone.
+  // The page is the gateway's, and Pyrsos-IM an area on it; without a radio it has no band.
   $("appbar").hidden = s.radio !== "rigctld" || !s.modem;
   $("helpradio").hidden = $("appbar").hidden;
   await Promise.all([loadStations(), loadSessions(), loadMessages(), $("appbar").hidden ? null : loadBand(), loadApps()]);
@@ -1696,7 +1695,7 @@ function hideAll() {
 // Setup is open to the user at the gateway's own computer alone (decision 0163).
 function showNotHere() {
   hideAll();
-  named("Pyrsos gateway setup", "");
+  named("Pyrsos gateway setup", "", false);
   $("nothere").hidden = false;
 }
 
@@ -1733,7 +1732,7 @@ async function showSetup() {
     return;
   }
   hideAll();
-  named("Pyrsos gateway setup", "");
+  named("Pyrsos gateway setup", "", false);
   $("setup").hidden = false;
   setup.options = opts.data;
   $("setupend").hidden = !opts.data.can_end;

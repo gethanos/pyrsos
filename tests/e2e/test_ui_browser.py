@@ -106,8 +106,9 @@ def test_two_operators_talk_through_the_interface(demo) -> None:  # type: ignore
         sign_in(a, port)
         assert a.is_hidden("#login") and a.is_hidden("#signout")
         assert a.is_hidden("#stream")  # all is well: the header does not say so
-        # The demo is Pyrsos-IM on the simulator, and says so.
-        assert a.inner_text("#brandname") == "Pyrsos-IM" and a.title() == "Pyrsos-IM · DEMO1"
+        # The demo has the station's own page, and says at its foot that it is one.
+        assert a.inner_text("#brandname") == "Pyrsos gateway"
+        assert a.title() == "Pyrsos gateway · DEMO1"
         assert "Simulation" in a.inner_text("#foot")
         assert a.is_hidden("#nomodem")  # the demo has a modem: messaging is offered
         assert a.is_hidden("#beaconing")  # no radio that would transmit by itself
@@ -1108,7 +1109,7 @@ def test_the_operator_answers_a_call(demo) -> None:  # type: ignore[no-untyped-d
         b.click("#calls button:text('Accept')")
         b.locator("#peerstate", has_text="Connected").wait_for(timeout=60_000)
         assert b.inner_text("#peer") == "DEMO1" and b.is_hidden("#calls")
-        assert b.title() == "Pyrsos-IM · DEMO2" and b.is_hidden("#missedpanel")
+        assert b.title() == "Pyrsos gateway · DEMO2" and b.is_hidden("#missedpanel")
         a.locator("#stations li", has_text="DEMO2").locator("button", has_text="Close").click()
         a.locator("#stations li", has_text="DEMO2").locator("button", has_text="Connect").wait_for(
             timeout=60_000

@@ -216,3 +216,5 @@ set up the gateway's own process against an emulated Kenwood TS-480 set to a rat
 does not name, through Hamlib's real `rigctld`, from the code to the running station, and, on
 stand-ins, the three ways a radio is found: named by its USB identity, behind an adapter, and
 not found. Set up on a real station, the Xiegu G90, on 2026-12-16 (docs/radios/xiegu-g90.md).*
+
+*Changed in 0168: the page has the gateway's name in the demo too, since Pyrsos-IM is an area on it.*

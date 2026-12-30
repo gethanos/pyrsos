@@ -112,12 +112,12 @@ def test_the_page_carries_its_own_help() -> None:
 
 
 def test_the_interface_is_named_for_what_it_serves() -> None:
-    # Pyrsos-IM in the demo, two stations talking through the simulator; the Pyrsos
-    # gateway on a real radio and in setup mode, where the page is the station's
-    # own. The demo's footer and help line are not shown on a real station.
+    # The page is the gateway's, in the demo too; there the footer and a line of the help say
+    # that nothing is transmitted.
     page = resources.files("pyrsos.gateway.ui").joinpath("index.html").read_text(encoding="utf-8")
     script = resources.files("pyrsos.gateway.ui").joinpath("app.js").read_text(encoding="utf-8")
-    assert "<title>Pyrsos-IM</title>" in page and '<span id="brandname">Pyrsos-IM</span>' in page
-    assert 'named(s.radio === "sim" ? "Pyrsos-IM" : "Pyrsos gateway", s.callsign)' in script
-    assert script.count('named("Pyrsos gateway setup", "")') == 2  # with and without it
+    assert "<title>Pyrsos gateway</title>" in page
+    assert '<span id="brandname">Pyrsos gateway</span>' in page
+    assert 'named("Pyrsos gateway", s.callsign, s.radio === "sim")' in script
+    assert script.count('named("Pyrsos gateway setup", "", false)') == 2  # with and without it
     assert '$("helpdemo").hidden = !demo' in script
