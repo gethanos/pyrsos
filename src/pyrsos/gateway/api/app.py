@@ -816,6 +816,7 @@ def create_app(gw: Gateway) -> FastAPI:
             "sent": sent,
             "level": check.level,
             "power_w": check.watts,
+            "loudest": check.loudest,
         }
 
     @app.post("/api/v1/radio/use-card")

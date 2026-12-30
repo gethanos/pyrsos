@@ -10,6 +10,7 @@ duty_fraction = 0.5
 verified_by = []
 checklist = [
     "Set the radio's CAT rate to 38400 bps",
-    "In the radio's menu, set the audio input of the data modes to USB",
+    "The radio has no USB sound card: connect an external interface (for example a Digirig or the maker's own) and choose its sound card",
+    "Menu 08-09 DATA IN SELECT: REAR",
     "Turn on the radio's transmit time-out timer, if it has one: it ends a transmission even if the computer stops working",
 ]

@@ -21,7 +21,11 @@ powers.
    radio is at its limit, and the level is the last one before the first of the two. If not, a reading was wrong, and the
    check goes on from the new one.
 2. **At the card's loudest there is no louder burst,** so the first power that is behind ends the check there.
-3. **The setup list of the FT-991 names DT GAIN,** the radio's own input level in its data mode.
+3. **A check that ends at the card's loudest says what is left:** the radio did not come to its limit, so if it gives less
+   power than it is set to, the level of its data input is raised, in the radio's own menu. This holds for every radio.
+   The setup lists do not name the level of each radio.
+4. **The FT-891 has no USB sound card.** Its setup list asked for a USB audio input that it does not have. It asks for an external
+   interface now, and for the rear jack as the input of the data mode.
 
 ## Checked
 
@@ -33,4 +37,4 @@ powers.
 
 - The burst that confirms is louder than the radio's limit by up to 3 dB more than before, so one block goes out distorted.
 - The readings of the FT-991 after 0.8 W were not written down one by one, so what the check was told at its end is not known.
-- The new check has not been tried on a radio.
+- The new check has not been tried on a radio. The list of the FT-891 comes from what is published about it.

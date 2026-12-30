@@ -674,6 +674,7 @@ def test_the_operator_sets_and_tests_the_levels(api: Api) -> None:
         "sent": True,
         "level": 9,
         "power_w": None,
+        "loudest": False,
     }
     assert step(4).json() == {"detail": "duty_cycle"}  # the answer counted all the same
     assert step("again").json()["sent"] is False
@@ -683,6 +684,7 @@ def test_the_operator_sets_and_tests_the_levels(api: Api) -> None:
         "sent": True,
         "level": 16,
         "power_w": None,
+        "loudest": False,
     }
     assert step(7.5).json()["level"] == 23
     assert step("more").status_code == step(-1).status_code == 422
@@ -693,6 +695,7 @@ def test_the_operator_sets_and_tests_the_levels(api: Api) -> None:
         "sent": None,
         "level": 16,
         "power_w": 7.5,
+        "loudest": False,
     }
     assert tried == [9, 16, 16, 16, 23, 30] and kept.row == (16, None)
     assert step("again").status_code == 409  # it is over

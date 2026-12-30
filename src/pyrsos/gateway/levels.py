@@ -70,6 +70,12 @@ CHECK_ENDS = {  # how a check of the transmit level ends without one
 }
 
 
+LOUDEST = (  # after a check that ends there: the radio did not come to its limit
+    "That is the sound card's loudest. If the radio gives less power than it is set to,"
+    " raise the level of its data input, in the radio's menu, and check again."
+)
+
+
 class Settings(NamedTuple):
     transmit: int
     receive: int | None  # None: the card has no volume for what it captures
@@ -158,6 +164,11 @@ class TransmitCheck:
         """What the operator read at the present level; None if that was not tried."""
         return self._clean.get(self.level)
 
+    @property
+    def loudest(self) -> bool:
+        """The card can play no louder, so only the radio's own input level is left."""
+        return self.loudness.db[self.level] == 0
+
     def answer(self, watts: float) -> None:
         """The highest power the last burst showed; 0: none at all."""
         if self.state != "asking":
@@ -172,7 +183,7 @@ class TransmitCheck:
                 self._clean[level], self._doubted = before, None
                 self._gain_db = self._gain(self.level, watts)
             elif behind_db >= LIMITED_DB:
-                if self.loudness.db[self.level] == 0:
+                if self.loudest:
                     self._limited()
                     return
                 self._doubted = self.level, watts
@@ -182,7 +193,7 @@ class TransmitCheck:
             self._clean[self.level] = watts
         else:
             self._silent = self._silent or self.first
-        if self.loudness.db[self.level] == 0:
+        if self.loudest:
             self.state = "no_power" if self.first else "done"
         else:
             self.level = self.loudness.louder(self.level, SEARCH_DB if self.first else RISE_DB)

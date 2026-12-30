@@ -14,7 +14,6 @@ checklist = [
     "Set the radio's CAT rate to 38400 bps",
     "Menu 070 DATA IN SELECT: REAR",
     "Menu 072 DATA PORT SELECT: USB",
-    "DT GAIN, under F(M-LIST): how strongly the radio takes the computer's sound. If the check of the transmit level finds little power, raise it a little and check again",
     "The radio shows two serial ports: the gateway uses the one named Enhanced",
     "Turn on the radio's transmit time-out timer, if it has one: it ends a transmission even if the computer stops working",
 ]

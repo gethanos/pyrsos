@@ -431,6 +431,7 @@ def test_the_check_ends_below_the_radios_limit(
         check.answer(watts(STEPS.db[check.level], limit_db, silent_below_db))
     assert check.state == state and bursts <= 14
     assert level_db is None or STEPS.db[check.level] == level_db
+    assert check.loudest == (level_db == 0 or state == "no_power")
 
 
 @pytest.mark.parametrize("read", [(4, 7, 11, 15, 17, 20, 20), (4, 8, 10, 10)])
