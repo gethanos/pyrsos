@@ -39,16 +39,14 @@ stations and the radio in this picture are simulated.*
 
 ### Windows 10 or 11
 
-1. Download the `.exe` file from the [releases](https://github.com/gethanos/pyrsos/releases) and run it. *The next release is the first that has it
-   ([until then](TESTING.md#the-nightly-build)).*
+1. Download the `.exe` file from the [latest release](https://github.com/gethanos/pyrsos/releases/latest) and run it.
 2. Start **Pyrsos** from the Start menu. Its page opens in the browser.
 3. Choose your radio, enter your callsign and press **Set up**.
 
 ### Debian, Ubuntu or Raspberry Pi OS
 
-1. Download the `.deb` file from the [releases](https://github.com/gethanos/pyrsos/releases), `amd64` for a PC or `arm64` for a Raspberry
-   Pi, and install it in its folder with `sudo apt install ./pyrsos_*.deb`. *The next release is the first that has it
-   ([until then](TESTING.md#the-nightly-build)).*
+1. Download the `.deb` file from the [latest release](https://github.com/gethanos/pyrsos/releases/latest), `amd64` for a PC or `arm64` for a Raspberry
+   Pi, and install it in its folder with `sudo apt install ./pyrsos_*.deb`.
 2. Start **Pyrsos** from the menu of programs, or type `pyrsos` in a terminal and open the address it prints.
 3. Choose your radio, enter your callsign and press **Set up**.
 
@@ -89,8 +87,8 @@ uv run python -m pyrsos.gateway ~/pyrsos-station.toml     # a station with a rea
 
 ## Where it stands
 
-The latest release is [0.3.0](docs/releases/v0.3.0.md), experimental: the first with a modem, next to
-a real radio on Linux. The next one brings a station on Windows, with an installer, and packages for Debian.
+The latest release is [0.4.0](docs/releases/v0.4.0.md), experimental: a station beside a real radio, on Windows and on Linux. For the
+newest changes there is a [nightly build](TESTING.md#the-nightly-build).
 
 | | |
 | --- | --- |
