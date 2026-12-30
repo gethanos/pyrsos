@@ -861,10 +861,10 @@ async function reloadAll(status) {
   transmit.textContent = missing || (state.pausing ? t("Pausing...") : s.paused ? t("Paused") : t("Transmit ready"));
   transmit.className = "pill " + (missing ? "bad" : s.paused ? "" : "ok");
   $("connectform").hidden = state.role !== "operator" || !s.modem;
-  // The page is the gateway's, and Pyrsos-IM an area on it; without a radio it has no band.
-  $("appbar").hidden = s.radio !== "rigctld" || !s.modem;
-  $("helpradio").hidden = $("appbar").hidden;
-  await Promise.all([loadStations(), loadSessions(), loadMessages(), $("appbar").hidden ? null : loadBand(), loadApps()]);
+  // The band is the station's, whatever area is looked at; without a radio there is none.
+  $("bandbar").hidden = s.radio !== "rigctld" || !s.modem;
+  $("helpradio").hidden = $("bandbar").hidden;
+  await Promise.all([loadStations(), loadSessions(), loadMessages(), $("bandbar").hidden ? null : loadBand(), loadApps()]);
 }
 
 async function loadStations() {
@@ -901,7 +901,7 @@ function clockTime(utcS) {
 }
 
 async function loadBeacon() {
-  if ($("app").hidden || $("appbar").hidden) return;
+  if ($("app").hidden || $("bandbar").hidden) return;
   const result = await api("GET", "/api/v1/beacon").catch(() => null);
   if (result && result.status === 200) renderBeacon(result.data);
 }

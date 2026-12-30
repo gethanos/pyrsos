@@ -137,9 +137,9 @@ The figures of points 17, 19 and 23 are first values, a matter of the gateway an
   removes WebRTC. A script that a browser reads otherwise than the gateway does has another hash and does not run. A script cannot be
   loaded, written into the page or put into an attribute such as `onclick`. A form is not submitted either: an app has a button of its own for
   that.
-- **The area Apps** is beside Pyrsos-IM, on a line under the header, for a gateway that has apps. The header keeps what an operator needs at once:
-  the language is at the foot of the page, and the connection to the gateway is named only while there is none.
-  Operators see it always, users once there is an app, viewers
+- **The area Apps** is beside Pyrsos-IM, on a line under the header, for a gateway that has apps. The band, Tune and what the radio says are on the same
+  line and stay there in both areas: they are the station's. The header keeps what an operator needs at once: the language is at the foot of the page, and the
+  connection to the gateway is named only while there is none. Operators see it always, users once there is an app, viewers
   never. An app that is open stays so while the operator is in Pyrsos-IM. An app that is off can be opened, to read what it has.
 - **A light** on Pyrsos-IM or on Apps says that something new came there while the operator looked at the other, and on Apps also that an app
   that is not open has new messages.

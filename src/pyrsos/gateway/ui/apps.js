@@ -58,7 +58,14 @@ function hideApps() {
   closeApp();
   apps.list = null;
   apps.news = { im: false, apps: false };
-  $("areas").hidden = $("apps").hidden = true;
+  $("stationbar").hidden = $("areas").hidden = $("apps").hidden = true;
+}
+
+// One line under the header: the areas, and the radio's band beside them, which stays
+// whatever area is looked at.
+function renderStationBar() {
+  $("imname").hidden = !$("areas").hidden; // its name is on the tab
+  $("stationbar").hidden = $("areas").hidden && $("bandbar").hidden;
 }
 
 async function loadApps() {
@@ -68,7 +75,7 @@ async function loadApps() {
   apps.list = result && result.status === 200 ? result.data : null; // a gateway without apps
   const operator = state.role === "operator";
   $("areas").hidden = !apps.list || (!operator && !apps.list.length);
-  $("imname").hidden = !$("areas").hidden; // its name is on the tab
+  renderStationBar();
   if ($("areas").hidden && !$("apps").hidden) showArea("im");
   $("appadding").hidden = !operator;
   if (!apps.list) return;

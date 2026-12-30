@@ -25,10 +25,22 @@
   <button class="link" id="helpbutton" type="button" hidden>Help</button>
   <button class="link" id="signout" type="button" hidden>Sign out</button>
 </header>
-<nav class="areas" id="areas" hidden>
-  <button id="imtab" type="button">Pyrsos-IM</button>
-  <button id="appstab" type="button">Apps</button>
-</nav>
+<div class="stationbar" id="stationbar" hidden>
+  <nav class="areas" id="areas" hidden>
+    <button id="imtab" type="button">Pyrsos-IM</button>
+    <button id="appstab" type="button">Apps</button>
+  </nav>
+  <h2 id="imname">Pyrsos-IM</h2>
+  <div class="band" id="bandbar" hidden>
+    <label for="band">Band</label>
+    <select id="band"></select>
+    <button class="btn ghost small" id="tunebutton" type="button" hidden>Tune</button>
+    <button class="btn ghost small" id="endbutton" type="button" hidden>End the session and change</button>
+    <span class="small" id="bandresult" role="status"></span>
+    <button class="btn ghost small" id="backbutton" type="button" hidden></button>
+    <button class="link small" id="usebutton" type="button" hidden>Use the dial's frequency</button>
+  </div>
+</div>
 
 <ul class="calls" id="calls" role="alert" hidden></ul>
 <main>
@@ -136,16 +148,6 @@
   </section>
 
   <div class="app" id="app" hidden>
-    <header class="appbar" id="appbar" hidden>
-      <h2 id="imname">Pyrsos-IM</h2>
-      <label for="band">Band</label>
-      <select id="band"></select>
-      <button class="btn ghost small" id="tunebutton" type="button" hidden>Tune</button>
-      <button class="btn ghost small" id="endbutton" type="button" hidden>End the session and change</button>
-      <span class="small" id="bandresult" role="status"></span>
-      <button class="btn ghost small" id="backbutton" type="button" hidden></button>
-      <button class="link small" id="usebutton" type="button" hidden>Use the dial's frequency</button>
-    </header>
     <aside class="side">
       <section class="panel" id="missedpanel" hidden>
         <header class="panelhead"><h2>Missed calls</h2></header>
@@ -244,7 +246,7 @@
       <p class="error" id="apperror" role="alert"></p>
     </div>
     <div class="appopen" id="appopen" hidden>
-      <header class="appbar">
+      <header class="openbar">
         <h2 id="appname"></h2>
         <span class="small" id="appstate" role="status"></span>
         <button class="btn ghost small" id="appmore" type="button" hidden title="5 minutes more on the air, in the next 60 minutes">Allow more</button>

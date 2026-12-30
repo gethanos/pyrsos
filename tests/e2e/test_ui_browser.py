@@ -995,7 +995,11 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
             state="attached", timeout=10_000
         )
         assert a.inner_text("#brandname") == "Pyrsos gateway"
-        assert a.inner_text("#appbar h2") == "Pyrsos-IM"
+        assert a.inner_text("#areas") == "Pyrsos-IM\nApps" and a.is_hidden("#imname")
+        # The band is the station's: it stays when an app is looked at.
+        a.click("#appstab")
+        assert a.is_visible("#band") and a.is_hidden("#app")
+        a.click("#imtab")
         assert a.inner_text("#band option:checked") == "Choose a band"
         assert a.is_visible("#stepband")
         for control in a.locator("input[type=range]").all():
