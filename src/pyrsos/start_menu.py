@@ -114,9 +114,11 @@ def first() -> bool:
         own_folder().mkdir(parents=True, exist_ok=True)
         lock = os.open(own_folder() / "station.lock", os.O_CREAT | os.O_RDWR | os.O_CLOEXEC)
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # until the program ends
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            os.close(lock)
             return False
+        # Never closed from here on: the open file is the lock, for as long as the program runs.
         return True
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateMutexW.restype = ctypes.c_void_p  # kept open for as long as the program runs

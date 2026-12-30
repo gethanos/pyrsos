@@ -287,6 +287,16 @@ def test_the_system_knows_the_first_start_from_the_second(
     assert start_menu.first() and not start_menu.first()
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="counts the open files in /proc")
+def test_a_second_start_leaves_no_file_open(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    assert start_menu.first()
+    before = len(os.listdir("/proc/self/fd"))
+    assert not start_menu.first() and len(os.listdir("/proc/self/fd")) == before
+
+
 COMMAND = '& "%s" -m' if sys.platform == "win32" else "%s -m"
 
 
