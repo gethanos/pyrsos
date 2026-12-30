@@ -195,13 +195,14 @@ def test_the_demo_has_a_weather_report(demo: Any) -> None:
         a.locator("#appstations li", has_text="DEMO2").get_by_role("button").click()
         a.locator("#applink.up", has_text="DEMO2").wait_for(timeout=60_000)
         app.locator("#to option").wait_for(state="attached", timeout=10_000)
+        assert app.locator("#to").is_hidden()  # one station: nothing to choose
         app.locator("#send").click()
-        assert app.locator("#sent li").count() == 0  # it asks for the temperature
+        assert app.locator("#reports li").count() == 0  # it asks for the temperature
         app.locator("#temperature").fill("21.5")
         app.locator("#remark").fill("Αίθριος <b>")
         app.locator("#send").click()
-        app.get_by_text("DEMO2: stored at the other station").wait_for(timeout=60_000)
-        greek.get_by_text("21.5 °C, Αίθριος <b>").wait_for(timeout=10_000)
+        app.locator("li.out", has_text="21.5 °C").get_by_text("arrived").wait_for(timeout=60_000)
+        greek.locator("li.in", has_text="Αίθριος <b>").wait_for(timeout=10_000)
         # The gateway says when an app has to wait for time on the air, and may give it more.
         waits = {"on": True}
 
@@ -222,7 +223,12 @@ def test_the_demo_has_a_weather_report(demo: Any) -> None:
         b.wait_for_timeout(1_500)
         assert "νέο μήνυμα" not in b.inner_text("#applist")
         b.click("#applist li button")
-        greek.get_by_text("21.5 °C, Αίθριος <b>").wait_for(timeout=10_000)  # it was kept
+        greek.locator("li.in", has_text="Αίθριος <b>").wait_for(timeout=10_000)  # it was kept
+        a.click("#appclose")
+        a.click("#applist li button")  # and so was what was sent, with what became of it
+        app.locator("li.out", has_text="Αίθριος <b>").get_by_text("arrived").wait_for(
+            timeout=10_000
+        )
         browser.close()
     assert errors == []
 
