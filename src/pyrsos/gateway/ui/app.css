@@ -146,7 +146,7 @@ textarea{resize:vertical}
 #appmoveform[hidden]{display:none}
 @media (max-width:720px){.linkmenu{position:static}.applinks{left:18px}}
 .appframe{flex:1;min-height:0;display:flex}
-.appframe iframe{flex:1;border:0;background:#fff;color-scheme:light}
+.appframe iframe{flex:1;border:0}
 @media (max-width:720px){.apps{height:100%}.applist .list li .grow{flex-basis:100%}}
 
 /* help (decision 0062) */
