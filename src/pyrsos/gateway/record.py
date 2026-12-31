@@ -104,7 +104,9 @@ class Record(logging.handlers.RotatingFileHandler):
     # ------------------------------------------------------------ what it is told
 
     def event(self, event: Event) -> None:
-        data = {k: v for k, v in event.data.items() if k != "text"}
+        data = {
+            k: v for k, v in event.data.items() if k not in ("text", "key")
+        }  # an app names its key
         self.add("event", type=event.type, data=data)
 
     def sent(self, frames: Sequence[bytes], robust: bool, dial_hz: int) -> None:

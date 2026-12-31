@@ -193,4 +193,14 @@ MIGRATIONS: dict[int, str] = {
         UNIQUE (app, key)
     )
     """,
+    18: """
+    -- For how long the records of an app were on the air, and, below zero, what the operator
+    -- allowed it more (decision 0168)
+    CREATE TABLE app_air (
+        app         INTEGER NOT NULL REFERENCES app (id) ON DELETE CASCADE,
+        at          INTEGER,                   -- UTC Unix seconds, NULL if unknown
+        ms          INTEGER NOT NULL
+    );
+    CREATE INDEX app_air_app ON app_air (app)
+    """,
 }

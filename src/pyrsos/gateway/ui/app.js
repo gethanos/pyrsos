@@ -38,6 +38,7 @@ const state = {
   answering: null, // how calls are answered, and the missed ones (decision 0139)
   title: "", // of the page while nobody calls
   ended: new Map(), // peer -> why this station's last call to it did not become a session
+  called: null, // the station this page called last
   ringing: null, // the timer of the sound
   sound: null,
   outbox: [],
@@ -861,10 +862,10 @@ async function reloadAll(status) {
   transmit.textContent = missing || (state.pausing ? t("Pausing...") : s.paused ? t("Paused") : t("Transmit ready"));
   transmit.className = "pill " + (missing ? "bad" : s.paused ? "" : "ok");
   $("connectform").hidden = state.role !== "operator" || !s.modem;
-  // The page is the gateway's, and Pyrsos-IM an area on it; without a radio it has no band.
-  $("appbar").hidden = s.radio !== "rigctld" || !s.modem;
-  $("helpradio").hidden = $("appbar").hidden;
-  await Promise.all([loadStations(), loadSessions(), loadMessages(), $("appbar").hidden ? null : loadBand(), loadApps()]);
+  // The band is the station's, whatever area is looked at; without a radio there is none.
+  $("bandbar").hidden = s.radio !== "rigctld" || !s.modem;
+  $("helpradio").hidden = $("bandbar").hidden;
+  await Promise.all([loadStations(), loadSessions(), loadMessages(), $("bandbar").hidden ? null : loadBand(), loadApps()]);
 }
 
 async function loadStations() {
@@ -901,7 +902,7 @@ function clockTime(utcS) {
 }
 
 async function loadBeacon() {
-  if ($("app").hidden || $("appbar").hidden) return;
+  if ($("app").hidden || $("bandbar").hidden) return;
   const result = await api("GET", "/api/v1/beacon").catch(() => null);
   if (result && result.status === 200) renderBeacon(result.data);
 }
@@ -1117,41 +1118,46 @@ function button(text, onClick) {
   return b;
 }
 
-function renderStations() {
-  // One row per station: heard, in a session, or both (decisions 0060, 0068).
-  const list = $("stations");
-  list.replaceChildren();
+// Heard, in a session, or both (decisions 0060, 0068).
+function stationCalls() {
   const calls = new Set(state.stations.map((s) => s.callsign));
   for (const s of state.sessions) if (s.state !== "closed") calls.add(s.peer);
-  const known = new Map(state.stations.map((s) => [s.callsign, s]));
-  for (const call of [...calls].sort()) {
-    const station = known.get(call);
-    const presence = station ? station.presence : "none";
-    const session = sessionWith(call);
-    const text = document.createElement("div");
-    text.className = "grow";
-    text.append(span(call, "who"));
-    if (session) text.append(span(sessionLabel(session), "what" + (session.state === "connected" ? " ok" : "")));
-    for (const line of stationLines(station)) {
-      text.append(span(line.text, "what small" + (line.dim ? " dim" : "")));
-    }
-    const parts = [span("", "dot " + presence), text];
-    if (state.role !== "viewer") {
-      text.classList.add("open");
-      text.title = t("Open the conversation with {call}", { call });
-      text.addEventListener("click", () => openPeer(call));
-    }
-    if (state.role === "operator" && state.modem) {
-      const calls = session && session.state === "request_received"; // it has its own buttons
-      if (session && !calls) parts.push(button(t("Close"), (b) => closeSession(session.id, b)));
-      else if (!session) parts.push(button(t("Connect"), () => connect(call)));
-    }
-    list.append(item(parts));
+  return [...calls].sort();
+}
+
+// In full with its conversation behind it, or the callsign alone, for a menu.
+function stationRow(call, full) {
+  const station = state.stations.find((s) => s.callsign === call);
+  const session = sessionWith(call);
+  const text = document.createElement("div");
+  text.className = "grow";
+  text.append(span(call, "who"));
+  if (session) text.append(span(sessionLabel(session), "what" + (session.state === "connected" ? " ok" : "")));
+  for (const line of full ? stationLines(station) : []) {
+    text.append(span(line.text, "what small" + (line.dim ? " dim" : "")));
   }
+  const parts = [span("", "dot " + (station ? station.presence : "none")), text];
+  if (full && state.role !== "viewer") {
+    text.classList.add("open");
+    text.title = t("Open the conversation with {call}", { call });
+    text.addEventListener("click", () => openPeer(call));
+  }
+  if (state.role === "operator" && state.modem) {
+    const calls = session && session.state === "request_received"; // it has its own buttons
+    if (session && !calls) parts.push(button(t("Close"), (b) => closeSession(session.id, b)));
+    else if (!session) parts.push(button(t("Connect"), () => connect(call)));
+  }
+  return item(parts);
+}
+
+function renderStations() {
+  const calls = stationCalls();
+  $("stations").replaceChildren(...calls.map((call) => stationRow(call, true)));
   // Without a modem nothing is heard: the page says why the list stays empty.
-  $("nostations").hidden = calls.size > 0 || !state.modem;
-  $("nostationsmodem").hidden = calls.size > 0 || state.modem;
-  $("stationcount").textContent = calls.size ? String(calls.size) : "";
+  $("nostations").hidden = calls.length > 0 || !state.modem;
+  $("nostationsmodem").hidden = calls.length > 0 || state.modem;
+  $("stationcount").textContent = calls.length ? String(calls.length) : "";
+  renderAppLink();
 }
 
 function sessionLabel(s) {
@@ -1272,21 +1278,33 @@ function renderPeerState() {
 
 // The two stations of a session go to another frequency together (decision 0133). What
 // happened is told by the session's events, and stays until the next move or session.
+function mayMove(session) {
+  const told = state.moves.get(session.id);
+  return session.can_move && state.role === "operator" && !(told && told.under_way);
+}
+
+// What became of the last QSY of a session, with the button that asks for it again.
+function moveState(session) {
+  const told = state.moves.get(session.id);
+  if (!told) return [];
+  if (!told.again || !mayMove(session)) return [told.text];
+  return [told.text, " ", button(t("Try again"), () => askToMove(session, told.hz))];
+}
+
 function renderMove() {
   const session = state.peer ? sessionWith(state.peer) : null;
-  const told = session && state.moves.get(session.id);
-  const may = !!session && session.can_move && state.role === "operator" && !(told && told.under_way);
+  const may = !!session && mayMove(session);
   $("movebutton").hidden = !may || !$("moveform").hidden;
   if (!may) $("moveform").hidden = true;
-  $("movestate").hidden = !told;
-  if (!told) return;
-  $("movestate").replaceChildren(told.text);
-  if (may && told.again) $("movestate").append(" ", button(t("Try again"), () => askToMove(session, told.hz)));
+  const parts = session ? moveState(session) : [];
+  $("movestate").hidden = !parts.length;
+  $("movestate").replaceChildren(...parts);
 }
 
 function tellMove(id, change) {
   state.moves.set(id, { ...state.moves.get(id), under_way: false, again: false, ...change });
   renderMove();
+  renderAppLink();
 }
 
 async function askToMove(session, hz) {
@@ -1334,10 +1352,9 @@ function openMove() {
   $("movekhz").focus();
 }
 
-function submitMove(event) {
+function submitMove(event, session, input) {
   event.preventDefault();
-  const session = sessionWith(state.peer);
-  if (session) askToMove(session, Math.round(Number($("movekhz").value) * 1000));
+  if (session) askToMove(session, Math.round(Number(input.value) * 1000));
 }
 
 function calling(session) {
@@ -1384,6 +1401,7 @@ function watchChannel() {
       if (shown) shown.call = s.call; // its state follows with the events
     }
     renderPeerState();
+    renderAppLink();
     watchChannel();
   }, 1000);
 }
@@ -1579,6 +1597,7 @@ async function connect(peer) {
     return;
   }
   // Connecting to a station is the start of talking to it (decision 0062).
+  state.called = peer;
   if (state.role !== "viewer") openPeer(peer);
   await loadSessions();
 }
@@ -1629,11 +1648,11 @@ async function send(event) {
   }
 }
 
-async function connectFromForm(event) {
+async function connectFromForm(event, input) {
   event.preventDefault();
-  const peer = $("connectpeer").value.trim().toUpperCase();
+  const peer = input.value.trim().toUpperCase();
   if (!peer) return;
-  $("connectpeer").value = "";
+  input.value = "";
   await connect(peer);
 }
 
@@ -2201,7 +2220,7 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("signout").addEventListener("click", () => signOut(""));
   $("compose").addEventListener("submit", send);
-  $("connectform").addEventListener("submit", connectFromForm);
+  $("connectform").addEventListener("submit", (event) => connectFromForm(event, $("connectpeer")));
   $("newmsg").addEventListener("click", newMessage);
   $("helpbutton").addEventListener("click", () => $("help").showModal());
   $("statusbutton").addEventListener("click", () => {
@@ -2227,7 +2246,7 @@ document.addEventListener("DOMContentLoaded", () => {
     chooseAnswering({ ring: $("ring").checked });
   });
   $("movebutton").addEventListener("click", openMove);
-  $("moveform").addEventListener("submit", submitMove);
+  $("moveform").addEventListener("submit", (event) => submitMove(event, sessionWith(state.peer), $("movekhz")));
   $("movecancel").addEventListener("click", () => { $("moveform").hidden = true; renderMove(); });
   $("statusadvanced").addEventListener("toggle", watchLevels);
   $("levelstab").addEventListener("click", () => chooseAdvanced("level"));

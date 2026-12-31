@@ -372,7 +372,9 @@ def test_losing_the_card_during_a_transmission_releases_ptt(
         await asyncio.sleep(0.5)
         outcomes: list[bool] = []
         told = a.modem.runtime.transmitted
-        a.modem.runtime.transmitted = lambda ok: (outcomes.append(ok), told(ok))[1]  # type: ignore[method-assign]
+        a.modem.runtime.transmitted = lambda ok, air_ms=0: (outcomes.append(ok), told(ok, air_ms))[
+            1
+        ]  # type: ignore[method-assign]
         loop = asyncio.get_running_loop()
         at = loop.time()
         server.kill() if what == "disappears" else server.freeze()
@@ -696,7 +698,7 @@ def test_the_levels_are_tested_with_the_modems_own_burst(
 
         assert (await a.http.post("/api/v1/radio/pause")).is_success
         outcomes: list[bool] = []
-        a.modem.runtime.transmitted = outcomes.append  # type: ignore[method-assign]
+        a.modem.runtime.transmitted = lambda ok, air_ms=0: outcomes.append(ok)  # type: ignore[method-assign]
         url, load = "/api/v1/levels/test", {"load_connected": True}
         answer = await a.http.post(url, json=load)
         assert answer.json() == {"sent": True}, answer.text

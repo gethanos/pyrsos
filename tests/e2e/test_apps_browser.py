@@ -3,6 +3,7 @@
 sends and receives, and one that tries to get out of its box."""
 
 import json
+import re
 import socket
 import threading
 from collections.abc import Iterator
@@ -171,25 +172,63 @@ def test_the_demo_has_a_weather_report(demo: Any) -> None:
         app, greek = (page.frame_locator("#appframe iframe") for page in (a, b))
         app.get_by_text("No session is open.").wait_for(timeout=10_000)
         greek.get_by_text("Αποστολή αναφοράς").wait_for(timeout=10_000)
-        a.click("#imtab")
-        a.locator("#stations li", has_text="DEMO2").wait_for(timeout=60_000)
-        a.fill("#connectpeer", "demo2")
-        a.click("#connectform button")
-        a.locator("#stations li", has_text="Connected").wait_for(timeout=60_000)
-        a.click("#appstab")
+        # The operator connects without leaving the app.
+        assert a.inner_text("#applink") == "Connect" and a.is_hidden("#applinks")
+        a.click("#applink")
+        a.fill("#appconnectpeer", "q9zz")
+        a.click("#appconnectform button")
+        a.locator("#applink", has_text="Q9ZZ").wait_for(timeout=10_000)
+        assert "Calling" in a.inner_text("#applinktext")
+        assert a.is_hidden("#applinks")  # a choice closes the menu
+        a.click("#applink")
+        a.locator("#appstations li", has_text="Q9ZZ").get_by_role("button").click()
+        a.locator("#applink", has_text="Connect").wait_for(timeout=30_000)
+        a.click("#applink")
+        a.locator("#appstations li", has_text="DEMO2").wait_for(timeout=60_000)
+        a.fill("#appconnectpeer", "zz")  # what is typed narrows the list
+        a.locator("#appstations li", has_text="DEMO2").wait_for(state="hidden", timeout=5_000)
+        a.fill("#appconnectpeer", "mo2")
+        a.locator("#appstations li", has_text="DEMO2").wait_for(timeout=5_000)
+        app.locator("h1, h2").first.click()  # and so does a press in the app
+        a.locator("#applinks").wait_for(state="hidden", timeout=5_000)
+        a.click("#applink")
+        a.locator("#appstations li", has_text="DEMO2").get_by_role("button").click()
+        a.locator("#applink.up", has_text="DEMO2").wait_for(timeout=60_000)
         app.locator("#to option").wait_for(state="attached", timeout=10_000)
+        assert app.locator("#to").is_hidden()  # one station: nothing to choose
         app.locator("#send").click()
-        assert app.locator("#sent li").count() == 0  # it asks for the temperature
+        assert app.locator("#reports li").count() == 0  # it asks for the temperature
         app.locator("#temperature").fill("21.5")
         app.locator("#remark").fill("Αίθριος <b>")
         app.locator("#send").click()
-        app.get_by_text("DEMO2: stored at the other station").wait_for(timeout=60_000)
-        greek.get_by_text("21.5 °C, Αίθριος <b>").wait_for(timeout=10_000)
+        app.locator("li.out", has_text="21.5 °C").get_by_text("arrived").wait_for(timeout=60_000)
+        greek.locator("li.in", has_text="Αίθριος <b>").wait_for(timeout=10_000)
+        # The gateway says when an app has to wait for time on the air, and may give it more.
+        waits = {"on": True}
+
+        def short(route: Any) -> None:
+            app = {**route.fetch().json()[0], "goes_on_in_s": 1_500 if waits["on"] else None}
+            route.fulfill(json=[app])
+
+        a.route("**/api/v1/apps", short)
+        a.route("**/api/v1/apps/1/more", lambda route: (waits.update(on=False), route.fallback()))
+        a.evaluate("loadApps()")
+        a.locator("#appstate", has_text=re.compile(r"goes on at \d\d:\d\d")).wait_for(
+            timeout=10_000
+        )
+        a.click("#appmore")
+        a.locator("#appmore").wait_for(state="hidden", timeout=10_000)
+        assert a.inner_text("#appstate") == "" and not waits["on"]
         b.click("#appclose")
         b.wait_for_timeout(1_500)
         assert "νέο μήνυμα" not in b.inner_text("#applist")
         b.click("#applist li button")
-        greek.get_by_text("21.5 °C, Αίθριος <b>").wait_for(timeout=10_000)  # it was kept
+        greek.locator("li.in", has_text="Αίθριος <b>").wait_for(timeout=10_000)  # it was kept
+        a.click("#appclose")
+        a.click("#applist li button")  # and so was what was sent, with what became of it
+        app.locator("li.out", has_text="Αίθριος <b>").get_by_text("arrived").wait_for(
+            timeout=10_000
+        )
         browser.close()
     assert errors == []
 

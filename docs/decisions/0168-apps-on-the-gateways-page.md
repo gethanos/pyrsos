@@ -11,10 +11,10 @@
 | 1 | Transport: channels opened and closed while a session runs | 5 and 7 to 9, as far as the transport goes | done |
 | 2 | Gateway: the apps and their data | 5 to 16, without the page | done |
 | 3 | Gateway: the box, and the apps on the page | 1 to 4, and what the page says and asks | done |
-| 4 | Gateway: the airtime | 17 to 23 | not begun |
+| 4 | Gateway: the airtime | 17 to 23 | done |
 | 5 | An example app and a guide for developers | | the example is done, the guide not begun |
 
-Until step 4 is made, only the demo has apps, where nothing is transmitted. A gateway with a radio answers `no_apps`.
+A gateway without a modem has no apps and answers `no_apps`.
 
 ## Context
 
@@ -137,10 +137,13 @@ The figures of points 17, 19 and 23 are first values, a matter of the gateway an
   removes WebRTC. A script that a browser reads otherwise than the gateway does has another hash and does not run. A script cannot be
   loaded, written into the page or put into an attribute such as `onclick`. A form is not submitted either: an app has a button of its own for
   that.
-- **The area Apps** is beside Pyrsos-IM, on a line under the header, for a gateway that has apps. The header keeps what an operator needs at once:
-  the language is at the foot of the page, and the connection to the gateway is named only while there is none.
-  Operators see it always, users once there is an app, viewers
+- **The area Apps** is beside Pyrsos-IM, on a line under the header, for a gateway that has apps. The band, Tune and what the radio says are on the same
+  line and stay there in both areas: they are the station's. The header keeps what an operator needs at once: the language is at the foot of the page, and the
+  connection to the gateway is named only while there is none. Operators see it always, users once there is an app, viewers
   never. An app that is open stays so while the operator is in Pyrsos-IM. An app that is off can be opened, to read what it has.
+- **The bar of an open app** has its name, the stations with a session, and what holds the app up. Pressed, they open a menu: a field for a callsign, and the stations heard, which
+  narrow to what is typed. With a session it has QSY too, and the bar tells what became of it. So the operator
+  does both without leaving the app. The app itself cannot (point 16). An incoming call is shown in every area.
 - **A light** on Pyrsos-IM or on Apps says that something new came there while the operator looked at the other, and on Apps also that an app
   that is not open has new messages.
 - **The page warns** when an app has 80 percent of the records or the bytes that the store keeps for it.
@@ -148,17 +151,33 @@ The figures of points 17, 19 and 23 are first values, a matter of the gateway an
 
 | The app asks | with | and gets |
 | --- | --- | --- |
-| `start` | | `callsign`, `stations` with a session, `language` of the page, `settings`, and `sent`, the last 100 it sent with `key`, `to`, `state` and `reason` |
+| `start` | | `callsign`, `stations` with a session, `language` of the page, `settings`, `air_left_s`, and `sent`, the last 100 it sent with `key`, `to`, `state` and `reason` |
 | `send` | `to`, `key`, `data` as a `Uint8Array` of 1 to 4,000 bytes | `state` and `reason` |
 | `finished` | `record`, its number | |
 | `save` | `settings`, a text | |
 
 - After `start` the page tells the app, without being asked, `{tell: "record", id, from, arrived, data}` for each record that it is not
-  finished with, `{tell: "result", key, state, reason}` and `{tell: "stations", stations}`. Everything before `start` is refused as
+  finished with, `{tell: "result", key, state, reason}`, `{tell: "stations", stations}` and `{tell: "air", left_s}`. Everything before `start` is refused as
   `not_started`.
 - **An app cannot keep the gateway busy:** the page answers one question at a time, at most 20 a second, saves settings at most once a second, and
   refuses what an app asks while 50 questions wait.
-- The airtime left (point 3) comes with step 4.
+
+## Step 4, the airtime
+
+- **What counts** is measured: from the moment the modem gets a burst to the end of its transmission, in the part that the frames of an app have of its
+  bytes, repeats and RECORD\_CANCEL included, also when the burst failed or was cut. The opening of a channel does not count, nor does what the
+  station answers. `StationRuntime.on_air` tells it between two bursts.
+- **What a record needs** is worked out before it starts, from the frames it is cut into, as many to a burst as the modem says fit, in the mode of the
+  moment (`record_ms`). What records under way still need is set aside for them. In simulation the two agree to the millisecond on a clear path.
+- **A record that does not fit waits,** and those of the same app behind it wait too, in their order, at most 8 as before. One that needs more than the app may
+  have at all ends as `not_sent`, reason `airtime`.
+- **When the time is used up,** what the app still has in the queue, repeats included, does not go out any more and its records are cancelled (spec 7.6). Such a
+  record ends as `delivery_unknown`, as `rejected` if the other station answers the cancellation, or as `not_sent` if nothing of it had left,
+  with the reason `airtime`.
+- **The store** keeps the time of each burst for 60 minutes (`gateway/airtime.py`). "Allow more" is kept in the same way, as time below zero. After a restart
+  without the time of day what was used counts as used just now, and what was allowed is over.
+- **Messages of Pyrsos-IM** are in the class interactive (spec 7.9) and records of apps in normal, from one burst to the next.
+- Every station with a modem has apps now. Not tried on a radio.
 
 ## Step 5, the example app
 

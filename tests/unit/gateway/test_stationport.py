@@ -45,7 +45,7 @@ class Told:
     def not_keyed(self, reason: str, retry_at: int | None = None) -> None:
         self.not_keyed_for.append(reason)
 
-    def transmitted(self, ok: bool) -> None:
+    def transmitted(self, ok: bool, air_ms: int = 0) -> None:
         self.ends.append(ok)
 
     def channel_unknown(self) -> None: ...
@@ -169,7 +169,7 @@ def test_the_radio_is_unkeyed_before_the_runtime_hears_and_not_yet_read_back() -
         await asyncio.sleep(0.05)
         assert rig.radio.keyed and len(rig.modem.jobs) == 1
         keyed_then: list[bool] = []
-        rig.told.transmitted = lambda ok: keyed_then.append(rig.radio.keyed)  # type: ignore[method-assign]
+        rig.told.transmitted = lambda ok, air_ms=0: keyed_then.append(rig.radio.keyed)  # type: ignore[method-assign]
         rig.modem.finish(1)
         await asyncio.sleep(0.05)
         assert keyed_then == [False] and not rig.controller.idle

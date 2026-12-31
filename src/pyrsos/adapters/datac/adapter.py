@@ -197,7 +197,11 @@ class DatacAdapter(SoundAdapter):
         meanwhile: the watchdog ends the transmission after the time reserved for it."""
         mode = self._burst_mode(job)
         self._reserved = job, mode
-        return profile.PTT_ON_MS + _bursts(mode, job.frames) * profile.MODES[mode].burst_ms
+        return _on_air_ms(mode, job)
+
+    def estimated_ms(self, job: TxJob) -> int:
+        """The same for a job that is only asked about: nothing is reserved for it."""
+        return _on_air_ms(self._burst_mode(job), job)
 
     def audio_hz(self, job: TxJob) -> tuple[int, int]:
         """The band the job occupies above the dial, in the mode it would go in now."""
@@ -422,6 +426,10 @@ def _ladder(mode: int) -> int:
 
 def _in_parts(frames: tuple[bytes, ...]) -> bool:
     return len(frames) == 1 and room(profile.NARROW_MODE) <= len(frames[0]) <= profile.MTU
+
+
+def _on_air_ms(mode: int, job: TxJob) -> int:
+    return profile.PTT_ON_MS + _bursts(mode, job.frames) * profile.MODES[mode].burst_ms
 
 
 def _bursts(mode: int, frames: tuple[bytes, ...]) -> int:

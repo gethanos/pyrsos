@@ -66,10 +66,10 @@ class SimPort(StationPort):
         """What the job occupies above the dial, for the controller's check."""
         return PASSBAND_HZ
 
-    def on_air_ms(self, frame: bytes, robust: bool) -> int:
+    def burst_ms(self, frames: tuple[bytes, ...], robust: bool) -> int:
         """PTT on, then the burst (A.2, A.4); in the data mode unless robust."""
         mode = sim_profile.ROBUST_MODE if robust else self.adapter.data_mode
-        return PTT_ON_MS + sim_profile.airtime_ms(3 + 2 + len(frame), mode)
+        return PTT_ON_MS + sim_profile.airtime_ms(3 + sum(2 + len(f) for f in frames), mode)
 
     def retune(self, dial_hz: int) -> None:
         """The adapter moves at once and settles (decision 0099); the runtime

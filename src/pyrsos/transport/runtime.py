@@ -53,6 +53,7 @@ from pyrsos.codec import (
 from pyrsos.codec.clock import Clock
 from pyrsos.codec.frames import (
     Beacon,
+    Body,
     ChannelClose,
     ChannelOpen,
     ChannelRequest,
@@ -372,6 +373,10 @@ class RadioPort(Protocol):
         profile times it: a COMMIT names its instant from there (spec 12.3)."""
         ...
 
+    def burst_ms(self, frames: tuple[bytes, ...], robust: bool) -> int:
+        """The same for a burst of several frames, in the mode of the moment."""
+        ...
+
     def retune(self, dial_hz: int) -> None:
         """Moves the radio to ``dial_hz``; the port calls ``StationRuntime.retuned``
         once it has settled there, or failed (decision 0101 point 7). Only a
@@ -535,6 +540,8 @@ class StationRuntime:
         self._channel_listeners: list[Callable[[ChannelChange], None]] = []
         self._station_listeners: list[Callable[[str, str, bool], None]] = []
         self._beacon_listeners: list[Callable[[], None]] = []
+        self._air_listeners: list[Callable[[ProfileRef, int], None]] = []
+        self._held: set[ProfileRef] = set()  # applications whose data does not go out now
         self._rx_measure: tuple[float | None, int | None, int | None] | None = None
         self._link_by_peer: dict[str, tuple[int, float | None, int | None]] = {}
         self._robust_sessions: set[int] = set()  # told to fall back to the robust mode
@@ -563,6 +570,7 @@ class StationRuntime:
         self._first: int | None = None  # the call the operator sends himself, by its session
         self._transmitting = False
         self._in_flight: tuple[Frame, ...] = ()  # handed to the radio, not yet completed
+        self._shares: dict[ProfileRef, float] = {}  # of that burst, by application
         self._retry_scheduled = False
         self._floor_until = 0  # station clock: the peer has the floor until then
         self._access = ChannelAccess(sensing=port.channel_sensing)
@@ -1607,6 +1615,8 @@ class StationRuntime:
                 self._post(("session", session_key), FrameTooLong(stamped))
             return
         self._tx.push(Queued(stamped, data, session_key, lane, flow, robust, not_after_ms, resend))
+        if self._data_of(stamped, session_key) in self._held:
+            self._cancel_held()
 
     def _lane(self, frame: Frame, key: int | None) -> tuple[Lane, Flow]:
         """Spec 7.9: control first, then data in the class of its channel's
@@ -1697,6 +1707,8 @@ class StationRuntime:
             return False
         if entry.not_after_ms is not None and now >= entry.not_after_ms:
             return False
+        if self._held and self._data_of(frame, entry.key) in self._held:
+            return False
         if self._silent():
             return False
         if isinstance(frame.header, DiscoveryHeader):
@@ -1759,6 +1771,7 @@ class StationRuntime:
             return
         self._transmitting = True
         self._in_flight = frames
+        self._shares = self._shared_by(frames, data)
         self._drain()
 
     def _compose(self) -> tuple[tuple[Frame, ...], tuple[bytes, ...], bool]:
@@ -1867,9 +1880,9 @@ class StationRuntime:
                 self._post(("ident", session.key), CallsignSent())
         self._drain()
 
-    def transmitted(self, ok: bool) -> None:
-        """The port: the burst ended. ``ok`` means the adapter reported the job
-        completed, its frames were transmitted locally; it says nothing about
+    def transmitted(self, ok: bool, air_ms: int = 0) -> None:
+        """The port: the burst ended, after ``air_ms`` on the air. ``ok`` means the adapter
+        reported the job completed, its frames were transmitted locally; it says nothing about
         reception, which only the peer's answers confirm. A burst that failed,
         was cancelled or was cut short counts as not sent: no machine learns of
         it, so keepalive and identification are never fooled (decision 0030)."""
@@ -1889,6 +1902,10 @@ class StationRuntime:
             elif isinstance(frame.body, Beacon):
                 self._not_sent(frame, None)
                 self._drain()
+        # Before the next burst, and after the machines know what was on the air.
+        for app, share in self._shares.items():
+            for listener in self._air_listeners:
+                listener(app, round(share * air_ms))
         self._burst_over()
 
     def not_keyed(self, reason: str, retry_at: int | None = None) -> None:
@@ -2119,6 +2136,85 @@ class StationRuntime:
             handler(
                 ReceivedDatagram(key, session.peer, datagram.channel, channel.app, datagram.payload)
             )
+
+    def _data_of(self, frame: Frame, key: int | None) -> ProfileRef | None:
+        """The application whose data ``frame`` carries, or None."""
+        body = frame.body
+        if not isinstance(body, RecordSingle | RecordFragment | Datagram):
+            return None
+        return self._application(key, body.channel)
+
+    def _application(self, key: int | None, number: int) -> ProfileRef | None:
+        session = self.sessions.get(key) if key is not None else None
+        channels = None if session is None else session.channels
+        channel = None if channels is None else channels.get(number)
+        return None if channel is None else channel.app
+
+    def _shared_by(
+        self, frames: tuple[Frame, ...], data: tuple[bytes, ...]
+    ) -> dict[ProfileRef, float]:
+        """What part of a burst each application has, by its bytes: its data, and what
+        withdraws it."""
+        shares: dict[ProfileRef, float] = {}
+        whole = sum(map(len, data))
+        for frame, raw in zip(frames, data, strict=True):
+            if not isinstance(frame.header, SessionHeader):
+                continue
+            session = self._session_by_id(frame.header.session_id)
+            key = None if session is None else session.key
+            app = self._data_of(frame, key)
+            if isinstance(frame.body, RecordCancel):
+                app = self._application(key, frame.body.channel)
+            if app is not None:
+                shares[app] = shares.get(app, 0.0) + len(raw) / whole
+        return shares
+
+    def on_air(self, listener: Callable[[ProfileRef, int], None]) -> None:
+        """``listener`` hears for how many milliseconds of each burst an application had
+        the radio, repeats included, also when the burst failed."""
+        self._air_listeners.append(listener)
+
+    def hold(self, app: ProfileRef, held: bool) -> None:
+        """Holds the data of ``app`` back, or lets it go again. What of it waits to be sent,
+        now or later while it is held, repeats included, is withdrawn as if the application
+        had cancelled its record (spec 7.6)."""
+        if not held:
+            self._held.discard(app)
+            self._pump()
+            return
+        self._held.add(app)
+        self._cancel_held()
+        self._drain()
+
+    def _cancel_held(self) -> None:
+        records = {
+            (entry.key, entry.frame.body.channel, entry.frame.body.record_id)
+            for entry in self._tx
+            if isinstance(entry.frame.body, RecordSingle | RecordFragment)
+            and self._data_of(entry.frame, entry.key) in self._held
+        }
+        for key, channel, record_id in sorted(records, key=str):
+            self._post(("records", key), CancelRecord(channel, record_id))
+
+    def record_ms(self, key: int, channel: int, size: int) -> int:
+        """How long a record of ``size`` bytes would be on the air now, without repeats: the
+        frames it is sent in, as many to a burst as the modem says fit."""
+        sender = self.sessions[key].records_machine
+        assert sender is not None
+        parts, cfg = sender.split(bytes(size)), sender.config
+        header = SessionHeader(FrameType.RECORD_SINGLE, cfg.session_id, 0, cfg.responder, False)
+        bodies: list[Body] = [RecordSingle(channel, 0, parts[0])]
+        if len(parts) > 1:
+            header = replace(header, type=FrameType.RECORD_FRAGMENT)
+            bodies = [RecordFragment(channel, 0, i, len(parts), p) for i, p in enumerate(parts)]
+        frames = [encode_frame(Frame(header, body)) for body in bodies]
+        total, burst = 0, tuple[bytes, ...]()
+        for frame in frames:
+            if burst and not self.port.fits((*burst, frame), False):
+                total += self.port.burst_ms(burst, False)
+                burst = ()
+            burst = (*burst, frame)
+        return total + self.port.burst_ms(burst, False)
 
     def cancel_record(self, key: int, channel: int, record_id: int) -> None:
         """The application withdraws a record it sent (spec 7.6); the outcome

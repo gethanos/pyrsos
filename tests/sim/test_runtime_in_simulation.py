@@ -1113,9 +1113,9 @@ def _job_outcomes(station: RuntimeStation) -> list[bool]:
     outcomes: list[bool] = []
     original = station.runtime.transmitted
 
-    def record(sent: bool) -> None:
+    def record(sent: bool, air_ms: int = 0) -> None:
         outcomes.append(sent)
-        original(sent)
+        original(sent, air_ms)
 
     station.runtime.transmitted = record  # type: ignore[method-assign]
     return outcomes

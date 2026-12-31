@@ -25,10 +25,22 @@
   <button class="link" id="helpbutton" type="button" hidden>Help</button>
   <button class="link" id="signout" type="button" hidden>Sign out</button>
 </header>
-<nav class="areas" id="areas" hidden>
-  <button id="imtab" type="button">Pyrsos-IM</button>
-  <button id="appstab" type="button">Apps</button>
-</nav>
+<div class="stationbar" id="stationbar" hidden>
+  <nav class="areas" id="areas" hidden>
+    <button id="imtab" type="button">Pyrsos-IM</button>
+    <button id="appstab" type="button">Apps</button>
+  </nav>
+  <h2 id="imname">Pyrsos-IM</h2>
+  <div class="band" id="bandbar" hidden>
+    <label for="band">Band</label>
+    <select id="band"></select>
+    <button class="btn ghost small" id="tunebutton" type="button" hidden>Tune</button>
+    <button class="btn ghost small" id="endbutton" type="button" hidden>End the session and change</button>
+    <span class="small" id="bandresult" role="status"></span>
+    <button class="btn ghost small" id="backbutton" type="button" hidden></button>
+    <button class="link small" id="usebutton" type="button" hidden>Use the dial's frequency</button>
+  </div>
+</div>
 
 <ul class="calls" id="calls" role="alert" hidden></ul>
 <main>
@@ -136,16 +148,6 @@
   </section>
 
   <div class="app" id="app" hidden>
-    <header class="appbar" id="appbar" hidden>
-      <h2 id="imname">Pyrsos-IM</h2>
-      <label for="band">Band</label>
-      <select id="band"></select>
-      <button class="btn ghost small" id="tunebutton" type="button" hidden>Tune</button>
-      <button class="btn ghost small" id="endbutton" type="button" hidden>End the session and change</button>
-      <span class="small" id="bandresult" role="status"></span>
-      <button class="btn ghost small" id="backbutton" type="button" hidden></button>
-      <button class="link small" id="usebutton" type="button" hidden>Use the dial's frequency</button>
-    </header>
     <aside class="side">
       <section class="panel" id="missedpanel" hidden>
         <header class="panelhead"><h2>Missed calls</h2></header>
@@ -244,9 +246,26 @@
       <p class="error" id="apperror" role="alert"></p>
     </div>
     <div class="appopen" id="appopen" hidden>
-      <header class="appbar">
+      <header class="openbar">
         <h2 id="appname"></h2>
+        <div class="linkmenu" id="linkmenu">
+          <button class="btn ghost small" id="applink" type="button" aria-controls="applinks" aria-expanded="false"></button>
+          <div class="applinks" id="applinks" hidden>
+            <form class="inline" id="appconnectform">
+              <input id="appconnectpeer" aria-label="Call a station" placeholder="Callsign" maxlength="12" spellcheck="false">
+              <button class="btn ghost small" type="submit">Connect</button>
+            </form>
+            <ul class="list" id="appstations"></ul>
+            <p class="small" id="noappstations">No stations heard yet.</p>
+            <form class="inline" id="appmoveform" title="Both stations move to another frequency" hidden>
+              <input id="appmovekhz" type="number" min="1" step="any" aria-label="QSY to" placeholder="kHz" required>
+              <button class="btn ghost small" type="submit">QSY</button>
+            </form>
+          </div>
+        </div>
+        <span class="small" id="applinktext" role="status"></span>
         <span class="small" id="appstate" role="status"></span>
+        <button class="btn ghost small" id="appmore" type="button" hidden title="5 minutes more on the air, in the next 60 minutes">Allow more</button>
         <button class="btn ghost small" id="appclose" type="button">Close</button>
       </header>
       <div class="appframe" id="appframe"></div>

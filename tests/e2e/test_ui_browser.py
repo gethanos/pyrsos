@@ -914,6 +914,29 @@ def test_the_operator_moves_a_session_and_is_told_what_happened(demo) -> None:  
         assert a.evaluate("document.documentElement.scrollWidth") <= 400
         event("qsy_rejected")
         says("QD1ABC cannot go to 14116.5 kHz")
+        # The same from the bar of an open app: the session is the station's.
+        a.click("#appstab")
+        a.click("#applist li button")
+        a.click("#applink")
+        a.fill("#appmovekhz", "14117")
+        a.click("#appmoveform button")
+        a.locator("#applinktext", has_text="Asking QD1ABC to QSY to 14117.0 kHz").wait_for(
+            timeout=10_000
+        )
+        assert asked[2] == {"frequencies_hz": [14_117_000]} and a.is_hidden("#applinks")
+        a.click("#applink")
+        assert a.is_hidden("#appmoveform")  # one at a time
+        event("qsy_rejected")
+        a.click("#applinktext button")  # Try again
+        a.locator("#applinktext", has_text="Asking QD1ABC").wait_for(timeout=10_000)
+        assert asked[3] == asked[2]
+        event("qsy_moved")
+        a.locator("#applinktext", has_text="You are both on 14117.0 kHz now.").wait_for(
+            timeout=10_000
+        )
+        a.click("#applink")
+        a.locator("#appmoveform").wait_for(timeout=10_000)
+        assert a.evaluate("document.documentElement.scrollWidth") <= 400
         assert not errors
         browser.close()
 
@@ -995,7 +1018,11 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
             state="attached", timeout=10_000
         )
         assert a.inner_text("#brandname") == "Pyrsos gateway"
-        assert a.inner_text("#appbar h2") == "Pyrsos-IM"
+        assert a.inner_text("#areas") == "Pyrsos-IM\nApps" and a.is_hidden("#imname")
+        # The band is the station's: it stays when an app is looked at.
+        a.click("#appstab")
+        assert a.is_visible("#band") and a.is_hidden("#app")
+        a.click("#imtab")
         assert a.inner_text("#band option:checked") == "Choose a band"
         assert a.is_visible("#stepband")
         for control in a.locator("input[type=range]").all():

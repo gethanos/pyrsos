@@ -154,6 +154,7 @@ TEXTS.el = {
 
     // ------------------------------------------------------------------ stations
     "Stations": "Σταθμοί",
+    "No stations heard yet.": "Δεν έχουν ακουστεί ακόμη σταθμοί.",
     "No stations heard yet. Stations appear here when their signals are heard.": "Δεν έχουν ακουστεί ακόμη σταθμοί. Εμφανίζονται εδώ όταν ληφθεί το σήμα τους.",
     "No modem yet: stations are heard once one is configured.": "Δεν υπάρχει ακόμη modem. Οι σταθμοί θα ακούγονται μόλις ρυθμιστεί.",
     "Call a station": "Κλήση σταθμού",
@@ -474,6 +475,10 @@ TEXTS.el = {
     "The other station has no channel free.": "Ο άλλος σταθμός δεν έχει ελεύθερο κανάλι.",
     "The other station did not answer.": "Ο άλλος σταθμός δεν απάντησε.",
     "This station has no channel free.": "Αυτός ο σταθμός δεν έχει ελεύθερο κανάλι.",
+    "Allow more": "Περισσότερος χρόνος",
+    "5 minutes more on the air, in the next 60 minutes": "5 λεπτά επιπλέον εκπομπής, μέσα στα επόμενα 60 λεπτά",
+    "It has used its time on the air. It goes on at {time}.": "Η εφαρμογή εξάντλησε τον χρόνο εκπομπής της. Συνεχίζει στις {time}.",
+    "This did not go out completely: it needs more time on the air than the app may use. Allow more, then send it again.": "Δεν στάλθηκε ολόκληρο: χρειάζεται περισσότερο χρόνο εκπομπής από όσο έχει η εφαρμογή. Δώστε περισσότερο χρόνο και στείλτε το ξανά.",
     "Off: it sends and receives nothing.": "Απενεργοποιημένη: δεν στέλνει και δεν λαμβάνει τίποτα.",
   },
 

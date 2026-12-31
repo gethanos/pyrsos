@@ -438,6 +438,7 @@ ENDPOINTS = [
     ("GET", "", "user"),
     ("POST", "", "operator"),
     ("PATCH", "/1", "operator"),
+    ("POST", "/1/more", "operator"),
     ("DELETE", "/1", "operator"),
     ("GET", "/1/records", "user"),
     ("DELETE", "/1/records", "operator"),
@@ -458,7 +459,7 @@ def test_who_may_do_what(api: Api) -> None:
 
 
 def test_a_gateway_without_apps(api: Api) -> None:
-    # A station on a real radio, until an app's time on the air has a limit.
+    # A station without a modem.
     api.gw.apps = None
     for method, path, body in (
         ("GET", "", {}),
@@ -485,6 +486,8 @@ def test_an_apps_life_over_the_endpoints(api: Api) -> None:
         "records": 0,
         "records_bytes": 0,
         "nearly_full": False,
+        "air_left_s": 300,
+        "goes_on_in_s": None,
     }
     again = api.ask("POST", "", content=page())
     assert (again.status_code, again.json()["detail"]) == (409, "is_an_update")
@@ -539,7 +542,8 @@ def test_records_over_the_endpoints(api: Api) -> None:
     for _ in range(2):
         assert api.ask("DELETE", f"/1/records/{record['id']}", "user").status_code == 204
     assert api.ask("GET", "/1/records").json()["records"] == []
-    assert [e.type for e in api.bus.kept if e.type.startswith("app.")] == [
+    told = [e.type for e in api.bus.kept if e.type.startswith("app.")]
+    assert [t for i, t in enumerate(told) if t != "app.changed" or i == 0] == [
         "app.changed",
         "app.result",
         "app.record",
@@ -586,13 +590,13 @@ def test_the_store_of_an_earlier_release_gets_the_tables(tmp_path: Path) -> None
     path = tmp_path / "old.sqlite3"
     Store(path).close()
     db = sqlite3.connect(path)
-    for table in ("app_sent", "app_record", "app"):
+    for table in ("app_air", "app_sent", "app_record", "app"):
         db.execute(f"DROP TABLE {table}")
     db.execute("PRAGMA user_version = 16")
     db.commit()
     db.close()
     with Store(path) as store:
-        assert store.apps() == [] and store.version == 17
+        assert store.apps() == [] == store.app_air() and store.version == 18
 
 
 # -------------------------------------------------------------------- the box
@@ -661,3 +665,19 @@ def test_a_store_that_is_nearly_full_says_so(api: Api) -> None:
     assert api.ask("GET", "").json()[0]["nearly_full"] is False
     api.a.store.app_keep(app, B, b"x", None)
     assert api.ask("GET", "").json()[0]["nearly_full"] is True
+
+
+def test_an_operator_allows_an_app_more_time(api: Api) -> None:
+    api.a.add()
+    api.b.add()
+    api.connect()
+    api.a.apps.airtime.add(1, 290_500)
+    assert api.ask("GET", "").json()[0]["air_left_s"] == 9
+    api.a.apps.send(1, "k", B, bytes(1_000))
+    api.run(20)
+    [app] = api.ask("GET", "").json()
+    assert 3_500 < app["goes_on_in_s"] <= 3_600
+    more = api.ask("POST", "/1/more").json()
+    assert more["air_left_s"] >= 308 and more["goes_on_in_s"] is None
+    api.run(60)
+    assert api.ask("GET", "/1/sent").json()[0]["state"] == "accepted"

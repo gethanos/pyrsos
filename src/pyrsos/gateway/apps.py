@@ -4,7 +4,9 @@
 An app is off, or on: then the station accepts channels for it, and it may send. The gateway
 keeps what arrives and answers ACCEPTED once it is stored, whether a browser has the app open or
 not; the app says when it is finished with a record. What an app sends goes over one channel to
-each station, opened with the first record. Nothing of an app runs here.
+each station, opened with the first record. Each app has a limited time on the air
+(``gateway/airtime.py``): a record that does not fit in what is left waits, and one that is
+under way when the time is used up is withdrawn. Nothing of an app runs here.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from pyrsos.codec import ProfileRef
 from pyrsos.codec.constants import TLV_CRITICAL
 from pyrsos.codec.registry import RecordRejectReason
 from pyrsos.codec.tlv import Tlv
+from pyrsos.gateway.airtime import Airtime
 from pyrsos.gateway.appfile import AppFile
 from pyrsos.gateway.logs import LOGGER
 from pyrsos.gateway.store import SentRecord, Store, StoredApp, StoreFailed
@@ -77,15 +80,20 @@ class Apps:
     def __init__(self, runtime: StationRuntime, store: Store) -> None:
         self.runtime = runtime
         self.store = store
+        self.airtime = Airtime(store, runtime.clock)
         self.listeners: list[Callable[[str, dict[str, Any]], object]] = []
         self._waiting: dict[_Sent, _Waiting] = {}  # in order
         self._under_way: dict[tuple[int, int, int], _Sent] = {}  # session, channel, record
+        self._planned: dict[int, int] = {}  # ms that an app's records under way still need
+        self._spent: dict[int, ProfileRef] = {}  # apps whose time is used up
+        self._goes_on: dict[int, int] = {}  # when a waiting record fits, by the station's clock
         store.app_sent_recover()
         for app in store.apps():
             if app.on:
                 self._serve(app)
         runtime.on_channel(self._channel)
         runtime.on_record_result(self._result)
+        runtime.on_air(self._on_air)
         runtime.on_session_event(lambda key, kind: self._soon())
 
     # -------------------------------------------------------------- the operator
@@ -156,6 +164,66 @@ class Apps:
                 self._over(sent, "not_sent", why)
         self.runtime.withdraw(app.profile)
 
+    # --------------------------------------------------------- time on the air
+
+    def allow_more(self, app: int) -> StoredApp:
+        """The operator gives an app as much time again."""
+        found = self.get(app)
+        self.airtime.allow_more(app)
+        self._goes_on.pop(app, None)
+        self._tell("changed", {"app": app})
+        self._soon()
+        return found
+
+    def goes_on_in_ms(self, app: int) -> int | None:
+        """For how long a record of ``app`` waits for time on the air; None: none does."""
+        at = self._goes_on.get(app)
+        return None if at is None else max(0, at - self.runtime.clock.monotonic_ms())
+
+    def _on_air(self, used_by: ProfileRef, ms: int) -> None:
+        """Between two bursts: ``ms`` of the last one were an app's, or another application's."""
+        found = next((a for a in self.all() if a.profile == used_by), None)
+        if found is None:
+            return
+        app = found.id
+        self.airtime.add(app, ms)
+        self._planned[app] = max(0, self._planned.get(app, 0) - ms)
+        if not self.airtime.left_ms(app) and app not in self._spent:
+            log.info("app %r has used its time on the air", found.name)
+            self._spent[app] = used_by
+            self.runtime.hold(used_by, True)
+            self._wake(app, 1)
+        self._tell("changed", {"app": app})
+
+    def _wake(self, app: int, need_ms: int) -> int | None:
+        """Looks again when ``app`` may use ``need_ms``, and says when that is."""
+        at = self.airtime.free_at(app, need_ms)
+        if at is not None:
+            scheduler = self.runtime.scheduler
+            wait = max(0, at - self.runtime.clock.monotonic_ms())
+            scheduler.schedule(scheduler.now_ms + wait, self._pump)
+        return at
+
+    def _fits(self, app: int, need_ms: int) -> bool | None:
+        """Whether a record that takes ``need_ms`` may start; None: never. The records under
+        way still need theirs."""
+        need_ms += self._planned.get(app, 0)
+        if self.airtime.left_ms(app) >= need_ms:
+            if self._goes_on.pop(app, None) is not None:
+                self._tell("changed", {"app": app})
+            return True
+        before = self._goes_on.get(app)
+        at = self._wake(app, need_ms) if before is None or before <= self._now() else before
+        if at is None:
+            return None
+        if at != before:
+            self._goes_on[app] = at
+            self._tell("changed", {"app": app})
+        return False
+
+    def _now(self) -> int:
+        return self.runtime.clock.monotonic_ms()
+
     # ------------------------------------------------------------------ received
 
     def _take(self, app: int, record: ReceivedRecord) -> Answer:
@@ -212,6 +280,10 @@ class Apps:
     def _pump(self) -> None:
         """Hands over what waits, in order, where its channel is open, and asks for a channel
         where there is none. Not from inside the runtime's event handling (decision 0063)."""
+        for app, profile in list(self._spent.items()):
+            if self.airtime.left_ms(app):
+                del self._spent[app]
+                self.runtime.hold(profile, False)
         held: set[tuple[ProfileRef, int]] = set()
         for sent, waiting in list(self._waiting.items()):
             where = waiting.app, waiting.session
@@ -237,6 +309,14 @@ class Apps:
                     self._over(sent, "not_sent", "no_channel_free")
                     held.discard(where)
                 continue
+            need_ms = self.runtime.record_ms(link.session, link.channel, len(waiting.data))
+            fits = self._fits(sent.app, need_ms)
+            if fits is None:
+                self._over(sent, "not_sent", "airtime")
+                held.discard(where)
+            if not fits:
+                continue
+            self._planned[sent.app] = self._planned.get(sent.app, 0) + need_ms
             self._move(sent, "sending", None)  # before it can be on the air
             record = self.runtime.send_record(link.session, link.channel, waiting.data)
             if record is None:  # larger than the peer takes
@@ -263,10 +343,18 @@ class Apps:
         sent = self._under_way.pop((result.session, result.channel, result.record_id), None)
         if sent is not None:
             reason = None if result.reason is None else f"{result.reason:#04x}"
+            withdrawn = result.reason in (None, RecordRejectReason.CANCELLED_OR_EXPIRED)
+            if withdrawn and sent.app in self._spent and result.outcome != "accepted":
+                reason = "airtime"
+            if not any(s.app == sent.app for s in self._under_way.values()):
+                self._planned.pop(sent.app, None)
             self._over(sent, result.outcome, reason)
+            self._soon()  # it may have taken less than was planned for it
 
     def _over(self, sent: _Sent, state: str, reason: str | None) -> None:
         self._waiting.pop(sent, None)
+        if not any(s.app == sent.app for s in self._waiting):
+            self._goes_on.pop(sent.app, None)
         self._move(sent, state, reason)
         self._tell("result", {"app": sent.app, "key": sent.key, "state": state, "reason": reason})
 
