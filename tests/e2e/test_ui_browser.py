@@ -913,7 +913,7 @@ def test_the_operator_moves_a_session_and_is_told_what_happened(demo) -> None:  
         assert a.locator("#movestate button").count() == 0
         assert a.evaluate("document.documentElement.scrollWidth") <= 400
         event("qsy_rejected")
-        says("QD1ABC cannot go to 14116.5 kHz")
+        says("QD1ABC does not go to 14116.5 kHz")
         # The same from the bar of an open app: the session is the station's.
         a.click("#appstab")
         a.click("#applist li button")
@@ -937,6 +937,100 @@ def test_the_operator_moves_a_session_and_is_told_what_happened(demo) -> None:  
         a.click("#applink")
         a.locator("#appmoveform").wait_for(timeout=10_000)
         assert a.evaluate("document.documentElement.scrollWidth") <= 400
+        assert not errors
+        browser.close()
+
+
+def test_the_operator_is_asked_about_a_qsy(demo) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0170, with the answers and events of a gateway on a real radio.
+    port, _ = demo
+    session = {"id": 7, "peer": "QD1ABC", "state": "connected", "responder": True}
+    view: dict[str, Any] = {**session, "can_move": False, "asked_hz": [7_116_000]}
+    radio: dict[str, Any] = {"kind": "rigctld", "name": "Xiegu G90", "ptt": "cat"}
+    radio.update(works_on_hz=14_113_000, dial_hz=14_113_000, mode="PKTUSB", works_in="PKTUSB")
+    radio.update(paused=False, mode_fits=True, narrow_only=False, tuner="builtin", tune_w=5)
+    radio.update(session_hz=None)
+    moves = {"available": True, "by_itself": False}
+    other = {"callsign": "QK1A", "presence": "recent", "heard_age_s": 40, "two_way_age_s": None}
+    said: list[Any] = []
+
+    def answer(route: Any) -> None:
+        said.append(route.request.post_data_json)
+        view["asked_hz"] = []
+        route.fulfill(status=202, json={"id": 7, **said[-1]})
+
+    def choose(route: Any) -> None:
+        if route.request.method == "POST":
+            moves.update(route.request.post_data_json)
+        route.fulfill(json=moves)
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page(viewport={"width": 400, "height": 800})
+        errors: list[str] = []
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        a.route(
+            "**/api/v1/status",
+            lambda route: route.fulfill(json={**route.fetch().json(), "radio": "rigctld"}),
+        )
+        a.route(
+            "**/api/v1/radio", lambda route: route.fulfill(json={**route.fetch().json(), **radio})
+        )
+        a.route("**/api/v1/sessions", lambda route: route.fulfill(json=[view]))
+        a.route("**/api/v1/sessions/7/move-answer", answer)
+        a.route("**/api/v1/moves", choose)
+        a.route("**/api/v1/stations", lambda route: route.fulfill(json=[{**other, "link": None}]))
+        sockets: list[Any] = []
+
+        def events(ws: Any) -> None:
+            sockets.append(ws)
+            ws.on_message(lambda _: ws.send(json.dumps({"type": "hello", "run": "r", "seq": 0})))
+
+        a.route_web_socket("**/api/v1/events", events)
+
+        def event(kind: str) -> None:
+            data = {"id": 7, "peer": "QD1ABC"}
+            told = {"seq": 1, "type": f"session.{kind}", "time": None, "data": data}
+            sockets[-1].send(json.dumps(told))
+
+        sign_in(a, port)
+        question = a.locator("#calls li", has_text="QD1ABC asks for QSY to 7116.0 kHz")
+        question.wait_for(timeout=10_000)
+        assert a.title() == "QD1ABC asks for a QSY"
+        a.locator("#band option:checked", has_text="20 m").wait_for(
+            state="attached", timeout=10_000
+        )
+        a.click("#appstab")  # it is asked whatever is looked at
+        assert question.is_visible()
+        assert a.evaluate("document.documentElement.scrollWidth") <= 400
+        question.get_by_role("button", name="Go").click()
+        a.locator("#calls").wait_for(state="hidden", timeout=10_000)
+        assert said == [{"frequency_hz": 7_116_000}]
+        a.click("#imtab")
+        a.evaluate("openPeer('QD1ABC')")
+        state = a.locator("#movestate")
+        state.get_by_text("Going to 7116.0 kHz with QD1ABC").wait_for(timeout=10_000)
+        event("qsy_moved")  # another band: the antenna may have to be tuned
+        state.get_by_text("You are both on 7116.0 kHz now. Press Tune if").wait_for(timeout=10_000)
+        view["asked_hz"] = [7_116_000]
+        event("qsy_asked")
+        question.get_by_role("button", name="Stay").click()
+        a.locator("#calls").wait_for(state="hidden", timeout=10_000)
+        assert said[1:] == [{"frequency_hz": None}]
+        event("qsy_unanswered")
+        state.get_by_text("asked for a QSY and got no answer").wait_for(timeout=10_000)
+        # The station's own switch, off until the operator turns it on.
+        assert not a.is_checked("#movesbyitself")
+        a.click("#moving")
+        a.wait_for_function("document.getElementById('movesbyitself').checked")
+        assert moves["by_itself"] is True
+        # Who opened the session is told that the frequency is another's too.
+        view.update(can_move=True, responder=False)
+        event("closed")
+        state.get_by_text("QK1A is on this frequency too. QSY leaves it free.").wait_for(
+            timeout=10_000
+        )
+        assert a.is_visible("#movebutton")
         assert not errors
         browser.close()
 

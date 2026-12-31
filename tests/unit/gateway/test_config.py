@@ -369,19 +369,13 @@ def test_profiles_that_cannot_be_read_stop_the_gateway(
         load_config(write(tmp_path, RIGCTLD + 'model = "icom-ic7300"\n'))
 
 
-def test_qsy_is_off_until_the_operator_turns_it_on(tmp_path: Path) -> None:
-    # Decision 0133. Its ranges say where another station may ask this one to go.
+def test_a_station_has_qsy_unless_the_operator_turns_it_off(tmp_path: Path) -> None:
+    # Decision 0170. Ranges, which older files have, no longer do anything.
     text = tuner(tmp_path, 'kind = "none"') + '[modem]\nkind = "datac"\n'
-    assert not load_config(write(tmp_path, text)).modem.qsy
-    c = load_config(write(tmp_path, text + "qsy = true\n"))
-    assert c.modem.qsy and c.modem.qsy_ranges == ()
-    c = load_config(write(tmp_path, text + "qsy = true\nqsy_ranges = [[14110000, 14120000]]\n"))
-    assert c.modem.qsy_ranges == ((14_110_000, 14_120_000),)
-    for wrong in ("7", "[[1]]", "[[2, 1]]", '[["a", 3]]', "[[true, 3]]", "[1, 2]"):
-        with pytest.raises(ConfigError, match=r"modem.qsy_ranges must be a list of"):
-            load_config(write(tmp_path, text + f"qsy = true\nqsy_ranges = {wrong}\n"))
-    with pytest.raises(ConfigError, match=r"no effect without modem.qsy"):
-        load_config(write(tmp_path, text + "qsy_ranges = [[14110000, 14120000]]\n"))
+    assert load_config(write(tmp_path, text)).modem.qsy
+    assert not load_config(write(tmp_path, text + "qsy = false\n")).modem.qsy
+    old = text + "qsy = true\nqsy_ranges = [[14110000, 14120000]]\n"
+    assert load_config(write(tmp_path, old)).modem.qsy
 
 
 def test_an_empty_callsign_is_an_error(tmp_path: Path) -> None:

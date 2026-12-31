@@ -31,6 +31,7 @@ from pyrsos.state import (
     Abandon,
     Action,
     CancelTimer,
+    Decided,
     DuplicateReceived,
     FrameNotSent,
     FrameReceived,
@@ -773,3 +774,114 @@ def test_events_for_nothing_in_progress_change_nothing() -> None:
     ]
     for machine, state, event in cases:
         assert machine.step(state, event, 9_000) == Step(state), event
+
+
+# ------------------------------------------------- the operator is asked (0170)
+
+ASKS = QsyResponder(replace(CFG, asks=True))
+STAY = QsyRejectReason.OPERATOR_DECLINED
+
+
+def asking(now: int = 3_000, **more: bool) -> QsyState:
+    event = replace(proposal(QsyPropose(1, 150, (UNREACHABLE, C1))), **{"by_itself": False, **more})
+    return ASKS.step(QsyState(SID), event, now).state
+
+
+def repeated(now: int, state: QsyState) -> Step[QsyState]:
+    return ASKS.step(state, proposal(QsyPropose(1, 150, (UNREACHABLE, C1))), now)
+
+
+@pytest.mark.parametrize(
+    ("candidates", "by_itself", "asks"),
+    [((C1,), False, True), ((UNREACHABLE,), True, True), ((C1,), True, False)],
+)
+def test_what_the_station_does_not_do_by_itself_is_asked(
+    candidates: tuple[QsyCandidate, ...], by_itself: bool, asks: bool
+) -> None:
+    event = replace(proposal(QsyPropose(1, 150, candidates)), by_itself=by_itself)
+    step = ASKS.step(QsyState(SID), event, 3_000)
+    if not asks:
+        assert sent(step) == [QsyAccept(1, 0)]
+        return
+    assert step.state.phase is QsyPhase.ASKING and sent(step) == []
+    assert one(step, QsyBegins) == QsyBegins(1)  # the session's records wait
+    assert notified(step) == [("qsy_asked", None)]
+    assert started(step) == {"qsy-ask-1": 3_000 + ASKS.cfg.ask_wait_ms}
+
+
+def test_a_station_with_another_session_does_not_ask() -> None:
+    step = ASKS.step(QsyState(SID), proposal(PROPOSE, sole=False), 3_000)
+    assert sent(step) == [QsyReject(1, 3)] and step.state.phase is QsyPhase.IDLE
+
+
+def test_a_station_that_cannot_ask_declines_what_it_does_not_do_by_itself() -> None:
+    event = replace(proposal(PROPOSE), by_itself=False)
+    assert sent(RESP.step(QsyState(SID), event, 3_000)) == [QsyReject(1, STAY)]
+
+
+def test_the_operator_goes_where_the_station_would_not() -> None:
+    step = ASKS.step(asking(), Decided(0), 5_000)
+    assert step.state.phase is QsyPhase.ACCEPTED and step.state.index == 0
+    assert sent(step) == [QsyAccept(1, 0)] and CancelTimer("qsy-ask-1") in step.actions
+    assert ASKS.step(asking(), Decided(2), 5_000).state == asking()  # there is no such one
+
+
+def test_the_operator_stays() -> None:
+    step = ASKS.step(asking(), Decided(None), 5_000)
+    assert sent(step) == [QsyReject(1, STAY)]
+    assert finished(step) == QsyFinished(1, QsyOutcome.CONNECTED)
+    assert sent(repeated(20_000, step.state)) == [QsyReject(1, STAY)]  # it was not heard
+
+
+@pytest.mark.parametrize(("index", "answer"), [(1, QsyAccept(1, 1)), (None, QsyReject(1, STAY))])
+def test_a_late_answer_waits_for_the_next_proposal(
+    index: int | None, answer: QsyAccept | QsyReject
+) -> None:
+    late = 3_000 + ASKS.cfg.answer_window_ms + 1  # it would meet the next PROPOSE
+    step = ASKS.step(asking(), Decided(index), late)
+    assert step.state.phase is QsyPhase.ASKING and step.actions == ()
+    assert ASKS.step(step.state, Decided(0), late + 1) == Step(step.state)  # answered once
+    after = repeated(20_000, step.state)
+    assert sent(after) == [answer]
+    assert after.state.phase is (QsyPhase.IDLE if index is None else QsyPhase.ACCEPTED)
+
+
+def test_a_repeated_proposal_asks_on() -> None:
+    again = repeated(20_000, asking())
+    assert sent(again) == [] and notified(again) == []
+    assert started(again) == {"qsy-ask-1": 20_000 + ASKS.cfg.ask_wait_ms}
+    dup = ASKS.step(
+        again.state, DuplicateReceived(frame(QsyPropose(1, 150, (UNREACHABLE, C1)), False)), 37_000
+    )
+    assert started(dup) == {"qsy-ask-1": 37_000 + ASKS.cfg.ask_wait_ms}
+
+
+@pytest.mark.parametrize(("answered", "told"), [(False, "qsy_unanswered"), (True, "qsy_too_late")])
+@pytest.mark.parametrize("ends", ["wait", "frame"])
+def test_an_initiator_that_gave_up_is_not_answered(answered: bool, told: str, ends: str) -> None:
+    state = asking()
+    if answered:
+        state = ASKS.step(state, Decided(1), 16_000).state
+    on = Frame(SessionHeader(FrameType.LINK_PROBE, SID, 0, False, True), LinkProbe(7, 0, 0))
+    event = fired("ask", 1, 33_000) if ends == "wait" else FrameReceived(on)
+    step = ASKS.step(state, event, 33_000)
+    assert sent(step) == [] and notified(step) == [(told, None)]
+    assert finished(step) == QsyFinished(
+        1, QsyOutcome.CONNECTED, frame=None if ends == "wait" else on
+    )
+    # A copy that comes still later finds nobody who would go.
+    assert sent(repeated(40_000, step.state)) == [QsyReject(1, STAY)]
+
+
+def test_a_newer_proposal_takes_the_place_of_one_that_was_given_up() -> None:
+    newer = proposal(QsyPropose(2, 150, (C1,)))
+    step = ASKS.step(asking(), newer, 20_000)
+    assert finished(step).frame == newer.frame  # the session hands it over afresh
+    assert sent(step) == []
+
+
+def test_the_last_answer_that_goes_out_arrives_while_the_initiator_listens() -> None:
+    cfg = ASKS.cfg
+    assert cfg.answer_window_ms + cfg.commit_airtime_ms < cfg.response_wait_ms
+    # Between two PROPOSE lie a response wait and a burst, and the ask wait holds them.
+    assert cfg.response_wait_ms + 2 * cfg.commit_airtime_ms < cfg.ask_wait_ms

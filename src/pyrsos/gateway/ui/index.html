@@ -179,6 +179,7 @@
         <div class="answering" id="answering" hidden>
           <label class="switch"><span>Answer calls automatically</span> <input type="checkbox" role="switch" id="automatic"></label>
           <label class="switch"><span>Sound when a station calls</span> <input type="checkbox" role="switch" id="ring"></label>
+          <label class="switch" id="moving" hidden><span>Go along with a QSY inside the band</span> <input type="checkbox" role="switch" id="movesbyitself"></label>
           <p class="error" id="answeringerror" role="alert"></p>
         </div>
         <div class="answering" id="beaconing" hidden>
@@ -389,7 +390,7 @@
     <p>Each band has a calling frequency where Pyrsos-IM stations meet. Choosing one sets the radio's dial and its mode for data. To work elsewhere, turn the dial there and press <i>Use the dial's frequency</i>. If the dial is moved, the station pauses, an open session with it. <i>Back to</i> the frequency sets the radio again.</p>
     <p><i>Tune</i>, for a radio whose antenna tuner Pyrsos can start, tunes on this frequency. The radio transmits a carrier for some seconds, with its own tuning power. A session waits and goes on after it. Pyrsos never tunes by itself.</p>
     <h3>QSY</h3>
-    <p><i>QSY</i>, in an open conversation, asks the other station to go to another frequency with you, so that the calling frequency stays free. It takes a minute or two. If the two stations don't find each other there, both come back by themselves. When the session ends, your radio returns to the calling frequency. The station that opened the session can ask, and both stations need this turned on in their station files.</p>
+    <p><i>QSY</i>, in an open conversation, asks the other station to go to another frequency with you, so that the calling frequency stays free. It takes a minute or two. If the two stations don't find each other there, both come back by themselves. When the session ends, your radio returns to the calling frequency. The station that opened the session can ask, and the operator of the other one answers, anywhere he likes. With <i>Go along with a QSY inside the band</i>, under the stations, your station goes by itself, but only inside the band it is on: anything else is still asked.</p>
     <h3>Levels</h3>
     <p>The gateway sets how loud it hears the radio. What it sends to the radio starts low. <i>Check the transmit level</i>, under <i>Status</i>, finds the right level for the power your radio is set to.</p>
   </div>

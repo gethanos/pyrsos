@@ -561,6 +561,18 @@ class Store:
         )
 
     @_serialized
+    def moves_by_itself(self) -> bool:
+        """Whether the station goes along with a QSY inside its band (decision 0170)."""
+        row = self.db.execute("SELECT by_itself FROM moves").fetchone()
+        return row is not None and bool(row[0])
+
+    @_serialized
+    def set_moves_by_itself(self, by_itself: bool) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO moves (only, by_itself) VALUES (1, ?)", (int(by_itself),)
+        )
+
+    @_serialized
     def last_beacon(self) -> int | None:
         """When the last beacon was on the air, in UTC seconds; None: none, or unknown."""
         row = self.db.execute("SELECT last FROM beacons").fetchone()

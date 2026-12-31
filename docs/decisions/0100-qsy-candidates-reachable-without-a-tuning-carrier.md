@@ -30,6 +30,7 @@ only the operator can say where the station transmits acceptably without a tunin
    reachable: the station proposes no QSY and rejects every proposal with reason 3 (local radio
    limitation). An existing station file therefore gains no QSY by this change. This makes QSY
    opt-in per station; it says nothing about whether QSY suits a given radio.
+   *Changed in 0170: the ranges are gone. By itself a station stays on its band; the operator decides about the rest.*
 4. **Each station applies its own declaration, to both sides of a transaction.** The initiator
    proposes only candidates reachable for itself. The responder checks every received candidate
    against its own declaration and never takes the initiator's proposal as evidence of its own

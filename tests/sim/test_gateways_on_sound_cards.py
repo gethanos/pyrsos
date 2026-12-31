@@ -222,8 +222,7 @@ def test_two_gateways_exchange_messages_through_sound_cards(
         assert {"message.sending", "message.received"} <= events
 
 
-QSY = "qsy = true\nqsy_ranges = [[14070000, 14090000]]"
-HOME, AWAY = 14_074_000, 14_080_000
+HOME, AWAY, OTHER_BAND = 14_074_000, 14_080_000, 10_129_500
 
 
 async def a_session(a: Gateway, b: Gateway) -> int:
@@ -261,26 +260,40 @@ def apart(a: Gateway, b: Gateway) -> None:
 
 
 @pytest.mark.timeout(600)
+@pytest.mark.parametrize("away", [AWAY, OTHER_BAND])
 def test_a_session_moves_both_radios_and_they_return_when_it_closes(
-    server: SoundServer, tmp_path: Path
+    server: SoundServer, tmp_path: Path, away: int
 ) -> None:
-    """Decision 0133: spec 12 on two radios, from the operator's request to the return."""
+    """Decisions 0133 and 0170: spec 12 on two radios, from the operator's request to the
+    return. B goes by itself inside its band, and to another band when its operator says so;
+    on 30 m both keep to the narrow signal."""
 
     async def go(radio_a: KenwoodRadio, radio_b: KenwoodRadio) -> None:
         async with (
-            gateway(station_file(tmp_path, "a", radio_a, QSY), radio_a) as a,
-            gateway(station_file(tmp_path, "b", radio_b, QSY), radio_b) as b,
+            gateway(station_file(tmp_path, "a", radio_a), radio_a) as a,
+            gateway(station_file(tmp_path, "b", radio_b), radio_b) as b,
         ):
             apart(a, b)
             key = await a_session(a, b)
             assert (await a.http.get("/api/v1/sessions")).json()[0]["can_move"]
             assert not (await b.http.get("/api/v1/sessions")).json()[0]["can_move"]
+            assert (await b.http.post("/api/v1/moves", json={"by_itself": True})).is_success
             move = f"/api/v1/sessions/{key}/move"
-            answer = await a.http.post(move, json={"frequencies_hz": [AWAY]})
+            answer = await a.http.post(move, json={"frequencies_hz": [away]})
             assert answer.status_code == 202, answer.text
-            again = await a.http.post(move, json={"frequencies_hz": [AWAY]})
+            again = await a.http.post(move, json={"frequencies_hz": [away]})
             assert again.json()["detail"] == "moving"
-            await until(lambda: dials(radio_a, radio_b) == [AWAY, AWAY], 180, "both radios there")
+            if away == OTHER_BAND:
+
+                async def asked() -> bool:
+                    (row,) = (await b.http.get("/api/v1/sessions")).json()
+                    return bool(row["asked_hz"])
+
+                await until(asked, 60, "B's operator asked")
+                (theirs,) = b.modem.runtime.sessions
+                go_there = f"/api/v1/sessions/{theirs}/move-answer"
+                assert (await b.http.post(go_there, json={"frequency_hz": away})).is_success
+            await until(lambda: dials(radio_a, radio_b) == [away, away], 180, "both radios there")
 
             def settled() -> bool:
                 (sa,), (sb,) = (s.modem.runtime.sessions.values() for s in (a, b))
@@ -293,19 +306,20 @@ def test_a_session_moves_both_radios_and_they_return_when_it_closes(
             await until(settled, 60, "connected on the new frequency")
             for station in (a, b):
                 radio = (await station.http.get("/api/v1/radio")).json()
-                assert (radio["session_hz"], radio["works_on_hz"]) == (AWAY, HOME)
+                assert (radio["session_hz"], radio["works_on_hz"]) == (away, HOME)
                 assert not radio["paused"]
+                assert station.modem.adapter.narrow is (away == OTHER_BAND)
             await a.http.post(
                 "/api/v1/messages",
                 json={"to": "QD1ABC", "text": "two"},
                 headers={"Idempotency-Key": "two"},
             )
-            await until(lambda: _has(b, "two"), 120, "a message on the new frequency")
+            await until(lambda: _has(b, "two"), 240, "a message on the new frequency")
             await a.http.delete(f"/api/v1/sessions/{key}")
             await until(lambda: dials(radio_a, radio_b) == [HOME, HOME], 120, "both radios back")
             await until(lambda: a.running.radio.session_hz is None, 5, "calling again")
             for station in (a, b):
-                assert station.controller.inhibited is None
+                assert station.controller.inhibited is None and not station.modem.adapter.narrow
                 assert not station.modem.port.violations
 
     with KenwoodRadio() as radio_a, KenwoodRadio() as radio_b:
@@ -320,11 +334,12 @@ def test_a_move_that_one_radio_cannot_make_brings_both_back(
 
     async def go(radio_a: KenwoodRadio, radio_b: KenwoodRadio) -> None:
         async with (
-            gateway(station_file(tmp_path, "a", radio_a, QSY), radio_a) as a,
-            gateway(station_file(tmp_path, "b", radio_b, QSY), radio_b) as b,
+            gateway(station_file(tmp_path, "a", radio_a), radio_a) as a,
+            gateway(station_file(tmp_path, "b", radio_b), radio_b) as b,
         ):
             apart(a, b)
             key = await a_session(a, b)
+            assert (await b.http.post("/api/v1/moves", json={"by_itself": True})).is_success
             radio_b.fixed = True
             move = f"/api/v1/sessions/{key}/move"
             assert (await a.http.post(move, json={"frequencies_hz": [AWAY]})).is_success

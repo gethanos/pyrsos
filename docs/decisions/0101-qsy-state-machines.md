@@ -120,6 +120,7 @@ runtime sends while a transaction runs. The lifecycle is repeated in the docstri
    operator's decision on a proposal (reason 4) needs an interface for it, which does not exist;
    until then a station that offers QSY accepts proposals by these checks alone. The reasons keep
    their meanings from spec 12.2.
+   *Added since in 0170: the operator is asked.*
 9. **Duplicates and conflicts (spec 12.4).** A transport retry is a new frame with a new sequence
    number and goes through these rules; a link-level repeat with the same sequence number arrives as
    a duplicate (decision 0076) and goes through them too, without restarting any timer or window.
