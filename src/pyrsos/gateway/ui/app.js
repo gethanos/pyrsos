@@ -484,6 +484,11 @@ function renderNewer(newer) {
   if (newer.notes) $("newernotes").href = newer.notes;
 }
 
+// In whatever area.
+function signedIn() {
+  return !$("app").hidden || !$("apps").hidden;
+}
+
 // Without a word where the gateway looks for none, as in the demo.
 async function loadNewer() {
   const result = state.role !== "operator" ? null : await api("GET", "/api/v1/newer").catch(() => null);
@@ -2432,6 +2437,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("statusbutton").addEventListener("click", () => {
     $("statusresult").textContent = "";
     showStatus();
+    loadNewer(); // another device may have changed the choice
   });
   $("stopbutton").addEventListener("click", stopTransmitting);
   $("recoverbutton").addEventListener("click", recoverTransmit);
@@ -2508,7 +2514,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!$("app").hidden) loadStations(); // new measurements and stations
   }, 60000);
   setInterval(() => {
-    if (!$("app").hidden) loadNewer(); // the gateway looks once a day, if it may
+    if (signedIn()) loadNewer(); // the gateway looks once a day, if it may
   }, 3600000);
   $("setupform").addEventListener("submit", setUp);
   for (const id of ["radio", "port"]) $(id).addEventListener("change", radioChanged);

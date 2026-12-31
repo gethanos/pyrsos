@@ -1425,3 +1425,35 @@ def test_the_operator_adds_a_prefix_and_a_suffix(demo) -> None:  # type: ignore[
         assert asked == [{"prefix": "dl/", "suffix": "p"}] * 2
         browser.close()
     assert errors == []
+
+
+def test_the_daily_look_is_shown_as_it_is_now(demo) -> None:  # type: ignore[no-untyped-def]
+    """Another device changed it meanwhile; and the page asks each hour, in Apps too."""
+    port, _ = demo
+    now = {"daily": False, "answered": True, "newer": None, "latest": None, "notes": None}
+    asked: list[str] = []
+
+    def newer(route: Any) -> None:
+        asked.append(route.request.method)
+        route.fulfill(json={**now, "update": None})
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        page = browser.new_page()
+        page.clock.install()
+        page.route("**/api/v1/newer", newer)
+        sign_in(page, port)
+        page.click("#statusbutton")
+        page.locator("#newer").wait_for(timeout=10_000)
+        assert not page.locator("#newerdaily").is_checked()
+        page.click("#statusclose")
+        now["daily"] = True
+        page.click("#statusbutton")
+        sync_api.expect(page.locator("#newerdaily")).to_be_checked(timeout=10_000)
+        page.click("#statusclose")
+        page.click("#appstab")
+        before = len(asked)
+        with page.expect_response("**/api/v1/newer", timeout=20_000):
+            page.clock.fast_forward("01:01:00")
+        assert len(asked) > before
+        browser.close()
