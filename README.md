@@ -113,7 +113,7 @@ notes](docs/decisions/) the reasons.
 | [Protocol specification](docs/spec/pyrsos-spec-v1.0.md) | The normative description: frames, procedures, registries, the Pyrsos-IM profile |
 | [Implementation guide](docs/guide/pyrsos-guide-v1.0.md) | How the reference implementation is built and tested, and the task plan |
 | [Link profile Pyrsos-DATAC](docs/profiles/pyrsos-datac.md) | How frames travel over the first modem, registered as `0x0001` |
-| [Write an app](docs/apps.md) | An application for the gateway in one HTML file, experimental. With an example to start from |
+| [Write an app](docs/apps.md) | An application for the gateway in one HTML file, experimental. With an example to start from, and [apps to try](apps/README.md) |
 | [Golden vectors](vectors/pyrsos-v1-vectors.json) | Valid and invalid frames, to check any implementation byte for byte |
 | [Decision notes](docs/decisions/) | Every decision taken while building, with its reasons |
 | [Release notes](docs/releases/) | What each release contains, what was verified, and its known limits |

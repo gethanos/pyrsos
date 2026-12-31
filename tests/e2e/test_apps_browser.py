@@ -268,6 +268,66 @@ def test_the_smallest_app_of_the_guide_works(demo: Any) -> None:
 
 
 @pytest.mark.timeout(300)
+def test_four_in_a_row_is_played_between_two_stations(demo: Any) -> None:
+    port, _ = demo
+    errors: list[str] = []
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a, b = browser.new_page(), browser.new_page()
+        for page, at in ((a, port), (b, port + 1)):
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            sign_in(page, at)
+            add_app(page, Path(__file__).parents[2] / "apps/four-in-a-row.html")
+            row = page.locator("#applist li", has_text="Four in a row")
+            row.wait_for(timeout=10_000)
+            row.locator("input").check()
+            row.locator("input:checked").wait_for(timeout=10_000)
+            row.get_by_role("button", name="Open").click()
+        here, there = (page.frame_locator("#appframe iframe") for page in (a, b))
+        here.get_by_text("No session is open.").wait_for(timeout=10_000)
+        a.click("#applink")
+        a.fill("#appconnectpeer", "demo2")
+        a.click("#appconnectform button")
+        a.locator("#applink.up", has_text="DEMO2").wait_for(timeout=90_000)
+        for n in range(3):
+            here.locator(".column").nth(3).click(timeout=60_000)
+            there.locator("#turn", has_text="Your turn.").wait_for(timeout=60_000)
+            if n == 1:  # the game is there again after the app was closed
+                b.click("#appclose")
+                again = b.locator("#applist li", has_text="Four in a row")
+                again.get_by_role("button", name="Open").click()
+                there.locator("#turn", has_text="Your turn.").wait_for(timeout=10_000)
+                assert there.locator("#board .mine").count() == 1
+            there.locator(".column").nth(4).click()
+            here.locator("#turn", has_text="Your turn.").wait_for(timeout=60_000)
+        here.locator(".column").nth(3).click()
+        there.locator("#turn", has_text="DEMO1 won.").wait_for(timeout=60_000)
+        assert here.locator("#turn").inner_text() == "You won!"
+        assert there.locator("#board .four").count() == 4
+
+        # What comes is checked, and a record that comes twice or late changes nothing.
+        frame = next(f for f in b.frames if "/apps/" in f.url)
+        assert frame.evaluate("play('0000000') === null && play('33334444').four === null")
+        assert frame.evaluate("""() => {
+          const was = games.DEMO1.id, now = () => games.DEMO1.id + ":" + games.DEMO1.moves;
+          const end = now(), seen = [];
+          for (const text of ["", "x:1", was + ":3", was + ":9"]) take("DEMO1", text);
+          seen.push(now() === end);
+          take("DEMO1", "ffffff:2"); // a new game
+          take("DEMO1", was + ":343434334"); // of the game that was left
+          seen.push(now() === "ffffff:2");
+          games.X = { id: "aaaaaa", moves: "1", first: true }; // both began at once
+          take("X", "bbbbbb:2");
+          seen.push(games.X.id === "aaaaaa");
+          take("X", "999999:2");
+          seen.push(games.X.id === "999999");
+          return seen.every(Boolean);
+        }""")
+        browser.close()
+    assert errors == []
+
+
+@pytest.mark.timeout(300)
 def test_the_map_shows_who_was_heard_and_where(demo: Any) -> None:
     # Decision 0171: DEMO2 says its locator in its beacon, and the app needs no session.
     port, _ = demo

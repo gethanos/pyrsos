@@ -1,0 +1,256 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- An app for the Pyrsos gateway: four in a row between two stations. A record has the whole
+     game so far, "id:columns", so a move that was lost comes with the next one. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Four in a row</title>
+<script type="application/json" id="pyrsos-app">
+{
+  "name": "Four in a row",
+  "release": "0.2",
+  "author": "SV1TEU",
+  "licence": "AGPL-3.0-or-later",
+  "profile": "0x0101",
+  "version": 1,
+  "identity": "8bdb11425ec8e73f"
+}
+</script>
+<style>
+  /* The colours of the gateway's page, dark and light. */
+  :root {
+    --back: #0f1b38; --field: #0a1330; --accent: #f2a33a; --on-accent: #1a1205; --good: #66d4e3;
+    --bad: #e8662f; --text: #ece5d3; --muted: #a8b0c4; --line: rgba(236,229,211,.14);
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --back: #e7ecf4; --field: #f4f6fa; --accent: #b9620b; --on-accent: #fff; --good: #0f7d8c;
+      --bad: #b8431a; --text: #16203d; --muted: #4b5672; --line: rgba(22,32,61,.16);
+      color-scheme: light;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { font: 16px/1.5 "IBM Plex Sans", system-ui, sans-serif; max-width: 520px; margin: 0 auto; padding: 20px; background: var(--back); color: var(--text); display: grid; gap: 14px; }
+  label { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); }
+  [hidden] { display: none !important; }
+  select { font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 7px 12px; }
+  #turn { font: 400 24px/1.3 "Source Serif 4", Georgia, serif; margin: 0; min-height: 1.3em; }
+  #state { color: var(--muted); font-size: 14px; margin: 0; min-height: 1.5em; }
+  #state.bad { color: var(--bad); }
+  #board { display: grid; grid-template-columns: repeat(7, 1fr); background: var(--field); border: 1px solid var(--line); border-radius: 14px; padding: 6px; }
+  .column { display: grid; gap: 6px; padding: 6px 3px; margin: 0; border: 0; border-radius: 10px; background: none; cursor: pointer; }
+  .column:disabled { cursor: default; }
+  .column:not(:disabled):hover, .column:focus-visible { background: color-mix(in srgb, var(--text) 9%, transparent); outline: none; }
+  .cell { display: block; aspect-ratio: 1; border-radius: 50%; background: var(--back); border: 2px solid transparent; }
+  .cell.mine { background: var(--accent); }
+  .cell.theirs { background: radial-gradient(circle, var(--field) 28%, var(--good) 31%); } /* a ring: not told by colour alone */
+  .cell.last { border-color: var(--text); }
+  .won .cell:not(.four) { opacity: .35; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+  .row > span { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+  .row .cell { width: 18px; }
+  .actions button { font: 500 15px "IBM Plex Sans", system-ui, sans-serif; color: var(--text); background: none; border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; cursor: pointer; }
+  .actions button.strong { color: var(--on-accent); background: var(--accent); border-color: transparent; }
+  .actions button:disabled { opacity: .5; cursor: default; }
+</style>
+</head>
+<body>
+<label id="choice" hidden><span>Against</span> <select id="peer"></select></label>
+<p id="turn" role="status">Open this file in the Apps area of a Pyrsos gateway.</p>
+<div id="board"></div>
+<p id="state" role="status"></p>
+<div class="row"><span><i class="cell mine"></i> <span id="me"></span></span> <span><i class="cell theirs"></i> <span id="them"></span></span></div>
+<div class="row actions">
+  <button id="again" class="strong" type="button" hidden>Send the move again</button>
+  <button id="new" type="button">New game</button>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const COLUMNS = 7, ROWS = 6;
+
+const TEXTS = { el: {
+  "Against": "Με αντίπαλο", "New game": "Νέο παιχνίδι", "Send the move again": "Ξαναστείλτε την κίνηση",
+  "You": "Εσείς", "Column {n}": "Στήλη {n}",
+  "No session is open. Press Connect above and choose a station.": "Δεν υπάρχει ανοιχτή σύνδεση. Πατήστε Σύνδεση πιο πάνω και επιλέξτε σταθμό.",
+  "Press a column to begin.": "Πατήστε μια στήλη για να ξεκινήσετε.",
+  "Your turn.": "Παίζετε εσείς.", "{station} plays.": "Παίζει ο {station}.",
+  "You won!": "Κερδίσατε!", "{station} won.": "Κέρδισε ο {station}.", "A draw.": "Ισοπαλία.",
+  "Not connected with {station}: connect above to go on.": "Δεν υπάρχει σύνδεση με τον {station}: συνδεθείτε πιο πάνω για να συνεχίσετε.",
+  "Your move waits.": "Η κίνησή σας περιμένει.", "Your move is on its way.": "Η κίνησή σας στέλνεται.",
+  "Your move arrived.": "Η κίνησή σας έφτασε.", "Your move was not sent.": "Η κίνησή σας δεν στάλθηκε.",
+  "The other station refused your move.": "Ο άλλος σταθμός δεν δέχτηκε την κίνησή σας.",
+  "It is not known whether your move arrived.": "Δεν είναι γνωστό αν έφτασε η κίνησή σας.",
+  "{station} began a new game.": "Ο {station} ξεκίνησε νέο παιχνίδι.",
+} };
+let texts = {};
+const t = (english, more = {}) => (texts[english] || english).replace(/\{(\w+)\}/g, (_, key) => more[key]);
+
+// ---- Speaking with the gateway's page: a question gets an answer with its number.
+let number = 0;
+const waiting = new Map();
+function ask(what, more) {
+  return new Promise((resolve) => {
+    waiting.set(++number, resolve);
+    parent.postMessage({ ask: what, id: number, ...more }, "*");
+  });
+}
+addEventListener("message", (event) => {
+  if (event.source !== parent) return;
+  const m = event.data;
+  if (m.answer !== undefined) {
+    const resolve = waiting.get(m.answer);
+    waiting.delete(m.answer);
+    if (resolve) resolve(m);
+  }
+  if (m.tell === "stations") { stations = m.stations; show(); }
+  if (m.tell === "record") receive(m);
+  if (m.tell === "result") { states.set(m.key, m.state); show(); }
+});
+
+// ---- The rules. A game is the columns played, one after the other, as a text of digits.
+function play(moves) {
+  const heights = Array(COLUMNS).fill(0), cells = new Map(); // "column,row" -> who, 0 for the first
+  let four = null;
+  for (const [n, digit] of [...moves].entries()) {
+    const column = Number(digit), row = heights[column]++;
+    if (four || column >= COLUMNS || row >= ROWS) return null; // not a game
+    cells.set(column + "," + row, n % 2);
+    for (const [dx, dy] of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
+      const line = [[column, row]];
+      for (const way of [1, -1]) {
+        for (let i = way; cells.get((column + i * dx) + "," + (row + i * dy)) === n % 2; i += way) line.push([column + i * dx, row + i * dy]);
+      }
+      if (line.length >= 4) four = [...(four || []), ...line];
+    }
+  }
+  return { heights, cells, four, over: !!four || moves.length === COLUMNS * ROWS };
+}
+
+// ---- The games, one with each station: { id, moves, first: did I begin, key, before }.
+let games = {}, stations = [], peer = "", me = "", told = "";
+const states = new Map(); // the key of a move that was sent -> what became of it
+const save = () => ask("save", { settings: JSON.stringify(games) });
+const myTurn = (g) => (g.moves.length % 2 === 0) === g.first && !play(g.moves).over;
+const random = () => Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) => b.toString(16).padStart(2, "0")).join("");
+const fresh = (before) => ({ id: random(), moves: "", first: true, before });
+
+const STATES = {
+  queued: "Your move waits.", sending: "Your move is on its way.", accepted: "Your move arrived.",
+  not_sent: "Your move was not sent.", rejected: "The other station refused your move.",
+  delivery_unknown: "It is not known whether your move arrived.",
+};
+const FAILED = ["not_sent", "rejected", "delivery_unknown"];
+
+function show() {
+  const known = [...new Set([...stations, ...Object.keys(games)])];
+  if (!known.includes(peer)) peer = stations[0] || known[0] || "";
+  $("peer").replaceChildren(...known.map((s) => new Option(s + (games[s]?.moves && myTurn(games[s]) ? " •" : ""), s)));
+  $("peer").value = peer;
+  $("choice").hidden = known.length < 2;
+  const g = games[peer] || fresh(), game = play(g.moves), linked = stations.includes(peer), mine = myTurn(g);
+  $("me").textContent = me || t("You");
+  $("them").textContent = peer || "?";
+  $("turn").textContent = !peer ? t("No session is open. Press Connect above and choose a station.")
+    : game.four ? (g.moves.length % 2 === 1) === g.first ? t("You won!") : t("{station} won.", { station: peer })
+    : game.over ? t("A draw.") : !g.moves ? t("Press a column to begin.")
+    : mine ? t("Your turn.") : t("{station} plays.", { station: peer });
+  // What became of the last move, if it was mine.
+  const state = g.moves && !mine && !(game.over && (g.moves.length % 2 === 1) !== g.first) ? states.get(g.key) : undefined;
+  const failed = FAILED.includes(state);
+  $("state").textContent = state ? t(STATES[state] || state)
+    : peer && !linked && !game.over ? t("Not connected with {station}: connect above to go on.", { station: peer }) : told;
+  $("state").className = failed ? "bad" : "";
+  $("again").hidden = !failed;
+  $("again").disabled = $("new").disabled = !linked;
+  const four = new Set((game.four || []).map((c) => c.join(",")));
+  const lastColumn = g.moves.at(-1), last = lastColumn && lastColumn + "," + (game.heights[lastColumn] - 1);
+  $("board").className = four.size ? "won" : "";
+  $("board").querySelectorAll(".column").forEach((button, column) => {
+    button.disabled = !linked || !mine || game.heights[column] >= ROWS;
+    [...button.children].forEach((cell, i) => {
+      const at = column + "," + (ROWS - 1 - i), who = game.cells.get(at);
+      cell.className = ["cell", who !== undefined && ((who === 0) === g.first ? "mine" : "theirs"),
+        at === last && "last", four.has(at) && "four"].filter(Boolean).join(" ");
+    });
+  });
+}
+
+async function send(to) {
+  const g = games[to];
+  g.key = g.id + "-" + g.moves.length + "-" + random(); // a move sent again is another record
+  states.set(g.key, "queued");
+  show();
+  const answer = await ask("send", { to, key: g.key, data: new TextEncoder().encode(g.id + ":" + g.moves) });
+  if (answer.error) states.set(g.key, "not_sent");
+  await save();
+  show();
+}
+
+function press(column) {
+  const g = games[peer] ||= fresh();
+  told = "";
+  g.moves += column;
+  send(peer);
+}
+
+// What came is checked like any input: it has to be a game, and the last move the other's.
+function take(from, text) {
+  const [, id, moves] = /^([0-9a-f]{6}):([0-6]{1,42})$/.exec(text) || [];
+  if (!id || !play(moves)) return;
+  const g = games[from], first = moves.length % 2 === 0;
+  if (g && g.id === id) {
+    if (g.first === first && moves.length > g.moves.length && moves.startsWith(g.moves)) g.moves = moves;
+    return; // else it came before: a record may come twice
+  }
+  if (g && g.before === id) return; // of the game that was left
+  // Both began at once: the smaller number counts, at both stations.
+  if (g && g.moves.length === 1 && g.first && moves.length === 1 && g.id < id) return;
+  if (g && g.moves && !play(g.moves).over && from === peer) told = t("{station} began a new game.", { station: from });
+  games[from] = { id, moves, first, before: g?.id };
+}
+
+async function receive(m) {
+  take(m.from, new TextDecoder().decode(m.data));
+  if (!games[peer]?.moves && games[m.from]) peer = m.from;
+  show();
+  // First keep it, then say that the app is finished with the record.
+  const saved = await save();
+  if (!saved.error) await ask("finished", { record: m.id });
+}
+
+for (let column = 0; column < COLUMNS; column++) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "column";
+  button.addEventListener("click", () => press(column));
+  for (let i = 0; i < ROWS; i++) button.append(Object.assign(document.createElement("i"), { className: "cell" }));
+  $("board").append(button);
+}
+$("peer").addEventListener("change", () => { peer = $("peer").value; told = ""; show(); });
+$("again").addEventListener("click", () => send(peer));
+$("new").addEventListener("click", () => { games[peer] = fresh(games[peer]?.id); told = ""; save(); show(); });
+
+ask("start").then((s) => {
+  texts = TEXTS[s.language] || {};
+  document.documentElement.lang = TEXTS[s.language] ? s.language : "en";
+  for (const text of [$("choice").firstElementChild, $("again"), $("new")]) text.textContent = t(text.textContent);
+  $("board").querySelectorAll(".column").forEach((b, i) => b.setAttribute("aria-label", t("Column {n}", { n: i + 1 })));
+  try {
+    games = JSON.parse(s.settings || "{}");
+  } catch {
+    games = {};
+  }
+  me = s.callsign;
+  stations = s.stations;
+  for (const one of s.sent) states.set(one.key, one.state);
+  peer = stations.find((one) => games[one]?.moves && myTurn(games[one])) || stations[0] || "";
+  show();
+});
+</script>
+</body>
+</html>

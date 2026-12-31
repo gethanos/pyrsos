@@ -473,7 +473,8 @@ TEXTS.el = {
     "This is the demo, running on the Pyrsos simulator: both stations run on this computer, and nothing is transmitted.": "Αυτή είναι η επίδειξη και εκτελείται στον προσομοιωτή του Pyrsos: και οι δύο σταθμοί λειτουργούν σε αυτόν τον υπολογιστή και δεν εκπέμπεται τίποτα.",
     // ------------------------------------------------------------------- the apps
     "Apps": "Εφαρμογές",
-    "An app works in a closed frame of this page. Some come with Pyrsos. Others are files that you add, from other developers: they are experimental, and exchange data with stations that have the same app, over a session that is open.": "Μια εφαρμογή λειτουργεί σε ένα κλειστό πλαίσιο αυτής της σελίδας. Κάποιες έρχονται με το Pyrsos. Οι άλλες είναι αρχεία που προσθέτετε εσείς, από άλλους προγραμματιστές: είναι πειραματικές και ανταλλάσσουν δεδομένα με σταθμούς που έχουν την ίδια εφαρμογή, μέσα από μια ανοιχτή σύνοδο.",
+    "An app works in a closed frame of this page, and exchanges data with stations that have the same app, over a session that is open. Some come with Pyrsos. Others are files that you add: registered ones have a number of their own and a published description, experimental ones do not.": "Μια εφαρμογή λειτουργεί σε ένα κλειστό πλαίσιο αυτής της σελίδας και ανταλλάσσει δεδομένα με σταθμούς που έχουν την ίδια εφαρμογή, μέσα από μια ανοιχτή σύνοδο. Κάποιες έρχονται με το Pyrsos. Οι άλλες είναι αρχεία που προσθέτετε εσείς: οι καταχωρισμένες έχουν δικό τους αριθμό και δημοσιευμένη περιγραφή, οι πειραματικές όχι.",
+    "registered": "καταχωρισμένη",
     "Comes with Pyrsos": "Έρχεται με το Pyrsos",
     "experimental": "πειραματική",
     "This app comes with Pyrsos and is updated with it.": "Αυτή η εφαρμογή έρχεται με το Pyrsos και ενημερώνεται μαζί του.",
@@ -496,7 +497,7 @@ TEXTS.el = {
     "This file is not an app: {why}": "Αυτό το αρχείο δεν είναι εφαρμογή: {why}",
     "The file is larger than an app may be, 1 MB.": "Το αρχείο είναι πολύ μεγάλο: μια εφαρμογή έχει μέγεθος έως 1 MB.",
     "Another app has the same number. Remove that one first.": "Μια άλλη εφαρμογή έχει τον ίδιο αριθμό. Αφαιρέστε πρώτα εκείνη.",
-    "This is another release of an app that is here, but with another number. Remove the old one first.": "Αυτή είναι άλλη έκδοση μιας εφαρμογής που υπάρχει ήδη, αλλά με διαφορετικό αριθμό. Αφαιρέστε πρώτα την παλιά.",
+    "The number of this app is registered for no app that this version of Pyrsos knows. For an app that is registered, get the newest version.": "Ο αριθμός αυτής της εφαρμογής δεν είναι καταχωρισμένος σε εφαρμογή που γνωρίζει αυτή η έκδοση του Pyrsos. Αν η εφαρμογή είναι καταχωρισμένη, εγκαταστήστε τη νεότερη έκδοση.",
     "The app has new messages that this release may not understand. Open the app first, or discard them.": "Η εφαρμογή έχει νέα μηνύματα που αυτή η έκδοση μπορεί να μην τα καταλαβαίνει. Ανοίξτε πρώτα την εφαρμογή ή διαγράψτε τα.",
     "The app is not here any more.": "Η εφαρμογή δεν υπάρχει πια.",
     "The other station does not have this app, or it is off.": "Ο άλλος σταθμός δεν έχει αυτή την εφαρμογή ή την έχει απενεργοποιημένη.",

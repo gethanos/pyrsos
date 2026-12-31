@@ -25,8 +25,8 @@ from pyrsos.codec import ProfileRef
 FILE_MAX = 1_048_576  # bytes
 BLOCK_ID = "pyrsos-app"
 NAME_MAX = 60  # characters of each text
-EXPERIMENTAL = range(0x8000, 0x10000)  # spec 5.8
-REGISTERED = range(0x0002, 0x8000)  # for a station app only; 0x0001 is Pyrsos-IM
+FOR_APPS = range(0x0100, 0x10000)  # spec 5.8: registered, and from here experimental
+EXPERIMENTAL = range(0x8000, 0x10000)
 
 
 class NotAnApp(ValueError):
@@ -81,9 +81,9 @@ def _text(block: dict[str, Any], key: str) -> str:
     return value
 
 
-def read_app(data: bytes, ours: bool = False) -> AppFile:
-    """The app in ``data``; raises NotAnApp. Only one of ``ours``, which comes with the gateway,
-    may have a registered number (decision 0172)."""
+def read_app(data: bytes) -> AppFile:
+    """The app in ``data``; raises NotAnApp. Whether a registered number is its own, the gateway
+    looks up when it is added (``registered.py``)."""
     if len(data) > FILE_MAX:
         raise NotAnApp(f"the file is larger than {FILE_MAX} bytes")
     try:
@@ -104,8 +104,10 @@ def read_app(data: bytes, ours: bool = False) -> AppFile:
     number, version, identity = (block.get(k) for k in ("profile", "version", "identity"))
     if not isinstance(number, str) or not re.fullmatch(r"0x[0-9A-Fa-f]{4}", number):
         raise NotAnApp("'profile' is not a number such as \"0x9A41\"")
-    if int(number, 16) not in EXPERIMENTAL and not (ours and int(number, 16) in REGISTERED):
-        raise NotAnApp("'profile' is not an experimental number, 0x8000 to 0xFFFF")
+    if int(number, 16) not in FOR_APPS:
+        raise NotAnApp(
+            "'profile' is not a number for an app: 0x8000 to 0xFFFF, or a registered one"
+        )
     if type(version) is not int or not 1 <= version <= 255:
         raise NotAnApp("'version' is not a number from 1 to 255")
     if not isinstance(identity, str) or not re.fullmatch(r"[0-9A-Fa-f]{16}", identity):

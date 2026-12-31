@@ -82,8 +82,8 @@ def test_an_app_names_itself() -> None:
         (page(name="two\nlines"), "'name'"),
         (page(author="SV1TEU\u202egnp"), "'author'"),  # turns the text around
         (page(release=1), "'release'"),
-        (page(profile="0x0001"), "experimental"),  # Pyrsos-IM's
-        (page(profile="0x7FFF"), "experimental"),
+        (page(profile="0x0001"), "not a number for an app"),  # Pyrsos-IM's
+        (page(profile="0x00FF"), "not a number for an app"),
         (page(profile=0x9A41), "'profile'"),
         (page(profile="0x9A4"), "'profile'"),
         (page(version=0), "'version'"),
@@ -365,7 +365,7 @@ def test_a_file_never_replaces_an_app_by_itself(pair: Pair) -> None:
     assert refused(release="1.1") == "is_an_update"
     assert refused(identity="00000000000000aa") == "number_in_use"
     assert refused(True, identity="00000000000000aa") == "number_in_use"
-    assert refused(True, profile="0x9A42") == "another_number"
+    assert refused(True, profile="0x0100") == "not_registered"
     updated = a.apps.add(read_app(page(release="1.1")), update=True)
     assert (updated.id, updated.release, updated.on) == (app, "1.1", True)
     assert a.store.app_settings(app) == "mine"
@@ -484,6 +484,7 @@ def test_an_apps_life_over_the_endpoints(api: Api) -> None:
         "identity": "5f3c0a9be1d27488",
         "on": False,
         "ours": False,
+        "registered": False,
         "records": 0,
         "records_bytes": 0,
         "nearly_full": False,

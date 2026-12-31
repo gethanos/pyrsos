@@ -14,7 +14,7 @@ const IN_SESSION = ["connected", "link_recovery", "qsy"];
 const APP_REFUSED = {
   comes_with_the_gateway: t("This app comes with Pyrsos and is updated with it."),
   number_in_use: t("Another app has the same number. Remove that one first."),
-  another_number: t("This is another release of an app that is here, but with another number. Remove the old one first."),
+  not_registered: t("The number of this app is registered for no app that this version of Pyrsos knows. For an app that is registered, get the newest version."),
   records_waiting: t("The app has new messages that this release may not understand. Open the app first, or discard them."),
   no_such_app: t("The app is not here any more."),
 };
@@ -107,7 +107,7 @@ function appRow(a, operator) {
   const text = document.createElement("div");
   text.className = "grow";
   text.append(span(a.name, "who"), span(a.ours ? t("Comes with Pyrsos")
-    : [a.release, a.author, t("experimental")].join(" · "), "what"));
+    : [a.release, a.author, a.registered ? t("registered") : t("experimental")].join(" · "), "what"));
   if (a.records) {
     const news = a.nearly_full
       ? t("{n} new {n|message|messages}. Its space is nearly full: open the app, or discard them.", { n: a.records })

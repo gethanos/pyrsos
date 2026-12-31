@@ -4,12 +4,13 @@
 An app is one HTML file. An operator adds it to his gateway, and it exchanges data with the same app at another station, over HF. You write no radio
 code: the gateway finds the station, sends the data, repeats what was lost and keeps what arrives.
 
-What this page describes may still change. The gateway marks an app that is added from a file as experimental.
+What this page describes may still change.
 
 ## See one work
 
 You need no radio. Start the demo ([README](../README.md)), open the page of each of its two stations, and choose *Apps*, *Weather report*, *Open*. Connect
-from the bar above the app and send a report. The app is one file, [`weather-report.html`](../src/pyrsos/demo/weather-report.html): copy it and change it.
+from the bar above the app and send a report. The app is one file, [`weather-report.html`](../src/pyrsos/demo/weather-report.html): copy it and change it. More apps to try
+are in the folder [`apps`](../apps/README.md).
 
 ## The smallest app
 
@@ -79,7 +80,7 @@ It is a `script` element of type `application/json` with the id `pyrsos-app`.
 | Field | |
 | --- | --- |
 | `name`, `release`, `author`, `licence` | Shown to the operator, at most 60 characters each |
-| `profile` | The app's number on the air, from `"0x8000"` to `"0xFFFF"`. Pick one at random. Nobody registers it |
+| `profile` | The app's number on the air. Pick one at random from `"0x8000"` to `"0xFFFF"`, which is experimental. A registered number is for the app it was given to ([below](#a-registered-number)) |
 | `version` | Of the format of your data, 1 to 255. Raise it when an older release would not understand what a new one sends |
 | `identity` | 8 bytes, 16 hexadecimal digits, chosen at random **once**. Every later release keeps it |
 
@@ -194,15 +195,30 @@ example has the colours and shows both.
 
 ## Give it to others
 
-Give the file to whoever wants it: there is no store and no registration, and the operator decides what he adds to his gateway. Amateur radio traffic is
+Give the file to whoever wants it: there is no store, and the operator decides what he adds to his gateway. Amateur radio traffic is
 in the clear, so say in the app what it sends. A new release of the app has the same `identity`; the gateway then offers it as an update and keeps the data.
+
+Show what you built in [Show and tell](https://github.com/gethanos/pyrsos/discussions/categories/show-and-tell), if you like: what the app does, where to get it,
+and its number and identity, so that others see which numbers are in use. An app works without it, and nobody approves it.
 
 The gateway is under the AGPL. Your app is your own work and has the licence you give it. The weather report is under the MIT licence: an app made from it
 keeps the notice at its top.
 
+### A registered number
+
+An experimental number is anybody's, so two apps may have the same. An app that is ready for others may get a registered one, from `0x0100` to `0x7FFF`, which no other app
+can use. It needs a published definition of everything it sends, such that somebody else could write it again, and an implementation under an OSI-approved
+licence. To ask for one, open an issue in the repository. The definitions of [Four in a row](profiles/four-in-a-row.md) and of the
+[weather report](profiles/weather-report.md) show how one looks.
+
+The app keeps its `identity` and is offered as an update. Gateways take the number from the release of Pyrsos that has it in its list, so go on with the
+experimental one until then. See [decision 0173](decisions/0173-registered-apps.md).
+
+### Apps that come with the gateway
+
 A few apps come with the gateway. The maintainer chooses them. Such an app is readable source under an OSI-approved licence that is
 compatible with AGPL-3.0-or-later, which is preferred and not required; the licences of the app and of the libraries in it are checked each time. It keeps its
-notices. If it sends data, it needs a registered number, with a published definition of its data. To propose yours, open an issue in the
+notices. If it sends data, it needs a registered number. To propose yours, open an issue in the
 repository. See [decision 0172](decisions/0172-apps-that-come-with-the-gateway.md).
 
 For what is behind this, see [decision 0168](decisions/0168-apps-on-the-gateways-page.md).

@@ -121,7 +121,7 @@ The figures of points 17, 19 and 23 are first values, a matter of the gateway an
 - **The file** (`gateway/appfile.py`). The block of JSON is a `script` element of type `application/json` with the id `pyrsos-app`. It holds
   `name`, `release`, `author` and `licence`, of at most 60 characters each, `profile` as `"0x9A41"`, `version` from 1 to 255, and `identity`, 16
   hexadecimal digits. Only experimental numbers are taken, since no registered one belongs to an app. An identity that comes with another number
-  is refused.
+  is refused. *Changed since in 0173: a registered app has a number of its own, and an app may change its number with an update.*
 - **The store** keeps the file, the app's settings, at most 32 KiB, the records it is not finished with, at most 1,000 or 2 MB for each app, and
   for the last 1,000 it sent the key, the outcome and a digest, not the data.
 - **Sending** (`gateway/apps.py`). A record is kept under a key that the app chooses, before anything is queued (spec 13.2). It waits for its
