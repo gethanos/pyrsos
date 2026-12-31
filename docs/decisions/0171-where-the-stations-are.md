@@ -29,6 +29,9 @@ a session, so one that shows who can be heard, and where, could not be made.
    true. The coastlines and borders are in the file, 58 KB, from Natural Earth, whose maps are in the public domain; `tools/apps/coastlines.py` writes them. Without a locator of the station
    it asks for one, which stays in the app. It is on at both stations of the demo.
    *Moved since in 0172: it comes with every gateway, as `gateway/stationapps/station-map.html`.*
+   *Added since: a callsign, on the map or in the list, puts that station in the middle, with distances from there; once more, or* All, *goes back.
+   A house marks the operator's own station. The names of countries and cities are in the file as well, 58 KB, in English and in Greek, from Natural Earth by
+   `tools/apps/placenames.py`: countries with a code in ISO 3166, and cities where the picture is close enough.*
 
 A map with tiles from the internet cannot be an app (0168 point 2).
 

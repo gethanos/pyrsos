@@ -292,6 +292,17 @@ def test_the_map_shows_who_was_heard_and_where(demo: Any) -> None:
         # The app gets the page's colours in browsers that take them from the frame.
         frame_scheme = "getComputedStyle($('appframe').querySelector('iframe')).colorScheme"
         assert "dark" in a.evaluate(frame_scheme)
+        # A callsign, in the list or on the map, puts that station in the middle, and back.
+        name = row.get_by_role("button", name="DEMO2")
+        name.click()
+        assert frame.evaluate("middle") == "DEMO2" == frame.evaluate("names[0].callsign")
+        assert frame.evaluate("Math.round(from(origin, me.lon, me.lat).km)") == 1535
+        spot = frame.evaluate("({ x: names[0].x, y: names[0].y })")
+        app.locator("#map").click(position=spot)
+        assert frame.evaluate("middle") is None and frame.evaluate("origin === me")
+        name.click()
+        app.locator("#all").click()
+        assert frame.evaluate("middle") is None and frame.evaluate("range") == 0
         # The operator takes his locator away: the app asks for one, which it keeps to itself.
         a.click("#appclose")
         a.evaluate("api('POST', '/api/v1/beacon/place', { locator: null })")
