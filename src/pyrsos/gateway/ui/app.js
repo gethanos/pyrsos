@@ -73,6 +73,7 @@ const state = {
   reconnecting: false, // no event stream: what the page showed may be old
   channelTimer: null,
   beaconTimer: null, // until the page asks about the beacons again
+  away: false, // a session is on another frequency than the station's own
   moves: new Map(), // session -> what became of its last change of frequency
   pausedByOperator: false,
   advanced: "level", // what Status, Advanced shows: this or "device"
@@ -650,6 +651,7 @@ function renderBand(r) {
   $("stepband").hidden = r.works_on_hz !== null;
   state.place = r.session_hz === null || r.session_hz === undefined ? r.works_on_hz : r.session_hz;
   state.tuneW = r.tune_w;
+  state.away = r.session_hz !== null && r.session_hz !== undefined && r.session_hz !== r.works_on_hz;
   $("tunebutton").hidden = state.role !== "operator" || r.tuner !== "builtin";
   $("tunebutton").disabled = r.paused || state.tuning || state.settingRadio;
   $("tunebutton").title = r.tune_w
@@ -865,7 +867,7 @@ async function reloadAll(status) {
   // The band is the station's, whatever area is looked at; without a radio there is none.
   $("bandbar").hidden = s.radio !== "rigctld" || !s.modem;
   $("helpradio").hidden = $("bandbar").hidden;
-  await Promise.all([loadStations(), loadSessions(), loadMessages(), $("bandbar").hidden ? null : loadBand(), loadApps()]);
+  await Promise.all([loadStations(), loadSessions(), loadMessages(), $("bandbar").hidden ? null : loadBand(), loadApps(), loadMoves()]);
 }
 
 async function loadStations() {
@@ -875,6 +877,7 @@ async function loadStations() {
   state.stations = stations;
   state.stationsAt = Date.now(); // ages in the answer are as of this moment
   renderStations();
+  renderMove();
   await loadBeacon();
 }
 
@@ -1286,9 +1289,23 @@ function mayMove(session) {
 // What became of the last QSY of a session, with the button that asks for it again.
 function moveState(session) {
   const told = state.moves.get(session.id);
-  if (!told) return [];
+  if (!told) return othersHere(session);
   if (!told.again || !mayMove(session)) return [told.text];
   return [told.text, " ", button(t("Try again"), () => askToMove(session, told.hz))];
+}
+
+// Another station works on the frequency where this session is: a QSY would leave it free.
+function othersHere(session) {
+  if (state.away || !mayMove(session)) return [];
+  const other = state.stations.find((s) => s.callsign !== session.peer && s.presence === "recent" && s.heard_age_s < 600);
+  return other ? [t("{station} is on this frequency too. QSY leaves it free.", { station: other.callsign })] : [];
+}
+
+// How far apart two frequencies are says whether the antenna may have to be tuned again.
+function tuneAgain(told) {
+  if ($("tunebutton").hidden || !told || !told.hz || !told.from) return "";
+  const ratio = told.hz / told.from;
+  return ratio < 0.9 || ratio > 1.1 ? " " + t("Press Tune if the antenna needs it.") : "";
 }
 
 function renderMove() {
@@ -1309,7 +1326,7 @@ function tellMove(id, change) {
 
 async function askToMove(session, hz) {
   $("moveform").hidden = true;
-  tellMove(session.id, { hz, under_way: true, text: t("Asking {peer} to QSY to {place}…", { peer: session.peer, place: khz(hz) }) });
+  tellMove(session.id, { hz, from: state.place, under_way: true, text: t("Asking {peer} to QSY to {place}…", { peer: session.peer, place: khz(hz) }) });
   const result = await api("POST", "/api/v1/sessions/" + session.id + "/move", { frequencies_hz: [hz] }).catch(() => null);
   if (result && result.status === 202) return; // the events say the rest
   const refused = result && result.data.detail;
@@ -1326,10 +1343,13 @@ function moveEvent(kind, data) {
   const there = told && told.hz ? khz(told.hz) : t("the other frequency");
   const failed = t("The QSY to {there} didn't work.", { there }) + " ";
   const texts = {
-    qsy_moved: told && told.hz ? t("You are both on {there} now.", { there }) : t("You are both on the new frequency now."),
+    qsy_moved: (told && told.hz ? t("You are both on {there} now.", { there }) : t("You are both on the new frequency now.")) + tuneAgain(told),
     qsy_no_answer: t("{peer} did not answer. You are both where you were.", { peer }),
     qsy_not_committed: t("{peer} did not answer. You are where you were.", { peer }),
-    qsy_rejected: t("{peer} cannot go to {there}. You are both where you were.", { peer, there }),
+    qsy_rejected: t("{peer} does not go to {there}. You are both where you were.", { peer, there }),
+    qsy_unanswered: t("{peer} asked for a QSY and got no answer. You are both where you were.", { peer }),
+    qsy_too_late: t("{peer} no longer waited for your answer. You are both where you were.", { peer }),
+    qsy_no_commit: t("The QSY did not start. You are both where you were."),
     qsy_refused: t("Close the other sessions first."),
     qsy_retune_failed: failed + t("Going back…"),
     qsy_rendezvous_failed: failed + t("Going back…"),
@@ -1410,19 +1430,26 @@ function watchChannel() {
 
 function renderTitle() {
   const caller = state.sessions.find((s) => s.state === "request_received");
-  document.title = caller ? t("{peer} is calling", { peer: caller.peer }) : state.title;
+  const mover = state.sessions.find(asksToMove);
+  document.title = caller ? t("{peer} is calling", { peer: caller.peer })
+    : mover ? t("{peer} asks for a QSY", { peer: mover.peer }) : state.title;
+}
+
+function asksToMove(session) {
+  return !!session.asked_hz && session.asked_hz.length > 0;
 }
 
 function renderCalls() {
   const waiting = state.sessions.filter((s) => s.state === "request_received");
+  const movers = state.sessions.filter(asksToMove);
   const list = $("calls");
   // An unchanged list is left alone, so that a screen reader says a call once.
-  const shown = state.role + ":" + waiting.map((s) => s.id).join();
+  const shown = [state.role, ...waiting.map((s) => s.id), ...movers.map((s) => s.id + ":" + s.asked_hz)].join();
   if (list.dataset.shown !== shown) {
     list.dataset.shown = shown;
-    list.replaceChildren(...waiting.map(callRow));
+    list.replaceChildren(...waiting.map(callRow), ...movers.map(moveRow));
   }
-  list.hidden = !waiting.length;
+  list.hidden = !waiting.length && !movers.length;
   renderTitle();
   const a = state.answering;
   ring(!!a && a.ring && waiting.length > 0);
@@ -1446,6 +1473,54 @@ function callRow(session) {
     parts.push(accept, button(t("Decline"), (b) => closeSession(session.id, b)));
   }
   return item(parts);
+}
+
+// The peer of a session asks this station to go to another frequency with it (decision
+// 0170). It waits about a minute; without an answer both stay where they are.
+function moveRow(session) {
+  const say = span("", "say");
+  const places = session.asked_hz.map(khz).join(", ");
+  say.append(span(session.peer, "who"), " " + t("asks for QSY to {place}", { place: places }));
+  const parts = [say];
+  if (state.role === "operator") {
+    const one = session.asked_hz.length === 1;
+    for (const hz of session.asked_hz) {
+      const go = button(one ? t("Go") : t("Go to {place}", { place: khz(hz) }), (b) => answerMove(session, hz, b));
+      go.classList.add("accept");
+      parts.push(go);
+    }
+    parts.push(button(t("Stay"), (b) => answerMove(session, null, b)));
+  }
+  return item(parts);
+}
+
+async function answerMove(session, hz, b) {
+  b.disabled = true;
+  const url = "/api/v1/sessions/" + session.id + "/move-answer";
+  const result = await api("POST", url, { frequency_hz: hz }).catch(() => null);
+  if (result && result.status === 202) {
+    if (hz) tellMove(session.id, { hz, from: state.place, under_way: true, text: t("Going to {place} with {peer}…", { place: khz(hz), peer: session.peer }) });
+  } else {
+    b.disabled = false;
+    const why = !result ? t("The gateway did not answer.") : result.data.detail === "paused"
+      ? t("The station is paused. Let it go on first, then answer.")
+      : result.data.detail === "not_asked" ? t("The other station no longer asks.") : detail(result);
+    alert(why);
+  }
+  await loadSessions();
+}
+
+async function loadMoves() {
+  const result = state.modem ? await api("GET", "/api/v1/moves").catch(() => null) : null;
+  const there = !!result && result.status === 200 && result.data.available;
+  $("moving").hidden = !there;
+  $("movesbyitself").checked = there && result.data.by_itself;
+}
+
+async function chooseMoves() {
+  const result = await api("POST", "/api/v1/moves", { by_itself: $("movesbyitself").checked }).catch(() => null);
+  $("answeringerror").textContent = result && result.status === 200 ? "" : result ? detail(result) : t("The gateway did not answer.");
+  await loadMoves();
 }
 
 function missedRow(call) {
@@ -2241,6 +2316,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("sendanyway").addEventListener("click", sendAnyway);
   $("automatic").addEventListener("change", () => chooseAnswering({ automatic: $("automatic").checked }));
   $("beacons").addEventListener("change", chooseBeacons);
+  $("movesbyitself").addEventListener("change", chooseMoves);
   $("ring").addEventListener("change", () => {
     if ($("ring").checked) tones(); // what it will sound like
     chooseAnswering({ ring: $("ring").checked });

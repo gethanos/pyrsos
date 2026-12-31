@@ -72,6 +72,7 @@ from pyrsos.state.interface import (
 from pyrsos.state.presence import Presence, PresenceTable
 from pyrsos.state.qsy import (
     Abandon,
+    Decided,
     MoveRequested,
     Proposed,
     QsyBegins,
@@ -158,6 +159,7 @@ __all__ = [
     "Abandon",
     "MoveRequested",
     "Proposed",
+    "Decided",
     "QsyBegins",
     "QsyConfig",
     "QsyFinished",

@@ -75,6 +75,7 @@ from pyrsos.gateway.levels import (
     TransmitCheck,
 )
 from pyrsos.gateway.logs import LOGGER
+from pyrsos.gateway.moves import Moves
 from pyrsos.gateway.network import Network
 from pyrsos.gateway.newer import Newer
 from pyrsos.gateway.radio.discovery import (
@@ -179,6 +180,7 @@ class Gateway:
     # (decision 0133), and whether it may; "ok" or why not.
     move: Callable[[int, tuple[int, ...]], str] | None = None
     can_move: Callable[[int], bool] = lambda key: False
+    moves: Moves | None = field(init=False, default=None)  # None: no QSY here
     calls: Calls | None = field(init=False, default=None)  # None without a modem
     beacons: Beacons | None = field(init=False, default=None)  # the same
     newer: Newer | None = None  # None: nothing to look for, as in the demo
@@ -192,6 +194,8 @@ class Gateway:
             self.calls = Calls(self.runtime, self.store)
             if self.runtime.cfg.beacon is not None:
                 self.beacons = Beacons(self.runtime, self.store)
+            if self.runtime.cfg.qsy is not None:
+                self.moves = Moves(self.runtime, self.store)
 
     def answering(self) -> Calls:
         if self.calls is None:
@@ -280,6 +284,18 @@ class MoveIn(BaseModel):
     frequencies_hz: list[Annotated[int, Field(gt=0, le=0xFFFFFFFF, strict=True)]] = Field(
         min_length=1, max_length=QSY_MAX_CANDIDATES
     )
+
+
+class MoveAnswerIn(BaseModel):
+    """The one of the asked frequencies the operator goes to; null: he stays."""
+
+    model_config = ConfigDict(extra="forbid")
+    frequency_hz: int | None = Field(gt=0, strict=True)
+
+
+class MovesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    by_itself: bool = Field(strict=True)
 
 
 class DailyIn(BaseModel):
@@ -967,6 +983,7 @@ def create_app(gw: Gateway) -> FastAPI:
                 "state": s.state.phase.value,
                 "responder": s.responder,
                 "can_move": gw.can_move(s.key),
+                "asked_hz": [] if gw.moves is None else gw.moves.asked_hz(s.key),
                 "call": _call(runtime.calling(s.key)),
             }
             for s in runtime.sessions.values()
@@ -1072,6 +1089,37 @@ def create_app(gw: Gateway) -> FastAPI:
             " or ".join(map(str, body.frequencies_hz)),
         )
         return {"id": key, "state": "moving"}
+
+    @app.post("/api/v1/sessions/{key}/move-answer", status_code=202)
+    async def answer_move(key: int, body: MoveAnswerIn, c: Operator) -> dict[str, Any]:
+        """The operator goes along with the QSY that the peer of session ``key`` asks for,
+        or stays (decision 0170)."""
+        runtime, _ = gw.modem()
+        if key not in runtime.sessions:
+            raise HTTPException(404, "no such session")
+        dial = gw.dial()
+        if body.frequency_hz is not None and (dial.paused or dial.paused_by_operator):
+            raise HTTPException(409, "paused")
+        if gw.moves is None or not gw.moves.answer(key, body.frequency_hz):
+            raise HTTPException(409, "not_asked")
+        where = "stays" if body.frequency_hz is None else f"goes to {body.frequency_hz} Hz"
+        log.info("%s %s: %s asked", c.name, where, runtime.sessions[key].peer)
+        return {"id": key, "frequency_hz": body.frequency_hz}
+
+    @app.get("/api/v1/moves")
+    async def moves(c: Viewer) -> dict[str, Any]:
+        """Whether the station has QSY, and goes along by itself inside its band."""
+        there = gw.moves
+        return {"available": there is not None, "by_itself": there is not None and there.by_itself}
+
+    @app.post("/api/v1/moves")
+    async def choose_moves(body: MovesIn, c: Operator) -> dict[str, Any]:
+        if gw.moves is None:
+            raise HTTPException(409, "no_qsy")
+        gw.moves.choose(body.by_itself)
+        how = "by itself inside its band" if body.by_itself else "when the operator says so"
+        log.info("%s: the station goes along with a QSY %s", c.name, how)
+        return {"available": True, "by_itself": gw.moves.by_itself}
 
     @app.get("/api/v1/messages")
     async def messages(

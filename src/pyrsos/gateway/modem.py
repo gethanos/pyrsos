@@ -51,6 +51,7 @@ from pyrsos.gateway.im import PYRSOS_IM, im_support
 from pyrsos.gateway.levels import Kept, Levels, Mixers, burst_for_test
 from pyrsos.gateway.link import fitted, qsy_within_timing
 from pyrsos.gateway.logs import FaultLog
+from pyrsos.gateway.moves import BANDS, is_narrow
 from pyrsos.gateway.radio.discovery import SoundCard
 from pyrsos.gateway.radio.station import STATION_CHANNEL
 from pyrsos.gateway.sound.alsa import Pcm
@@ -128,6 +129,9 @@ class ModemPort(StationPort):
         """Whether the modem keeps to its narrow modes where the station works (decision
         0137). It listens for all of them either way."""
         self.narrow_only = narrow_only
+        self._permit(narrow_only)
+
+    def _permit(self, narrow_only: bool) -> None:
         self.adapter.permit(frozenset(profile.NARROW_BURSTS if narrow_only else profile.MODES))
         if self.runtime is not None:
             self.runtime.link_changed(self.adapter.capabilities)
@@ -167,6 +171,7 @@ class ModemPort(StationPort):
     async def _retune(self, dial_hz: int) -> None:
         moved = self.move is not None and await self.move(dial_hz)
         if moved:
+            self._permit(self.narrow_only or is_narrow(dial_hz))
             await asyncio.sleep(SETTLE_S)
         self._retuned(moved and not self.paused)
 
@@ -263,17 +268,18 @@ def card_mixers(output: DeviceRef, input_: DeviceRef, root: Path = Path("/")) ->
 
 
 def _qsy(config: ModemConfig) -> QsyConfig | None:
-    """The station's QSY, when the operator turned it on (decision 0133). What another
-    station proposes is accepted only inside his ranges."""
+    """The station's QSY, unless the operator turned it off (decisions 0133, 0170). By
+    itself the station stays inside its band; he decides about everything else."""
     if not config.qsy:
         return None
     return QsyConfig(
         discovery_hz=0,  # until the operator chooses a frequency: the station is paused
         passband_hz=PASSBAND_HZ,
         credit=CREDIT,
-        reachable_hz=config.qsy_ranges,
+        reachable_hz=BANDS,
         authorized=frozenset({STATION_CHANNEL}),
-        bands_hz={STATION_CHANNEL: config.qsy_ranges},
+        bands_hz={STATION_CHANNEL: BANDS},
+        asks=True,
     )
 
 

@@ -203,4 +203,12 @@ MIGRATIONS: dict[int, str] = {
     );
     CREATE INDEX app_air_app ON app_air (app)
     """,
+    19: """
+    -- Whether the station goes along with a QSY inside its band by itself (decision 0170);
+    -- no row: never chosen
+    CREATE TABLE moves (
+        only        INTEGER PRIMARY KEY CHECK (only = 1),
+        by_itself   INTEGER NOT NULL
+    )
+    """,
 }

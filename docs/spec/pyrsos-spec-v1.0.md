@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # Pyrsos Protocol Specification v1.0
 
-1.0 rev 14 · SV1TEU (Athanasios Antonios Georgalas)
+1.0 rev 15 (draft, unreleased) · SV1TEU (Athanasios Antonios Georgalas)
 
 Pyrsos v1.0 is the implementation baseline: a decentralized, modem-independent transport for amateur HF radio that offers applications reliable records, unreliable datagrams and logical channels, with Pyrsos Instant Messaging (Pyrsos-IM) as the first application profile. The name is Greek: a *pyrsos* (πυρσός) is a signal torch, the fire beacons with which ancient Greeks relayed messages across long distances. Drafts up to v1.0 rev 4 used the working name HFNET. It supersedes all v0.x drafts; nothing has been deployed, so no backward compatibility is kept and the wire version restarts at `0x01`.
 
@@ -896,13 +896,15 @@ A profile registration contains: ID and version, waveform reference and licence,
 
 ## 12. QSY extension (optional)
 
-QSY moves an established session from the discovery channel to a working channel, usually on the same band (12.1), and keeps every record, channel and sequence space intact. It is enabled only when both stations negotiate capability bit 0, both adapters meet the timing bound (3.6), and the regulatory review (13.5) has cleared automatic frequency changes. It is not required for v1 conformance. The reference implementation builds and tests it in simulation at milestone M6 (15.2); it is used on air only after the M8 regulatory review.
+QSY moves an established session from the discovery channel to a working channel, usually on the same band (12.1), and keeps every record, channel and sequence space intact. It is enabled only when both stations negotiate capability bit 0 and both adapters meet the timing bound (3.6). It is not required for v1 conformance. A session moves when the operators of both stations want it, or when an operator lets his station go along by itself (12.1).
 
 ### 12.1 Frequencies and candidates
 
-Frequencies are the transceiver's USB dial frequency in Hz. The link profile defines the occupied passband relative to the dial. A candidate that a station's own operator names is proposed as it was named. What a station proposes or accepts by itself is checked at both edges of the passband against the ranges its operator stated, and lies on the current band unless the operator allows others. A QSY keeps the session's link profile; changing profile requires a new session.
+Frequencies are the transceiver's USB dial frequency in Hz. The link profile defines the occupied passband relative to the dial. A candidate that a station's own operator names is proposed as it was named. A station whose operator can be asked asks him about a candidate that another station proposes, and he may go to any. A QSY keeps the session's link profile; changing profile requires a new session.
 
-**Reachable candidates.** A station moves by itself only to a candidate where its operator has declared that it transmits without first keying a tuning carrier, since none may be keyed during a rendezvous (12.3). The station's configuration lists frequency ranges in Hz; a candidate is reachable when the occupied passband of the link profile's widest mode, at that dial, lies inside one range, both ends included. The declaration is the operator's assertion; a radio's frequency coverage is not evidence of it. A station that declares no range proposes no QSY by itself and rejects every proposal with reason 3. A candidate that the station's own operator names needs no declaration. Each station checks candidates against its own declaration only, and a proposal is no evidence that the responder can reach them. The responder selects the first candidate, in the initiator's order, that passes all its checks; when none is reachable, it rejects with reason 3.
+**What a station accepts by itself.** An operator may let his station accept a proposal without being asked. That is off unless he turns it on. By itself a station accepts only a candidate on the band it is on, with the whole occupied passband of the link profile's widest mode inside it: the antenna serves the station there, and no tuning carrier may be keyed during a rendezvous (12.3). A candidate on another band is always the operator's decision. The responder takes the first candidate, in the initiator's order, that it may accept by itself; when there is none, it asks. A station that cannot ask rejects: with reason 1 or 3 when every candidate fails for that reason, reason 4 when it may not accept by itself, else reason 0.
+
+**While the operator is asked,** the responder sends no data of the session and does not answer the proposal. A repeated QSY\_PROPOSE says that the initiator still waits. An answer that would meet the next QSY\_PROPOSE goes out after it. When no further QSY\_PROPOSE comes, or another frame of the initiator, the initiator has given up, and the session goes on where it is.
 
 ### 12.2 Frames (session envelope)
 
@@ -919,7 +921,7 @@ Transition IDs are chosen by the initiator, nonzero, incremented per new transac
 ### 12.3 Procedure
 
 1. **Propose.** The initiator quiesces new record data, waits a bounded time for outstanding ACKs, and sends QSY\_PROPOSE on the current channel.
-2. **Accept or reject.** The responder evaluates candidates within the evaluation window using its own measurements and the ranges its operator stated.
+2. **Accept or reject.** The responder answers by itself where it may, within the evaluation window, or asks its operator (12.1).
 3. **Commit.** The initiator sends QSY\_COMMIT. The transition instant is the end of that frame plus the remaining delay. Retransmitted COMMITs carry the remaining delay to the same instant.
 4. **Commit ACK.** The responder fixes its transition instant from the first valid COMMIT and answers QSY\_COMMIT\_ACK.
 5. **Retune.** At its own transition instant each station retunes and settles. The responder only listens. Neither station keys a tuning carrier (13.3) during the rendezvous.
@@ -1235,7 +1237,7 @@ Nothing is open for development: every item below is a decided default that meas
 | Authentication | None in v1, not planned | Only via an enhancement proposal |
 | Licensing and governance | Section 15.3 | Fixed |
 | Regulatory review | A task before RF trials (M8); every RF behaviour is configurable, so code structure does not depend on its outcome | Before M8 |
-| Antenna tuning during QSY | A tuning carrier is never keyed in a rendezvous (12.3); a station moves by itself only to candidates its operator has declared reachable without one, and a candidate that the operator names needs no declaration (12.1). A tuner that restores a remembered setting without a carrier is not counted | After measuring tuner memory on hardware |
+| Antenna tuning during QSY | A tuning carrier is never keyed in a rendezvous (12.3); a station goes along by itself only on the band it is on, and to another band only when its operator says so (12.1). A tuner that restores a remembered setting without a carrier is not counted | After measuring tuner memory on hardware |
 | Hardware beyond radio and tuner (external tuners, rotators, antenna switches) | Gateway hardware adapters, separate from modem adapters; outside this specification | When a station needs them |
 | Reliable streams, ordered delivery, read receipts, file transfer, store-and-forward | Deferred; records, channels and TLVs already leave room | When an application needs them |
 
@@ -1289,6 +1291,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Revision | Date | Changes |
 | --- | --- | --- |
+| 1.0 rev 15 | draft | 12, 12.1, 12.3, 16.1: the operator is asked about a QSY that another station proposes, and may go anywhere; by itself a station goes along only on the band it is on, when he lets it (decision 0170). Wire format unchanged |
 | 1.0 rev 14 | 2026-12-31 | 4.4: a station that keeps its discovery sequence over a restart needs no start-up silence (decision 0161). Wire format unchanged |
 | 1.0 rev 13 | 2026-12-28 | 7.6, 7.7 and A.4: on a shared channel the record sender stretches its delivery ACK waits and limits new parts in flight by a congestion window, from its own loss estimate; nothing changes on a channel the station shares with no one (decision 0107). 12.1: which candidates a station can reach without a tuning carrier (decision 0100); 12.7: how sessions share the station's radio during and after a QSY (decision 0101); 16.1 row on antenna tuning during QSY. 6.2, 12.1 and 13.3: the operator chooses the frequency of the station, for traffic and for a tune, and no band plan is compared with that choice; a tune may be asked for during a session. 5.8: a channel profile restricts nobody. 13.1 and 13.6: the transport defines no encryption and does not restrict an application's data (decision 0127). 13.2: a gateway may serve its local network without TLS (decision 0146). 13.3 and the invariant on PTT: what the controller does after a fault, and what it cannot do once its process has died. No byte on the air changed |
 | 1.0 rev 12 | 2026-12-05 | 3.5 defines `degraded`: valid bursts still, named reduced capabilities, `failed` otherwise; 13.3 says what each adapter health state does to transmission and keeps adapter and radio recovery apart (decision 0071). 13.2 states what is normative: the safety and security rules for a gateway that offers an API; the reference implementation's resource and event names are informative, and an implementation need not offer this API. 6.3: a Request ID stays reserved toward its peer while its session lives and 240 s after it closes (decision 0075). 7.1 says what a channel close does to undecided and accepted records at each end, and 7.3 why an expired incomplete record is 0x84; 8.3 stops the record delivery timers during recovery (decision 0072). 8.3: CALLSIGN_ID never ends recovery, and DISCONNECT during recovery closes (decision 0073). 7.1: a closed channel sends nothing more and its number starts afresh; refusals are cached for duplicates; an OPEN in the quarantine is refused (decision 0074). 7.9: a retransmission stays in its channel's class, ahead of new data there (decision 0077). 11.6: what very poor lets through, and lost starting recovery (decision 0077). 3.5: how long a channel assessment holds; 13.3: the energy threshold is the busy detector's, and the controller keys only on a quiet assessment (decision 0078). No byte on the air changed |

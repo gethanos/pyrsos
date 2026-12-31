@@ -112,6 +112,7 @@ from pyrsos.state import (
     DatagramRefused,
     Datagrams,
     DatagramState,
+    Decided,
     DeclineRequest,
     DuplicateReceived,
     ErrorReporter,
@@ -580,6 +581,8 @@ class StationRuntime:
         # The station's frequency (decision 0103): where the radio is, the retune
         # under way (its owner, transition ID and dial), one waiting for a burst to
         # end, and whether a failed return left the station silent (0101 point 7).
+        # Whether the station goes by itself where its checks pass (decision 0170).
+        self.moves_by_itself = True
         self.dial_hz: int | None = None if config.qsy is None else config.qsy.discovery_hz
         self._tuning: tuple[Any, int, int] | None = None
         self._tune_waiting: tuple[Any, int, int] | None = None
@@ -630,6 +633,8 @@ class StationRuntime:
 
     def disconnect(self, key: int, reason: int = 1) -> None:
         self._post(("session", key), LocalDisconnect(reason))
+        if self.asked(key):  # an operator who ends the session does not move with it
+            self._post(("qsy", key), Decided(None))
         self._drain()
 
     def leave(self, key: int) -> None:
@@ -660,10 +665,26 @@ class StationRuntime:
     def moving(self) -> bool:
         """A QSY transaction is under way, from the operator's request or the peer's
         proposal until the station is on one frequency again. Holding the station back
-        or moving its dial would break it."""
+        or moving its dial would break it. While the operator is asked about a proposal
+        nothing has been agreed yet."""
         return self._silent_for_move() or any(
-            s.qsy is not None and s.qsy.phase is not QsyPhase.IDLE for s in self.sessions.values()
+            s.qsy is not None and s.qsy.phase not in (QsyPhase.IDLE, QsyPhase.ASKING)
+            for s in self.sessions.values()
         )
+
+    def asked(self, key: int) -> tuple[QsyCandidate, ...]:
+        """Where the peer of session ``key`` asks the operator to move with it, best
+        first; none when it does not ask, or he has answered (decision 0170)."""
+        session = self.sessions.get(key)
+        qsy = None if session is None else session.qsy
+        if qsy is None or qsy.phase is not QsyPhase.ASKING or qsy.answer is not None:
+            return ()
+        return qsy.candidates
+
+    def answer_move(self, key: int, index: int | None) -> None:
+        """The operator goes to that candidate of ``asked``, or stays, None."""
+        self._post(("qsy", key), Decided(index))
+        self._drain()
 
     def link_changed(self, capabilities: AdapterCapabilities) -> None:
         """The link carries bursts of another length from now on, since the channel
@@ -1341,7 +1362,8 @@ class StationRuntime:
             if action.duplicate:
                 self._post(("qsy", key), DuplicateReceived(action.frame))
             elif session.responder and isinstance(action.frame.body, QsyPropose):
-                proposal = Proposed(action.frame, self._dial(), self._sole(session))
+                sole, goes = self._sole(session), self.moves_by_itself
+                proposal = Proposed(action.frame, self._dial(), sole, goes)
                 self._post(("qsy", key), proposal)
             else:
                 self._post(("qsy", key), FrameReceived(action.frame))
@@ -1356,8 +1378,9 @@ class StationRuntime:
         elif isinstance(action, QsyFinished):
             ended = QsyEnded(action.transition_id, action.outcome, action.moved)
             self._post(("session", key), ended)
-            if action.frame is not None:  # the responder's first frame after its reply
-                self._route_frame(session, action.frame)
+            if action.frame is not None:  # the initiator's, which ended the transaction
+                # The session's other machines had it when it was heard.
+                self._post(("session", key), FrameReceived(action.frame))
             if action.outcome is QsyOutcome.STRANDED:
                 self._strand()
 

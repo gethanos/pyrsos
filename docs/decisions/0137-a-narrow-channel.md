@@ -70,4 +70,5 @@ a 2.1 GHz x86-64 server.
   *Measured on 2026-12-26: 37 to 40 percent of one core of a Raspberry Pi 4.*
 - In the gateway the narrow signal goes with the calling frequency. A session that QSY moves keeps the signal it has, whatever the
   other frequency permits, so the operator lists only channels where it is right.
+  *Changed in 0170: on 30 m it is narrow.*
 - After a DATAC4 burst N30's receiver now and then reports a failed burst (0135). It changes nothing but a count.

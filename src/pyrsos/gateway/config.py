@@ -76,11 +76,9 @@ back (decision 0132): ``radio_mode = "auto"`` takes the radio's data mode, PKTUS
 Hamlib's names, or USB for a model without one. ``"USB"`` is for a sound card on a radio
 that takes sound from it only there, and ``"keep"`` leaves the mode as it is.
 
-``modem.qsy = true`` lets a session move to another frequency (spec 12, decision 0133);
-it is off unless the operator turns it on. ``modem.qsy_ranges``, a list of ``[low, high]``
-in Hz, says where another station may ask this one to move: the whole signal must fit in
-one range, and the calling frequency must be in the same one. Without ranges, only the
-moves that this station's operator asks for are made.
+A session can move to another frequency when one of the operators asks and the other
+goes along (spec 12, decision 0170). ``modem.qsy = false`` turns this off.
+``modem.qsy_ranges``, which older files have, no longer has an effect.
 
 Relative paths are taken from the directory of the station file. On Windows, a path
 that starts with / but names no drive is taken on the station file's drive, as
@@ -147,8 +145,7 @@ class ModemConfig:
     kind: str = "none"
     accept_calls: bool = False
     radio_mode: str = "auto"  # what the operator's choice of a frequency sets
-    qsy: bool = False  # sessions may move to another frequency (decision 0133)
-    qsy_ranges: tuple[tuple[int, int], ...] = ()  # where another station may propose, Hz
+    qsy: bool = True  # sessions may move to another frequency (decisions 0133, 0170)
 
 
 @dataclass(frozen=True, slots=True)
@@ -364,10 +361,7 @@ def _modem(r: _Reader, radio: RadioConfig, audio: AudioConfig, limits: LimitsCon
     kind = r.choice("modem", "kind", {"none", "datac"}, "none")
     accept = r.get("modem", "accept_calls", bool, False)
     mode = r.choice("modem", "radio_mode", RADIO_MODES, "auto")
-    qsy = r.get("modem", "qsy", bool, False)
-    ranges = _qsy_ranges(r)
-    if ranges and not qsy:
-        r.problems.append("modem.qsy_ranges has no effect without modem.qsy = true")
+    qsy = r.get("modem", "qsy", bool, True)
     if kind != "none":
         if radio.kind != "rigctld":
             r.problems.append(f'modem.kind "{kind}" needs a radio reached through rigctld')
@@ -380,26 +374,7 @@ def _modem(r: _Reader, radio: RadioConfig, audio: AudioConfig, limits: LimitsCon
                 f"limits.max_key_down_s must be at least {MODEM_KEY_DOWN_S} with a modem: its"
                 " longest transmission would never be sent"
             )
-    return ModemConfig(kind, accept, mode, qsy, ranges)
-
-
-def _qsy_ranges(r: _Reader) -> tuple[tuple[int, int], ...]:
-    given = r.section("modem").get("qsy_ranges", [])
-    if not isinstance(given, list) or not all(map(_is_range, given)):
-        r.problems.append(
-            "modem.qsy_ranges must be a list of [low, high] in Hz, such as [[14110000, 14120000]]"
-        )
-        return ()
-    return tuple((low, high) for low, high in given)
-
-
-def _is_range(value: Any) -> bool:
-    return (
-        isinstance(value, list)
-        and len(value) == 2
-        and all(type(edge) is int for edge in value)
-        and 0 < value[0] < value[1]
-    )
+    return ModemConfig(kind, accept, mode, qsy)
 
 
 def _tuner(r: _Reader, radio: RadioConfig) -> TunerConfig:

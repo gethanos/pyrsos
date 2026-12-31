@@ -53,7 +53,19 @@ Lifecycle of the responder
 
 CONNECTED, QSY_PROPOSE with a new ID: evaluate (below) and remember the ID for
 a later RESUME. Reject: send and cache QSY_REJECT, stay. Accept: the session
-enters ``Phase.QSY``; send and cache QSY_ACCEPT: ACCEPTED.
+enters ``Phase.QSY``; send and cache QSY_ACCEPT: ACCEPTED. The operator has to
+decide: the session enters ``Phase.QSY``, so that its records wait and spend no
+retries, notify, and send nothing: ASKING.
+
+ASKING (decision 0170): a repeated PROPOSE says that the initiator still waits, and
+starts the ask wait again. The operator's answer is cached and goes out at once
+while the initiator listens for it, which is the answer window after its last
+PROPOSE; later than that it would meet the next PROPOSE, so it goes out when that
+one has been heard. Accept: ACCEPTED. Decline: QSY_REJECT reason 4, connected. The
+ask wait ending, or any other frame of the initiator, says that the initiator has
+given up: notify and end connected, with no move, whether or not the operator has
+answered. A PROPOSE of that transaction that comes later still gets QSY_REJECT
+reason 4. A newer transaction is evaluated afresh.
 
 ACCEPTED: the accepted wait runs from the end of the first ACCEPT's job, sent
 or not, for (proposal retries + 1 + COMMIT retries + 1) x the response wait; a
@@ -90,9 +102,14 @@ plan, the operator's permission and the cross-band rule (spec 12.1), else
 reason 1. The initiator proposes only candidates that pass both for itself; the
 responder selects the first that passes both for itself, and if none does,
 rejects with the reason all candidates failed with when it is the same, else
-reason 0. Occupancy (reason 2) and an operator's decision (reason 4) wait for
-station observations and an interface for them; until then nothing counts as
-occupied and a station accepts by these checks alone.
+reason 0. Occupancy (reason 2) waits for station observations; until then nothing
+counts as occupied.
+
+These checks say where a station goes by itself, and only when its operator lets it
+(``Proposed.by_itself``). A station whose operator can be asked (``QsyConfig.asks``)
+asks him about everything else, and goes wherever he says (decisions 0127, 0170).
+Without one it rejects: with the reason of the checks, or with reason 4 when they
+pass but it does not go by itself.
 
 Duplicates and conflicts (spec 12.4)
 ------------------------------------
@@ -197,6 +214,7 @@ class QsyConfig:
     # channel profile -> where it may occupy, absolute Hz (as the transmit controller)
     bands_hz: Mapping[int, tuple[Range, ...]] = field(default_factory=lambda: MappingProxyType({}))
     cross_band: bool = False
+    asks: bool = False  # the operator decides about what the station does not do by itself
     response_wait_ms: int = RESPONSE_WAIT_MS
     proposal_retries: int = 3
     commit_retries: int = 3
@@ -225,6 +243,17 @@ class QsyConfig:
         """Decision 0101 point 6."""
         sends = self.proposal_retries + 1 + self.commit_retries + 1
         return sends * self.response_wait_ms
+
+    @property
+    def answer_window_ms(self) -> int:
+        """Decision 0170: after a PROPOSE, for how long an answer still arrives before
+        the initiator's response wait ends."""
+        return self.response_wait_ms - 2 * self.commit_airtime_ms
+
+    @property
+    def ask_wait_ms(self) -> int:
+        """Decision 0170: without another PROPOSE for this long, the initiator has given up."""
+        return 2 * self.response_wait_ms
 
 
 def check_candidate(
@@ -299,11 +328,21 @@ class Quiesced(Event):
 @dataclass(frozen=True, slots=True)
 class Proposed(Event):
     """A QSY_PROPOSE of the session, with what the responder needs to evaluate it:
-    where the station is now and whether this is its only session (point 16)."""
+    where the station is now, whether this is its only session (point 16) and whether
+    it may go by itself where the checks pass."""
 
     frame: Frame
     dial_hz: int
     sole_session: bool
+    by_itself: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class Decided(Event):
+    """The operator's answer to a proposal (responder): the index of the candidate to
+    go to, or None to stay."""
+
+    index: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -376,6 +415,7 @@ class QsyPhase(enum.Enum):
     QUIESCING = "quiescing"
     PROPOSED = "proposed"
     COMMIT_SENT = "commit_sent"
+    ASKING = "asking"  # responder: the operator has not decided, or his answer waits
     ACCEPTED = "accepted"
     WAIT = "wait"
     RETUNING = "retuning"
@@ -385,7 +425,7 @@ class QsyPhase(enum.Enum):
 
 ACTIVE = frozenset(QsyPhase) - {QsyPhase.IDLE}
 
-_TIMERS = ("quiesce", "wait", "instant", "accepted", "probe", "window")
+_TIMERS = ("quiesce", "wait", "instant", "ask", "accepted", "probe", "window")
 
 
 @dataclass(frozen=True, slots=True)
@@ -399,6 +439,7 @@ class QsyState:
     instant_ms: int | None = None
     window_ms: int = 0  # the confirmation window
     answer: QsyAccept | QsyReject | None = None  # responder: cached for duplicates
+    heard_ms: int = 0  # responder: when the proposal it asks about was last heard
     waiting: bool = False  # responder: the accepted wait has started
     replied: bool = False  # responder: a rendezvous probe has been answered
     probe_id: int = 0  # initiator: rendezvous probes
@@ -650,8 +691,9 @@ class QsyResponder(_Machine):
         if isinstance(event, Proposed | DuplicateReceived) and isinstance(
             event.frame.body, QsyPropose
         ):
-            return self._propose(state, event, event.frame.header, event.frame.body)
+            return self._propose(state, event, event.frame.header, event.frame.body, now_ms)
         handler = {
+            QsyPhase.ASKING: self._asking,
             QsyPhase.ACCEPTED: self._accepted,
             QsyPhase.WAIT: self._wait,
             QsyPhase.RETUNING: self._retuning,
@@ -666,6 +708,7 @@ class QsyResponder(_Machine):
         event: Proposed | DuplicateReceived,
         h: object,
         body: QsyPropose,
+        now_ms: int,
     ) -> Step[QsyState]:
         """Spec 12.4 and decision 0101 point 9."""
         if not isinstance(h, SessionHeader) or h.session_id != state.session_id or h.dir_responder:
@@ -676,22 +719,36 @@ class QsyResponder(_Machine):
                 return Step(
                     state, (self._reject(state, tid, QsyRejectReason.CONFLICTING_DUPLICATE),)
                 )
+            if state.phase is QsyPhase.ASKING:
+                return self._asked_again(replace(state, heard_ms=now_ms), now_ms)
             return Step(state, (self._answer(state),))
         if state.transition_id and _older(tid, state.transition_id):
             return Step(state)
+        if state.phase is QsyPhase.ASKING:  # it gave that one up: this one comes again
+            return self._not_awaited(state, event.frame)
         if state.phase in ACTIVE:
             reject = self._reject(state, tid, QsyRejectReason.ANOTHER_TRANSACTION_ACTIVE)
             return Step(state, (reject,))
         if not isinstance(event, Proposed):  # a duplicate of a proposal never evaluated
             return Step(state)
-        return self._evaluate(state, event, body)
+        return self._evaluate(state, event, body, now_ms)
 
-    def _evaluate(self, state: QsyState, event: Proposed, body: QsyPropose) -> Step[QsyState]:
+    def _evaluate(
+        self, state: QsyState, event: Proposed, body: QsyPropose, now_ms: int
+    ) -> Step[QsyState]:
         tid = body.transition_id
+        seen = replace(state, transition_id=tid, candidates=body.candidates)
         choice: int | QsyRejectReason = QsyRejectReason.LOCAL_RADIO_LIMITATION  # point 16
         if event.sole_session:
             choice = choose(self.cfg, body.candidates, event.dial_hz)
-        seen = replace(state, transition_id=tid, candidates=body.candidates)
+            goes = event.by_itself and not isinstance(choice, QsyRejectReason)
+            if self.cfg.asks and not goes:
+                new = replace(seen, phase=QsyPhase.ASKING, answer=None, heard_ms=now_ms)
+                return Step(
+                    new, (QsyBegins(tid), self._ask_timer(new, now_ms), Notify("qsy_asked"))
+                )
+            if not goes and not isinstance(choice, QsyRejectReason):
+                choice = QsyRejectReason.OPERATOR_DECLINED
         if isinstance(choice, QsyRejectReason):
             reject = QsyReject(tid, int(choice))
             new = replace(seen, answer=reject)
@@ -699,6 +756,48 @@ class QsyResponder(_Machine):
         accept = QsyAccept(tid, choice)
         new = replace(seen, phase=QsyPhase.ACCEPTED, index=choice, answer=accept, waiting=False)
         return Step(new, (QsyBegins(tid), self._answer(new)))
+
+    def _ask_timer(self, state: QsyState, now_ms: int) -> StartTimer:
+        return StartTimer(_timer("ask", state.transition_id), now_ms + self.cfg.ask_wait_ms)
+
+    def _asking(self, state: QsyState, event: Event, now_ms: int) -> Step[QsyState]:
+        if isinstance(event, Decided) and state.answer is None:
+            if event.index is not None and not 0 <= event.index < len(state.candidates):
+                return Step(state)
+            decided = replace(state, answer=self._decision(state, event.index))
+            if now_ms - state.heard_ms <= self.cfg.answer_window_ms:
+                return self._answered(decided, now_ms)
+            return Step(decided)  # it goes out after the next PROPOSE
+        if _fired(event, "ask", state):
+            return self._not_awaited(state)
+        if isinstance(event, FrameReceived) and self._from_initiator(state, event.frame):
+            return self._not_awaited(state, event.frame)
+        return Step(state)
+
+    def _decision(self, state: QsyState, index: int | None) -> QsyAccept | QsyReject:
+        if index is None:
+            return QsyReject(state.transition_id, int(QsyRejectReason.OPERATOR_DECLINED))
+        return QsyAccept(state.transition_id, index)
+
+    def _asked_again(self, state: QsyState, now_ms: int) -> Step[QsyState]:
+        if state.answer is not None:
+            return self._answered(state, now_ms)
+        return Step(state, (self._ask_timer(state, now_ms),))
+
+    def _answered(self, state: QsyState, now_ms: int) -> Step[QsyState]:
+        """The operator's answer goes out."""
+        if isinstance(state.answer, QsyReject):
+            return _finish(state, QsyOutcome.CONNECTED, self._answer(state))
+        assert state.answer is not None
+        cancel = CancelTimer(_timer("ask", state.transition_id))
+        new = replace(state, phase=QsyPhase.ACCEPTED, index=state.answer.index, waiting=False)
+        return Step(new, (cancel, self._answer(new)))
+
+    def _not_awaited(self, state: QsyState, frame: Frame | None = None) -> Step[QsyState]:
+        """The initiator has given up. ``frame``, of the initiator, is handled next."""
+        told = Notify("qsy_unanswered" if state.answer is None else "qsy_too_late")
+        late = replace(state, answer=self._decision(state, None))
+        return _finish(late, QsyOutcome.CONNECTED, told, frame=frame)
 
     def _answer(self, state: QsyState) -> SendFrame:
         answer = state.answer
