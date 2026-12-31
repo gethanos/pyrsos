@@ -106,7 +106,7 @@ Open both pages, press **Connect** on one and write. Things to try, and to repor
 
 ### Other devices
 
-To use the page from a phone or another computer at home: **Status**, **Advanced**, **Other devices**, turn on **Open to the local network**,
+To use the page from a phone or another computer at home: **Status**, **Settings**, **Other devices**, turn on **Open to the local network**,
 name the device and press **Make a token**. Open the address that the page shows on the device, and type the token there once. If the
 address does not open, let TCP port 8080 through the computer's firewall; on Windows, allow Python for private networks when Windows asks.
 

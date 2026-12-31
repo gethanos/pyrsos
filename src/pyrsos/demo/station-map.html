@@ -56,7 +56,7 @@
   <label for="mine">Your locator</label>
   <input id="mine" maxlength="6" placeholder="KN10" spellcheck="false" autocomplete="off">
   <button id="use" type="button">Show the map</button>
-  <p id="why">The map needs to know where you are. This stays in this app and is not sent.</p>
+  <p id="why">This station has no locator yet. Give it once in Status, Settings, or here for this map only.</p>
 </form>
 <div class="map">
   <canvas id="map" role="img" aria-label="Map of the stations heard, with this station in the middle"></canvas>
@@ -79,7 +79,7 @@ const $ = (id) => document.getElementById(id);
 
 const TEXTS = { el: {
   "Your locator": "Ο locator σας", "Show the map": "Εμφάνιση χάρτη", "All": "Όλοι",
-  "The map needs to know where you are. This stays in this app and is not sent.": "Ο χάρτης χρειάζεται τη θέση σας. Μένει σε αυτή την εφαρμογή και δεν εκπέμπεται.",
+  "This station has no locator yet. Give it once in Status, Settings, or here for this map only.": "Ο σταθμός δεν έχει ακόμη locator. Γράψτε τον μία φορά στο Status, Ρυθμίσεις, ή εδώ μόνο για αυτόν τον χάρτη.",
   "This is not a locator, such as KN10 or KN10AB.": "Δεν είναι locator, όπως KN10 ή KN10AB.",
   "No stations heard yet.": "Δεν έχουν ακουστεί ακόμη σταθμοί.",
   "It has not said where it is.": "Δεν έχει πει πού βρίσκεται.",

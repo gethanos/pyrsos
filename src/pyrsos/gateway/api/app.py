@@ -54,7 +54,6 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from pyrsos.apps.im.calling import CALLING
 from pyrsos.apps.im.outbox import OutboxEntry
-from pyrsos.codec import valid_locator
 from pyrsos.codec.callsign import is_canonical
 from pyrsos.codec.clock import Clock
 from pyrsos.codec.constants import QSY_MAX_CANDIDATES
@@ -89,6 +88,7 @@ from pyrsos.gateway.radio.discovery import (
 )
 from pyrsos.gateway.radio.profiles import RadioProfile, load_profiles
 from pyrsos.gateway.sound.cards import card_title
+from pyrsos.gateway.station_setup import InvalidChoice, check_locator
 from pyrsos.gateway.store import Store, StoreFailed
 from pyrsos.gateway.txcontrol import TxDenied
 from pyrsos.transport.runtime import CallProgress, SessionsUnavailable, StationRuntime
@@ -983,9 +983,10 @@ def create_app(gw: Gateway) -> FastAPI:
     @app.post("/api/v1/beacon/place")
     async def say_place(body: PlaceIn, c: Operator) -> dict[str, Any]:
         beacons = gw.beaconing()
-        locator = None if body.locator is None else body.locator.strip().upper() or None
-        if locator is not None and not valid_locator(locator):
-            raise HTTPException(422, "not_a_locator")
+        try:
+            locator = check_locator(body.locator or "")
+        except InvalidChoice:
+            raise HTTPException(422, "not_a_locator") from None
         if beacons.view()["locator"] != locator:
             beacons.say_place(locator)
             log.info("%s sets the station's locator: %s", c.name, locator or "none")

@@ -123,6 +123,7 @@ class ChoicesIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     device: str = Field(min_length=1, max_length=512)
     callsign: str = Field(min_length=1, max_length=12)
+    locator: str = Field(default="", max_length=12)
     ptt: str = Field(min_length=1, max_length=8)
     usb_path: str | None = Field(default=None, max_length=256)
     profile: str | None = Field(default=None, max_length=64)
@@ -193,6 +194,7 @@ class SetupMode:
             self.found(),
             device=body.device,
             callsign=body.callsign,
+            locator=body.locator,
             ptt=body.ptt,
             usb_path=body.usb_path,
             profile=body.profile,
@@ -503,6 +505,8 @@ def create_setup_app(setup: SetupMode) -> FastAPI:
         if path is None or start is None:
             raise SetupError("this gateway was not started to save a station file")
         async with setup.radio_operation():
+            if c.locator is not None:
+                setup.store.set_locator(c.locator)  # the gateway goes on with this store
             create_station_file(path, station_toml(c, STORE_NAME, setup.port), setup.profiles)
             setup.saved = True  # the setup endpoints close
             log.info("setup: wrote %s; the gateway starts from it", path)

@@ -173,7 +173,7 @@ def test_the_browser_and_the_terminal_write_the_same_file(store: Store, tmp_path
     view = post(http(setup_mode(store)), "check", IC7300_CHOICES).json()
     path = tmp_path / "terminal.toml"
     Wizard(
-        Operator(["1", "1", "", "", "", "SV1TEU", "y", "n"]),
+        Operator(["1", "1", "", "", "", "SV1TEU", "", "y", "n"]),
         hamlib(),
         load_profiles(),
         found,
@@ -221,6 +221,7 @@ def test_a_hardware_handshake_model_through_an_interface_needs_the_rts_statement
         ({"hamlib_model": 3073}, "one of them"),
         ({"profile": None}, "one of them"),
         ({"callsign": "SV1 TEU"}, "Letters, digits"),
+        ({"locator": "KN1"}, "not a locator"),
         ({"ptt": "relay"}, "One of"),
         ({"serial_speed": 12345}, "One of"),
         ({"audio": "usb-9-9"}, "no sound card"),
@@ -457,6 +458,18 @@ def test_save_writes_the_file_shown_and_starts_from_it(store: Store, tmp_path: P
     # The setup endpoints close; nothing more is set up in this run.
     assert post(c, "check", IC7300_CHOICES).json() == {"detail": "setup_finished"}
     assert post(c, "save", SAVE).status_code == 409
+
+
+@pytest.mark.parametrize(("given", "kept"), [(" kn10ab ", "KN10AB"), ("", None)])
+def test_the_locator_given_with_the_callsign_is_the_stations(
+    store: Store, tmp_path: Path, given: str, kept: str | None
+) -> None:
+    # Decision 0171: in the store, where the operator changes it later on the page.
+    c = http(saving(store, tmp_path, Started()))
+    assert post(c, "check", {**IC7300_CHOICES, "locator": given}).status_code == 200
+    assert store.locator() is None  # nothing is kept before the save
+    assert post(c, "save", {**SAVE, "locator": given}).status_code == 200
+    assert store.locator() == kept
 
 
 def test_the_saved_file_keeps_the_port_and_the_interface_statement(

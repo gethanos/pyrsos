@@ -159,7 +159,8 @@ def test_another_device_signs_in_with_a_token_made_here(demo) -> None:  # type: 
         here.click("#statusbutton")
         here.locator("#status[open]").wait_for(timeout=10_000)
         here.click("#statusadvanced summary")
-        # The demo has no levels: the other devices are all there is.
+        # The demo has no levels.
+        here.click("#devicestab")
         assert here.is_hidden("#levelstab") and here.is_hidden("#networkrow")
         assert "this computer only" in here.inner_text("#networktext")
         here.fill("#devicename", "phone")
@@ -1020,10 +1021,14 @@ def test_the_operator_is_asked_about_a_qsy(demo) -> None:  # type: ignore[no-unt
         event("qsy_unanswered")
         state.get_by_text("asked for a QSY and got no answer").wait_for(timeout=10_000)
         # The station's own switch, off until the operator turns it on.
+        a.click("#statusbutton")
+        a.click("#statusadvanced summary")
+        a.locator("#moving").wait_for(timeout=10_000)
         assert not a.is_checked("#movesbyitself")
         a.click("#moving")
-        a.wait_for_function("document.getElementById('movesbyitself').checked")
+        a.locator("#movesbyitself:checked").wait_for(state="attached", timeout=10_000)
         assert moves["by_itself"] is True
+        a.click("#statusclose")
         # Who opened the session is told that the frequency is another's too.
         view.update(can_move=True, responder=False)
         event("closed")
@@ -1038,7 +1043,7 @@ def test_the_operator_is_asked_about_a_qsy(demo) -> None:  # type: ignore[no-unt
 def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: ignore[no-untyped-def]
     # Decision 0132, with the answers of a gateway on a real radio in place of the demo's.
     # The page is the gateway's, and Pyrsos-IM an area of its own on it; nothing about
-    # levels is asked, and the sliders are under Advanced in the gateway's Status.
+    # levels is asked, and the sliders are under Settings in the gateway's Status.
     port, _ = demo
     radio: dict[str, Any] = {
         "kind": "rigctld",
@@ -1145,25 +1150,49 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
             timeout=10_000
         )
 
-        # Where the station is, which the beacons say (decision 0171).
-        place = a.locator("#locator")
-        sync_api.expect(place).to_have_value("KN10")  # the demo's
-        place.fill("nowhere")
-        place.press("Enter")
-        a.locator("#locatorerror", has_text="This is not a locator").wait_for(timeout=10_000)
-        place.fill("kn10ab")
-        place.blur()
-        sync_api.expect(place).to_have_value("KN10AB")
-        assert a.inner_text("#locatorerror") == ""
-        place.fill("KN10")
-        place.press("Enter")
-
         a.click("#statusbutton")
         a.locator("#status[open]").wait_for(timeout=10_000)
         assert "Transmit level\nLow, not checked yet" in a.inner_text("#statuslist")
         assert "Receive level\nSet" in a.inner_text("#statuslist")
-        assert not a.is_visible("#transmitlevel")  # Advanced is closed
+        assert not a.is_visible("#transmitlevel")  # Settings is closed
         a.click("#statusadvanced summary")
+        # Where the station is, which the beacons say (decision 0171).
+        assert a.inner_text("#stationcall") == "DEMO1"
+        place = a.locator("#locator")
+        sync_api.expect(place).to_have_value("KN10")  # the demo's
+        place.fill("nowhere")
+        place.press("Enter")
+        a.locator("#stationerror", has_text="This is not a locator").wait_for(timeout=10_000)
+        place.fill("kn10ab")
+        place.blur()
+        sync_api.expect(place).to_have_value("KN10AB")
+        assert a.inner_text("#stationerror") == ""
+        # From the browser's position, as exactly as the browser knows it.
+        origin = f"http://127.0.0.1:{port}"
+        a.context.grant_permissions(["geolocation"], origin=origin)
+        for metres, locator, says in (
+            (40, "KN10LP", "Found to within 1 km"),
+            (20_000, "KN10", "Found to within 20 km"),
+        ):
+            here = {"latitude": 40.64, "longitude": 22.94, "accuracy": metres}
+            a.context.set_geolocation(here)
+            a.click("#findplace")
+            a.locator("#placetext", has_text=says).wait_for(timeout=10_000)
+            sync_api.expect(place).to_have_value(locator)
+        a.context.set_geolocation({**here, "accuracy": 300_000})
+        a.click("#findplace")
+        a.locator("#placetext", has_text="too rough").wait_for(timeout=10_000)
+        sync_api.expect(place).to_have_value("KN10")
+        a.context.clear_permissions()
+        a.click("#findplace")
+        a.locator("#placetext", has_text="Type your locator").wait_for(timeout=10_000)
+        for lat, lon, whole in ((41.714775, -72.727260, "FN31pr"), (-33.86, 151.21, "QF56od")):
+            assert a.evaluate(f"locatorOf({lat}, {lon}, 6)") == whole.upper()
+        assert a.evaluate("locatorOf(90, 180, 6)") == "RR99XX"
+        place.fill("KN10")
+        place.press("Enter")
+
+        a.click("#levelstab")
         a.fill("#receive", "70")
         a.locator("#receiveauto:not(:checked)").wait_for(timeout=10_000)
         assert posted[-1] == {"receive": 70}

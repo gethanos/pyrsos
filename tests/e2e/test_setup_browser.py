@@ -34,6 +34,8 @@ import pytest
 
 from pyrsos.gateway.network import own_addresses
 from pyrsos.gateway.radio.discovery import Discovery
+from pyrsos.gateway.station_setup import STORE_NAME
+from pyrsos.gateway.store import Store
 from tests.e2e.test_ui_browser import launch, sync_api
 from tests.hamlib import needs_hamlib
 from tests.radio_emulator import KenwoodRadio
@@ -63,6 +65,7 @@ def another_device_comes_in(browser: Any, page: Any) -> None:
     page.click("#statusbutton")
     page.locator("#status[open]").wait_for(timeout=10_000)
     page.click("#statusadvanced summary")
+    page.click("#devicestab")
     page.check("#network")
     page.locator("#networktext", has_text="On the other device open http://").wait_for(
         timeout=20_000
@@ -126,6 +129,7 @@ def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
                 ts480.wait_for(state="attached", timeout=10_000)
                 page.select_option("#found", label=ts480.inner_text())
                 page.fill("#callsign", "sv1teu")
+                page.fill("#setuplocator", "kn10")
 
                 # Nothing opens the port before the statement: an interface's
                 # lines may key the radio, whatever its PTT method.
@@ -228,6 +232,8 @@ def test_a_station_is_set_up_in_the_browser_and_runs(tmp_path: Path) -> None:
             assert saved.strip() == shown.strip()
             gateway.send_signal(signal.SIGTERM)
             assert gateway.wait(15) == 0
+            with Store(path.parent / STORE_NAME) as store:
+                assert store.locator() == "KN10"
         finally:
             if gateway.poll() is None:
                 gateway.kill()

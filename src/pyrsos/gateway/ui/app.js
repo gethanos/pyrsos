@@ -76,7 +76,7 @@ const state = {
   away: false, // a session is on another frequency than the station's own
   moves: new Map(), // session -> what became of its last change of frequency
   pausedByOperator: false,
-  advanced: "level", // what Status, Advanced shows: this or "device"
+  advanced: "station", // what Status, Settings shows: this, "level" or "device"
   pausing: false, // asked, and the transmission under way is not over yet
   mode: "station", // or "setup", while the gateway has no station file
 };
@@ -390,8 +390,8 @@ async function showStatus() {
   renderMovedCard(r.audio_moved, s.you.role === "operator");
   $("checkactions").hidden = $("levelstab").hidden = !levels || s.you.role !== "operator";
   $("statusadvanced").hidden = s.you.role !== "operator";
-  showAdvanced(levels ? state.advanced : "device");
-  if (s.you.role === "operator") await showDevices();
+  showAdvanced(state.advanced === "level" && !levels ? "station" : state.advanced);
+  if (s.you.role === "operator") await Promise.all([loadStation(), showDevices()]);
   if (levels) renderLevels(levels);
   $("statuslist").replaceChildren(
     ...rows.flatMap(([term, text]) => {
@@ -424,9 +424,9 @@ async function endPyrsos() {
   $("ended").hidden = false;
 }
 
-// Advanced shows one thing at a time.
+// Settings shows one thing at a time.
 function showAdvanced(tab) {
-  for (const name of ["level", "device"]) {
+  for (const name of ["station", "level", "device"]) {
     $(name + "advanced").hidden = name !== tab;
     $(name + "stab").setAttribute("aria-pressed", name === tab);
   }
@@ -867,7 +867,7 @@ async function reloadAll(status) {
   // The band is the station's, whatever area is looked at; without a radio there is none.
   $("bandbar").hidden = s.radio !== "rigctld" || !s.modem;
   $("helpradio").hidden = $("bandbar").hidden;
-  await Promise.all([loadStations(), loadSessions(), loadMessages(), $("bandbar").hidden ? null : loadBand(), loadApps(), loadMoves()]);
+  await Promise.all([loadStations(), loadSessions(), loadMessages(), $("bandbar").hidden ? null : loadBand(), loadApps()]);
 }
 
 async function loadStations() {
@@ -887,7 +887,6 @@ async function loadStations() {
 function renderBeacon(beacon) {
   $("beaconing").hidden = state.role !== "operator";
   $("beacons").checked = beacon.on;
-  if (document.activeElement !== $("locator")) $("locator").value = beacon.locator || "";
   const minutes = beacon.next_s === null ? null : Math.round(beacon.next_s / 60);
   const lately = beacon.last !== null && Date.now() / 1000 - beacon.last < 86400;
   $("beacontext").textContent = !beacon.on ? t("The radio sends a short beacon by itself now and then.") : [
@@ -906,12 +905,60 @@ function clockTime(utcS) {
   return new Date(utcS * 1000).toLocaleTimeString(LANGUAGE, { hour: "2-digit", minute: "2-digit", hour12: false });
 }
 
+// The Maidenhead locator of a place, with 4 or 6 characters.
+function locatorOf(latitude, longitude, length) {
+  let lon = Math.min(longitude + 180, 359.999999), lat = Math.min(latitude + 90, 179.999999), text = "";
+  for (const [wide, high, first] of [[20, 10, "A"], [2, 1, "0"], [1 / 12, 1 / 24, "A"]].slice(0, length / 2)) {
+    for (const [value, step] of [[lon, wide], [lat, high]]) {
+      text += String.fromCharCode(first.charCodeAt(0) + Math.floor(value / step));
+    }
+    lon %= wide;
+    lat %= high;
+  }
+  return text;
+}
+
+// Fills a locator in from where the browser says that this device is. The browser asks the
+// user first. Without a receiver for GPS it asks a service on the internet, and may be far
+// off: then the locator is shorter, or stays for the user to type.
+function findPlace(input, text, filled) {
+  text.textContent = t("Looking for your position…");
+  navigator.geolocation.getCurrentPosition(({ coords }) => {
+    const km = Math.ceil(coords.accuracy / 1000);
+    if (km > 100) {
+      text.textContent = t("The position found is too rough. Type your locator.");
+      return;
+    }
+    input.value = locatorOf(coords.latitude, coords.longitude, km > 5 ? 4 : 6);
+    text.textContent = t("Found to within {km} km. Correct it if it is wrong.", { km });
+    filled();
+  }, (error) => {
+    text.textContent = error.code === error.PERMISSION_DENIED
+      ? t("The browser may not give your position. Type your locator.")
+      : t("The browser did not find your position, which may need the internet. Type your locator.");
+  }, { timeout: 20000 });
+}
+
+const PLACE_USE = t("Optional. Your beacons say it, so that others see you on their map.");
+
+// The station's own settings, whatever the operator uses it for: under Status.
+async function loadStation() {
+  $("stationcall").textContent = state.callsign;
+  $("stationerror").textContent = "";
+  const [beacon] = await Promise.all([api("GET", "/api/v1/beacon").catch(() => null), loadMoves()]);
+  const there = !!beacon && beacon.status === 200; // without a modem there are no beacons
+  for (const part of document.querySelectorAll("#stationadvanced .placerow")) part.hidden = !there;
+  if (!there || document.activeElement === $("locator")) return;
+  $("locator").value = beacon.data.locator || "";
+  $("placetext").textContent = PLACE_USE;
+}
+
 async function sayPlace() {
   const result = await api("POST", "/api/v1/beacon/place", { locator: $("locator").value.trim() || null }).catch(() => null);
   const ok = result && result.status === 200;
-  $("locatorerror").textContent = ok ? "" : !result ? t("The gateway did not answer.")
+  $("stationerror").textContent = ok ? "" : !result ? t("The gateway did not answer.")
     : result.data.detail === "not_a_locator" ? t("This is not a locator, such as KN10 or KN10AB.") : detail(result);
-  if (ok) renderBeacon(result.data);
+  if (ok) $("locator").value = result.data.locator || "";
 }
 
 async function loadBeacon() {
@@ -1529,7 +1576,7 @@ async function loadMoves() {
 
 async function chooseMoves() {
   const result = await api("POST", "/api/v1/moves", { by_itself: $("movesbyitself").checked }).catch(() => null);
-  $("answeringerror").textContent = result && result.status === 200 ? "" : result ? detail(result) : t("The gateway did not answer.");
+  $("stationerror").textContent = result && result.status === 200 ? "" : result ? detail(result) : t("The gateway did not answer.");
   await loadMoves();
 }
 
@@ -1970,6 +2017,7 @@ function collect(extra) {
   const body = {
     device: chosenPort(),
     callsign: $("callsign").value.trim(),
+    locator: $("setuplocator").value.trim(),
     ptt: $("ptt").value,
     confirmations: {},
   };
@@ -2327,7 +2375,15 @@ document.addEventListener("DOMContentLoaded", () => {
   $("automatic").addEventListener("change", () => chooseAnswering({ automatic: $("automatic").checked }));
   $("beacons").addEventListener("change", chooseBeacons);
   $("movesbyitself").addEventListener("change", chooseMoves);
-  $("locator").addEventListener("change", sayPlace);
+  $("locator").addEventListener("change", () => {
+    $("placetext").textContent = PLACE_USE;
+    sayPlace();
+  });
+  // A browser gives a position only over https or on the gateway's own computer.
+  const finds = window.isSecureContext && "geolocation" in navigator;
+  $("findplace").hidden = $("setupfind").hidden = !finds;
+  $("findplace").addEventListener("click", () => findPlace($("locator"), $("placetext"), sayPlace));
+  $("setupfind").addEventListener("click", () => findPlace($("setuplocator"), $("setupplacetext"), changed));
   $("ring").addEventListener("change", () => {
     if ($("ring").checked) tones(); // what it will sound like
     chooseAnswering({ ring: $("ring").checked });
@@ -2336,6 +2392,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("moveform").addEventListener("submit", (event) => submitMove(event, sessionWith(state.peer), $("movekhz")));
   $("movecancel").addEventListener("click", () => { $("moveform").hidden = true; renderMove(); });
   $("statusadvanced").addEventListener("toggle", watchLevels);
+  $("stationstab").addEventListener("click", () => chooseAdvanced("station"));
   $("levelstab").addEventListener("click", () => chooseAdvanced("level"));
   $("newerbutton").addEventListener("click", lookForNewer);
   $("newerdaily").addEventListener("change", lookDaily);
@@ -2380,7 +2437,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }, 3600000);
   $("setupform").addEventListener("submit", setUp);
   for (const id of ["radio", "port"]) $(id).addEventListener("change", radioChanged);
-  for (const id of ["callsign", "device", "radioport", "ptt", "rate", "card"]) {
+  for (const id of ["callsign", "setuplocator", "device", "radioport", "ptt", "rate", "card"]) {
     $(id).addEventListener("input", changed);
   }
   $("found").addEventListener("change", modelChanged);

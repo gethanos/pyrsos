@@ -23,7 +23,9 @@ something he knows and Pyrsos does not.
    may go to any frequency: there are no band limits.
 3. **A switch lets the station go along by itself,** *Go along with a QSY inside the band*. It is off until he turns it on, and holds over a
    restart. By itself the station goes only inside the band it is on, with the whole signal. A QSY to another band is always
-   his decision. The bands are taken as wide as they are anywhere (`gateway/moves.py`), since they only say when he is asked.
+   his decision.
+   *Moved since in 0171: the switch is in Status, Settings, Station.*
+   The bands are taken as wide as they are anywhere (`gateway/moves.py`), since they only say when he is asked.
 4. **Without an answer both stay where they are.** The initiator proposes up to four times, 15 s apart, so he has about a minute. *Stay* is
    sent as reason 4 of QSY\_REJECT.
 5. **While he is asked, nothing is agreed.** The session's records wait and spend no retries, and a tune does not wait. His answer goes out while the

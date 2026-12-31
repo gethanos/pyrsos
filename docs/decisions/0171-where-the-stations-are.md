@@ -12,9 +12,13 @@ a session, so one that shows who can be heard, and where, could not be made.
 
 ## Decisions
 
-1. **The operator may give his locator,** under the switch for the beacons. It is empty until he does. The station's beacons then say it, and nothing
+1. **The operator may give his locator,** next to his callsign when he sets up the station, in the browser or in a terminal (`--locator`), and later in *Status*, *Settings*,
+   *Station*. It is the station's and not Pyrsos-IM's, so it is not on the front page. It is optional. The button with the pin beside the field fills it in from the position that the browser gives, when he presses it and
+   lets the browser. Without a GPS receiver the browser asks a service on the internet, so the field can always be typed in. A position known to within 5 km gives 6 characters, to within
+   100 km gives 4, and a rougher one none. Browsers give it only over HTTPS or on the gateway's own computer; elsewhere the button is not shown. The station's beacons then say it, and nothing
    else of the station does. It has 4 to 10 characters, as he writes it: 4 name a square of about 100 by 200 km, 6 one of 5 by 10 km. The choice holds over a
    restart, and an empty field takes it out of the next beacon.
+   The switch for a QSY inside the band (0170) is there as well. *Settings* is the name of what was *Advanced* in *Status*.
 2. **A beacon with a locator is longer:** 35 or 37 bytes in place of 29 for a callsign of six characters. On Pyrsos-DATAC it goes in 2.5 s in place of 1.4 s, about every 13
    minutes.
 3. **The gateway keeps the locator of each station it hears,** for as long as it lists the station, from its last beacon. A beacon without one takes it
