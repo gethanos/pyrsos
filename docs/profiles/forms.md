@@ -31,7 +31,7 @@ A value is text and may have line feeds (U+000A), and no other control or format
 | Choice | Letters |
 | --- | --- |
 | Precedence | `e` emergency, a life is in danger; `p` priority, urgent; `w` welfare, how somebody is; `r` routine |
-| Power from | empty: not said, `m` mains, `b` battery, `g` generator, `s` sun |
+| Power from | empty: not said, `m` mains, `b` battery, `g` generator, `s` solar |
 | Electricity, water | `u` not known, `y` working, `p` partly, `n` not working |
 | Roads | `u` not known, `o` open, `r` with difficulty, `c` closed |
 | Status | `s` seen, `a` agreed, `u` under way, `d` done, `n` not possible, `x` withdrawn |
