@@ -9,29 +9,42 @@ Status: registered (decision 0173). Forms that two stations send to each other. 
 
 | Part | Value |
 | --- | --- |
-| Number of the form | 8 hexadecimal digits in lower case, chosen at random when it is filled in |
+| Identity | 8 hexadecimal digits in lower case, chosen at random when the form is filled in |
 | Code | Which form it is: a letter from `A` to `Z`, and perhaps a second one or a digit |
+| Exercise | `x` if the form is part of an exercise, else empty |
+| Station of origin | The callsign of the station that filled it in, or empty if it is the one that sends the record |
+| Number | The station of origin counts its forms from 1, 1 to 9 digits |
+| Time | When it was filled in, in UTC Unix seconds, by the clock of the station of origin |
+| About | The identity of another form that this one is about, or empty |
 | Values | What was filled in, one part for each field, in the order of the form. An empty field is an empty part |
 
 A value is text and may have line feeds (U+000A), and no other control or format character. In a field with a choice it is the letter of the choice.
 
 | Code | Form | Fields |
 | --- | --- | --- |
-| `M` | Message | Precedence, addressed to, signed by, subject, text |
-| `C` | Check-in | Name, place, operators, power from, remarks |
+| `M` | Message | Precedence, addressed to, signed by, place, subject, text |
+| `C` | Check-in | Name, place, operators, power from, can offer, remarks |
 | `S` | Situation report | Place, observed at (UTC), situation, people who need help, electricity, water, roads, needed |
 | `R` | Request | Precedence, what is needed, how much, deliver to, needed by, contact, remarks |
+| `A` | Answer to the form it is about | Status, text |
 
 | Choice | Letters |
 | --- | --- |
-| Precedence | `r` routine, `p` priority, `e` emergency, `x` exercise |
+| Precedence | `e` emergency, a life is in danger; `p` priority, urgent; `w` welfare, how somebody is; `r` routine |
 | Power from | empty: not said, `m` mains, `b` battery, `g` generator, `s` sun |
-| Electricity, water, roads | `u` not known, `y` working, `p` partly, `n` not working |
+| Electricity, water | `u` not known, `y` working, `p` partly, `n` not working |
+| Roads | `u` not known, `o` open, `r` with difficulty, `c` closed |
+| Status | `s` seen, `a` agreed, `u` under way, `d` done, `n` not possible, `x` withdrawn |
 
-Example, with `|` for U+001F: `5be1070a|C|Maria|Village school|2|b|`, a check-in without remarks.
+Example, with `|` for U+001F: `5be1070a|C|x||12|1798799400||Maria|Village school|2|b||`, a check-in of an exercise, without an offer and without remarks.
 
-**What a receiver does.** It ignores a record that is not a form as above, and one with the number of a form that it has from the same station, since a form may come
-twice. It shows a letter that is no choice as it came, and the values of a form or a field that it does not know without a name. So a later release can have more
-forms, and more fields at the end of a form, with the same version.
+**What a receiver does.** It ignores a record that is not a form as above, and one whose identity and station of origin are those of a form that it has: a form may come
+twice, or by another station too. It shows which forms belong to an exercise. It shows a letter that is no choice as it came, and the values of a form or a field that it does
+not know without a name. So a later release can have more forms, and more fields at the end of a form, with the same version.
+
+**Passing on.** A station that sends a form of another one leaves everything in it as it is and names the station of origin. Nothing proves who that was: the
+receiver shows the station that passed it on as well.
+
+**An accepted record is not an answer.** It says that the other gateway has the form. That somebody saw it, agrees or has done something is said by an answer.
 
 **Implementation:** [`forms.html`](../../apps/forms.html), AGPL-3.0-or-later.

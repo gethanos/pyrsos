@@ -7,7 +7,7 @@ The other station needs the same app, turned on, and both need Pyrsos 0.5.0 or n
 | App | What it does |
 | --- | --- |
 | [Four in a row](four-in-a-row.html) | A game between two stations. A move is a few bytes. It goes on after the app or the session was closed, and a move that was lost can be sent again |
-| [Forms](forms.html) | Messages, check-ins, situation reports and requests, filled in and sent as short text. Each station reads them in its own language, keeps them and can save them as files. It needs a version of Pyrsos after 0.5.0 |
+| [Forms](forms.html) | Messages, check-ins, situation reports, requests and answers to them, for emergency nets and exercises. A form goes as short text, each station reads it in its own language, keeps it, can pass it on and can save it as a file. Forms of an exercise are marked. It needs a version of Pyrsos after 0.5.0 |
 | [Weather report](../src/pyrsos/demo/weather-report.html) | Two stations exchange weather reports. It is in the demo from the start |
 
 On the page of a file, the button *Download raw file* at the top right saves it.

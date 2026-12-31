@@ -46,12 +46,15 @@
   button:disabled { opacity: .5; cursor: default; }
   label { display: block; margin: 0 0 12px; font-size: 14px; color: var(--muted); }
   input, select, textarea { display: block; width: 100%; margin-top: 4px; font: inherit; font-size: 16px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+  .check { display: flex; align-items: center; gap: 10px; }
+  .check input { width: 20px; height: 20px; margin: 0; }
   textarea { min-height: 110px; resize: vertical; }
   #to { text-transform: uppercase; }
   ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
   li button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 11px 2px; font-weight: 400; overflow-wrap: anywhere; }
   li button:hover, li button:focus-visible { background: var(--field); outline: none; }
   li .small { display: block; }
+  .exercise { color: var(--good); font-weight: 600; }
   li .urgent { color: var(--bad); font-weight: 600; }
   li .new { color: var(--accent); font-weight: 600; }
   dl { margin: 0; }
@@ -69,7 +72,9 @@
 </section>
 <section id="edit" hidden>
   <h1 id="editname"></h1>
+  <p class="small" id="aboutwhat"></p>
   <form id="fields"></form>
+  <label class="check"><input id="exercise" type="checkbox"> <span data-t>This is an exercise</span></label>
   <label><span data-t>To the station</span><input id="to" list="known" maxlength="12" autocomplete="off" spellcheck="false"><datalist id="known"></datalist></label>
   <p class="small" id="cost" role="status"></p>
   <div class="row">
@@ -80,12 +85,15 @@
 </section>
 <section id="show" hidden>
   <h1 id="showname"></h1>
+  <p class="exercise" id="isexercise" data-t hidden>EXERCISE</p>
   <p class="small" id="who"></p>
   <dl id="values"></dl>
   <p class="small" id="state" role="status"></p>
   <div class="row">
     <button class="strong" id="again" type="button" data-t>Send again</button>
     <button id="cancel" type="button" data-t>Cancel sending</button>
+    <button class="strong" id="answer" type="button" data-t>Answer</button>
+    <button id="pass" type="button" data-t>Pass on</button>
     <button id="copy" type="button" data-t>Use as a new form</button>
     <button id="file" type="button" data-t>Save as a file</button>
     <button id="delete" type="button" data-t>Delete</button>
@@ -103,7 +111,12 @@ const TEXTS = { el: {
   "Save as a file": "Αποθήκευση σε αρχείο", "Delete": "Διαγραφή", "Really delete": "Οριστική διαγραφή",
   "No forms yet. Choose one above and fill it in.": "Δεν υπάρχουν έντυπα. Επιλέξτε ένα πιο πάνω και συμπληρώστε το.",
   "Message": "Μήνυμα", "Check-in": "Δήλωση παρουσίας", "Situation report": "Αναφορά κατάστασης", "Request": "Αίτημα",
-  "Precedence": "Προτεραιότητα", "Routine": "Κανονική", "Priority": "Υψηλή", "Emergency": "Επείγον", "Exercise": "Άσκηση",
+  "Precedence": "Προτεραιότητα", "Routine": "Κανονική", "Emergency": "Επείγον", "EXERCISE": "ΑΣΚΗΣΗ",
+  "Welfare: how somebody is": "Ενημέρωση: πώς είναι κάποιος", "Priority: urgent": "Υψηλή: βιάζει", "Emergency: a life is in danger": "Επείγον: κινδυνεύει ζωή",
+  "This is an exercise": "Αυτό είναι άσκηση", "Pass on": "Προώθηση", "Answer": "Απάντηση", "Answers": "Απαντήσεις", "About": "Αφορά",
+  "a form that is not here": "έντυπο που δεν υπάρχει εδώ", "Passed on by {station}": "Το προώθησε ο {station}", "Number {n}": "Αριθμός {n}",
+  "Status": "Κατάσταση", "Seen": "Το είδαμε", "Agreed": "Εγκρίθηκε", "Under way": "Σε εξέλιξη", "Done": "Ολοκληρώθηκε", "Not possible": "Δεν είναι δυνατό", "Withdrawn": "Αποσύρθηκε",
+  "Open": "Ανοιχτοί", "With difficulty": "Με δυσκολία", "Closed": "Κλειστοί", "Can offer": "Μπορεί να προσφέρει",
   "Addressed to": "Αποδέκτης", "Signed by": "Υπογραφή", "Subject": "Θέμα", "Text": "Κείμενο",
   "Name": "Όνομα", "Place": "Τοποθεσία", "Operators": "Χειριστές", "Power from": "Τροφοδοσία", "Not said": "Δεν αναφέρεται", "Mains": "Δίκτυο", "Battery": "Μπαταρία",
   "Generator": "Γεννήτρια", "Sun": "Ηλιακή", "Remarks": "Παρατηρήσεις", "Observed at (UTC)": "Ώρα παρατήρησης (UTC)",
@@ -128,32 +141,38 @@ const t = (english, more = {}) => (texts[english] || english).replace(/\{(\w+)\}
 
 // ---- The forms. A field is a name, and what it is: a line, a long text, or a choice, of which
 // only the letter is sent. A new field goes to the end of its form, a new form gets another code.
+const PRECEDENCE = { r: "Routine", w: "Welfare: how somebody is", p: "Priority: urgent", e: "Emergency: a life is in danger" };
 const WORKS = { u: "Not known", y: "Working", p: "Partly", n: "Not working" };
 const FORMS = {
-  M: ["Message", ["Precedence", { r: "Routine", p: "Priority", e: "Emergency", x: "Exercise" }], ["Addressed to"], ["Signed by"], ["Subject"], ["Text", "long"]],
-  C: ["Check-in", ["Name"], ["Place"], ["Operators"], ["Power from", { "": "Not said", m: "Mains", b: "Battery", g: "Generator", s: "Sun" }], ["Remarks", "long"]],
-  S: ["Situation report", ["Place"], ["Observed at (UTC)"], ["Situation", "long"], ["People who need help"], ["Electricity", WORKS], ["Water", WORKS], ["Roads", WORKS], ["Needed", "long"]],
-  R: ["Request", ["Precedence", { r: "Routine", p: "Priority", e: "Emergency", x: "Exercise" }], ["What is needed", "long"], ["How much"], ["Deliver to"], ["Needed by"], ["Contact"], ["Remarks", "long"]],
+  M: ["Message", ["Precedence", PRECEDENCE], ["Addressed to"], ["Signed by"], ["Place"], ["Subject"], ["Text", "long"]],
+  C: ["Check-in", ["Name"], ["Place"], ["Operators"], ["Power from", { "": "Not said", m: "Mains", b: "Battery", g: "Generator", s: "Sun" }], ["Can offer"], ["Remarks", "long"]],
+  S: ["Situation report", ["Place"], ["Observed at (UTC)"], ["Situation", "long"], ["People who need help"], ["Electricity", WORKS], ["Water", WORKS], ["Roads", { u: "Not known", o: "Open", r: "With difficulty", c: "Closed" }], ["Needed", "long"]],
+  R: ["Request", ["Precedence", PRECEDENCE], ["What is needed", "long"], ["How much"], ["Deliver to"], ["Needed by"], ["Contact"], ["Remarks", "long"]],
+  A: ["Answer", ["Status", { s: "Seen", a: "Agreed", u: "Under way", d: "Done", n: "Not possible", x: "Withdrawn" }], ["Text", "long"]],
 };
-const TITLE = { M: 3, C: 1, S: 0, R: 1 }; // the field that a row of the list shows
+const TITLE = { M: 4, C: 1, S: 0, R: 1 }; // the field that a row of the list shows
 const BYTES = 4000, BETWEEN = "\x1f";
 const nameOf = (code) => (Object.hasOwn(FORMS, code) ? t(FORMS[code][0]) : t("Form {code}, which this release does not know", { code }));
 
+// Behind the number and the code: x for an exercise, the station of origin if it is not the one
+// that sends, its own count of its forms, when it was filled in, and the form that this is about.
 function pack(form) {
-  return new TextEncoder().encode([form.id, form.code, ...form.values].join(BETWEEN));
+  const { id, code, exercise, origin, count, written, about, values } = form;
+  return new TextEncoder().encode([id, code, exercise ? "x" : "", origin === me ? "" : origin, count, written, about, ...values].join(BETWEEN));
 }
 
 // What came is checked like any input; null: not a form.
-function unpack(data) {
+function unpack(data, from) {
   let parts;
   try {
     parts = new TextDecoder("utf-8", { fatal: true }).decode(data).split(BETWEEN);
   } catch {
     return null;
   }
-  const [id, code, ...values] = parts;
-  if (!/^[0-9a-f]{8}$/.test(id) || !/^[A-Z][A-Z0-9]?$/.test(code || "") || values.length > 40) return null;
-  return { id, code, values: values.map(clean) };
+  const [id, code, mark, origin, count, written, about, ...values] = parts;
+  if (!/^[0-9a-f]{8}$/.test(id) || !/^[A-Z][A-Z0-9]?$/.test(code) || !/^x?$/.test(mark) || !/^([A-Z0-9/]{1,12})?$/.test(origin)
+    || !/^[0-9]{1,9}$/.test(count) || !/^[0-9]{1,11}$/.test(written) || !/^([0-9a-f]{8})?$/.test(about) || values.length > 40) return null;
+  return { id, code, exercise: mark === "x", origin: origin || from, count: Number(count), written: Number(written), about, values: values.map(clean) };
 }
 
 // No character that hides something or turns the text around; lines stay.
@@ -194,8 +213,10 @@ addEventListener("message", (event) => {
 });
 
 // ---- The forms that are kept, each under a name of its own in the gateway, the newest first:
-// { item, id, code, values, from or to, time, read, key, state, reason }.
-let forms = [], stations = [], heard = [], open = null, draft = null;
+// { item, id, code, exercise, origin, count, written, about, values, from or to, arrived, read, key,
+// state, reason }.
+let forms = [], stations = [], heard = [], open = null, draft = null, me = "";
+let exercising = false; // what the operator chose for new forms, until the app is closed
 const progress = new Map();
 const random = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, "0")).join("");
 const now = () => Math.floor(Date.now() / 1000);
@@ -236,12 +257,12 @@ async function load(sent) {
 
 async function receive(m) {
   await ready;
-  const got = unpack(m.data);
-  if (got && !forms.some((f) => f.from === m.from && f.id === got.id)) { // it may come twice
+  const got = unpack(m.data, m.from), same = (f) => f.origin === got.origin && f.id === got.id;
+  if (got && !forms.some(same)) { // it may come twice, or by another station too
     const time = m.arrived || now();
-    const form = { ...got, item: itemName(time, got.id), from: m.from, time: m.arrived, read: false };
+    const form = { ...got, item: itemName(time, got.id), from: m.from, arrived: m.arrived, read: false };
     if (!await keep(form)) return; // it comes again when the app is opened next
-    if (!forms.some((f) => f.from === m.from && f.id === got.id)) forms.unshift(form);
+    if (!forms.some(same)) forms.unshift(form);
     render();
   }
   await ask("finished", { record: m.id });
@@ -283,9 +304,33 @@ function render() {
 
 const line = (tag, text, className) => Object.assign(document.createElement(tag), { textContent: text, className: className || "" });
 
+function timeText(seconds) {
+  const time = new Date(seconds * 1000);
+  return seconds && !Number.isNaN(time.getTime()) ? time.toISOString().slice(0, 16).replace("T", " ") + " UTC" : t("time not known");
+}
+
+// When it was filled in, by the clock of the station of origin.
 function when(form) {
-  const time = form.time ? new Date(form.time * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC" : t("time not known");
-  return form.from ? t("From {station}, {time}", { station: form.from, time }) : t("To {station}, {time}", { station: form.to, time });
+  const time = timeText(form.written);
+  return form.from ? t("From {station}, {time}", { station: form.origin, time }) : t("To {station}, {time}", { station: form.to, time });
+}
+
+const titleOf = (form) => (form.values[TITLE[form.code] ?? 0] || "").split("\n")[0].slice(0, 80);
+const named = (form) => nameOf(form.code) + (titleOf(form) && form.code !== "A" ? ": " + titleOf(form) : "");
+
+// What is not in the form itself: what it is about, who passed it on, and the answers to it.
+function around(form) {
+  const about = form.about && forms.find((f) => f.id === form.about);
+  const answers = forms.filter((f) => f.about === form.id && f.code === "A");
+  return [
+    form.about && [t("About"), about ? named(about) : t("a form that is not here")],
+    answers.length && [t("Answers"), answers.map((f) => shown(f).map(([, value]) => value).join(", ") + " (" + f.origin + ", " + timeText(f.written) + ")").join("\n")],
+  ].filter(Boolean);
+}
+
+function details(form) {
+  const by = form.from && form.from !== form.origin ? t("Passed on by {station}", { station: form.from }) : form.to && form.origin !== me ? form.origin : "";
+  return [when(form), t("Number {n}", { n: form.origin + " " + form.count }), by].filter(Boolean).join(". ");
 }
 
 function stateText(form) {
@@ -304,9 +349,9 @@ function renderList() {
   $("forms").replaceChildren(...forms.map((form) => {
     const button = document.createElement("button"), row = document.createElement("li");
     button.type = "button";
-    const title = (form.values[TITLE[form.code] ?? 0] || "").split("\n")[0].slice(0, 80);
+    if (form.exercise) button.append(line("span", t("EXERCISE"), "exercise"), " ");
     if ("MR".includes(form.code) && form.values[0] === "e") button.append(line("span", t("Emergency"), "urgent"), " ");
-    button.append(line("span", nameOf(form.code) + (title ? ": " + title : "")));
+    button.append(line("span", form.code === "A" ? nameOf("A") + ": " + (shown(form)[0] || [""]).at(-1) : named(form)));
     if (form.from && !form.read) button.append(" ", line("span", t("New"), "new"));
     button.append(line("span", when(form) + (form.to ? ". " + stateText(form) : ""), "small"));
     button.addEventListener("click", () => show(form));
@@ -331,8 +376,9 @@ const OVER = ["accepted", "not_sent", "rejected", "delivery_unknown"];
 function renderShow() {
   if (!open) return;
   $("showname").textContent = nameOf(open.code);
-  $("who").textContent = when(open);
-  $("values").replaceChildren(...shown(open).flatMap(([name, value]) => [line("dt", name), line("dd", value)]));
+  $("isexercise").hidden = !open.exercise;
+  $("who").textContent = details(open);
+  $("values").replaceChildren(...[...shown(open), ...around(open)].flatMap(([name, value]) => [line("dt", name), line("dd", value)]));
   const over = OVER.includes(open.state);
   $("state").textContent = open.to ? stateText(open) : "";
   $("state").className = over && open.state !== "accepted" ? "small bad" : "small";
@@ -340,20 +386,29 @@ function renderShow() {
   $("again").disabled = !stations.includes(open.to);
   $("cancel").hidden = !open.to || over;
   $("delete").hidden = !!open.to && !over;
-  $("copy").hidden = !Object.hasOwn(FORMS, open.code);
+  $("copy").hidden = !Object.hasOwn(FORMS, open.code) || open.code === "A";
+  $("pass").hidden = !!open.to && !over;
+  $("answer").hidden = !open.from || open.code === "A";
 }
 
-function edit(code, values = []) {
-  draft = code;
+// ``fixed``: what the new form has from another one: what it is about, or all of it if it is passed on.
+function edit(code, values = [], fixed = {}) {
+  draft = { code, ...fixed };
   $("editname").textContent = nameOf(code);
-  $("fields").replaceChildren(...FORMS[code].slice(1).map(([name, kind], i) => {
+  const fields = Object.hasOwn(FORMS, code) ? FORMS[code].slice(1) : values.map((_, i) => [String(i + 1)]);
+  $("fields").replaceChildren(...fields.map(([name, kind], i) => {
     const label = line("label", t(name));
     const field = document.createElement(typeof kind === "object" ? "select" : kind === "long" ? "textarea" : "input");
     if (typeof kind === "object") field.append(...Object.entries(kind).map(([key, text]) => new Option(t(text), key)));
     if (typeof kind !== "object" || Object.hasOwn(kind, values[i])) field.value = values[i] || "";
+    field.disabled = !!fixed.id; // passed on as it is
     label.append(field);
     return label;
   }));
+  $("exercise").checked = "exercise" in fixed ? fixed.exercise : exercising;
+  $("exercise").disabled = "exercise" in fixed;
+  const about = fixed.about && forms.find((f) => f.id === fixed.about);
+  $("aboutwhat").textContent = fixed.id ? t("Pass on") + ": " + fixed.origin + " " + fixed.count : about ? t("About") + ": " + named(about) : "";
   if (!$("to").value) $("to").value = stations[0] || "";
   view("edit");
   renderKnown();
@@ -362,7 +417,9 @@ function edit(code, values = []) {
 
 function filled() {
   const values = [...$("fields").querySelectorAll("input,select,textarea")].map((field) => clean(field.value).trim());
-  return { code: draft, values };
+  if (draft.id) return { ...draft }; // passed on
+  const count = Math.max(0, ...forms.filter((f) => f.origin === me).map((f) => f.count)) + 1;
+  return { id: random(), origin: me, count, written: now(), about: "", ...draft, exercise: $("exercise").checked, values };
 }
 
 const typed = () => $("to").value.trim().toUpperCase();
@@ -376,7 +433,7 @@ function renderKnown() {
 let pause, asking = 0;
 function reckon() {
   if ($("edit").hidden) return;
-  const to = typed(), size = pack({ id: "00000000", ...filled() }).length, linked = stations.includes(to);
+  const to = typed(), size = pack(filled()).length, linked = stations.includes(to);
   const long = size > BYTES;
   $("send").disabled = !linked || long;
   $("call").hidden = linked || !/^[A-Z0-9/]{3,12}$/.test(to);
@@ -397,6 +454,7 @@ function reckon() {
 }
 
 // ---- The buttons.
+$("exercise").addEventListener("change", () => { exercising = $("exercise").checked; });
 $("fields").addEventListener("input", reckon);
 $("fields").addEventListener("keydown", (event) => { if (event.key === "Enter" && event.target.tagName === "INPUT") event.preventDefault(); });
 $("to").addEventListener("input", reckon);
@@ -405,8 +463,8 @@ $("back").addEventListener("click", () => view("list"));
 $("call").addEventListener("click", () => ask("connect", { to: typed() }));
 $("send").addEventListener("click", async () => {
   $("send").disabled = true;
-  const id = random(), time = now();
-  const form = { ...filled(), id, item: itemName(time, id), to: typed(), time };
+  const form = filled();
+  Object.assign(form, { item: itemName(now(), form.id), to: typed() });
   forms.unshift(form);
   if (await send(form)) {
     show(form);
@@ -423,10 +481,19 @@ $("copy").addEventListener("click", () => {
   if (open.to) $("to").value = open.to;
   if (Object.hasOwn(FORMS, open.code)) edit(open.code, open.values);
 });
+$("pass").addEventListener("click", () => {
+  const { id, code, exercise, origin, count, written, about, values } = open;
+  $("to").value = "";
+  edit(code, values, { id, code, exercise, origin, count, written, about, values });
+});
+$("answer").addEventListener("click", () => {
+  $("to").value = open.from;
+  edit("A", [], { about: open.id, exercise: open.exercise });
+});
 $("file").addEventListener("click", () => {
-  const text = [nameOf(open.code), when(open), "", ...shown(open).flatMap(([name, value]) => [name + ":", value, ""])].join("\r\n");
-  const day = open.time ? new Date(open.time * 1000).toISOString().slice(0, 10) + " " : "";
-  ask("file", { name: day + nameOf(open.code) + " " + (open.from || open.to).replaceAll("/", "-") + ".txt", data: new TextEncoder().encode("\ufeff" + text) });
+  const text = [nameOf(open.code), ...(open.exercise ? [t("EXERCISE")] : []), details(open), "", ...[...shown(open), ...around(open)].flatMap(([name, value]) => [name + ":", value, ""])].join("\r\n");
+  const day = open.written ? timeText(open.written).slice(0, 10) + " " : "";
+  ask("file", { name: day + nameOf(open.code) + " " + open.origin + " " + open.count+ ".txt", data: new TextEncoder().encode("\ufeff" + text) });
 });
 $("delete").addEventListener("click", async () => {
   if ($("delete").textContent !== t("Really delete")) {
@@ -445,12 +512,13 @@ ask("start").then((s) => {
   document.documentElement.lang = TEXTS[s.language] ? s.language : "en";
   for (const one of document.querySelectorAll("[data-t]")) one.textContent = t(one.textContent);
   $("none").textContent = t("No forms yet. Choose one above and fill it in.");
-  $("kinds").replaceChildren(...Object.keys(FORMS).map((code) => {
+  $("kinds").replaceChildren(...Object.keys(FORMS).filter((code) => code !== "A").map((code) => {
     const button = line("button", nameOf(code));
     button.type = "button";
     button.addEventListener("click", () => edit(code));
     return button;
   }));
+  me = s.callsign;
   stations = s.stations;
   heard = s.heard;
   load(s.sent);
