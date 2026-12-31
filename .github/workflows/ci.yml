@@ -201,7 +201,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        os: [ubuntu-24.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -213,7 +213,8 @@ jobs:
           python-version: "3.12"
       - run: uv sync --extra gateway
       - name: The demo's and the gateway's tests
-        run: uv run pytest tests/unit/demo tests/unit/gateway -p no:cacheprovider
+        # On macOS there is the demo only: a station there has no sound cards or radio yet.
+        run: uv run pytest tests/unit/demo ${{ runner.os != 'macOS' && 'tests/unit/gateway' || '' }} -p no:cacheprovider
       - name: The real demo, used as a browser would
         run: uv run python tools/ci/demo_smoke.py
       - name: The one-line setup (tools/try.sh)
@@ -223,7 +224,7 @@ jobs:
           PYRSOS_NO_START: "1"
         run: sh tools/try.sh
       - name: The one-line setup of a station, and the Hamlib it installs (tools/try.sh)
-        if: runner.os != 'Windows'
+        if: runner.os == 'Linux'
         env:
           PYRSOS_DIR: ${{ runner.temp }}/try
           PYRSOS_NO_START: "1"
