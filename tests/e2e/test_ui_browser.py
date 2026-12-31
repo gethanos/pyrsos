@@ -1336,3 +1336,47 @@ def test_missed_calls_are_listed_until_dismissed(demo) -> None:  # type: ignore[
         row.wait_for(state="detached", timeout=10_000)
         assert a.locator("#missed li").count() == 1
         browser.close()
+
+
+def test_the_help_opens_where_the_operator_is(demo) -> None:  # type: ignore[no-untyped-def]
+    """Its topics are a menu beside the text; a phone shows the menu, then a topic (0174)."""
+    port, _ = demo
+    errors: list[str] = []
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        page = browser.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        sign_in(page, port)
+        shown, menu = page.locator("#helptopics h3:visible"), page.locator("#helpmenu")
+        page.click("#helpbutton")
+        assert shown.all_inner_texts() == ["Start here"]
+        # The demo has no radio, so nothing of a band is offered.
+        assert menu.get_by_role("button", name="Band and tuning").count() == 0
+        for name in menu.locator("button:visible").all_inner_texts():
+            menu.get_by_role("button", name=name, exact=True).click()
+            assert shown.all_inner_texts() == [name]
+            assert menu.locator("[aria-current=true]").all_inner_texts() == [name]
+        page.keyboard.press("Escape")
+
+        page.click("#appstab")
+        page.click("#helpbutton")
+        assert shown.all_inner_texts() == ["Apps"] and page.locator("#helpback").is_hidden()
+        page.click("#helpclose")
+
+        def with_a_radio(route: Any) -> None:
+            answer = route.fetch()
+            route.fulfill(json={**answer.json(), "radio": "rigctld"})
+
+        page.route("**/api/v1/status", with_a_radio)
+        page.set_viewport_size({"width": 390, "height": 780})
+        page.reload()
+        page.locator("#bandbar").wait_for(timeout=10_000)
+        page.click("#helpbutton")
+        assert menu.is_visible() and shown.count() == 0
+        menu.get_by_role("button", name="Band and tuning").click()
+        assert shown.all_inner_texts() == ["Band and tuning"] and menu.is_hidden()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.click("#helpback")
+        assert menu.is_visible() and shown.count() == 0
+        browser.close()
+    assert errors == []

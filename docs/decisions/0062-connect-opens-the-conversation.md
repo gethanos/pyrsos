@@ -24,6 +24,7 @@
    Delivered, the receiver's ACCEPTED after it has stored the message ("the other station has
    stored it"), and a sign-out that sends nothing to the gateway ("signing out closes this page
    only"). Changing any of these without the help fails the test.
+   *Changed since in 0174: the panel is a menu of topics.*
 5. **Unchanged:** "Delivered" keeps its meaning, the other station's gateway has stored the
    message (decision 0039); it never claims a person has read it.
 6. **Evidence.** In a browser: Connect on a heard station opens its conversation with the cursor

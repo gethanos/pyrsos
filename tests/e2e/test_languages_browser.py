@@ -33,8 +33,13 @@ def test_two_stations_talk_in_greek(demo) -> None:  # type: ignore[no-untyped-de
         said.wait_for(timeout=10_000)
         assert said.inner_text() == "Καλημέρα <b>σας</b> {peer}"  # another's words stay as they are
         a.click("#helpbutton")
-        text = a.locator("#help").inner_text()
+        assert a.locator("#helptopics h3:visible").inner_text() == "Μηνύματα"  # a talk is open
+        text = ""
+        for topic in a.locator("#helpmenu button:visible").all():
+            topic.click()
+            text += a.locator("#help").inner_text()
         assert "Αναπάντητες κλήσεις" in text and "<i>" not in text
+        assert not re.search(r"\b(the|station|when|not|is|to)\b", text)
         assert a.locator("#help p i").count() > 10  # the names of the buttons stand out
         a.click("#helpclose")
         a.click("#statusbutton")

@@ -388,44 +388,101 @@
   </p>
 </dialog>
 <dialog class="help" id="help" aria-labelledby="helptitle">
-  <header><h2 id="helptitle">How this works</h2><button class="link" id="helpclose" type="button">Close</button></header>
-  <h3>Stations</h3>
-  <p>A station appears under <i>Stations</i> when this station hears it. The dot is bright when it was heard recently. <i>Connect</i> opens a session with it and opens its conversation; <i>Close</i> ends the session.</p>
-  <dl>
-    <dt>Heard</dt><dd>When a frame from it last arrived here. Hearing a station does not mean it hears you.</dd>
-    <dt>Two-way contact</dt><dd>When a session with it was set up, or when it last answered something this station sent. Only an answer counts: it shows the other station hears you.</dd>
-    <dt>SNR</dt><dd>The signal-to-noise ratio the modem measured on its last frame, and how old that measurement is. Over ten minutes old it is marked stale; with no measurement it says unknown.</dd>
-  </dl>
-  <h3>Calls</h3>
-  <p>When a station calls, <i>Accept</i> opens the session and its conversation, and <i>Decline</i> tells the other station no. A call waits for a minute. One that nobody answered is listed under <i>Missed calls</i>. With <i>Answer calls automatically</i>, under the stations, this station accepts calls by itself, also while you are away from it.</p>
-  <h3>Messages</h3>
-  <dl>
-    <dt>Queued</dt><dd>Stored here, waiting to be sent. If there is no session with the station, it waits for one.</dd>
-    <dt>Sending</dt><dd>Handed to the radio side, on its way.</dd>
-    <dt>Waiting to retry</dt><dd>The last attempt did not get through. It is sent again with the same identity, so the other station keeps only one copy.</dd>
-    <dt>Delivered</dt><dd>The other station has stored it. That is all a station can confirm; it does not mean someone has read it yet.</dd>
-    <dt>Not delivered</dt><dd>The other station refused it, it was longer than that station accepts, or it waited longer than a day. The reason is shown with it.</dd>
-  </dl>
-  <div id="helpradio" hidden>
-    <h3>Beacons</h3>
-    <p>With <i>Let other stations see this one</i>, under the stations, your station sends a short beacon by itself, and it appears under <i>Stations</i> at everyone who hears it. The first one goes out within a few minutes. After it at least ten minutes pass between two, and more when many stations are heard. A beacon waits for a clear channel, and none is sent while the station is paused or stopped. The choice stays on until you turn it off, also when the gateway starts again.</p>
-    <h3>Band</h3>
-    <p>Each band has a calling frequency where Pyrsos-IM stations meet. Choosing one sets the radio's dial and its mode for data. To work elsewhere, turn the dial there and press <i>Use the dial's frequency</i>. If the dial is moved, the station pauses, an open session with it. <i>Back to</i> the frequency sets the radio again.</p>
-    <p><i>Tune</i>, for a radio whose antenna tuner Pyrsos can start, tunes on this frequency. The radio transmits a carrier for some seconds, with its own tuning power. A session waits and goes on after it. Pyrsos never tunes by itself.</p>
-    <h3>QSY</h3>
-    <p><i>QSY</i>, in an open conversation, asks the other station to go to another frequency with you, so that the calling frequency stays free. It takes a minute or two. If the two stations don't find each other there, both come back by themselves. When the session ends, your radio returns to the calling frequency. The station that opened the session can ask, and the operator of the other one answers, anywhere he likes. With <i>Go along with a QSY inside the band</i>, under <i>Status</i>, <i>Settings</i>, your station goes by itself, but only inside the band it is on: anything else is still asked.</p>
-    <h3>Levels</h3>
-    <p>The gateway sets how loud it hears the radio. What it sends to the radio starts low. <i>Check the transmit level</i>, under <i>Status</i>, finds the right level for the power your radio is set to.</p>
+  <header><button class="link" id="helpback" type="button">All topics</button><h2 id="helptitle">How this works</h2><button class="link" id="helpclose" type="button">Close</button></header>
+  <nav id="helpmenu" aria-label="Help topics"></nav>
+  <div id="helptopics" tabindex="-1">
+    <section id="help-start" hidden>
+      <h3>Start here</h3>
+      <ol>
+        <li class="radio"><b>Choose a band.</b> The radio goes to its calling frequency, in the mode for data.</li>
+        <li><b>Wait for stations.</b> Stations appear under <i>Stations</i> when this station hears them.</li>
+        <li><b>Connect.</b> Press <i>Connect</i> next to a station, or type a callsign under <i>Call a station</i>. Its conversation opens. When a station calls you, press <i>Accept</i>.</li>
+        <li><b>Write.</b> Your message shows <i>Queued</i>, then <i>Sending</i>, then <i>Delivered</i> once the other station has stored it.</li>
+      </ol>
+      <p>The line under the header has <i>Pyrsos-IM</i>, for messages, and <i>Apps</i>, for other data. A light on one of them says that something new is there. HF is slow: a short message takes seconds, a long one minutes.</p>
+      <p class="muted small" id="helpdemo">This is the demo, running on the Pyrsos simulator: both stations run on this computer, and nothing is transmitted.</p>
+    </section>
+    <section id="help-stations" hidden>
+      <h3>Stations and calls</h3>
+      <p>A station appears under <i>Stations</i> when this station hears it. The dot is bright when it was heard recently. <i>Connect</i> opens a session with it and opens its conversation; <i>Close</i> ends the session.</p>
+      <dl>
+        <dt>Heard</dt><dd>When a frame from it last arrived here. Hearing a station does not mean it hears you.</dd>
+        <dt>Two-way contact</dt><dd>When a session with it was set up, or when it last answered something this station sent. Only an answer counts: it shows the other station hears you.</dd>
+        <dt>SNR</dt><dd>The signal-to-noise ratio the modem measured on its last frame, and how old that measurement is. Over ten minutes old it is marked stale; with no measurement it says unknown.</dd>
+      </dl>
+      <h4>Calls</h4>
+      <p>When a station calls, <i>Accept</i> opens the session and its conversation, and <i>Decline</i> tells the other station no. A call waits for a minute. One that nobody answered is listed under <i>Missed calls</i>. With <i>Answer calls automatically</i>, under the stations, this station accepts calls by itself, also while you are away from it.</p>
+    </section>
+    <section id="help-seen" class="radio" hidden>
+      <h3>Being seen</h3>
+      <h4>Beacons</h4>
+      <p>With <i>Let other stations see this one</i>, under the stations, your station sends a short beacon by itself, and it appears under <i>Stations</i> at everyone who hears it. The first one goes out within a few minutes. After it at least ten minutes pass between two, and more when many stations are heard. A beacon waits for a clear channel, and none is sent while the station is paused or stopped. The choice stays on until you turn it off, also when the gateway starts again.</p>
+      <h4>Your place</h4>
+      <p>Your <i>Locator</i>, under <i>Status</i>, <i>Settings</i>, <i>Station</i>, says where your station is. It goes out in your beacons, so the others see you on their map. It is optional. Four characters name a square of about 100 by 200 km, six one of about 5 by 10 km. The button with the pin finds it for you; without a GPS receiver the browser needs the internet for that.</p>
+    </section>
+    <section id="help-messages" hidden>
+      <h3>Messages</h3>
+      <p>A message you write before a session opens waits for it, for up to a day.</p>
+      <dl>
+        <dt>Queued</dt><dd>Stored here, waiting to be sent. If there is no session with the station, it waits for one.</dd>
+        <dt>Sending</dt><dd>Handed to the radio side, on its way.</dd>
+        <dt>Waiting to retry</dt><dd>The last attempt did not get through. It is sent again with the same identity, so the other station keeps only one copy.</dd>
+        <dt>Delivered</dt><dd>The other station has stored it. That is all a station can confirm; it does not mean someone has read it yet.</dd>
+        <dt>Not delivered</dt><dd>The other station refused it, it was longer than that station accepts, or it waited longer than a day. The reason is shown with it.</dd>
+      </dl>
+    </section>
+    <section id="help-apps" hidden>
+      <h3>Apps</h3>
+      <p>An app exchanges data with a station that has the same app, turned on, while a session with it is open. Press <i>Open</i> next to an app, and connect with the button at the top of it.</p>
+      <h4>The station map</h4>
+      <p>It comes with Pyrsos and is on from the start. It shows the stations whose beacons say where they are, and needs no internet. Press a callsign to put that station in the middle.</p>
+      <h4>Adding an app</h4>
+      <p>An app is one file. Press <i>Add an app from a file</i> and choose it, then turn it on. A newer file of the same app replaces the older one and keeps its data. Add only files from people you trust.</p>
+      <h4>When it is closed</h4>
+      <p>What arrives for it is kept, and its row says how many new messages wait. It works on them when you open it. An app that is off receives nothing.</p>
+      <h4>Time on the air</h4>
+      <p>Each app may transmit for 5 minutes in any hour, so that the frequency stays free for others. What does not fit waits. <i>Allow more</i> gives it 5 minutes more.</p>
+    </section>
+    <section id="help-band" class="radio" hidden>
+      <h3>Band and tuning</h3>
+      <p>Each band has a calling frequency where Pyrsos-IM stations meet. Choosing one sets the radio's dial and its mode for data. To work elsewhere, turn the dial there and press <i>Use the dial's frequency</i>. If the dial is moved, the station pauses, an open session with it. <i>Back to</i> the frequency sets the radio again.</p>
+      <h4>Tune</h4>
+      <p><i>Tune</i>, for a radio whose antenna tuner Pyrsos can start, tunes on this frequency. The radio transmits a carrier for some seconds, with its own tuning power. A session waits and goes on after it. Pyrsos never tunes by itself.</p>
+      <h4>QSY</h4>
+      <p><i>QSY</i>, in an open conversation, asks the other station to go to another frequency with you, so that the calling frequency stays free. It takes a minute or two. If the two stations don't find each other there, both come back by themselves. When the session ends, your radio returns to the calling frequency. The station that opened the session can ask, and the operator of the other one answers, anywhere he likes. With <i>Go along with a QSY inside the band</i>, under <i>Status</i>, <i>Settings</i>, your station goes by itself, but only inside the band it is on: anything else is still asked.</p>
+    </section>
+    <section id="help-safely" hidden>
+      <h3>Transmitting safely</h3>
+      <h4>Pause and Stop</h4>
+      <p><i>Pause</i> lets the transmission under way finish and then sends nothing until you press <i>Continue</i>, for example while you change the antenna. Sessions and messages wait. <i>Stop</i> ends a transmission at once, and nothing is sent until an operator presses <i>Recover</i> in <i>Status</i>, which opens by itself for the operator who pressed Stop.</p>
+      <h4>A busy channel</h4>
+      <p>A station sends only when it hears nothing. If your call waits on a busy channel and you can tell that nobody is using it, for example because it is a steady noise, <i>Send anyway</i> sends the call once.</p>
+      <h4 class="radio">Levels</h4>
+      <p class="radio">The gateway sets how loud it hears the radio. What it sends to the radio starts low. <i>Check the transmit level</i>, under <i>Status</i>, finds the right level for the power your radio is set to.</p>
+    </section>
+    <section id="help-devices" hidden>
+      <h3>Other devices</h3>
+      <p>The gateway stays beside the radio. You can use its page from a phone or another computer on the same network.</p>
+      <ol>
+        <li>On the gateway's computer open <i>Status</i>, <i>Settings</i>, <i>Other devices</i>, and turn on <i>Open to the local network</i>. The address to open on the other device is shown there.</li>
+        <li>Write a name for the device, choose what it may do, and press <i>Make a token</i>. The token is shown once: copy it to the device.</li>
+        <li>Open the address on the device and sign in with the token. With <i>Stay signed in on this device</i> it is asked only once.</li>
+      </ol>
+      <p><i>Revoke</i>, next to a device, signs it out for good, for example when you have lost it.</p>
+      <p>Without a certificate the token and your messages can be read by others on the same network. Do it at home, not on a network you share with strangers.</p>
+      <h4>Signing out</h4>
+      <p>Signing out closes this page only. The station keeps running: its sessions stay open and it keeps receiving messages, which are here when you sign in again.</p>
+    </section>
+    <section id="help-gateway" hidden>
+      <h3>This gateway</h3>
+      <h4>Ending Pyrsos</h4>
+      <p>Closing the page does not end the station: it goes on receiving, and sending what waits. To turn it off press <i>End Pyrsos</i>, in <i>Status</i> on the gateway's computer. If you started it in a terminal, press Ctrl+C there. Your settings and messages stay.</p>
+      <h4>A newer version</h4>
+      <p><i>Check for a newer version</i>, in <i>Status</i>, looks for one on the internet and says how to update. With <i>Check once a day</i> the gateway looks by itself. Pyrsos works without the internet.</p>
+      <h4>When something goes wrong</h4>
+      <p>The station keeps a record of the signals it sent and heard, with times, strength and callsigns. The text of messages is never in it. <b>Report after a test</b>, in the menu of the Pyrsos icon, makes one file of it. Nothing is sent by itself: you decide whether to give it to the developers.</p>
+    </section>
   </div>
-  <h3>Pause and Stop</h3>
-  <p><i>Pause</i> lets the transmission under way finish and then sends nothing until you press <i>Continue</i>, for example while you change the antenna. Sessions and messages wait. <i>Stop</i> ends a transmission at once, and nothing is sent until an operator presses <i>Recover</i> in <i>Status</i>, which opens by itself for the operator who pressed Stop.</p>
-  <h3>A busy channel</h3>
-  <p>A station sends only when it hears nothing. If your call waits on a busy channel and you can tell that nobody is using it, for example because it is a steady noise, <i>Send anyway</i> sends the call once.</p>
-  <h3>Other devices</h3>
-  <p>On the computer where the gateway runs, this page needs no token. For a phone or another computer an operator makes one under <i>Status</i>, <i>Settings</i>, and can revoke it there. The device then stays signed in.</p>
-  <h3>Signing out</h3>
-  <p>Signing out closes this page only. The station keeps running: its sessions stay open and it keeps receiving messages, which are here when you sign in again.</p>
-  <p class="muted small" id="helpdemo">This is the demo, running on the Pyrsos simulator: both stations run on this computer, and nothing is transmitted.</p>
 </dialog>
 <footer class="foot">
   <span id="foot"></span>
