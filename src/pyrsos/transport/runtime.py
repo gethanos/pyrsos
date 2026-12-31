@@ -74,7 +74,7 @@ from pyrsos.codec.frames import (
     SessionRequest,
 )
 from pyrsos.codec.registry import Capability, FrameType
-from pyrsos.codec.tlv import Tlv
+from pyrsos.codec.tlv import MaidenheadLocator, Tlv
 from pyrsos.link_api import AdapterCapabilities, LinkFrame
 from pyrsos.recent import LINES, OUTCOMES, RECEIVED, Recent
 from pyrsos.state import (
@@ -738,6 +738,17 @@ class StationRuntime:
         self._post(("beacon",), BeaconsOn(not_before_ms) if on else BeaconsOff())
         self._drain()
 
+    def say_place(self, locator: str | None) -> None:
+        """The station's beacons say from now on that it is at ``locator``, or nothing."""
+        beacon = self.cfg.beacon
+        if beacon is None:
+            raise ValueError("this station has no beacon")
+        others = tuple(tlv for tlv in beacon.tlvs if not isinstance(tlv, MaidenheadLocator))
+        said = () if locator is None else (MaidenheadLocator(locator),)
+        beacon = replace(beacon, tlvs=(*others, *said))
+        self.cfg = replace(self.cfg, beacon=beacon)
+        self._beacon_machine = self._beacons(beacon)
+
     @property
     def beacons(self) -> BeaconProgress:
         now, due = self.scheduler.now_ms, self._beacon_due
@@ -854,6 +865,8 @@ class StationRuntime:
         frame = Frame(h, body)
         self._heard(h.source, now, body.presence_ttl if isinstance(body, Beacon) else None)
         if isinstance(body, Beacon):
+            said = (tlv.locator for tlv in body.tlvs if isinstance(tlv, MaidenheadLocator))
+            self.presence.says(h.source, next(said, None))
             if self._beacon_machine is not None:
                 self._post(("beacon",), StationsHeard(len(self.presence.recent(now))))
             return

@@ -185,6 +185,8 @@
         <div class="answering" id="beaconing" hidden>
           <label class="switch"><span>Let other stations see this one</span> <input type="checkbox" role="switch" id="beacons" aria-describedby="beacontext"></label>
           <p class="empty" id="beacontext" role="status"></p>
+          <label class="place"><span>Your locator, which the beacons say</span> <input id="locator" maxlength="10" placeholder="KN10" spellcheck="false" autocomplete="off"></label>
+          <p class="error" id="locatorerror" role="alert"></p>
         </div>
       </section>
     </aside>

@@ -70,6 +70,8 @@ ask("start").then((s) => { stations = s.stations; });
 Choose your own `profile` and `identity` before you give it to anybody (see below). Then try it in the demo: *Apps*, *Add an app from a file*, at both
 stations, and turn it on at both.
 
+An app need not send. [`station-map.html`](../src/pyrsos/demo/station-map.html), the other example, shows on a map who was heard.
+
 ## The block that names the app
 
 It is a `script` element of type `application/json` with the id `pyrsos-app`.
@@ -94,7 +96,7 @@ The app sends `{ask, id, ...}` to `parent`, and gets `{answer: id, ...}`, or `{a
 
 | `ask` | With | Answer |
 | --- | --- | --- |
-| `start` | | `callsign` of this station; `stations` with a session; `language` of the page, such as `"en"`; `settings`, what you saved; `air_left_s`; `sent`, the last 100 records you sent, each with `key`, `to`, `state`, `reason` |
+| `start` | | `callsign` of this station; `locator`, its place as a Maidenhead locator, or `null`; `stations` with a session; `heard`, the stations heard; `language` of the page, such as `"en"`; `settings`, what you saved; `air_left_s`; `sent`, the last 100 records you sent, each with `key`, `to`, `state`, `reason` |
 | `send` | `to`, a callsign; `key`, your own name for this record; `data`, a `Uint8Array` of 1 to 4,000 bytes | `state`, `reason` |
 | `finished` | `record`, the `id` of a record that came | |
 | `save` | `settings`, a text of at most 32 KiB | |
@@ -106,6 +108,7 @@ The app sends `{ask, id, ...}` to `parent`, and gets `{answer: id, ...}`, or `{a
 | `record` | `id`; `from`, a callsign; `arrived`, in UTC seconds, or `null`; `data`, a `Uint8Array` |
 | `result` | `key`, `state` and `reason` of a record you sent |
 | `stations` | `stations` with a session now |
+| `heard` | `heard`: for each station heard lately, the last first, `callsign`; `locator`, if its beacon said one, or `null`; `recent`, whether it is still counted as there; `heard_at`, in UTC seconds, or `null` |
 | `air` | `left_s`, the seconds of transmission the app has left |
 
 The states of a record you sent:

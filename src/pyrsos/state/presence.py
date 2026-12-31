@@ -28,6 +28,7 @@ class _Seen:
     ttl_ms: int
     reachable: bool = False
     exchanged_ms: int | None = None  # the last completed two-way exchange
+    locator: str | None = None  # where its last beacon said that it is
 
 
 @dataclass(slots=True)
@@ -44,6 +45,14 @@ class PresenceTable:
         seen.last_ms = max(seen.last_ms, now_ms)
         if beacon_ttl_s is not None:
             seen.ttl_ms = beacon_ttl_s * 1000
+
+    def says(self, callsign: str, locator: str | None) -> None:
+        """Where a station that was heard says in its beacon that it is; None: it does not."""
+        self._stations[callsign].locator = locator
+
+    def locator(self, callsign: str) -> str | None:
+        seen = self._stations.get(callsign)
+        return None if seen is None else seen.locator
 
     def exchanged(self, callsign: str, now_ms: int) -> None:
         """A completed two-way exchange with ``callsign``: it is reachable."""

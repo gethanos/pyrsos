@@ -24,6 +24,7 @@ class Beacons:
 
     def __init__(self, runtime: StationRuntime, store: Store) -> None:
         self._runtime, self._store = runtime, store
+        runtime.say_place(store.locator())
         chosen = store.beacons()
         if chosen is not None:
             runtime.send_beacons(chosen, self._not_before_ms())
@@ -50,6 +51,12 @@ class Beacons:
         self._store.set_beacons(on)
         self._runtime.send_beacons(on, not_before_ms)
 
+    def say_place(self, locator: str | None) -> None:
+        """Where the station is, which its beacons say from now on (decision 0171); None:
+        they do not. Nothing changes if the store fails."""
+        self._store.set_locator(locator)
+        self._runtime.say_place(locator)
+
     def view(self) -> dict[str, Any]:
         now = self._runtime.beacons
         next_s = None if now.next_ms is None else -(-now.next_ms // 1000)
@@ -59,6 +66,7 @@ class Beacons:
             "missed": now.missed,
             "next_s": next_s,
             "last": self._store.last_beacon(),
+            "locator": self._store.locator(),
         }
 
 

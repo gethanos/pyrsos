@@ -13,6 +13,7 @@ from pyrsos.demo.__main__ import CALLS, WARM_UP_MS, build, main
 from pyrsos.gateway.api.app import create_app
 from pyrsos.gateway.appfile import read_app
 
+MAP = Path(str(resources.files("pyrsos.demo").joinpath("station-map.html")))
 EXAMPLE = Path(str(resources.files("pyrsos.demo").joinpath("weather-report.html")))
 
 
@@ -190,7 +191,8 @@ def test_the_example_app_is_there_from_the_start_until_it_is_removed(
         return found
 
     release = read_app(EXAMPLE.read_bytes()).release
-    here = [("Weather report", release, True)]
+    others = [("Station map", read_app(MAP.read_bytes()).release, True)]
+    here = [("Weather report", release, True), *others]
     assert apps() == [here, here]
     _, (a, b) = build(tmp_path, seed=1, loss=0.0)
     assert a.gateway.apps is not None and b.gateway.apps is not None
@@ -198,11 +200,15 @@ def test_the_example_app_is_there_from_the_start_until_it_is_removed(
     b.gateway.apps.turn(1, False)
     for s in (a, b):
         s.store.close()
-    assert apps() == [[], [("Weather report", release, False)]]  # as the operator left it
+    assert apps() == [
+        others,
+        [("Weather report", release, False), *others],
+    ]  # as the operator left it
     text = EXAMPLE.read_text(encoding="utf-8").replace(f'"release": "{release}"', '"release": "9"')
     (tmp_path / "weather-report.html").write_text(text, encoding="utf-8")
+    (tmp_path / "station-map.html").write_bytes(MAP.read_bytes())
     monkeypatch.setattr(resources, "files", lambda package: tmp_path)
-    assert apps() == [[], [("Weather report", "9", False)]]
+    assert apps() == [others, [("Weather report", "9", False), *others]]
 
 
 def test_the_example_app_has_the_colours_of_the_page() -> None:

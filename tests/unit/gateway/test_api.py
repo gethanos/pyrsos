@@ -53,6 +53,7 @@ ROUTES = [
     ("POST", "/api/v1/sessions/1/move"),
     ("POST", "/api/v1/sessions/1/move-answer"),
     ("GET", "/api/v1/moves"),
+    ("POST", "/api/v1/beacon/place"),
     ("POST", "/api/v1/moves"),
     ("GET", "/api/v1/messages"),
     ("POST", "/api/v1/messages"),

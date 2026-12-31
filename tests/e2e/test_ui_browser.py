@@ -1145,6 +1145,19 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
             timeout=10_000
         )
 
+        # Where the station is, which the beacons say (decision 0171).
+        place = a.locator("#locator")
+        sync_api.expect(place).to_have_value("KN10")  # the demo's
+        place.fill("nowhere")
+        place.press("Enter")
+        a.locator("#locatorerror", has_text="This is not a locator").wait_for(timeout=10_000)
+        place.fill("kn10ab")
+        place.blur()
+        sync_api.expect(place).to_have_value("KN10AB")
+        assert a.inner_text("#locatorerror") == ""
+        place.fill("KN10")
+        place.press("Enter")
+
         a.click("#statusbutton")
         a.locator("#status[open]").wait_for(timeout=10_000)
         assert "Transmit level\nLow, not checked yet" in a.inner_text("#statuslist")

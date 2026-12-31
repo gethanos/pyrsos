@@ -91,6 +91,8 @@ textarea{resize:vertical}
 .callform label{font-size:13px}
 .answering{margin:12px 4px 0;display:grid;gap:10px}
 .answering .empty{margin:-6px 0 0}
+.place{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px}
+.place input{width:7.5em;padding:5px 10px;text-transform:uppercase}
 .answering .empty:empty,.answering .error:empty{display:none}
 .calls{list-style:none;margin:0;padding:0;background:var(--ember);color:var(--on-ember)}
 .calls li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 18px}

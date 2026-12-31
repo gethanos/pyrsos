@@ -249,7 +249,7 @@ async function openApp(a) {
   frame.setAttribute("sandbox", "allow-scripts"); // before it has an address
   frame.title = a.name;
   frame.src = result.data.path;
-  apps.open = { id: a.id, release: a.release, frame, asks: [], busy: false, started: false, last: 0, bringing: false, saved: 0, stations: "", said: "", short: false, left: null };
+  apps.open = { id: a.id, release: a.release, frame, asks: [], busy: false, started: false, last: 0, bringing: false, saved: 0, stations: "", heard: "", said: "", short: false, left: null };
   $("appname").textContent = a.name;
   renderOpen(a);
   $("appchoice").hidden = true;
@@ -284,6 +284,22 @@ function appStations() {
   if (String(stations) === open.stations) return;
   open.stations = String(stations);
   tellApp(open, { tell: "stations", stations });
+}
+
+// Who was heard, and where they say that they are (decision 0171), the last heard first.
+function heardNow() {
+  return state.stations.filter((s) => s.heard_age_s !== null)
+    .sort((a, b) => a.heard_age_s - b.heard_age_s)
+    .map((s) => ({ callsign: s.callsign, locator: s.locator, recent: s.presence === "recent", heard_at: s.heard_utc }));
+}
+
+function appHeard() {
+  const open = apps.open;
+  if (!open || !open.started) return;
+  const heard = heardNow();
+  if (JSON.stringify(heard) === open.heard) return;
+  open.heard = JSON.stringify(heard);
+  tellApp(open, { tell: "heard", heard });
 }
 
 function appEvent(kind, data) {
@@ -327,15 +343,18 @@ const ASKED = {
   async start(open) {
     const path = "/api/v1/apps/" + open.id;
     const [settings, sent] = [await api("GET", path + "/settings"), await api("GET", path + "/sent")];
+    const beacon = await api("GET", "/api/v1/beacon"); // it says where this station is
     if (settings.status !== 200 || sent.status !== 200) throw new Error("no_answer");
     const stations = stationsNow();
     open.stations = String(stations);
+    const heard = heardNow();
+    open.heard = JSON.stringify(heard);
     open.left = (apps.list.find((a) => a.id === open.id) || { air_left_s: 0 }).air_left_s;
     open.started = true;
     open.last = 0;
     setTimeout(() => bringRecords(open)); // behind the answer
     return {
-      callsign: state.callsign, stations, language: LANGUAGE, settings: settings.data.settings,
+      callsign: state.callsign, locator: beacon.status === 200 ? beacon.data.locator : null, stations, heard, language: LANGUAGE, settings: settings.data.settings,
       air_left_s: open.left,
       sent: sent.data.map((s) => ({ key: s.key, to: s.to, state: s.state, reason: s.reason })),
     };

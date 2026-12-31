@@ -878,6 +878,7 @@ async function loadStations() {
   state.stationsAt = Date.now(); // ages in the answer are as of this moment
   renderStations();
   renderMove();
+  appHeard();
   await loadBeacon();
 }
 
@@ -886,6 +887,7 @@ async function loadStations() {
 function renderBeacon(beacon) {
   $("beaconing").hidden = state.role !== "operator";
   $("beacons").checked = beacon.on;
+  if (document.activeElement !== $("locator")) $("locator").value = beacon.locator || "";
   const minutes = beacon.next_s === null ? null : Math.round(beacon.next_s / 60);
   const lately = beacon.last !== null && Date.now() / 1000 - beacon.last < 86400;
   $("beacontext").textContent = !beacon.on ? t("The radio sends a short beacon by itself now and then.") : [
@@ -902,6 +904,14 @@ function renderBeacon(beacon) {
 
 function clockTime(utcS) {
   return new Date(utcS * 1000).toLocaleTimeString(LANGUAGE, { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+async function sayPlace() {
+  const result = await api("POST", "/api/v1/beacon/place", { locator: $("locator").value.trim() || null }).catch(() => null);
+  const ok = result && result.status === 200;
+  $("locatorerror").textContent = ok ? "" : !result ? t("The gateway did not answer.")
+    : result.data.detail === "not_a_locator" ? t("This is not a locator, such as KN10 or KN10AB.") : detail(result);
+  if (ok) renderBeacon(result.data);
 }
 
 async function loadBeacon() {
@@ -2317,6 +2327,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("automatic").addEventListener("change", () => chooseAnswering({ automatic: $("automatic").checked }));
   $("beacons").addEventListener("change", chooseBeacons);
   $("movesbyitself").addEventListener("change", chooseMoves);
+  $("locator").addEventListener("change", sayPlace);
   $("ring").addEventListener("change", () => {
     if ($("ring").checked) tones(); // what it will sound like
     chooseAnswering({ ring: $("ring").checked });
