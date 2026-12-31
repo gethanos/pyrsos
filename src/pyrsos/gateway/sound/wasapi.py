@@ -70,6 +70,7 @@ class WasapiError(SoundError):
 class Wave(ctypes.Structure):
     """WAVEFORMATEXTENSIBLE, whose first part some drivers take alone and some do not."""
 
+    _layout_ = "ms"  # Python 3.14 and later ask for it beside _pack_
     _pack_ = 1
     _fields_ = [
         ("tag", ctypes.c_uint16),

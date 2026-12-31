@@ -582,3 +582,8 @@ def test_ways_that_share_a_part_leave_it_alone() -> None:
 def test_windows_has_the_objects() -> None:
     with pytest.raises(ComError):  # COM and the list of devices are there, and this one not
         com.device("{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}")
+
+
+def test_the_format_has_the_layout_of_windows_and_says_so() -> None:
+    assert ctypes.sizeof(Wave) == 40 and Wave.valid_bits.offset == 18
+    assert getattr(Wave, "_layout_", None) == "ms"  # Python 3.19 refuses _pack_ without it
