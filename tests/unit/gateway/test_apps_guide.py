@@ -8,6 +8,7 @@ from pyrsos.gateway import apps
 from pyrsos.gateway.airtime import ALLOWED_MS, WINDOW_MS
 from pyrsos.gateway.appbox import boxed
 from pyrsos.gateway.appfile import FILE_MAX, NAME_MAX, read_app
+from pyrsos.gateway.store.sqlite import APP_ITEMS, APP_ITEMS_BYTES
 
 ROOT = Path(__file__).parents[3]
 GUIDE = (ROOT / "docs/apps.md").read_text(encoding="utf-8")
@@ -41,9 +42,13 @@ def test_what_an_app_asks_and_is_told_is_all_there_is() -> None:
 
 def test_every_error_is_named() -> None:
     page = set(re.findall(r'(?:Error\(|error: |return |: )"([a-z]+_[a-z_]+)"', PAGE))
+    page |= set(re.findall(r'Error\("([a-z]+)"\)', PAGE))
     source = Path(apps.__file__).read_text(encoding="utf-8")
-    service = source.split("def send(", 1)[1].split("\n    def ", 1)[0]
-    of_sending = set(re.findall(r'AppRefused\("([a-z_]+)"\)', service))
+    of_sending = set[str]()
+    for method in ("send", "cancel", "estimate", "keep_item"):
+        service = source.split(f"def {method}(", 1)[1].split("\n    def ", 1)[0]
+        of_sending |= set(re.findall(r'AppRefused\("([a-z_]+)"\)', service))
+    of_sending.discard("item_name")  # the page answers not_understood before it asks
     errors = named("## Errors")
     assert of_sending <= errors
     assert {e for e in page if e in errors} >= {"not_started", "not_understood", "record_size"}
@@ -53,13 +58,18 @@ def test_every_error_is_named() -> None:
 def test_every_reason_is_named() -> None:
     source = Path(apps.__file__).read_text(encoding="utf-8")
     reasons = set(re.findall(r'"not_sent", "([a-z_]+)"', source))
-    assert reasons | {"status_1", "status_2", "status_3", "no_answer"} == named("has a `reason`")
+    reasons |= {"status_1", "status_2", "status_3", "no_answer"}
+    assert reasons == named("has a `reason`")
 
 
 def test_the_limits_are_the_ones_of_the_code() -> None:
     assert "1 to 4,000 bytes" in GUIDE and apps.RECORD_MAX == 4_000
     assert "8 records of the app" in GUIDE and apps.WAITING_MAX == 8
     assert "at most 32 KiB" in GUIDE and apps.SETTINGS_MAX == 32 * 1024
+    assert "at most 48,000 bytes" in GUIDE and apps.ITEM_MAX == 48_000 and "> 48_000" in PAGE
+    assert "1,000 items and 2,000,000 bytes" in GUIDE
+    assert (APP_ITEMS, APP_ITEMS_BYTES) == (1_000, 2_000_000)
+    assert "for 30 seconds" in GUIDE and "AGAIN_MS = 30_000" in PAGE
     assert "at most 1 MB" in GUIDE and FILE_MAX == 1024 * 1024
     assert "at most 60 characters each" in GUIDE and NAME_MAX == 60
     assert "for 5 minutes in any 60" in GUIDE

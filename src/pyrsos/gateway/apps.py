@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from collections.abc import Callable, Iterable
 from typing import Any, NamedTuple
 
@@ -31,6 +32,7 @@ from pyrsos.transport.runtime import (
     Answer,
     ChannelChange,
     ReceivedRecord,
+    RecordProgress,
     RecordResult,
     Session,
     StationRuntime,
@@ -40,6 +42,8 @@ IDENTITY = 0x10  # the channel parameter that names the app (spec 5.7)
 RECORD_MAX = 4_000  # bytes an app may send at once
 WAITING_MAX = 8  # records of one app that are not over
 SETTINGS_MAX = 32_768  # bytes
+ITEM_MAX = 48_000  # bytes that an app keeps under one name
+ITEM_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 
 log = logging.getLogger(LOGGER)
 
@@ -86,6 +90,7 @@ class Apps:
         self.listeners: list[Callable[[str, dict[str, Any]], object]] = []
         self._waiting: dict[_Sent, _Waiting] = {}  # in order
         self._under_way: dict[tuple[int, int, int], _Sent] = {}  # session, channel, record
+        self._cancelled: set[_Sent] = set()  # under way, and withdrawn by their app
         self._planned: dict[int, int] = {}  # ms that an app's records under way still need
         self._spent: dict[int, ProfileRef] = {}  # apps whose time is used up
         self._goes_on: dict[int, int] = {}  # when a waiting record fits, by the station's clock
@@ -95,6 +100,7 @@ class Apps:
                 self._serve(app)
         runtime.on_channel(self._channel)
         runtime.on_record_result(self._result)
+        runtime.on_progress(self._progress)
         runtime.on_air(self._on_air)
         runtime.on_session_event(lambda key, kind: self._soon())
 
@@ -302,6 +308,63 @@ class Apps:
             raise AppRefused("key_used")
         return before, False
 
+    def cancel(self, app: int, key: str) -> SentRecord:
+        """The app withdraws a record. One that waits ends at once; for one that is under way the
+        outcome follows, since it may have arrived. One that is over stays as it is."""
+        self.get(app)
+        found = self.store.app_sent_by_key(app, key)
+        if found is None:
+            raise AppRefused("no_such_record")
+        sent = _Sent(found.id, app, key)
+        if sent in self._waiting:
+            self._over(sent, "not_sent", "cancelled")
+            self._soon()
+        elif sent not in self._cancelled:
+            for where, one in self._under_way.items():
+                if one == sent:
+                    self._cancelled.add(sent)
+                    self.runtime.cancel_record(*where)
+                    break
+        return self.store.app_sent_by_key(app, key) or found
+
+    def estimate(self, app: int, peer: str, size: int) -> tuple[int, bool]:
+        """For how long a record of ``size`` bytes would be on the air in the mode of the moment,
+        without repeats, in milliseconds; and whether it fits in what the app has left, after
+        what it sends already."""
+        found = self.get(app)
+        if not found.on:
+            raise AppRefused("app_off")
+        if not 1 <= size <= RECORD_MAX:
+            raise AppRefused("record_size")
+        session = self._session_with(peer)
+        if session is None or session.records_machine is None:
+            raise AppRefused("no_session")
+        links = self.runtime.channels_to(peer, found.profile)
+        channel = next((c.channel for c in links if c.session == session.key), 1)
+        ahead = sum(
+            self.runtime.record_ms(session.key, channel, len(waiting.data))
+            for waiting in self._waiting.values()
+            if (waiting.app, waiting.session) == (found.profile, session.key)
+        )
+        need = self.runtime.record_ms(session.key, channel, size)
+        left = self.airtime.left_ms(app) - self._planned.get(app, 0) - ahead
+        return need, need <= left
+
+    # ---------------------------------------------------- what an app keeps
+
+    def item(self, app: int, name: str) -> bytes | None:
+        self.get(app)
+        return self.store.app_item(app, name)
+
+    def keep_item(self, app: int, name: str, data: bytes) -> None:
+        self.get(app)
+        if not ITEM_NAME.fullmatch(name):
+            raise AppRefused("item_name")
+        if len(data) > ITEM_MAX:
+            raise AppRefused("too_large")
+        if not self.store.set_app_item(app, name, data):
+            raise AppRefused("no_room")
+
     def _session_with(self, peer: str) -> Session | None:
         return next(
             (
@@ -374,13 +437,24 @@ class Apps:
                     self._over(sent, "not_sent", why)
         self._soon()
 
+    def _progress(self, progress: RecordProgress) -> None:
+        where = progress.session, progress.channel, progress.record_id
+        sent = self._under_way.get(where)
+        if sent is not None:
+            parts = {"held": progress.held, "parts": progress.parts}
+            self._tell("progress", {"app": sent.app, "key": sent.key, **parts})
+
     def _result(self, result: RecordResult) -> None:
         sent = self._under_way.pop((result.session, result.channel, result.record_id), None)
         if sent is not None:
             reason = None if result.reason is None else f"{result.reason:#04x}"
             withdrawn = result.reason in (None, RecordRejectReason.CANCELLED_OR_EXPIRED)
-            if withdrawn and sent.app in self._spent and result.outcome != "accepted":
-                reason = "airtime"
+            if withdrawn and result.outcome != "accepted":
+                if sent in self._cancelled:
+                    reason = "cancelled"
+                elif sent.app in self._spent:
+                    reason = "airtime"
+            self._cancelled.discard(sent)
             if not any(s.app == sent.app for s in self._under_way.values()):
                 self._planned.pop(sent.app, None)
             self._over(sent, result.outcome, reason)

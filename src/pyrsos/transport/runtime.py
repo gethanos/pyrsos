@@ -299,6 +299,17 @@ class RecordResult:
 
 
 @dataclass(frozen=True, slots=True)
+class RecordProgress:
+    """How many of the parts of a sent record the peer has said that it holds."""
+
+    session: int
+    channel: int
+    record_id: int
+    held: int
+    parts: int
+
+
+@dataclass(frozen=True, slots=True)
 class ChannelLink:
     """An open channel of a connected session, as an application sees it."""
 
@@ -542,6 +553,7 @@ class StationRuntime:
         self._station_listeners: list[Callable[[str, str, bool], None]] = []
         self._beacon_listeners: list[Callable[[], None]] = []
         self._air_listeners: list[Callable[[ProfileRef, int], None]] = []
+        self._progress_listeners: list[Callable[[RecordProgress], None]] = []
         self._held: set[ProfileRef] = set()  # applications whose data does not go out now
         self._rx_measure: tuple[float | None, int | None, int | None] | None = None
         self._link_by_peer: dict[str, tuple[int, float | None, int | None]] = {}
@@ -1127,7 +1139,8 @@ class StationRuntime:
         elif kind == "records" and session.records_machine is not None:
             assert session.records is not None
             record_step = session.records_machine.step(session.records, event, now)
-            session.records = record_step.state
+            had, session.records = session.records, record_step.state
+            self._tell_progress(session, had)
             self._execute(target, record_step.actions)
         elif kind == "receiver" and session.receiver_machine is not None:
             assert session.receiver is not None
@@ -2209,6 +2222,24 @@ class StationRuntime:
         """``listener`` hears for how many milliseconds of each burst an application had
         the radio, repeats included, also when the burst failed."""
         self._air_listeners.append(listener)
+
+    def on_progress(self, listener: Callable[[RecordProgress], None]) -> None:
+        """``listener`` hears of each record in several parts, whenever the peer has more of them.
+        The outcome of the record is told in ``on_record_result``."""
+        self._progress_listeners.append(listener)
+
+    def _tell_progress(self, session: Session, before: SenderState) -> None:
+        if not self._progress_listeners or session.records is None:
+            return
+        for (channel, record_id), record in session.records.records.items():
+            was = before.records.get((channel, record_id))
+            if was is None or len(was.held) == len(record.held):
+                continue
+            progress = RecordProgress(
+                session.key, channel, record_id, len(record.held), len(record.parts)
+            )
+            for listener in self._progress_listeners:
+                listener(progress)
 
     def hold(self, app: ProfileRef, held: bool) -> None:
         """Holds the data of ``app`` back, or lets it go again. What of it waits to be sent,

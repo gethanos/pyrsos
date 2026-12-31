@@ -32,6 +32,8 @@ BUSY_TIMEOUT_MS = 5_000
 MISSED_CALLS = 50  # stations on the list of missed calls
 APP_RECORDS = 1_000  # that wait for one app, at most
 APP_BYTES = 2_000_000  # that they take
+APP_ITEMS = 1_000  # that one app keeps under names of its own, at most
+APP_ITEMS_BYTES = 2_000_000  # that they take
 APP_SENT = 1_000  # sent records of one app whose keys and outcomes are kept
 
 
@@ -687,6 +689,36 @@ class Store:
     @_serialized
     def set_app_settings(self, app: int, settings: str) -> None:
         self.db.execute("UPDATE app SET settings = ? WHERE id = ?", (settings, app))
+
+    @_serialized
+    def app_items(self, app: int) -> list[tuple[str, int]]:
+        """What ``app`` keeps under names of its own: each name, and how many bytes."""
+        rows = self.db.execute(
+            "SELECT name, length(data) FROM app_item WHERE app = ? ORDER BY name", (app,)
+        )
+        return [(str(name), int(size)) for name, size in rows]
+
+    @_serialized
+    def app_item(self, app: int, name: str) -> bytes | None:
+        row = self.db.execute(
+            "SELECT data FROM app_item WHERE app = ? AND name = ?", (app, name)
+        ).fetchone()
+        return None if row is None else bytes(row[0])
+
+    @_serialized
+    def set_app_item(self, app: int, name: str, data: bytes) -> bool:
+        """Keeps ``data`` in place of what had this name; False if there is no room for it."""
+        cur = self.db.execute(
+            "INSERT OR REPLACE INTO app_item (app, name, data) SELECT ?, ?, ?"
+            " WHERE (SELECT count(*) < ? AND coalesce(sum(length(data)), 0) + ? <= ?"
+            " FROM app_item WHERE app = ? AND name != ?)",
+            (app, name, data, APP_ITEMS, len(data), APP_ITEMS_BYTES, app, name),
+        )
+        return cur.rowcount == 1
+
+    @_serialized
+    def forget_app_item(self, app: int, name: str) -> None:
+        self.db.execute("DELETE FROM app_item WHERE app = ? AND name = ?", (app, name))
 
     @_serialized
     def app_keep(self, app: int, peer: str, data: bytes, arrived_utc_s: int | None) -> int | None:

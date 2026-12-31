@@ -23,6 +23,7 @@ Types, as spec 13.2 names them:
   ``message.received``: a new message stored in the inbox;
 - ``app.changed``: an app was updated, turned on or off, or removed; ``app.record``: a
   record came for one; ``app.result``: what became of one it sent (decision 0168);
+  ``app.progress``: how many parts of it the other station holds (decision 0176);
 - ``radio.fault`` and ``radio.recovered``: a persistent radio, audio or adapter fault;
 - ``radio.modem_ready``: the modem has its sound card, at the start or again;
 - ``radio.tune_started``, then ``radio.tune_completed`` or ``radio.tune_failed``:
