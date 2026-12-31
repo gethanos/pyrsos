@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The coastlines and borders in the example app with the map (decision 0171).
+r"""The coastlines and borders in the app with the map (decision 0171).
 
-    python tools/apps/coastlines.py countries-50m.json src/pyrsos/demo/station-map.html
+    python tools/apps/coastlines.py countries-50m.json \
+        src/pyrsos/gateway/stationapps/station-map.html
 
 reads the countries of Natural Earth at 1:50 million, which are in the public domain, as
 TopoJSON (the npm package ``world-atlas`` has them), and writes them into the line of the app

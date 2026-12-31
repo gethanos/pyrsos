@@ -71,20 +71,25 @@ def test_two_stations_use_an_app(demo: Any) -> None:
             assert page.is_visible("#app") and page.is_hidden("#apps")
             page.click("#appstab")
             assert page.is_hidden("#app")
-            for left in (1, 0):  # the demo's examples
-                page.click("#applist button:has-text('Remove')")
-                page.click("#appyes")
-                page.locator("#applist li").nth(left).wait_for(state="detached")
-            page.locator("#noapps").wait_for(timeout=10_000)
+            page.click("#applist button:has-text('Remove')")  # the demo's example
+            page.click("#appyes")
+            page.locator("#applist li", has_text="Weather").wait_for(state="detached")
+            ours = page.locator("#applist li", has_text="Station map")  # comes with the gateway
+            assert "Comes with Pyrsos" in ours.inner_text()
+            assert page.locator("#applist button:has-text('Remove')").count() == 0
         add_app(a, {"name": "x.html", "mimeType": "text/html", "buffer": b"<p>no app"})
         a.locator("#apperror", has_text="This file is not an app").wait_for(timeout=10_000)
         for page in (a, b):
             add_app(page, app_file(NOTES))
             page.locator("#applist li", has_text="Notes").wait_for(timeout=10_000)
             assert page.inner_text("#apperror") == ""
-            assert not page.is_checked("#applist input")  # a new one is off
-            assert page.inner_text("#applist label") == "Off"
-        a.click("#applist button:has-text('Open')")
+            notes = page.locator("#applist li", has_text="Notes")
+            assert not notes.locator("input").is_checked()  # a new one is off
+            assert (
+                notes.locator("label").inner_text() == "Off"
+                and "experimental" in notes.inner_text()
+            )
+        a.click("#applist li:has-text('Notes') button:has-text('Open')")
         app = a.frame_locator("#appframe iframe")
         for said in (
             "early: not_started",
@@ -98,10 +103,10 @@ def test_two_stations_use_an_app(demo: Any) -> None:
         assert "Off" in a.inner_text("#appstate")
         a.click("#appclose")
         assert a.locator("#appframe iframe").count() == 0
-        a.check("#applist input")
-        a.locator("#applist input:checked").wait_for(timeout=10_000)
-        a.locator("#applist label", has_text="On").wait_for(timeout=10_000)
-        a.click("#applist button:has-text('Open')")
+        a.check("#applist li:has-text('Notes') input")
+        a.locator("#applist li:has-text('Notes') input:checked").wait_for(timeout=10_000)
+        a.locator("#applist li:has-text('Notes') label", has_text="On").wait_for(timeout=10_000)
+        a.click("#applist li:has-text('Notes') button:has-text('Open')")
         app.get_by_text("I am DEMO1, settings [metric], stations []").wait_for(timeout=10_000)
         app.get_by_text("nobody: no_session").wait_for(timeout=10_000)
 
@@ -117,8 +122,8 @@ def test_two_stations_use_an_app(demo: Any) -> None:
         app.get_by_text("result k1: not_sent status_1").wait_for(timeout=60_000)
         assert "does not have this app, or it is off" in a.inner_text("#appstate")
 
-        b.check("#applist input")
-        b.locator("#applist input:checked").wait_for(timeout=10_000)
+        b.check("#applist li:has-text('Notes') input")
+        b.locator("#applist li:has-text('Notes') input:checked").wait_for(timeout=10_000)
         frame.evaluate("sendNote('DEMO2', 'k2', 'Καλησπέρα')")
         app.get_by_text("result k2: accepted null").wait_for(timeout=60_000)
         assert a.inner_text("#appstate") == ""
@@ -127,7 +132,7 @@ def test_two_stations_use_an_app(demo: Any) -> None:
         b.locator("#appstab.news").wait_for(timeout=10_000)  # a light until it is opened
         b.click("#appstab")
         # It is there for the app whenever it is opened, until the app is finished with it.
-        b.click("#applist button:has-text('Open')")
+        b.click("#applist li:has-text('Notes') button:has-text('Open')")
         got = b.frame_locator("#appframe iframe")
         got.get_by_text("from DEMO1: Καλησπέρα", exact=True).wait_for(timeout=10_000)
         got.get_by_text("finished ok").wait_for(timeout=10_000)
@@ -151,10 +156,10 @@ def test_two_stations_use_an_app(demo: Any) -> None:
         b.locator("#applist li", has_text="1.1 · QK1A").wait_for(timeout=10_000)
         b.click("#applist button:has-text('Remove')")
         b.click("#appno")
-        assert b.locator("#applist li").count() == 1
+        assert b.locator("#applist li").count() == 2
         b.click("#applist button:has-text('Remove')")
         b.click("#appyes")
-        b.locator("#noapps").wait_for(timeout=10_000)
+        b.locator("#applist li", has_text="Notes").wait_for(state="detached")
         browser.close()
     assert errors == []
 

@@ -12,6 +12,7 @@ const ASK_MS = 50; // between two answers, and between two savings of its settin
 const SAVE_MS = 1000; // an app cannot keep the gateway busy
 const IN_SESSION = ["connected", "link_recovery", "qsy"];
 const APP_REFUSED = {
+  comes_with_the_gateway: t("This app comes with Pyrsos and is updated with it."),
   number_in_use: t("Another app has the same number. Remove that one first."),
   another_number: t("This is another release of an app that is here, but with another number. Remove the old one first."),
   records_waiting: t("The app has new messages that this release may not understand. Open the app first, or discard them."),
@@ -105,7 +106,8 @@ function renderOpen(a) {
 function appRow(a, operator) {
   const text = document.createElement("div");
   text.className = "grow";
-  text.append(span(a.name, "who"), span(a.release + " · " + a.author, "what"));
+  text.append(span(a.name, "who"), span(a.ours ? t("Comes with Pyrsos")
+    : [a.release, a.author, t("experimental")].join(" · "), "what"));
   if (a.records) {
     const news = a.nearly_full
       ? t("{n} new {n|message|messages}. Its space is nearly full: open the app, or discard them.", { n: a.records })
@@ -133,7 +135,7 @@ function appRow(a, operator) {
       t("Discard the new messages of {name}, unread?", { name: a.name }), t("Discard"),
       () => changeApp("DELETE", a, "/records"))));
   }
-  if (operator) {
+  if (operator && !a.ours) {
     const question = a.records
       ? t("Remove {name} and all its data? It has {n} new {n|message|messages}.", { name: a.name, n: a.records })
       : t("Remove {name} and all its data?", { name: a.name });

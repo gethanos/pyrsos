@@ -483,6 +483,7 @@ def test_an_apps_life_over_the_endpoints(api: Api) -> None:
         "version": 1,
         "identity": "5f3c0a9be1d27488",
         "on": False,
+        "ours": False,
         "records": 0,
         "records_bytes": 0,
         "nearly_full": False,
@@ -596,7 +597,7 @@ def test_the_store_of_an_earlier_release_gets_the_tables(tmp_path: Path) -> None
     db.commit()
     db.close()
     with Store(path) as store:
-        assert store.apps() == [] == store.app_air() and store.version == 20
+        assert store.apps() == [] == store.app_air() and store.version == 21
 
 
 # -------------------------------------------------------------------- the box

@@ -45,7 +45,7 @@ class MissedCall(NamedTuple):
 
 
 class StoredApp(NamedTuple):
-    """An app that an operator added, without its page (decision 0168)."""
+    """An app of the station, without its page (decision 0168)."""
 
     id: int
     profile: ProfileRef
@@ -57,6 +57,7 @@ class StoredApp(NamedTuple):
     on: bool
     records: int  # that it is not finished with
     records_bytes: int
+    ours: bool = False  # it came with the gateway (decision 0172)
 
 
 class AppRecord(NamedTuple):
@@ -619,12 +620,12 @@ class Store:
         """In the order they were added."""
         rows = self.db.execute(
             "SELECT app.id, profile, version, identity, name, release, author, licence, running,"
-            " count(r.id), coalesce(sum(length(r.data)), 0)"
+            " count(r.id), coalesce(sum(length(r.data)), 0), ours"
             " FROM app LEFT JOIN app_record r ON r.app = app.id GROUP BY app.id ORDER BY app.id"
         )
         return [
-            StoredApp(i, ProfileRef(p, v), ident, name, release, author, licence, bool(on), n, size)
-            for i, p, v, ident, name, release, author, licence, on, n, size in rows
+            StoredApp(i, ProfileRef(p, v), ident, a, b, c, d, bool(on), n, size, bool(ours))
+            for i, p, v, ident, a, b, c, d, on, n, size, ours in rows
         ]
 
     @_serialized
@@ -651,6 +652,11 @@ class Store:
             " WHERE id = ?",
             (file.profile.version, *_texts(file), app),
         )
+
+    @_serialized
+    def app_ours(self, app: int, ours: bool) -> None:
+        """Whether ``app`` comes with the gateway."""
+        self.db.execute("UPDATE app SET ours = ? WHERE id = ?", (int(ours), app))
 
     @_serialized
     def app_turn(self, app: int, on: bool) -> None:

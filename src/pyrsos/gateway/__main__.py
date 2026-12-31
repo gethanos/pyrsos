@@ -80,6 +80,7 @@ from pyrsos.gateway.reach import own_url, reach, token_command
 from pyrsos.gateway.record import Record, record_path
 from pyrsos.gateway.startup import Started, StartupError, start
 from pyrsos.gateway.station_setup import STORE_NAME, remove_stale_temporaries
+from pyrsos.gateway.stationapps import station_apps
 from pyrsos.gateway.stationport import StationPort
 from pyrsos.gateway.store import Store, StoreError
 from pyrsos.gateway.txcontrol import Grant, TxDenied
@@ -245,6 +246,7 @@ def _assembled(
             raise StartupError(f"cannot start the modem: {e}") from e
         im = ImService(modem.runtime, started.store, started.config.im_max_text)
         apps = Apps(modem.runtime, started.store)
+        apps.bring(station_apps())
         modem.port.on_link = events.link_metrics
         modem.port.on_metrics = events.adapter_metrics
         modem.port.move = station.move

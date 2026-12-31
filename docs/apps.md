@@ -4,7 +4,7 @@
 An app is one HTML file. An operator adds it to his gateway, and it exchanges data with the same app at another station, over HF. You write no radio
 code: the gateway finds the station, sends the data, repeats what was lost and keeps what arrives.
 
-Apps are experimental. What this page describes may still change, and the gateway marks them so.
+What this page describes may still change. The gateway marks an app that is added from a file as experimental.
 
 ## See one work
 
@@ -70,7 +70,7 @@ ask("start").then((s) => { stations = s.stations; });
 Choose your own `profile` and `identity` before you give it to anybody (see below). Then try it in the demo: *Apps*, *Add an app from a file*, at both
 stations, and turn it on at both.
 
-An app need not send. [`station-map.html`](../src/pyrsos/demo/station-map.html), the other example, shows on a map who was heard.
+An app need not send. [`station-map.html`](../src/pyrsos/gateway/stationapps/station-map.html), which comes with the gateway, shows on a map who was heard.
 
 ## The block that names the app
 
@@ -177,6 +177,16 @@ A record that ends without having arrived has a `reason`:
 | `record_size` | The other station takes only shorter records |
 | `airtime` | The app has used its time |
 
+## What fits, and what does not yet
+
+An app suits two operators who exchange small pieces of data: reports, forms, confirmations of contacts, positions, moves of a game, short files. What
+arrives is kept while the app is closed. These are not possible today:
+
+- **Working by itself.** An app runs only while it is open, and only the operator calls a station. A mailbox that answers alone, or a relay, cannot be an app.
+- **Sending to everyone.** A record goes to one station, with a session.
+- **Reaching a device or the internet,** such as a sensor or a web service.
+- **Saving a file to the computer.** An app shows what came, and keeps 32 KiB of its own.
+
 ## Fit in
 
 The gateway's page is dark or light, as the user's device is: `prefers-color-scheme` tells you. `language` tells you which language the page is in. The
@@ -189,5 +199,10 @@ in the clear, so say in the app what it sends. A new release of the app has the 
 
 The gateway is under the AGPL. Your app is your own work and has the licence you give it. The weather report is under the MIT licence: an app made from it
 keeps the notice at its top.
+
+A few apps come with the gateway. The maintainer chooses them. Such an app is readable source under an OSI-approved licence that is
+compatible with AGPL-3.0-or-later, which is preferred and not required; the licences of the app and of the libraries in it are checked each time. It keeps its
+notices. If it sends data, it needs a registered number, with a published definition of its data. To propose yours, open an issue in the
+repository. See [decision 0172](decisions/0172-apps-that-come-with-the-gateway.md).
 
 For what is behind this, see [decision 0168](decisions/0168-apps-on-the-gateways-page.md).

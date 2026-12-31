@@ -5,8 +5,8 @@
 
 Each station has its own store, runtime, Pyrsos-IM and web interface on its own
 port (http://127.0.0.1:8081 and :8082 by default). The simulator runs in real
-time; nothing is transmitted and no radio is used. Two example apps, a weather report and a
-map of the stations, are on at both. On start the demo prints a
+time; nothing is transmitted and no radio is used. An example app, a weather report, is on
+at both, beside the apps of every gateway. On start the demo prints a
 sign-in token for each station's operator; open both addresses in two browser
 windows and talk from one to the other.
 """
@@ -33,6 +33,7 @@ from pyrsos.gateway.config import GatewayConfig, RadioConfig
 from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import PYRSOS_IM, ImService
 from pyrsos.gateway.logs import build_info
+from pyrsos.gateway.stationapps import station_apps
 from pyrsos.gateway.store import Store
 from pyrsos.sim import Simulation
 from pyrsos.sim.channel import PathModel
@@ -42,7 +43,6 @@ from pyrsos.transport.runtime import Priority, RuntimeConfig
 SIM_PROFILE = ProfileRef(0x8001, 1)  # Pyrsos-SIM (Appendix A)
 CALLS = ("DEMO1", "DEMO2")  # not the format of any real callsign
 PLACES = {"DEMO1": "KN10", "DEMO2": "JO62"}  # Maidenhead locators
-EXAMPLES = ("weather-report.html", "station-map.html")
 STEP_S = 0.05  # how often the simulator catches up with real time
 WARM_UP_MS = 125_000  # past the discovery silence after start-up (spec 4.4)
 
@@ -90,16 +90,15 @@ def reset(data: Path) -> int:
     return removed
 
 
-def add_examples(apps: Apps, new: bool) -> None:
-    """The example apps: on in a ``new`` store, and brought up to date in one that has them. An
-    operator who removed one does not get it again."""
-    for name in EXAMPLES:
-        file = read_app(resources.files("pyrsos.demo").joinpath(name).read_bytes())
-        here = next((a for a in apps.all() if a.identity == file.identity), None)
-        if here is None and new:
-            apps.turn(apps.add(file).id, True)
-        elif here is not None and here.release != file.release and not here.records:
-            apps.add(file, update=True)
+def add_example(apps: Apps, new: bool) -> None:
+    """The example app: on in a ``new`` store, and brought up to date in one that has it. An
+    operator who removed it does not get it again."""
+    file = read_app(resources.files("pyrsos.demo").joinpath("weather-report.html").read_bytes())
+    here = next((a for a in apps.all() if a.identity == file.identity), None)
+    if here is None and new:
+        apps.turn(apps.add(file).id, True)
+    elif here is not None and here.release != file.release and not here.records:
+        apps.add(file, update=True)
 
 
 def build(
@@ -128,7 +127,8 @@ def build(
         im = ImService(runtime, store)
         events = EventBus(runtime.clock.utc_s, monotonic_ms=runtime.clock.monotonic_ms)
         apps = Apps(runtime, store)
-        add_examples(apps, new)
+        add_example(apps, new)
+        apps.bring(station_apps())
         if new:
             store.set_locator(PLACES[call])
         events.attach(runtime, im, apps=apps)

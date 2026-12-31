@@ -62,6 +62,7 @@ def _app(a: StoredApp, apps: Apps) -> dict[str, Any]:
         "version": a.profile.version,
         "identity": a.identity.hex(),
         "on": a.on,
+        "ours": a.ours,
         "records": a.records,
         "records_bytes": a.records_bytes,
         "nearly_full": a.records >= NEARLY * APP_RECORDS or a.records_bytes >= NEARLY * APP_BYTES,
