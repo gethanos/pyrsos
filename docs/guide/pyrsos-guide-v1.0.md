@@ -753,7 +753,7 @@ A scenario is a Python function of a seed: it builds the stations and their conf
 8. DCO sign-off on every commit.
 9. The Rust codec (`rust/pyrsos-codec`, T0.4): `cargo fmt --check`, `cargo clippy -D warnings`, every golden vector, and agreement with the Python codec on 20,000 mutated frames (`tools/codec_diff.py`).
 10. The `gateway` extra installs on its own in a clean environment and its modules import (decision 0055).
-11. The demo works on Linux and Windows: its tests and the gateway's pass, and `tools/ci/demo_smoke.py` runs the real demo as a browser would (pages, event streams, a session, a message delivered and announced) (decision 0067).
+11. The demo works on Linux, Windows and macOS: its tests pass, on the first two the gateway's too, and `tools/ci/demo_smoke.py` runs the real demo as a browser would (pages, event streams, a session, a message delivered and announced) (decision 0067).
 12. The web interface in a real browser: `tests/e2e` drives the interface's JavaScript in Chromium against the demo, two operators talking and the messages read page by page, and against the gateway in setup mode, a station set up against an emulated radio through Hamlib's real `rigctld`; it fails rather than skips if the browser or Hamlib is missing (decisions 0092, 0094).
 13. The station tests of the catalogue on the real modem, one seed each (decision 0117).
 14. The modem library: the shipped files, built again from `native/modem`, are the same bytes, and its tests pass on x86-64 and on ARM (decision 0135).
