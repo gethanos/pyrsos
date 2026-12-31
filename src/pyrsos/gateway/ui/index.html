@@ -326,7 +326,17 @@
     </p>
     <div id="stationadvanced">
     <div class="deviceform">
-      <span class="muted">Callsign</span> <b id="stationcall"></b>
+      <span class="muted">Callsign</span>
+      <div class="inline" id="callparts">
+        <input class="callpart" id="callprefix" maxlength="12" placeholder="DL" aria-label="Prefix" spellcheck="false" autocomplete="off">
+        <span class="muted callpart">/</span>
+        <b id="stationcall"></b>
+        <span class="muted callpart">/</span>
+        <input class="callpart" id="callsuffix" maxlength="12" placeholder="P" aria-label="Suffix" list="suffixes" spellcheck="false" autocomplete="off">
+        <datalist id="suffixes"><option value="P"></option><option value="M"></option><option value="MM"></option></datalist>
+        <button class="btn ghost small" id="callbutton" type="button" hidden>Change</button>
+      </div>
+      <p class="muted small" id="calltext" role="status"></p>
       <label for="locator" class="placerow">Locator</label>
       <div class="inline placerow">
         <input id="locator" maxlength="10" placeholder="KN10" spellcheck="false" autocomplete="off">
@@ -417,6 +427,8 @@
       <h3>Being seen</h3>
       <h4>Beacons</h4>
       <p>With <i>Let other stations see this one</i>, under the stations, your station sends a short beacon by itself, and it appears under <i>Stations</i> at everyone who hears it. The first one goes out within a few minutes. After it at least ten minutes pass between two, and more when many stations are heard. A beacon waits for a clear channel, and none is sent while the station is paused or stopped. The choice stays on until you turn it off, also when the gateway starts again.</p>
+      <h4>Away from home</h4>
+      <p>Put a <i>Prefix</i> or a <i>Suffix</i> to your callsign under <i>Status</i>, <i>Settings</i>, <i>Station</i>: DL/SV1TEU abroad, SV1TEU/P portable. On the air it is another station, so the others see a new one, and your conversations with them begin anew.</p>
       <h4>Your place</h4>
       <p>Your <i>Locator</i>, under <i>Status</i>, <i>Settings</i>, <i>Station</i>, says where your station is. It goes out in your beacons, so the others see you on their map. It is optional. Four characters name a square of about 100 by 200 km, six one of about 5 by 10 km. The button with the pin finds it for you; without a GPS receiver the browser needs the internet for that.</p>
     </section>

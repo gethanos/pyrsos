@@ -222,4 +222,12 @@ MIGRATIONS: dict[int, str] = {
     -- An app that comes with the gateway (decision 0172)
     ALTER TABLE app ADD COLUMN ours INTEGER NOT NULL DEFAULT 0
     """,
+    22: """
+    -- What the operator puts before and after his callsign (decision 0175); no row: never chosen
+    CREATE TABLE callsign_parts (
+        only        INTEGER PRIMARY KEY CHECK (only = 1),
+        prefix      TEXT    NOT NULL,
+        suffix      TEXT    NOT NULL
+    )
+    """,
 }

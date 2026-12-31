@@ -484,6 +484,11 @@ function renderNewer(newer) {
   if (newer.notes) $("newernotes").href = newer.notes;
 }
 
+// In whatever area.
+function signedIn() {
+  return !$("app").hidden || !$("apps").hidden;
+}
+
 // Without a word where the gateway looks for none, as in the demo.
 async function loadNewer() {
   const result = state.role !== "operator" ? null : await api("GET", "/api/v1/newer").catch(() => null);
@@ -977,14 +982,51 @@ const PLACE_USE = t("Optional. Your beacons say it, so that others see you on th
 
 // The station's own settings, whatever the operator uses it for: under Status.
 async function loadStation() {
-  $("stationcall").textContent = state.callsign;
   $("stationerror").textContent = "";
-  const [beacon] = await Promise.all([api("GET", "/api/v1/beacon").catch(() => null), loadMoves()]);
+  const [beacon, callsign] = await Promise.all([api("GET", "/api/v1/beacon").catch(() => null),
+    api("GET", "/api/v1/callsign").catch(() => null), loadMoves()]);
+  renderCallsign(callsign && callsign.status === 200 ? callsign.data : null);
   const there = !!beacon && beacon.status === 200; // without a modem there are no beacons
   for (const part of document.querySelectorAll("#stationadvanced .placerow")) part.hidden = !there;
   if (!there || document.activeElement === $("locator")) return;
   $("locator").value = beacon.data.locator || "";
   $("placetext").textContent = PLACE_USE;
+}
+
+// Its prefix and suffix (decision 0175). Where the page cannot change them, only the callsign.
+function renderCallsign(own) {
+  if (own && (!$("callbutton").hidden || [$("callprefix"), $("callsuffix")].includes(document.activeElement))) return;
+  for (const part of document.querySelectorAll("#callparts .callpart")) part.hidden = !own;
+  $("stationcall").textContent = own ? own.home : state.callsign;
+  $("calltext").textContent = "";
+  $("callbutton").hidden = true;
+  if (!own) return;
+  $("callprefix").value = own.prefix;
+  $("callsuffix").value = own.suffix;
+}
+
+function newCallsign() {
+  const typed = ["callprefix", "callsuffix"].map((id) => $(id).value.trim().toUpperCase().replace(/^\/+|\/+$/g, ""));
+  return [typed[0], $("stationcall").textContent, typed[1]].filter(Boolean).join("/");
+}
+
+function showNewCallsign() {
+  const callsign = newCallsign();
+  $("callbutton").hidden = callsign === state.callsign;
+  $("calltext").textContent = $("callbutton").hidden ? ""
+    : t("On the air: {callsign}. For the others it is another station, with a conversation of its own. Messages that wait go out with it.", { callsign });
+}
+
+async function useCallsign() {
+  const callsign = newCallsign();
+  const body = { prefix: $("callprefix").value, suffix: $("callsuffix").value };
+  const result = await api("POST", "/api/v1/callsign", body).catch(() => null);
+  const why = result && result.data && result.data.detail;
+  if (result && result.status === 202) $("callbutton").hidden = true;
+  $("calltext").textContent = !result ? t("The gateway did not answer.")
+    : result.status === 202 ? t("The station starts again as {callsign}.", { callsign })
+    : why === "session_open" ? t("A session is open. Close it first.")
+    : why === "not_a_callsign" ? t("Letters, digits and /, at most 12 with your callsign.") : detail(result);
 }
 
 async function sayPlace() {
@@ -2395,6 +2437,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("statusbutton").addEventListener("click", () => {
     $("statusresult").textContent = "";
     showStatus();
+    loadNewer(); // another device may have changed the choice
   });
   $("stopbutton").addEventListener("click", stopTransmitting);
   $("recoverbutton").addEventListener("click", recoverTransmit);
@@ -2418,6 +2461,8 @@ document.addEventListener("DOMContentLoaded", () => {
   // A browser gives a position only over https or on the gateway's own computer.
   const finds = window.isSecureContext && "geolocation" in navigator;
   $("findplace").hidden = $("setupfind").hidden = !finds;
+  for (const id of ["callprefix", "callsuffix"]) $(id).addEventListener("input", showNewCallsign);
+  $("callbutton").addEventListener("click", useCallsign);
   $("findplace").addEventListener("click", () => findPlace($("locator"), $("placetext"), sayPlace));
   $("setupfind").addEventListener("click", () => findPlace($("setuplocator"), $("setupplacetext"), changed));
   $("ring").addEventListener("change", () => {
@@ -2469,7 +2514,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!$("app").hidden) loadStations(); // new measurements and stations
   }, 60000);
   setInterval(() => {
-    if (!$("app").hidden) loadNewer(); // the gateway looks once a day, if it may
+    if (signedIn()) loadNewer(); // the gateway looks once a day, if it may
   }, 3600000);
   $("setupform").addEventListener("submit", setUp);
   for (const id of ["radio", "port"]) $(id).addEventListener("change", radioChanged);

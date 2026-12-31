@@ -46,7 +46,7 @@ import asyncio
 import contextlib
 import socket
 import sys
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -349,6 +349,7 @@ def _assembled(
         moved_card=lambda: None if modem is None else modem.moved_card,
         use_card=None if modem is None else modem.use_card,
         network=Network(started.config.api, started.store),
+        own_callsign=started.callsign,
         newer=Newer(version, started.store, clock.monotonic_ms),
     )
 
@@ -482,13 +483,34 @@ def running_note(config: GatewayConfig, hostname: str, urls: Sequence[str] = ())
     return "\n".join(lines) + "\n"
 
 
-async def serve(running: Running, opens: Opens | None = None) -> int:
+async def serve(
+    running: Running,
+    opens: Opens | None = None,
+    reopen: Callable[[Path], Awaitable[Running]] = open_station,
+) -> int:
+    """Until SIGINT or SIGTERM; returns the exit status. A station that gets another callsign
+    ends as it would for good, its radio released and closed, and starts anew from its file
+    (decision 0175)."""
+    path = running.started.config.source
+    while (status := await _serve_once(running, opens)) is None:
+        assert path is not None
+        try:
+            running = await reopen(path)
+        except StartupError as e:
+            print(f"gateway: {e}", file=sys.stderr)
+            return 1
+        opens = None  # the page is open already
+    return status
+
+
+async def _serve_once(running: Running, opens: Opens | None) -> int | None:
     """The connection manager and the API, until SIGINT or SIGTERM. When the operator opens
     the gateway to the local network, or closes it, only the listening starts again.
-    Returns the exit status: 1 when a part of the gateway broke off."""
+    Returns the exit status, 1 when a part of the gateway broke off; None: start anew."""
     config, log = running.started.config, running.started.logger
     api, network = config.api, running.gateway.network
-    assert network is not None
+    own = running.gateway.own_callsign
+    assert network is not None and own is not None
     manager = asyncio.create_task(running.run())
     log.info(
         "serving on %s:%d; %s",
@@ -498,7 +520,7 @@ async def serve(running: Running, opens: Opens | None = None) -> int:
         if running.modem is None
         else f"modem {running.started.config.modem.kind}",
     )
-    app, ended, told = create_app(running.gateway), asyncio.Event(), False
+    app, ended, told, anew = create_app(running.gateway), asyncio.Event(), False, False
     manager.add_done_callback(lambda _: ended.set())  # broken off: it ends as a whole
 
     async def end_the_radio_side() -> None:
@@ -511,7 +533,7 @@ async def serve(running: Running, opens: Opens | None = None) -> int:
     ending = asyncio.create_task(end_the_radio_side())
     try:
         with on_signal(ended):
-            while not ended.is_set():
+            while not (ended.is_set() or anew):
                 try:
                     sockets = network.sockets()
                 except OSError as e:
@@ -525,7 +547,8 @@ async def serve(running: Running, opens: Opens | None = None) -> int:
                     told = True
                     if opens is not None:
                         opens(own_url(api))
-                await serve_app(app, api, (ended, network.changed), sockets)
+                await serve_app(app, api, (ended, network.changed, own.changed), sockets)
+                anew = own.changed.is_set() and not ended.is_set()
     finally:
         ended.set()
         await ending  # it cancels the radio's side once: a second time would cut its end short
@@ -535,7 +558,7 @@ async def serve(running: Running, opens: Opens | None = None) -> int:
             log.error("%s", result, exc_info=result)
         await running.close()
         log.info("stopped; the radio's port is closed")
-    return int(broken)
+    return None if anew and not broken else int(broken)
 
 
 async def setup_mode(path: Path, port: int, opens: Opens | None = None) -> int:

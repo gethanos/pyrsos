@@ -1380,3 +1380,80 @@ def test_the_help_opens_where_the_operator_is(demo) -> None:  # type: ignore[no-
         assert menu.is_visible() and shown.count() == 0
         browser.close()
     assert errors == []
+
+
+def test_the_operator_adds_a_prefix_and_a_suffix(demo) -> None:  # type: ignore[no-untyped-def]
+    """Decision 0175, with the answers of a gateway on a real radio in place of the demo's."""
+    port, _ = demo
+    own = {"callsign": "SV1TEU", "prefix": "", "home": "SV1TEU", "suffix": ""}
+    asked: list[Any] = []
+    answers = [(409, {"detail": "session_open"}), (202, None)]
+
+    def callsign(route: Any) -> None:
+        if route.request.method == "GET":
+            route.fulfill(json=own)
+            return
+        asked.append(route.request.post_data_json)
+        status, body = answers.pop(0)
+        route.fulfill(status=status, json=body)
+
+    def status(route: Any) -> None:
+        route.fulfill(json={**route.fetch().json(), "callsign": "SV1TEU"})
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        page = browser.new_page(viewport={"width": 390, "height": 800})
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.route("**/api/v1/callsign", callsign)
+        page.route("**/api/v1/status", status)
+        sign_in(page, port)
+        page.click("#statusbutton")
+        page.locator("#statusadvanced summary").click()
+        page.locator("#callprefix").wait_for(timeout=10_000)
+        assert (
+            page.inner_text("#stationcall") == "SV1TEU" and page.locator("#callbutton").is_hidden()
+        )
+        page.fill("#callprefix", "dl/")
+        page.fill("#callsuffix", "p")
+        assert "On the air: DL/SV1TEU/P." in page.inner_text("#calltext")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.click("#callbutton")
+        page.locator("#calltext", has_text="A session is open.").wait_for(timeout=10_000)
+        page.click("#callbutton")
+        page.locator("#calltext", has_text="starts again as DL/SV1TEU/P").wait_for(timeout=10_000)
+        assert asked == [{"prefix": "dl/", "suffix": "p"}] * 2
+        browser.close()
+    assert errors == []
+
+
+def test_the_daily_look_is_shown_as_it_is_now(demo) -> None:  # type: ignore[no-untyped-def]
+    """Another device changed it meanwhile; and the page asks each hour, in Apps too."""
+    port, _ = demo
+    now = {"daily": False, "answered": True, "newer": None, "latest": None, "notes": None}
+    asked: list[str] = []
+
+    def newer(route: Any) -> None:
+        asked.append(route.request.method)
+        route.fulfill(json={**now, "update": None})
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        page = browser.new_page()
+        page.clock.install()
+        page.route("**/api/v1/newer", newer)
+        sign_in(page, port)
+        page.click("#statusbutton")
+        page.locator("#newer").wait_for(timeout=10_000)
+        assert not page.locator("#newerdaily").is_checked()
+        page.click("#statusclose")
+        now["daily"] = True
+        page.click("#statusbutton")
+        sync_api.expect(page.locator("#newerdaily")).to_be_checked(timeout=10_000)
+        page.click("#statusclose")
+        page.click("#appstab")
+        before = len(asked)
+        with page.expect_response("**/api/v1/newer", timeout=20_000):
+            page.clock.fast_forward("01:01:00")
+        assert len(asked) > before
+        browser.close()

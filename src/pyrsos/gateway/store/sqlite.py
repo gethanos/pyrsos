@@ -577,6 +577,19 @@ class Store:
             )
 
     @_serialized
+    def callsign_parts(self) -> tuple[str, str] | None:
+        """The prefix and the suffix that the operator chose (decision 0175)."""
+        row = self.db.execute("SELECT prefix, suffix FROM callsign_parts").fetchone()
+        return None if row is None else (str(row[0]), str(row[1]))
+
+    @_serialized
+    def set_callsign_parts(self, prefix: str, suffix: str) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO callsign_parts (only, prefix, suffix) VALUES (1, ?, ?)",
+            (prefix, suffix),
+        )
+
+    @_serialized
     def moves_by_itself(self) -> bool:
         """Whether the station goes along with a QSY inside its band (decision 0170)."""
         row = self.db.execute("SELECT by_itself FROM moves").fetchone()
