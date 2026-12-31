@@ -208,3 +208,23 @@ These with the radio set to 10 W and the card at 3 percent. The check of the tra
 | **End Pyrsos** on the page, during a transmission | Cut after 0.3 s; the radio's port closed 1.9 s after that |
 
 - Nobody answered a call in this test, so no message was exchanged.
+
+## SV1TEU, 2026-12-31: before release 0.5.0
+
+- The same Raspberry Pi, interface and radio; PTT by RTS. Commit 3e621ee, started by the one line over the station of before. The results are the operator's and
+  those of the station's record.
+
+| Step | Result |
+|---|---|
+| Start | The station of before was taken over |
+| Locator, by the pin in Status, Settings, Station | The right one, and it was in the next beacon |
+| Beacons with the locator, 2.7 s each, and one of 5.6 s with the narrow signal on 30 m | Whole |
+| Three calls that nobody answered, on 40 m and 20 m, up to all five attempts, 2.7 s each | Whole |
+| Tune: eleven times, on 40 m, 20 m and 30 m, once 1.5 s after the last | Each good, 2.5 or 2.6 s |
+| Another band chosen and Tune pressed at once, twice | Wrong: the tune was for the band just left. Nothing was sent. After the second, transmitting was blocked for 3 s and allowed again by itself. Corrected since (decision 0130) |
+| The check of the transmit level, with the radio set to 20 W | It ended by itself after five bursts of 3.6 s, with the card at 18 percent and about 9 W on the radio |
+
+- The carrier of a tune began 0.4 to 0.5 s after the request, or 1.5 to 1.7 s when the radio took longer to refuse the frequency it was on already. It is no longer
+  set where it is there. The corrections were not yet on the radio.
+- When an app was added, the gateway was once more than a second behind the sound card and recovered by itself after 1.1 s.
+- Nobody answered a call in this test, so no message was exchanged.

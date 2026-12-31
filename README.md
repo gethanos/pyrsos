@@ -87,13 +87,14 @@ uv run python -m pyrsos.gateway ~/pyrsos-station.toml     # a station with a rea
 
 ## Where it stands
 
-The latest release is [0.4.0](docs/releases/v0.4.0.md), experimental: a station beside a real radio, on Windows and on Linux. For the
+The latest release is [0.5.0](docs/releases/v0.5.0.md), experimental: a station beside a real radio, on Windows and on Linux, with apps on its page. For the
 newest changes there is a [nightly build](TESTING.md#the-nightly-build).
 
 | | |
 | --- | --- |
 | **Protocol** | Sessions, reliable records, datagrams, flow control and recovery work, tested over thousands of simulated runs. Two independent codecs, in Python and Rust, agree on every golden vector |
 | **Pyrsos-IM** | Messaging between two gateways, with a web interface in English and Greek and an API. The operator answers calls, or lets the station do it, and can let it send a beacon now and then, so that others see it is there. Each message is stored once, across lost links and restarts |
+| **Apps** | An app is one HTML file, in a frame of the gateway's page, that exchanges data with the same app at another station. A map of the stations heard comes with the gateway. [Write your own](docs/apps.md). Not tried yet between two real radios |
 | **Station setup** | In the browser or a terminal, on Linux and on Windows: choose the radio, enter the callsign, press **Set up**. 23 radio profiles, and any other radio Hamlib supports by hand. Verified on hardware so far: the [Xiegu G90](docs/radios/xiegu-g90.md) |
 | **First modem** | [Pyrsos-DATAC](docs/profiles/pyrsos-datac.md), an open modem built on the codec2 data waveforms, with short bursts for calls and acknowledgements and a narrow signal of 300 Hz for bands such as 30 m. Its definition is registered as the first Pyrsos link profile. Two gateways exchange messages through it in simulation, and calls from a real radio were decoded by a receiver near its antenna. Its field tests are under way |
 | **At the radio** | The gateway controls PTT and checks its release, pauses while the dial is elsewhere, and has Tune, Pause, Stop and Recover on its page. On the G90 with PTT by RTS, the radio returned to receive after a lost sound card, a pulled USB cable and a killed gateway. With PTT by CAT, a killed gateway left it transmitting until it was switched off: use RTS or DTR where the cable can |
