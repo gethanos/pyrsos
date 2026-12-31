@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The apps an operator added, and their records (decision 0168).
+"""The apps of the station, and their records (decision 0168): those that come with the gateway
+(decision 0172), and those that an operator added.
 
 An app is off, or on: then the station accepts channels for it, and it may send. The gateway
 keeps what arrives and answers ACCEPTED once it is stored, whether a browser has the app open or
@@ -13,7 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, NamedTuple
 
 from pyrsos.codec import ProfileRef
@@ -117,8 +118,33 @@ class Apps:
             return self.get(self.store.app_add(file))
         if same.profile.profile_id != file.profile.profile_id:
             raise AppRefused("another_number")
+        if same.ours:
+            raise AppRefused("comes_with_the_gateway")
         if not update:
             raise AppRefused("is_an_update")
+        return self._update(same, file)
+
+    def bring(self, files: Iterable[AppFile]) -> None:
+        """The apps that come with this release of the gateway (decision 0172). A new one is on
+        from the start; one that is here gets this release and stays on or off. One that the
+        gateway has no longer becomes the operator's own, who may remove it."""
+        here = {(a.identity, a.profile.profile_id): a for a in self.all()}
+        for file in files:
+            app = here.pop((file.identity, file.profile.profile_id), None)
+            try:
+                if app is None:
+                    app = self.turn(self.add(file).id, True)
+                elif app.release != file.release:
+                    self._update(app, file)
+            except AppRefused as e:  # it is tried again at the next start
+                log.warning("app %r, %s, of the gateway: %s", file.name, file.release, e.code)
+            if app is not None:
+                self.store.app_ours(app.id, True)
+        for app in here.values():
+            self.store.app_ours(app.id, False)
+
+    def _update(self, same: StoredApp, file: AppFile) -> StoredApp:
+        """Another release of an app; its data stays."""
         other_format = same.profile != file.profile
         if other_format and same.records:
             raise AppRefused("records_waiting")  # the new release might not understand them
@@ -145,6 +171,8 @@ class Apps:
         """The app and all its data. ``with_records``: also with records that it is not
         finished with."""
         found = self.get(app)
+        if found.ours:
+            raise AppRefused("comes_with_the_gateway")
         if found.records and not with_records:
             raise AppRefused("records_waiting")
         self.store.app_remove(app)

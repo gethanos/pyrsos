@@ -13,7 +13,7 @@ from pyrsos.demo.__main__ import CALLS, WARM_UP_MS, build, main
 from pyrsos.gateway.api.app import create_app
 from pyrsos.gateway.appfile import read_app
 
-MAP = Path(str(resources.files("pyrsos.demo").joinpath("station-map.html")))
+MAP = Path(str(resources.files("pyrsos.gateway.stationapps").joinpath("station-map.html")))
 EXAMPLE = Path(str(resources.files("pyrsos.demo").joinpath("weather-report.html")))
 
 
@@ -206,8 +206,8 @@ def test_the_example_app_is_there_from_the_start_until_it_is_removed(
     ]  # as the operator left it
     text = EXAMPLE.read_text(encoding="utf-8").replace(f'"release": "{release}"', '"release": "9"')
     (tmp_path / "weather-report.html").write_text(text, encoding="utf-8")
-    (tmp_path / "station-map.html").write_bytes(MAP.read_bytes())
-    monkeypatch.setattr(resources, "files", lambda package: tmp_path)
+    files = resources.files
+    monkeypatch.setattr(resources, "files", lambda p: tmp_path if p == "pyrsos.demo" else files(p))
     assert apps() == [others, [("Weather report", "9", False), *others]]
 
 

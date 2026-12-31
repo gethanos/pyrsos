@@ -28,6 +28,7 @@ a session, so one that shows who can be heard, and where, could not be made.
 5. **`demo/station-map.html` is an example of an app that sends nothing.** Its own station is in the middle and north is up, so that every distance and direction from it is
    true. The coastlines and borders are in the file, 58 KB, from Natural Earth, whose maps are in the public domain; `tools/apps/coastlines.py` writes them. Without a locator of the station
    it asks for one, which stays in the app. It is on at both stations of the demo.
+   *Moved since in 0172: it comes with every gateway, as `gateway/stationapps/station-map.html`.*
 
 A map with tiles from the internet cannot be an app (0168 point 2).
 

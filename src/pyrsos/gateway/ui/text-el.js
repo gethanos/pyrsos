@@ -472,7 +472,10 @@ TEXTS.el = {
     "This is the demo, running on the Pyrsos simulator: both stations run on this computer, and nothing is transmitted.": "Αυτή είναι η επίδειξη και εκτελείται στον προσομοιωτή του Pyrsos: και οι δύο σταθμοί λειτουργούν σε αυτόν τον υπολογιστή και δεν εκπέμπεται τίποτα.",
     // ------------------------------------------------------------------- the apps
     "Apps": "Εφαρμογές",
-    "An app is a file that another developer made. It works in a closed frame of this page and exchanges data with stations that have the same app, over a session that is open. Apps are experimental.": "Μια εφαρμογή είναι ένα αρχείο που έφτιαξε κάποιος άλλος προγραμματιστής. Λειτουργεί σε ένα κλειστό πλαίσιο αυτής της σελίδας και ανταλλάσσει δεδομένα με σταθμούς που έχουν την ίδια εφαρμογή, όσο η σύνδεση μαζί τους είναι ανοιχτή. Οι εφαρμογές είναι σε πειραματικό στάδιο.",
+    "An app works in a closed frame of this page. Some come with Pyrsos. Others are files that you add, from other developers: they are experimental, and exchange data with stations that have the same app, over a session that is open.": "Μια εφαρμογή λειτουργεί σε ένα κλειστό πλαίσιο αυτής της σελίδας. Κάποιες έρχονται με το Pyrsos. Οι άλλες είναι αρχεία που προσθέτετε εσείς, από άλλους προγραμματιστές: είναι πειραματικές και ανταλλάσσουν δεδομένα με σταθμούς που έχουν την ίδια εφαρμογή, μέσα από μια ανοιχτή σύνοδο.",
+    "Comes with Pyrsos": "Έρχεται με το Pyrsos",
+    "experimental": "πειραματική",
+    "This app comes with Pyrsos and is updated with it.": "Αυτή η εφαρμογή έρχεται με το Pyrsos και ενημερώνεται μαζί του.",
     "No apps yet.": "Δεν υπάρχουν εφαρμογές ακόμη.",
     "Add an app from a file": "Προσθήκη εφαρμογής από αρχείο",
     "App file": "Αρχείο εφαρμογής",

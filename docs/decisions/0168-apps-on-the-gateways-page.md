@@ -28,6 +28,7 @@ frequency.
 
 1. **An app is one HTML file** of at most 1 MB, with its scripts, styles and pictures inside, and a block of JSON that names it: name,
    version of the release, application profile and its version, identity (point 5), author, licence. An operator adds it from a file.
+   *Added since in 0172: some come with the gateway, under an open licence that is compatible with the AGPL, and are not removed.*
 2. **It runs in the browser, in a sandboxed frame,** with an origin of its own that is no address. The policy sent with it allows nothing but
    its own scripts, by their hash, its styles, and pictures inside the file. The gateway's page allows frames from the gateway only, so
    that the frame cannot move to another address. The gateway puts a line at the start of each script that removes WebRTC, which the policy

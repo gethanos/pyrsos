@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The map data of the example app (decision 0171)."""
+"""The map data of the station map (decision 0171)."""
 
 import re
 from pathlib import Path
 
 from tools.apps.coastlines import DIGITS, UNIT_DEG, encode
 
-APP = Path(__file__).parents[2] / "src/pyrsos/demo/station-map.html"
+APP = Path(__file__).parents[2] / "src/pyrsos/gateway/stationapps/station-map.html"
 
 
 def numbers(text: str) -> list[int]:

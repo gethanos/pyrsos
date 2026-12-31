@@ -218,4 +218,8 @@ MIGRATIONS: dict[int, str] = {
         locator     TEXT    NOT NULL
     )
     """,
+    21: """
+    -- An app that comes with the gateway (decision 0172)
+    ALTER TABLE app ADD COLUMN ours INTEGER NOT NULL DEFAULT 0
+    """,
 }
