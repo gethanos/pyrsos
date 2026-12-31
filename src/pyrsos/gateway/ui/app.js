@@ -438,6 +438,37 @@ function chooseAdvanced(tab) {
   watchLevels();
 }
 
+// ------------------------------------------------------------------ help (decision 0174)
+//
+// Each section of the help is a topic, and its heading is its name in the menu.
+function helpMenu() {
+  $("helpmenu").replaceChildren(...[...$("helptopics").children].map((topic) => {
+    const choice = button(topic.querySelector("h3").textContent, () => readTopic(topic.id));
+    choice.dataset.topic = topic.id;
+    choice.className = "link " + topic.className;
+    return choice;
+  }));
+}
+
+function chooseTopic(id) {
+  for (const topic of $("helptopics").children) topic.hidden = topic.id !== id;
+  for (const choice of $("helpmenu").children) choice.setAttribute("aria-current", String(choice.dataset.topic === id));
+  $("helptopics").scrollTop = 0;
+}
+
+// On a narrow screen there is room for the menu or for a topic.
+function readTopic(id) {
+  chooseTopic(id);
+  $("help").classList.add("reading");
+}
+
+// It opens where the operator is: at the apps, at an open conversation, or at the start.
+function showHelp() {
+  $("help").classList.remove("reading");
+  $("help").showModal();
+  chooseTopic(!$("apps").hidden ? "help-apps" : state.peer ? "help-messages" : "help-start");
+}
+
 // --------------------------------------------------- newer versions (decision 0149)
 
 function renderNewer(newer) {
@@ -869,7 +900,7 @@ async function reloadAll(status) {
   $("connectform").hidden = state.role !== "operator" || !s.modem;
   // The band is the station's, whatever area is looked at; without a radio there is none.
   $("bandbar").hidden = s.radio !== "rigctld" || !s.modem;
-  $("helpradio").hidden = $("bandbar").hidden;
+  $("help").classList.toggle("has-radio", !$("bandbar").hidden);
   await Promise.all([loadStations(), loadSessions(), loadMessages(), $("bandbar").hidden ? null : loadBand(), loadApps()]);
 }
 
@@ -2346,6 +2377,7 @@ async function begin() {
 
 document.addEventListener("DOMContentLoaded", () => {
   showLanguage();
+  helpMenu();
   $("loginform").addEventListener("submit", (event) => {
     event.preventDefault();
     const given = $("token").value.trim();
@@ -2358,7 +2390,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("compose").addEventListener("submit", send);
   $("connectform").addEventListener("submit", (event) => connectFromForm(event, $("connectpeer")));
   $("newmsg").addEventListener("click", newMessage);
-  $("helpbutton").addEventListener("click", () => $("help").showModal());
+  $("helpbutton").addEventListener("click", showHelp);
+  $("helpback").addEventListener("click", () => $("help").classList.remove("reading"));
   $("statusbutton").addEventListener("click", () => {
     $("statusresult").textContent = "";
     showStatus();

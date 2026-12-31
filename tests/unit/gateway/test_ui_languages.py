@@ -67,10 +67,14 @@ class Texts(HTMLParser):
             self.found += [part.strip() for part in parts if part.strip()]
 
 
-def page_texts() -> set[str]:
+def texts_in(page: str) -> set[str]:
     texts = Texts()
-    texts.feed(PAGE)
+    texts.feed(page)
     return {t for t in texts.found if re.search("[A-Za-z]", t)}
+
+
+def page_texts() -> set[str]:
+    return texts_in(PAGE)
 
 
 def script_texts() -> set[str]:
@@ -113,6 +117,18 @@ def test_a_text_keeps_its_values_and_its_markup(code: str) -> None:
             for tag in MARKUP:
                 assert text.count(f"<{tag}>") == text.count(f"</{tag}>"), english
             assert ("<" in text) == ("<" in english), english
+
+
+@pytest.mark.parametrize("code", ["en", *CODES])
+def test_what_the_help_names_is_on_the_page(code: str) -> None:
+    """The help writes the name of a button, a switch or a list in italics. Each is there
+    outside the help, by that name, in every language."""
+    [inside] = re.findall('<dialog class="help" id="help".*?</dialog>', PAGE, flags=re.S)
+    others = texts_in(PAGE.replace(inside, "")) | script_texts() | {"Pause", "Continue"}
+    known = {} if code == "en" else texts_of(code, "page")
+    names = {known.get(o, o).split(" {")[0] for o in others}
+    named = [n for t in texts_in(inside) for n in re.findall("<i>(.*?)</i>", known.get(t, t))]
+    assert len(named) > 40 and set(named) - names == set()
 
 
 @pytest.mark.parametrize("code", CODES)

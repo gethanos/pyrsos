@@ -172,6 +172,31 @@ textarea{resize:vertical}
 .help p{margin:0 0 6px}
 .help dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:4px 14px}
 .help dt{font-weight:600} .help dd{margin:0;color:var(--muted)}
+/* its topics (decision 0174): the menu beside the text, or before it on a narrow screen */
+#help{max-width:860px;height:min(640px,calc(100dvh - 32px));padding:0}
+#help[open]{display:grid;grid-template:auto minmax(0,1fr)/210px minmax(0,1fr)}
+#help header{grid-column:1/-1;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line)}
+#help header h2{flex:1}
+#help:not(.has-radio) .radio,#helpback{display:none}
+#helpmenu{display:flex;flex-direction:column;gap:2px;padding:12px;overflow-y:auto;border-right:1px solid var(--line)}
+#helpmenu .link{margin:0;padding:8px 12px;border-radius:8px;text-align:left;text-decoration:none}
+#helpmenu .link:hover{color:var(--text)}
+#helpmenu .link[aria-current=true]{color:var(--text);background:var(--sea)}
+#helptopics{padding:16px 24px 24px;overflow-y:auto;outline:none}
+#helptopics h3{margin:0 0 8px;font:400 24px var(--serif);color:var(--text)}
+#helptopics h4{margin:18px 0 4px;font-size:15px;color:var(--ember)}
+#helptopics ol{margin:0 0 10px;padding-left:20px;display:grid;gap:6px}
+@media (max-width:720px){
+  #help{width:100%;max-width:none;height:100dvh;max-height:none;margin:0;border:0;border-radius:0}
+  #help[open]{grid-template-columns:minmax(0,1fr)}
+  #help.reading #helpmenu,#help:not(.reading) #helptopics{display:none}
+  #help.reading #helpback{display:block;margin-right:auto}
+  #help.reading #helptitle{display:none}
+  #helpmenu{border-right:0}
+  #helpmenu .link{padding:12px}
+  #helptopics dl{grid-template-columns:1fr}
+  #helptopics dd{margin-bottom:8px}
+}
 .threadhead h2.plain{font-family:var(--sans);font-weight:500;font-size:18px;color:var(--muted)}
 .list li .what.small{font-size:12px}
 .list li .what.dim{opacity:.7;font-style:italic}
