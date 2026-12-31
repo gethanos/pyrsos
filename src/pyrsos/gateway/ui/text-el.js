@@ -545,6 +545,7 @@ TEXTS.el = {
     "the sound card {card} is in use by {who}: close it, or, if it is the desktop's sound server (pipewire, wireplumber or pulseaudio), set this card to Off in the sound settings": "η κάρτα ήχου {card} χρησιμοποιείται από: {who}. Κλείστε το πρόγραμμα ή, αν είναι το σύστημα ήχου του υπολογιστή (pipewire, wireplumber ή pulseaudio), απενεργοποιήστε αυτή την κάρτα στις ρυθμίσεις ήχου",
     "another program": "άλλο πρόγραμμα",
     "not a valid callsign": "Το διακριτικό δεν είναι έγκυρο",
+    "this is the callsign of your own station": "Αυτό είναι το διακριτικό του δικού σας σταθμού",
     "text longer than 4096 bytes": "Το κείμενο είναι πολύ μεγάλο: ξεπερνά τα 4096 byte",
     "too many submissions": "Στείλατε πολλά μηνύματα σε λίγο χρόνο. Περιμένετε λίγο",
   },

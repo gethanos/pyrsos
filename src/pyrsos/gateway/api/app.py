@@ -324,6 +324,14 @@ class CallsIn(BaseModel):
     ring: bool | None = Field(default=None, strict=True)
 
 
+def _another_station(gw: Gateway, callsign: str) -> None:
+    """Refuses what is no callsign, and the station's own, which nobody else answers."""
+    if not is_canonical(callsign):
+        raise HTTPException(422, "not a valid callsign")
+    if callsign == gw.config.callsign:
+        raise HTTPException(422, "this is the callsign of your own station")
+
+
 def _call(progress: CallProgress | None) -> dict[str, Any] | None:
     if progress is None:
         return None
@@ -1013,8 +1021,7 @@ def create_app(gw: Gateway) -> FastAPI:
     @app.post("/api/v1/sessions", status_code=201)
     async def connect(body: SessionIn, c: Operator, response: Response) -> dict[str, Any]:
         runtime, _ = gw.modem()
-        if not is_canonical(body.peer):
-            raise HTTPException(422, "not a valid callsign")
+        _another_station(gw, body.peer)
         for s in runtime.sessions.values():  # a repeated request: the session it opened
             if s.peer == body.peer and s.state.phase.value != "closed" and not s.responder:
                 response.status_code = 200
@@ -1189,8 +1196,7 @@ def create_app(gw: Gateway) -> FastAPI:
         _, im = gw.modem()  # nothing is queued for a modem that does not exist
         if not idempotency_key or len(idempotency_key) > 128:
             raise HTTPException(400, "an Idempotency-Key header of 1 to 128 characters is required")
-        if not is_canonical(body.to):
-            raise HTTPException(422, "not a valid callsign")
+        _another_station(gw, body.to)
         if len(body.text.encode("utf-8")) > 4096:
             raise HTTPException(422, "text longer than 4096 bytes")
         existing = gw.store.outbox_by_key(c.id, idempotency_key)

@@ -309,6 +309,17 @@ def test_a_repeated_session_request_returns_the_session_it_opened(api: Api) -> N
     assert third.status_code == 201 and third.json()["id"] != key  # closed: a new one
 
 
+def test_a_station_neither_calls_itself_nor_writes_to_itself(api: Api) -> None:
+    call = api.http.post("/api/v1/sessions", headers=api.h("operator"), json={"peer": A})
+    message = api.http.post(
+        "/api/v1/messages", headers=api.h("user", "k1"), json={"to": A, "text": "73"}
+    )
+    for refused in (call, message):
+        assert refused.status_code == 422
+        assert refused.json()["detail"] == "this is the callsign of your own station"
+    assert not api.gw.runtime.sessions and not api.store.outbox_page(None, 10)
+
+
 def test_a_retry_gets_its_message_even_at_the_limits(tmp_path: Path) -> None:
     # Decision 0071: the key is looked up before the rate limit and the queue
     # cap, so a client repeating a submission it already made gets that message

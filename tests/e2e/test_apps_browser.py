@@ -274,7 +274,7 @@ def test_the_map_shows_who_was_heard_and_where(demo: Any) -> None:
     errors: list[str] = []
     with sync_api.sync_playwright() as p:
         browser = launch(p)
-        a = browser.new_page()
+        a = browser.new_context(color_scheme="dark").new_page()
         a.on("pageerror", lambda e: errors.append(str(e)))
         sign_in(a, port)
         a.click("#appstab")
@@ -289,6 +289,20 @@ def test_the_map_shows_who_was_heard_and_where(demo: Any) -> None:
         assert abs(frame.evaluate(f"{way}.km") - 5_570) < 5
         assert abs(frame.evaluate(f"{way}.bearing / RAD") + 360 - 288) < 1
         assert frame.evaluate("place('ZZ10') === null && place('KN10A') === null")
+        # The app gets the page's colours in browsers that take them from the frame.
+        frame_scheme = "getComputedStyle($('appframe').querySelector('iframe')).colorScheme"
+        assert "dark" in a.evaluate(frame_scheme)
+        # A callsign, in the list or on the map, puts that station in the middle, and back.
+        name = row.get_by_role("button", name="DEMO2")
+        name.click()
+        assert frame.evaluate("middle") == "DEMO2" == frame.evaluate("names[0].callsign")
+        assert frame.evaluate("Math.round(from(origin, me.lon, me.lat).km)") == 1535
+        spot = frame.evaluate("({ x: names[0].x, y: names[0].y })")
+        app.locator("#map").click(position=spot)
+        assert frame.evaluate("middle") is None and frame.evaluate("origin === me")
+        name.click()
+        app.locator("#all").click()
+        assert frame.evaluate("middle") is None and frame.evaluate("range") == 0
         # The operator takes his locator away: the app asks for one, which it keeps to itself.
         a.click("#appclose")
         a.evaluate("api('POST', '/api/v1/beacon/place', { locator: null })")
