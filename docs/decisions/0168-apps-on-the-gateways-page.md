@@ -12,7 +12,7 @@
 | 2 | Gateway: the apps and their data | 5 to 16, without the page | done |
 | 3 | Gateway: the box, and the apps on the page | 1 to 4, and what the page says and asks | done |
 | 4 | Gateway: the airtime | 17 to 23 | done |
-| 5 | An example app and a guide for developers | | the example is done, the guide not begun |
+| 5 | An example app and a guide for developers | 24 and 25 | done |
 
 A gateway without a modem has no apps and answers `no_apps`.
 
@@ -95,7 +95,7 @@ The figures of points 17, 19 and 23 are first values, a matter of the gateway an
 ### Numbers
 
 24. **Experimental numbers are not registered.** A developer picks one from 0x8000 to 0xFFFF at random. Spec 15.3 says "first come, first served"
-    today; it changes with step 5.
+    today; it changes with step 5. *Done, in revision 15.*
 25. **A registered number that is withdrawn stays in the registry, marked, and is not given to another app.**
 
 ## Step 1, the transport
@@ -179,11 +179,13 @@ The figures of points 17, 19 and 23 are first values, a matter of the gateway an
 - **Messages of Pyrsos-IM** are in the class interactive (spec 7.9) and records of apps in normal, from one burst to the next.
 - Every station with a modem has apps now. Not tried on a radio.
 
-## Step 5, the example app
+## Step 5, the example app and the guide
 
 `demo/weather-report.html` sends weather reports between two stations, and shows how an app marks what it sends (point 15), keeps what came before
 it says that it is finished, and takes the colours of the gateway's page and its language. It is on at both stations of the demo from the
 start. An operator who removes it does not get it again.
+
+[`docs/apps.md`](../apps.md) is the guide. Its smallest app is run between two stations in CI, and its limits and error names are checked against the code.
 
 ## Left for later
 
@@ -217,3 +219,5 @@ A page that tries to get out of the box, against a copy of points 2 to 4. As a c
 ## Open
 
 - Whether an app that is served by the gateway may have any licence. This needs a qualified answer before anything is promised in public.
+  *Decided since by the maintainer: an app that an operator adds is a file of its own, is not distributed with the gateway, and has the licence its author gives
+  it. The weather report, which developers are told to start from, is under the MIT licence.*

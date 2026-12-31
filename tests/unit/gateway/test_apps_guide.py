@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""The guide for the developers of apps says what the gateway does (decision 0168)."""
+
+import re
+from pathlib import Path
+
+from pyrsos.gateway import apps
+from pyrsos.gateway.airtime import ALLOWED_MS, WINDOW_MS
+from pyrsos.gateway.appbox import boxed
+from pyrsos.gateway.appfile import FILE_MAX, NAME_MAX, read_app
+
+ROOT = Path(__file__).parents[3]
+GUIDE = (ROOT / "docs/apps.md").read_text(encoding="utf-8")
+PAGE = (ROOT / "src/pyrsos/gateway/ui/apps.js").read_text(encoding="utf-8")
+
+
+def smallest_app() -> bytes:
+    [code] = re.findall(r"```html\n(.*?)```", GUIDE, re.S)
+    return str(code).encode()
+
+
+def named(heading: str) -> set[str]:
+    """What the first column of the table under ``heading`` names."""
+    table = GUIDE.split(heading, 1)[1].split("\n\n|", 1)[1].split("\n\n", 1)[0]
+    rows = [row.split(" | ")[0] for row in table.splitlines()[2:]]
+    return {name for row in rows for name in re.findall(r"`([a-z_0-9]+)`", row)}
+
+
+def test_the_smallest_app_is_one() -> None:
+    app = read_app(smallest_app())
+    assert app.name == "Hello" and app.profile.profile_id == 0x9A41
+    assert boxed(app.page)
+
+
+def test_what_an_app_asks_and_is_told_is_all_there_is() -> None:
+    asked = set(re.findall(r"^  async (\w+)\(open", PAGE, re.M))
+    told = set(re.findall(r'tell: "(\w+)"', PAGE))
+    assert named("## What an app asks") == asked
+    assert named("## What an app is told") == told
+
+
+def test_every_error_is_named() -> None:
+    page = set(re.findall(r'(?:Error\(|error: |return |: )"([a-z]+_[a-z_]+)"', PAGE))
+    source = Path(apps.__file__).read_text(encoding="utf-8")
+    service = source.split("def send(", 1)[1].split("\n    def ", 1)[0]
+    of_sending = set(re.findall(r'AppRefused\("([a-z_]+)"\)', service))
+    errors = named("## Errors")
+    assert of_sending <= errors
+    assert {e for e in page if e in errors} >= {"not_started", "not_understood", "record_size"}
+    assert errors <= page | of_sending | {"refused"}
+
+
+def test_every_reason_is_named() -> None:
+    source = Path(apps.__file__).read_text(encoding="utf-8")
+    reasons = set(re.findall(r'"not_sent", "([a-z_]+)"', source))
+    assert reasons | {"status_1", "status_2", "status_3", "no_answer"} == named("has a `reason`")
+
+
+def test_the_limits_are_the_ones_of_the_code() -> None:
+    assert "1 to 4,000 bytes" in GUIDE and apps.RECORD_MAX == 4_000
+    assert "8 records of the app" in GUIDE and apps.WAITING_MAX == 8
+    assert "at most 32 KiB" in GUIDE and apps.SETTINGS_MAX == 32 * 1024
+    assert "at most 1 MB" in GUIDE and FILE_MAX == 1024 * 1024
+    assert "at most 60 characters each" in GUIDE and NAME_MAX == 60
+    assert "for 5 minutes in any 60" in GUIDE
+    assert (ALLOWED_MS, WINDOW_MS) == (5 * 60_000, 60 * 60_000)
+
+
+def test_its_links_lead_somewhere() -> None:
+    for link in re.findall(r"\]\((?!http)([^)#]+)", GUIDE):
+        assert (ROOT / "docs" / link).exists(), link

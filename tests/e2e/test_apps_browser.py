@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from tests.e2e.test_ui_browser import demo, launch, sign_in, sync_api
+from tests.unit.gateway.test_apps_guide import smallest_app
 
 __all__ = ["demo"]  # the fixture
 
@@ -231,6 +232,32 @@ def test_the_demo_has_a_weather_report(demo: Any) -> None:
         )
         browser.close()
     assert errors == []
+
+
+@pytest.mark.timeout(300)
+def test_the_smallest_app_of_the_guide_works(demo: Any) -> None:
+    port, _ = demo
+    file = {"name": "hello.html", "mimeType": "text/html", "buffer": smallest_app()}
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a, b = browser.new_page(), browser.new_page()
+        for page, at in ((a, port), (b, port + 1)):
+            sign_in(page, at)
+            add_app(page, file)
+            row = page.locator("#applist li", has_text="Hello")
+            row.wait_for(timeout=10_000)
+            row.locator("input").check()
+            row.locator("input:checked").wait_for(timeout=10_000)
+            row.get_by_role("button", name="Open").click()
+        a.click("#applink")
+        a.fill("#appconnectpeer", "demo2")
+        a.click("#appconnectform button")
+        a.locator("#applink.up", has_text="DEMO2").wait_for(timeout=90_000)
+        a.wait_for_timeout(500)  # the app has heard of it
+        a.frame_locator("#appframe iframe").locator("#hello").click()
+        there = b.frame_locator("#appframe iframe")
+        there.get_by_text("DEMO1: Hello over HF").wait_for(timeout=60_000)
+        browser.close()
 
 
 @pytest.fixture
