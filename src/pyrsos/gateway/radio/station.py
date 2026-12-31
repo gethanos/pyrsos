@@ -50,7 +50,11 @@ is the connection manager (Guide 4.1):
   reported as ``radio.tune_started``, then ``radio.tune_completed`` or
   ``radio.tune_failed``. From the request to its end the station's own traffic is
   held (decision 0130), so a tune during a session waits for the burst under way
-  and the session goes on after it.
+  and the session goes on after it. A tune and the setting of the radio never overlap:
+  a tune waits until the dial and the mode are set, and a choice of a frequency is refused
+  as ``radio_busy`` from the request of a tune to its end. A station with a modem is
+  tuned where it works then: another frequency, such as the one it has just left, is
+  refused as ``other_frequency``, and neither the dial nor the tuner is touched.
 - **Pause.** ``pause`` holds the station's own traffic until the operator lets it
   continue (decision 0130).
 - **Faults** go to the gateway's fault log, which logs and publishes them
@@ -301,7 +305,8 @@ class StationRadio:
     async def tune(self, frequency_hz: int, anyway: bool = False) -> asyncio.Task[bool]:
         """Starts the radio's tuner on ``frequency_hz`` (spec 13.2), after the burst
         under way and, unless ``anyway``, once the channel is quiet: raises TxDenied
-        with the controller's reason when it may not transmit there; otherwise
+        with the controller's reason when it may not transmit there, or
+        ``other_frequency`` when a station with a modem works elsewhere; otherwise
         returns the running tune, True once PTT reads back released."""
         if self.controller is None:
             raise TxDenied("radio_unhealthy")
@@ -309,7 +314,9 @@ class StationRadio:
             raise TxDenied("busy")
         self._tune_asked = True
         try:
-            await self._until_moved()
+            await self._until_set(self.controller)
+            if self.modem and frequency_hz != self.place_hz:
+                raise TxDenied("other_frequency")
         except BaseException:
             self._tune_asked = False
             raise
@@ -344,9 +351,10 @@ class StationRadio:
         while not controller.idle:
             await asyncio.sleep(WAIT_S)
 
-    async def _until_moved(self) -> None:
-        """Until no QSY is under way: a held station would miss its times."""
-        while self.transaction():
+    async def _until_set(self, controller: TxController) -> None:
+        """Until the radio's dial and mode are set, and no QSY is under way: a held station
+        would miss its times."""
+        while self.transaction() or "mode" in controller.holds:
             await asyncio.sleep(WAIT_S)
 
     def _tune_over(self, controller: TxController) -> None:
@@ -522,7 +530,8 @@ class StationRadio:
         """Sets the dial, unless it is to stay, and the mode for the modem."""
         if self.controller is None or self.ptt is None or not self.ptt.healthy:
             return "radio_unhealthy"
-        if not self.controller.idle or self._on_the_way:
+        busy = self._tune_asked or "mode" in self.controller.holds or self._on_the_way
+        if busy or not self.controller.idle:
             return "radio_busy"
         self.controller.holds.add("mode")  # nothing is keyed while the mode changes
         try:

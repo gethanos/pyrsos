@@ -647,7 +647,7 @@ function renderBand(r) {
   if (!known) options.unshift(new Option(r.works_on_hz === null ? t("Choose a band") : t("Other: {place}", { place: khz(r.works_on_hz) }), ""));
   $("band").replaceChildren(...options);
   $("band").value = known ? known.band : "";
-  $("band").disabled = state.role !== "operator" || state.settingRadio;
+  $("band").disabled = state.role !== "operator" || state.settingRadio || state.tuning;
   $("stepband").hidden = r.works_on_hz !== null;
   state.place = r.session_hz === null || r.session_hz === undefined ? r.works_on_hz : r.session_hz;
   state.tuneW = r.tune_w;
@@ -669,6 +669,7 @@ function renderBand(r) {
 // A tune starts here and nowhere else (decision 0134). The gateway waits for its turn,
 // and events say what becomes of it.
 const TUNE_REFUSED = {
+  other_frequency: t("The frequency has just changed. Press Tune again."),
   busy: t("The radio is busy. Try again."),
   duty_cycle: t("The radio has transmitted for long enough. Wait a minute, then tune."),
   inhibited: t("Transmitting is stopped: see Status."),
@@ -688,7 +689,9 @@ const BLOCKED = {
 // ``anyway``: the button offers the tune once more, although the channel is busy.
 function sayTune(text, tuning, anyway) {
   state.tuneText = $("bandresult").textContent = text;
-  state.tuning = $("tunebutton").disabled = tuning;
+  state.tuning = tuning;
+  $("tunebutton").disabled = tuning || state.settingRadio;
+  $("band").disabled = tuning || state.settingRadio || state.role !== "operator";
   state.tuneAnyway = !!anyway;
   $("tunebutton").textContent = anyway ? t("Tune anyway") : t("Tune");
   clearTimeout(state.tuneTimer);
@@ -734,11 +737,11 @@ async function loadBand() {
 // second press ends it.
 async function useFrequency(wanted, end) {
   state.asked = null;
+  state.settingRadio = true; // Tune and the band are back with the new frequency, in renderBand
   if (!state.tuning) sayTune("", false);
   $("endbutton").hidden = true;
-  $("band").disabled = $("usebutton").disabled = true;
+  $("usebutton").disabled = true;
   $("bandresult").textContent = t("Setting the radio...");
-  state.settingRadio = true;
   const body = { ...wanted, end_sessions: !!end };
   const result = await api("POST", "/api/v1/radio/use-frequency", body).catch(() => null);
   state.settingRadio = false;

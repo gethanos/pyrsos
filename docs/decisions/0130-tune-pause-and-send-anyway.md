@@ -25,6 +25,10 @@ listens, can tell.
    the station's. After a tune the modem listens afresh, since what it heard during the carrier says
    nothing about the channel. A tune that leaves the dial on another frequency leaves the station paused, as
    decision 0119 has it.
+   *Changed since: a station with a modem is tuned only where it works at that moment. A tune for another frequency is refused as
+   `other_frequency`, before the dial is touched. A tune waits while the radio is being set, and a choice of a frequency is refused as
+   `radio_busy` from the request of a tune to its end. On a radio, a tune asked for right after another band was chosen had turned the
+   dial back to the band that was left.*
 4. **Pause.** The operator pauses the station and lets it continue. The answer to Pause comes when the
    transmission under way is over and PTT was read back. While paused, frames are still heard, and a session is
    kept within the limits it has. Pause is not the emergency stop, which ends a transmission at once and needs
