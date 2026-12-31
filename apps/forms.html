@@ -1,0 +1,460 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- An app for the Pyrsos gateway: forms between two stations. Only what was filled in goes over
+     the radio; each station shows it in the form, in its own language. What a record has in it is
+     in docs/profiles/forms.md. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forms</title>
+<script type="application/json" id="pyrsos-app">
+{
+  "name": "Forms",
+  "release": "0.1",
+  "author": "SV1TEU",
+  "licence": "AGPL-3.0-or-later",
+  "profile": "0x0102",
+  "version": 1,
+  "identity": "a0cdd1799bc83bd0"
+}
+</script>
+<style>
+  /* The colours of the gateway's page, dark and light. */
+  :root {
+    --back: #0f1b38; --field: #0a1330; --accent: #f2a33a; --on-accent: #1a1205; --good: #66d4e3;
+    --bad: #e8662f; --text: #ece5d3; --muted: #a8b0c4; --line: rgba(236,229,211,.14);
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --back: #e7ecf4; --field: #f4f6fa; --accent: #b9620b; --on-accent: #fff; --good: #0f7d8c;
+      --bad: #b8431a; --text: #16203d; --muted: #4b5672; --line: rgba(22,32,61,.16);
+      color-scheme: light;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { font: 16px/1.5 "IBM Plex Sans", system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 20px; background: var(--back); color: var(--text); }
+  h1 { font: 400 26px/1.25 "Source Serif 4", Georgia, serif; margin: 0 0 14px; overflow-wrap: anywhere; }
+  p { margin: 0 0 12px; }
+  .small { font-size: 14px; color: var(--muted); }
+  .bad { color: var(--bad); }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px 0; }
+  button { font: 500 15px "IBM Plex Sans", system-ui, sans-serif; color: var(--text); background: none; border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; cursor: pointer; }
+  button.strong { color: var(--on-accent); background: var(--accent); border-color: transparent; }
+  button:disabled { opacity: .5; cursor: default; }
+  label { display: block; margin: 0 0 12px; font-size: 14px; color: var(--muted); }
+  input, select, textarea { display: block; width: 100%; margin-top: 4px; font: inherit; font-size: 16px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+  textarea { min-height: 110px; resize: vertical; }
+  #to { text-transform: uppercase; }
+  ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+  li button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 11px 2px; font-weight: 400; overflow-wrap: anywhere; }
+  li button:hover, li button:focus-visible { background: var(--field); outline: none; }
+  li .small { display: block; }
+  li .urgent { color: var(--bad); font-weight: 600; }
+  li .new { color: var(--accent); font-weight: 600; }
+  dl { margin: 0; }
+  dt { font-size: 14px; color: var(--muted); }
+  dd { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<section id="list">
+  <h1 data-t>Forms</h1>
+  <div class="row" id="kinds"></div>
+  <p class="small bad" id="trouble" role="alert"></p>
+  <ul id="forms"></ul>
+  <p class="small" id="none">Open this file in the Apps area of a Pyrsos gateway.</p>
+</section>
+<section id="edit" hidden>
+  <h1 id="editname"></h1>
+  <form id="fields"></form>
+  <label><span data-t>To the station</span><input id="to" list="known" maxlength="12" autocomplete="off" spellcheck="false"><datalist id="known"></datalist></label>
+  <p class="small" id="cost" role="status"></p>
+  <div class="row">
+    <button class="strong" id="send" type="button" data-t>Send</button>
+    <button id="call" type="button" data-t hidden>Connect</button>
+    <button id="leave" type="button" data-t>Back</button>
+  </div>
+</section>
+<section id="show" hidden>
+  <h1 id="showname"></h1>
+  <p class="small" id="who"></p>
+  <dl id="values"></dl>
+  <p class="small" id="state" role="status"></p>
+  <div class="row">
+    <button class="strong" id="again" type="button" data-t>Send again</button>
+    <button id="cancel" type="button" data-t>Cancel sending</button>
+    <button id="copy" type="button" data-t>Use as a new form</button>
+    <button id="file" type="button" data-t>Save as a file</button>
+    <button id="delete" type="button" data-t>Delete</button>
+    <button id="back" type="button" data-t>Back</button>
+  </div>
+</section>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+const TEXTS = { el: {
+  "Forms": "Έντυπα", "To the station": "Προς τον σταθμό", "Send": "Αποστολή", "Connect": "Σύνδεση", "Back": "Πίσω",
+  "Send again": "Αποστολή ξανά", "Cancel sending": "Ακύρωση αποστολής", "Use as a new form": "Χρήση ως νέο έντυπο",
+  "Save as a file": "Αποθήκευση σε αρχείο", "Delete": "Διαγραφή", "Really delete": "Οριστική διαγραφή",
+  "No forms yet. Choose one above and fill it in.": "Δεν υπάρχουν έντυπα. Επιλέξτε ένα πιο πάνω και συμπληρώστε το.",
+  "Message": "Μήνυμα", "Check-in": "Δήλωση παρουσίας", "Situation report": "Αναφορά κατάστασης", "Request": "Αίτημα",
+  "Precedence": "Προτεραιότητα", "Routine": "Κανονική", "Priority": "Υψηλή", "Emergency": "Επείγον", "Exercise": "Άσκηση",
+  "Addressed to": "Αποδέκτης", "Signed by": "Υπογραφή", "Subject": "Θέμα", "Text": "Κείμενο",
+  "Name": "Όνομα", "Place": "Τοποθεσία", "Operators": "Χειριστές", "Power from": "Τροφοδοσία", "Not said": "Δεν αναφέρεται", "Mains": "Δίκτυο", "Battery": "Μπαταρία",
+  "Generator": "Γεννήτρια", "Sun": "Ηλιακή", "Remarks": "Παρατηρήσεις", "Observed at (UTC)": "Ώρα παρατήρησης (UTC)",
+  "Situation": "Κατάσταση", "People who need help": "Άτομα που χρειάζονται βοήθεια", "Electricity": "Ηλεκτρικό ρεύμα", "Water": "Νερό", "Roads": "Δρόμοι",
+  "Not known": "Άγνωστο", "Working": "Λειτουργεί", "Partly": "Εν μέρει", "Not working": "Δεν λειτουργεί", "Needed": "Ανάγκες",
+  "What is needed": "Τι χρειάζεται", "How much": "Ποσότητα", "Deliver to": "Τόπος παράδοσης", "Needed by": "Μέχρι πότε", "Contact": "Επικοινωνία",
+  "From {station}, {time}": "Από {station}, {time}", "To {station}, {time}": "Προς {station}, {time}", "time not known": "άγνωστη ώρα",
+  "New": "Νέο", "Form {code}, which this release does not know": "Έντυπο {code}, άγνωστο σε αυτήν την έκδοση",
+  "It waits.": "Περιμένει.", "It is on its way.": "Στέλνεται.", "It is on its way: {held} of {parts} parts are there.": "Στέλνεται: έφτασαν {held} από {parts} μέρη.",
+  "It arrived.": "Έφτασε.", "It was not sent.": "Δεν στάλθηκε.", "The other station refused it.": "Ο άλλος σταθμός δεν το δέχτηκε.",
+  "It is not known whether it arrived.": "Δεν είναι γνωστό αν έφτασε.", "You cancelled it.": "Το ακυρώσατε.",
+  "Type a callsign.": "Γράψτε ένα διακριτικό κλήσης.", "Not connected with {station}.": "Δεν υπάρχει σύνδεση με τον {station}.",
+  "About {n} s on the air, if nothing is repeated.": "Περίπου {n} s εκπομπής, αν δεν επαναληφθεί τίποτα.",
+  "About {n} s on the air. The app has less time left, so it will wait.": "Περίπου {n} s εκπομπής. Ο χρόνος της εφαρμογής δεν φτάνει, οπότε θα περιμένει.",
+  "This is too long: {n} of at most 4,000 bytes.": "Είναι πολύ μεγάλο: {n} από 4.000 byte το πολύ.",
+  "Turn the app on first.": "Ενεργοποιήστε πρώτα την εφαρμογή.",
+  "There is no room for more forms. Delete some that you do not need.": "Δεν υπάρχει χώρος για άλλα έντυπα. Διαγράψτε όσα δεν χρειάζεστε.",
+  "The gateway did not keep this. Try again.": "Το Gateway δεν το αποθήκευσε. Δοκιμάστε ξανά.",
+} };
+let texts = {};
+const t = (english, more = {}) => (texts[english] || english).replace(/\{(\w+)\}/g, (_, key) => more[key]);
+
+// ---- The forms. A field is a name, and what it is: a line, a long text, or a choice, of which
+// only the letter is sent. A new field goes to the end of its form, a new form gets another code.
+const WORKS = { u: "Not known", y: "Working", p: "Partly", n: "Not working" };
+const FORMS = {
+  M: ["Message", ["Precedence", { r: "Routine", p: "Priority", e: "Emergency", x: "Exercise" }], ["Addressed to"], ["Signed by"], ["Subject"], ["Text", "long"]],
+  C: ["Check-in", ["Name"], ["Place"], ["Operators"], ["Power from", { "": "Not said", m: "Mains", b: "Battery", g: "Generator", s: "Sun" }], ["Remarks", "long"]],
+  S: ["Situation report", ["Place"], ["Observed at (UTC)"], ["Situation", "long"], ["People who need help"], ["Electricity", WORKS], ["Water", WORKS], ["Roads", WORKS], ["Needed", "long"]],
+  R: ["Request", ["Precedence", { r: "Routine", p: "Priority", e: "Emergency", x: "Exercise" }], ["What is needed", "long"], ["How much"], ["Deliver to"], ["Needed by"], ["Contact"], ["Remarks", "long"]],
+};
+const TITLE = { M: 3, C: 1, S: 0, R: 1 }; // the field that a row of the list shows
+const BYTES = 4000, BETWEEN = "\x1f";
+const nameOf = (code) => (Object.hasOwn(FORMS, code) ? t(FORMS[code][0]) : t("Form {code}, which this release does not know", { code }));
+
+function pack(form) {
+  return new TextEncoder().encode([form.id, form.code, ...form.values].join(BETWEEN));
+}
+
+// What came is checked like any input; null: not a form.
+function unpack(data) {
+  let parts;
+  try {
+    parts = new TextDecoder("utf-8", { fatal: true }).decode(data).split(BETWEEN);
+  } catch {
+    return null;
+  }
+  const [id, code, ...values] = parts;
+  if (!/^[0-9a-f]{8}$/.test(id) || !/^[A-Z][A-Z0-9]?$/.test(code || "") || values.length > 40) return null;
+  return { id, code, values: values.map(clean) };
+}
+
+// No character that hides something or turns the text around; lines stay.
+const clean = (text) => text.replace(/\r\n?/g, "\n").replace(/[^\P{C}\n]/gu, "");
+
+// The fields of a form with their names and what to show, those that are empty left out.
+function shown(form) {
+  const fields = Object.hasOwn(FORMS, form.code) ? FORMS[form.code].slice(1) : [];
+  return form.values.map((value, i) => {
+    const [name, kind] = fields[i] || [String(i + 1)];
+    const choice = typeof kind === "object" && Object.hasOwn(kind, value);
+    return [t(name), choice ? t(kind[value]) : value];
+  }).filter(([, value]) => value.trim());
+}
+
+// ---- Speaking with the gateway's page: a question gets an answer with its number.
+let number = 0;
+const waiting = new Map();
+function ask(what, more) {
+  return new Promise((resolve) => {
+    waiting.set(++number, resolve);
+    parent.postMessage({ ask: what, id: number, ...more }, "*");
+  });
+}
+addEventListener("message", (event) => {
+  if (event.source !== parent) return;
+  const m = event.data;
+  if (m.answer !== undefined) {
+    const resolve = waiting.get(m.answer);
+    waiting.delete(m.answer);
+    if (resolve) resolve(m);
+  }
+  if (m.tell === "stations") { stations = m.stations; reckon(); renderShow(); }
+  if (m.tell === "heard") { heard = m.heard; renderKnown(); }
+  if (m.tell === "record") receive(m);
+  if (m.tell === "result") became(m.key, m.state, m.reason);
+  if (m.tell === "progress") { progress.set(m.key, m); renderShow(); }
+});
+
+// ---- The forms that are kept, each under a name of its own in the gateway, the newest first:
+// { item, id, code, values, from or to, time, read, key, state, reason }.
+let forms = [], stations = [], heard = [], open = null, draft = null;
+const progress = new Map();
+const random = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, "0")).join("");
+const now = () => Math.floor(Date.now() / 1000);
+const itemName = (time, id) => "form-" + String(time).padStart(12, "0") + "-" + id + "-" + random();
+
+async function keep(form) {
+  const { item, ...what } = form;
+  const answer = await ask("keep", { name: item, data: new TextEncoder().encode(JSON.stringify(what)) });
+  $("trouble").textContent = !answer.error ? "" : answer.error === "no_room"
+    ? t("There is no room for more forms. Delete some that you do not need.") : t("The gateway did not keep this. Try again.");
+  return !answer.error;
+}
+
+let loaded;
+const ready = new Promise((resolve) => { loaded = resolve; });
+
+async function load(sent) {
+  const { items = [] } = await ask("items");
+  const names = items.map((one) => one.name).filter((name) => name.startsWith("form-")).sort().reverse();
+  for (const item of names) {
+    const { data } = await ask("item", { name: item });
+    try {
+      forms.push({ ...JSON.parse(new TextDecoder().decode(data)), item });
+    } catch {
+      continue; // not one of this app's
+    }
+  }
+  for (const one of sent) {
+    const form = forms.find((f) => f.key === one.key);
+    if (form && (form.state !== one.state || form.reason !== one.reason)) {
+      Object.assign(form, { state: one.state, reason: one.reason });
+      await keep(form);
+    }
+  }
+  loaded();
+  render();
+}
+
+async function receive(m) {
+  await ready;
+  const got = unpack(m.data);
+  if (got && !forms.some((f) => f.from === m.from && f.id === got.id)) { // it may come twice
+    const time = m.arrived || now();
+    const form = { ...got, item: itemName(time, got.id), from: m.from, time: m.arrived, read: false };
+    if (!await keep(form)) return; // it comes again when the app is opened next
+    if (!forms.some((f) => f.from === m.from && f.id === got.id)) forms.unshift(form);
+    render();
+  }
+  await ask("finished", { record: m.id });
+}
+
+async function became(key, state, reason) {
+  await ready;
+  const form = forms.find((f) => f.key === key);
+  if (!form) return;
+  Object.assign(form, { state, reason });
+  progress.delete(key);
+  render();
+  await keep(form);
+}
+
+async function send(form) {
+  form.key = form.id + "-" + random(); // sent again, it is the same form in another record
+  form.state = "queued";
+  form.reason = null;
+  if (!await keep(form)) return false; // first keep it, then send it
+  const answer = await ask("send", { to: form.to, key: form.key, data: pack(form) });
+  if (answer.error) await became(form.key, "not_sent", answer.error);
+  else if (form.state === "queued") form.state = answer.state;
+  render();
+  return true;
+}
+
+// ---- What is seen.
+function view(name) {
+  for (const id of ["list", "edit", "show"]) $(id).hidden = id !== name;
+  if (name === "list") { open = null; renderList(); }
+  scrollTo(0, 0);
+}
+
+function render() {
+  renderList();
+  renderShow();
+}
+
+const line = (tag, text, className) => Object.assign(document.createElement(tag), { textContent: text, className: className || "" });
+
+function when(form) {
+  const time = form.time ? new Date(form.time * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC" : t("time not known");
+  return form.from ? t("From {station}, {time}", { station: form.from, time }) : t("To {station}, {time}", { station: form.to, time });
+}
+
+function stateText(form) {
+  const far = progress.get(form.key);
+  if (form.state === "sending" || (form.state === "queued" && far)) {
+    return far ? t("It is on its way: {held} of {parts} parts are there.", far) : t("It is on its way.");
+  }
+  if (form.reason === "cancelled" && form.state !== "delivery_unknown") return t("You cancelled it.");
+  if (form.reason === "app_off") return t("It was not sent.") + " " + t("Turn the app on first.");
+  return t({ queued: "It waits.", accepted: "It arrived.", not_sent: "It was not sent.", rejected: "The other station refused it.",
+    delivery_unknown: "It is not known whether it arrived." }[form.state] || "");
+}
+
+function renderList() {
+  $("none").hidden = forms.length > 0;
+  $("forms").replaceChildren(...forms.map((form) => {
+    const button = document.createElement("button"), row = document.createElement("li");
+    button.type = "button";
+    const title = (form.values[TITLE[form.code] ?? 0] || "").split("\n")[0].slice(0, 80);
+    if ("MR".includes(form.code) && form.values[0] === "e") button.append(line("span", t("Emergency"), "urgent"), " ");
+    button.append(line("span", nameOf(form.code) + (title ? ": " + title : "")));
+    if (form.from && !form.read) button.append(" ", line("span", t("New"), "new"));
+    button.append(line("span", when(form) + (form.to ? ". " + stateText(form) : ""), "small"));
+    button.addEventListener("click", () => show(form));
+    row.append(button);
+    return row;
+  }));
+}
+
+function show(form) {
+  open = form;
+  $("delete").textContent = t("Delete");
+  view("show");
+  renderShow();
+  if (form.from && !form.read) {
+    form.read = true;
+    keep(form);
+  }
+}
+
+const OVER = ["accepted", "not_sent", "rejected", "delivery_unknown"];
+
+function renderShow() {
+  if (!open) return;
+  $("showname").textContent = nameOf(open.code);
+  $("who").textContent = when(open);
+  $("values").replaceChildren(...shown(open).flatMap(([name, value]) => [line("dt", name), line("dd", value)]));
+  const over = OVER.includes(open.state);
+  $("state").textContent = open.to ? stateText(open) : "";
+  $("state").className = over && open.state !== "accepted" ? "small bad" : "small";
+  $("again").hidden = !open.to || !over || open.state === "accepted";
+  $("again").disabled = !stations.includes(open.to);
+  $("cancel").hidden = !open.to || over;
+  $("delete").hidden = !!open.to && !over;
+  $("copy").hidden = !Object.hasOwn(FORMS, open.code);
+}
+
+function edit(code, values = []) {
+  draft = code;
+  $("editname").textContent = nameOf(code);
+  $("fields").replaceChildren(...FORMS[code].slice(1).map(([name, kind], i) => {
+    const label = line("label", t(name));
+    const field = document.createElement(typeof kind === "object" ? "select" : kind === "long" ? "textarea" : "input");
+    if (typeof kind === "object") field.append(...Object.entries(kind).map(([key, text]) => new Option(t(text), key)));
+    if (typeof kind !== "object" || Object.hasOwn(kind, values[i])) field.value = values[i] || "";
+    label.append(field);
+    return label;
+  }));
+  if (!$("to").value) $("to").value = stations[0] || "";
+  view("edit");
+  renderKnown();
+  reckon();
+}
+
+function filled() {
+  const values = [...$("fields").querySelectorAll("input,select,textarea")].map((field) => clean(field.value).trim());
+  return { code: draft, values };
+}
+
+const typed = () => $("to").value.trim().toUpperCase();
+
+function renderKnown() {
+  const calls = [...new Set([...stations, ...heard.map((s) => s.callsign)])];
+  $("known").replaceChildren(...calls.map((call) => new Option(call, call)));
+}
+
+// What the form would cost on the air, asked for once the typing pauses.
+let pause, asking = 0;
+function reckon() {
+  if ($("edit").hidden) return;
+  const to = typed(), size = pack({ id: "00000000", ...filled() }).length, linked = stations.includes(to);
+  const long = size > BYTES;
+  $("send").disabled = !linked || long;
+  $("call").hidden = linked || !/^[A-Z0-9/]{3,12}$/.test(to);
+  $("cost").className = long ? "small bad" : "small";
+  clearTimeout(pause);
+  asking++;
+  if (long || !linked) {
+    $("cost").textContent = long ? t("This is too long: {n} of at most 4,000 bytes.", { n: size })
+      : to ? t("Not connected with {station}.", { station: to }) : t("Type a callsign.");
+    return;
+  }
+  pause = setTimeout(async () => {
+    const mine = asking, answer = await ask("estimate", { to, bytes: size });
+    if (mine !== asking) return;
+    $("cost").textContent = answer.error === "app_off" ? t("Turn the app on first.") : answer.error ? ""
+      : t(answer.fits ? "About {n} s on the air, if nothing is repeated." : "About {n} s on the air. The app has less time left, so it will wait.", { n: answer.seconds });
+  }, 300);
+}
+
+// ---- The buttons.
+$("fields").addEventListener("input", reckon);
+$("fields").addEventListener("keydown", (event) => { if (event.key === "Enter" && event.target.tagName === "INPUT") event.preventDefault(); });
+$("to").addEventListener("input", reckon);
+$("leave").addEventListener("click", () => view("list"));
+$("back").addEventListener("click", () => view("list"));
+$("call").addEventListener("click", () => ask("connect", { to: typed() }));
+$("send").addEventListener("click", async () => {
+  $("send").disabled = true;
+  const id = random(), time = now();
+  const form = { ...filled(), id, item: itemName(time, id), to: typed(), time };
+  forms.unshift(form);
+  if (await send(form)) {
+    show(form);
+    return;
+  }
+  forms = forms.filter((f) => f !== form);
+  $("cost").textContent = $("trouble").textContent; // what was typed stays
+  $("cost").className = "small bad";
+  $("send").disabled = false;
+});
+$("again").addEventListener("click", () => send(open));
+$("cancel").addEventListener("click", () => ask("cancel", { key: open.key }));
+$("copy").addEventListener("click", () => {
+  if (open.to) $("to").value = open.to;
+  if (Object.hasOwn(FORMS, open.code)) edit(open.code, open.values);
+});
+$("file").addEventListener("click", () => {
+  const text = [nameOf(open.code), when(open), "", ...shown(open).flatMap(([name, value]) => [name + ":", value, ""])].join("\r\n");
+  const day = open.time ? new Date(open.time * 1000).toISOString().slice(0, 10) + " " : "";
+  ask("file", { name: day + nameOf(open.code) + " " + (open.from || open.to).replaceAll("/", "-") + ".txt", data: new TextEncoder().encode("\ufeff" + text) });
+});
+$("delete").addEventListener("click", async () => {
+  if ($("delete").textContent !== t("Really delete")) {
+    $("delete").textContent = t("Really delete");
+    return;
+  }
+  const form = open;
+  const answer = await ask("forget", { name: form.item });
+  if (answer.error) return;
+  forms = forms.filter((f) => f !== form);
+  view("list");
+});
+
+ask("start").then((s) => {
+  texts = TEXTS[s.language] || {};
+  document.documentElement.lang = TEXTS[s.language] ? s.language : "en";
+  for (const one of document.querySelectorAll("[data-t]")) one.textContent = t(one.textContent);
+  $("none").textContent = t("No forms yet. Choose one above and fill it in.");
+  $("kinds").replaceChildren(...Object.keys(FORMS).map((code) => {
+    const button = line("button", nameOf(code));
+    button.type = "button";
+    button.addEventListener("click", () => edit(code));
+    return button;
+  }));
+  stations = s.stations;
+  heard = s.heard;
+  load(s.sent);
+});
+</script>
+</body>
+</html>

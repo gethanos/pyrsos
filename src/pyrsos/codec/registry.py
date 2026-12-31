@@ -125,6 +125,7 @@ class AppProfileId(enum.IntEnum):
     PYRSOS_IM = 0x0001
     WEATHER_REPORT = 0x0100
     FOUR_IN_A_ROW = 0x0101
+    FORMS = 0x0102
 
 
 class StationStatus(enum.IntEnum):

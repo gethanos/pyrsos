@@ -10,6 +10,7 @@ from pyrsos.gateway.appfile import EXPERIMENTAL
 REGISTERED: dict[int, bytes] = {
     AppProfileId.WEATHER_REPORT: bytes.fromhex("2e60514053d6cf6b"),
     AppProfileId.FOUR_IN_A_ROW: bytes.fromhex("8bdb11425ec8e73f"),
+    AppProfileId.FORMS: bytes.fromhex("a0cdd1799bc83bd0"),
 }
 
 
