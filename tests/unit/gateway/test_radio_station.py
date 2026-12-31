@@ -528,8 +528,8 @@ def test_a_turned_dial_pauses_and_the_operator_chooses_any_frequency(tmp_path: P
             emulated.frequency = "00014074000"
             await until(lambda: not s.radio.paused)
             assert working == [14_074_000, None, 14_074_000]
-            assert await (await s.radio.tune(7_100_000))  # a tune leaves the dial there
-            assert s.radio.paused and s.radio.frequency_hz == 7_100_000
+            emulated.frequency = "00007100000"
+            await until(lambda: s.radio.paused)
             assert await s.radio.use_frequency() == "ok" and working[-1] == 7_100_000
             assert controller.inhibited is None and not s.events
             await controller.emergency_stop()  # a frequency is chosen while stopped, too
@@ -595,6 +595,37 @@ def test_a_tune_waits_for_the_burst_under_way_and_holds_the_next(tmp_path: Path)
             assert not told and await tune
             assert emulated.tunes == 1 and told == [HERE] and not controller.holds
             await controller.request(request(500))
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
+def test_a_tune_and_the_choice_of_a_frequency_do_not_overlap(tmp_path: Path) -> None:
+    # A band chosen and Tune pressed at once met on the radio: the tune turned the dial back
+    # to the band that was left.
+    async def go(emulated: KenwoodRadio) -> None:
+        async with working(tmp_path, emulated) as s:
+            controller = s.radio.controller
+            assert controller is not None
+            choice = asyncio.create_task(s.radio.use_frequency(AWAY))
+            await asyncio.sleep(0)
+            assert "mode" in controller.holds  # the radio is being set
+            assert await s.radio.use_frequency(HERE) == "radio_busy"  # one choice at a time
+            with pytest.raises(TxDenied, match="other_frequency"):
+                await s.radio.tune(HERE)  # it waited for the choice, which left HERE
+            assert await choice == "ok" and not controller.holds
+            assert int(emulated.frequency) == AWAY == s.radio.works_on_hz and not s.radio.paused
+            assert not emulated.tunes and controller.inhibited is None
+            tune = await s.radio.tune(AWAY)
+            assert await s.radio.use_frequency(HERE) == "radio_busy"
+            assert await tune and emulated.tunes == 1 and int(emulated.frequency) == AWAY
+            controller.channel_assessed(True, controller.clock.monotonic_ms())
+            waits = asyncio.create_task(s.radio.tune(AWAY))
+            await until(lambda: "tune" in controller.holds)
+            assert await s.radio.use_frequency(HERE) == "radio_busy"
+            controller.channel_assessed(False, controller.clock.monotonic_ms())
+            assert await (await waits) and int(emulated.frequency) == AWAY
+            assert await s.radio.use_frequency(HERE) == "ok"
 
     with KenwoodRadio() as emulated:
         run(lambda: go(emulated))

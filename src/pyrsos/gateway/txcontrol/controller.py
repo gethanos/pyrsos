@@ -78,8 +78,9 @@ sound is ever played under it.
 
 **A tune** (spec 13.2, 13.3; decision 0090) is a grant too, checked like any
 other, with the key-down limit as its planned airtime, reserved in the duty
-cycle before it starts. In ``DIALING`` it holds the radio while the dial is set
-and read back, which transmits nothing, so the watchdog is not yet armed; a
+cycle before it starts. In ``DIALING`` it holds the radio while the dial is set,
+unless it is there already, and read back,
+which transmits nothing, so the watchdog is not yet armed; a
 fault meanwhile ends it there, and the tuner is never started. A hold does not apply to
 it. Once the dial is
 set, the inhibit, the adapter and the radio's health are checked again: any of

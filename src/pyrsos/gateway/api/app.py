@@ -714,7 +714,8 @@ def create_app(gw: Gateway) -> FastAPI:
 
     @app.post("/api/v1/radio/tune", status_code=202)
     async def tune(body: TuneIn, c: Operator) -> dict[str, Any]:
-        """Starts the radio's built-in tuner on a frequency (spec 13.2): under the
+        """Starts the radio's built-in tuner on the frequency given, which on a station with a
+        modem is the one it works on, or 409 ``other_frequency`` (spec 13.2): under the
         transmit controller like any transmission. A session waits meanwhile and
         goes on after it (decision 0130). The answer comes when the tune starts or is
         refused; the radio ends it, and the outcome comes as an event (decision

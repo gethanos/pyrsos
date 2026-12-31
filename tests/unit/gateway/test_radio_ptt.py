@@ -543,11 +543,16 @@ def test_a_tune_goes_by_the_dial_read_back_not_by_the_radios_answer() -> None:
         ptt = RadioPtt(takes, "cat")  # type: ignore[arg-type]
         await ptt.dial(14_200_000)
         await ptt.tune()
-        assert takes.sent == [("set_freq", "14200000"), ("get_freq",), ("vfo_op", "TUNE")]
+        set_and_read = [("set_freq", "14200000"), ("get_freq",)]
+        assert takes.sent == [("get_freq",), *set_and_read, ("vfo_op", "TUNE")]
         assert ptt.keyed
         assert ptt.tune_note == (
             "rigctld set_freq was refused (Hamlib error -9); the radio reads 14200000 Hz, as asked"
         )
+        # On that frequency already, it is only read: the G90 takes up to 1.6 s to refuse.
+        takes.sent.clear()
+        await ptt.dial(14_200_000)
+        assert takes.sent == [("get_freq",)] and ptt.tune_note is None
         stays = Dial(takes=False)
         ptt = RadioPtt(stays, "cat")  # type: ignore[arg-type]
         with pytest.raises(RigctldError) as failed:
@@ -587,12 +592,12 @@ def test_a_tune_whose_frequency_command_gets_no_answer_fails() -> None:
         class Silent(Dial):
             async def command(self, name: str, *args: str) -> dict[str, str]:
                 self.sent.append((name, *args))
-                raise RigctldError("rigctld set_freq: did not answer in time")
+                raise RigctldError(f"rigctld {name}: did not answer in time")
 
         silent = Silent(takes=False)
         ptt = RadioPtt(silent, "cat")  # type: ignore[arg-type]
         with pytest.raises(RigctldError, match="did not answer"):
             await ptt.dial(14_200_000)
-        assert silent.sent == [("set_freq", "14200000")]
+        assert silent.sent == [("get_freq",)]
 
     run(go)

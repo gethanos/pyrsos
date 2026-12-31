@@ -157,6 +157,7 @@ TEXTS.el = {
     "The tune failed: {why}.": "Ο συντονισμός απέτυχε: {why}.",
     "Not tuned: {why}": "Δεν έγινε συντονισμός: {why}",
     "The channel is busy.": "Η συχνότητα είναι κατειλημμένη.",
+    "The frequency has just changed. Press Tune again.": "Η συχνότητα μόλις άλλαξε. Πατήστε ξανά Tune.",
     "The radio is busy. Try again.": "Ο ασύρματος είναι απασχολημένος. Δοκιμάστε ξανά.",
     "The radio has transmitted for long enough. Wait a minute, then tune.": "Ο ασύρματος έχει ήδη εκπέμψει αρκετή ώρα. Περιμένετε ένα λεπτό και μετά πατήστε Tune.",
     "Transmitting is stopped: see Status.": "Η εκπομπή έχει διακοπεί: δείτε το Status.",

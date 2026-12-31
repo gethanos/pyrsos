@@ -655,6 +655,7 @@ def test_tune_is_a_button_beside_the_band(demo) -> None:  # type: ignore[no-unty
         {"status": 409, "json": {"detail": "channel_busy"}},
         {"status": 202, "json": {"state": "tuning"}},
         {"status": 409, "json": {"detail": "duty_cycle"}},
+        {"status": 202, "json": {"state": "tuning"}},
     ]
 
     def tune(route: Any) -> None:
@@ -708,7 +709,7 @@ def test_tune_is_a_button_beside_the_band(demo) -> None:  # type: ignore[no-unty
         says("Waiting to tune")
         event("tune_started", frequency_hz=14_113_000)
         says("Tuning, with about 5 W")
-        assert a.is_disabled("#tunebutton")
+        assert a.is_disabled("#tunebutton") and a.is_disabled("#band")
         event("tune_completed", frequency_hz=14_113_000, seconds=2.6)
         event("working")
         says("Tuned in 2.6 s.")
@@ -723,6 +724,23 @@ def test_tune_is_a_button_beside_the_band(demo) -> None:  # type: ignore[no-unty
             {**place, "anyway": True},
             {**place, "anyway": False},
         ]
+        # Another band: no tune until the page knows where the station works then.
+        chosen: list[Any] = []
+        looked: list[Any] = []
+        a.route("**/api/v1/radio/use-frequency", chosen.append)
+        a.route("**/api/v1/radio", looked.append)
+        with a.expect_request("**/api/v1/radio/use-frequency"):
+            a.select_option("#band", "40 m")
+        assert a.is_disabled("#tunebutton") and a.is_disabled("#band")
+        with a.expect_request("**/api/v1/radio"):
+            chosen[0].fulfill(json={"works_on_hz": 7_116_000, "mode": "PKTUSB", "mode_fits": True})
+        assert a.is_disabled("#tunebutton")
+        radio.update(works_on_hz=7_116_000, dial_hz=7_116_000)
+        looked[0].fulfill(json={**looked[0].fetch().json(), **radio})
+        a.locator("#tunebutton:enabled").wait_for(timeout=10_000)
+        a.click("#tunebutton")
+        says("Waiting to tune")
+        assert asked[-1] == {"frequency_hz": 7_116_000, "anyway": False}
         assert a.evaluate("document.documentElement.scrollWidth") <= 400
         assert not errors
         browser.close()

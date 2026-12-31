@@ -117,11 +117,17 @@ class RadioPtt:
             raise RigctldError(f"the radio's frequency cannot be read from {answer}") from None
 
     async def dial(self, dial_hz: int) -> None:
-        """Sets the dial for a tune and reads it back. The dial counts as set when
+        """Sets the dial for a tune and reads it back, or only reads it where it is there
+        already: a radio may take a second or two to refuse it. The dial counts as set when
         it reads back so, whatever the radio answered: some radios refuse a
         frequency they then take, as the G90 does (decision 0090). A dial that
         reads otherwise raises, so the tune never starts."""
         self.tune_note = None
+        try:
+            if await self.where() == dial_hz:
+                return
+        except RigctldError as e:
+            raise RigctldError(f"{e}: no tune") from None
         refused = ""
         try:
             await self.client.command("set_freq", str(dial_hz))
