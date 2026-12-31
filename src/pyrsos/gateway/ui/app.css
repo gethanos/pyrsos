@@ -248,7 +248,10 @@ summary{cursor:pointer;color:var(--muted)}
 .newer a{color:var(--ember)}
 button.pill{background:none;font-family:inherit;cursor:pointer}
 .deviceform{display:grid;grid-template-columns:auto 1fr;gap:8px 12px;align-items:center;font-size:14px}
-.deviceform .btn{grid-column:2;justify-self:start}
+.deviceform>.btn{grid-column:2;justify-self:start}
+.placerow[hidden]{display:none}
+.pin{display:inline-flex;align-items:center;padding:0 13px}
+.pin[hidden]{display:none}
 #devicetoken{display:grid;gap:8px;justify-items:start}
 #devicetoken[hidden]{display:none}
 #devicetoken p{margin:0}

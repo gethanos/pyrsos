@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
 from pyrsos.codec import Beacon
 from pyrsos.codec.registry import Capability
@@ -33,7 +34,14 @@ from tests.unit.gateway.test_api import Api
 from tests.unit.gateway.test_txcontrol import SlowRadio, loop_controller
 
 MINUTE = 60_000
-OFF = {"on": False, "waiting": False, "missed": False, "next_s": None, "last": None}
+OFF = {
+    "on": False,
+    "waiting": False,
+    "missed": False,
+    "next_s": None,
+    "last": None,
+    "locator": None,
+}
 
 
 class Seen:
@@ -226,7 +234,6 @@ def test_a_store_that_fails_changes_nothing(seen: Seen, monkeypatch: pytest.Monk
 
 
 def test_only_an_operator_turns_them_on(seen: Seen, caplog: pytest.LogCaptureFixture) -> None:
-    from fastapi.testclient import TestClient
 
     http, headers = TestClient(create_app(seen.gw)), {}
     for role in ("viewer", "user", "operator"):
@@ -280,3 +287,42 @@ def test_the_gateways_modem_has_a_beacon_that_is_off(tmp_path: Path, qsy: bool) 
         store.close()
 
     asyncio.run(go())
+
+
+def test_the_beacons_say_the_locator_the_operator_gave(seen: Seen) -> None:
+    # Decision 0171.
+    def there(when: float) -> str | None:
+        seen.run(when)
+        return seen.b.presence.locator(A)
+
+    seen.gw.beaconing().say_place("KN10AB")
+    seen.choose(True)
+    assert there(5) == "KN10AB"
+    seen.gw.beaconing().say_place(None)
+    assert there(25) is None and A in seen.b.presence.known(seen.b.now())
+    seen.gw.beaconing().say_place("KN10")
+    seen.store.close()
+    seen.start()  # it holds over a restart
+    assert seen.gw.beaconing().view()["locator"] == "KN10"
+    assert there(30) == "KN10"
+
+
+def test_only_an_operator_says_where_the_station_is(seen: Seen) -> None:
+    http = TestClient(create_app(seen.gw))
+    heads = {}
+    for role in ("user", "operator"):
+        token = new_token()
+        seen.store.client_add(role, role, token_hash(token), None)
+        heads[role] = {"Authorization": f"Bearer {token}"}
+
+    def say(locator: str | None, role: str = "operator") -> tuple[int, Any]:
+        url = "/api/v1/beacon/place"
+        r = http.post(url, headers=heads[role], json={"locator": locator})
+        return r.status_code, r.json().get("locator")
+
+    assert say("KN10", "user")[0] == 403
+    assert say(" kn10ab ") == (200, "KN10AB")
+    for wrong in ("KN1", "ZZ10", "KN10ab1", "10KN"):
+        assert say(wrong)[0] == 422
+    assert http.get("/api/v1/beacon", headers=heads["user"]).json()["locator"] == "KN10AB"
+    assert say("") == say(None) == (200, None)

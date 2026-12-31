@@ -71,8 +71,10 @@ def test_two_stations_use_an_app(demo: Any) -> None:
             assert page.is_visible("#app") and page.is_hidden("#apps")
             page.click("#appstab")
             assert page.is_hidden("#app")
-            page.click("#applist button:has-text('Remove')")  # the demo's example
-            page.click("#appyes")
+            for left in (1, 0):  # the demo's examples
+                page.click("#applist button:has-text('Remove')")
+                page.click("#appyes")
+                page.locator("#applist li").nth(left).wait_for(state="detached")
             page.locator("#noapps").wait_for(timeout=10_000)
         add_app(a, {"name": "x.html", "mimeType": "text/html", "buffer": b"<p>no app"})
         a.locator("#apperror", has_text="This file is not an app").wait_for(timeout=10_000)
@@ -258,6 +260,43 @@ def test_the_smallest_app_of_the_guide_works(demo: Any) -> None:
         there = b.frame_locator("#appframe iframe")
         there.get_by_text("DEMO1: Hello over HF").wait_for(timeout=60_000)
         browser.close()
+
+
+@pytest.mark.timeout(300)
+def test_the_map_shows_who_was_heard_and_where(demo: Any) -> None:
+    # Decision 0171: DEMO2 says its locator in its beacon, and the app needs no session.
+    port, _ = demo
+    errors: list[str] = []
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page()
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        sign_in(a, port)
+        a.click("#appstab")
+        a.locator("#applist li", has_text="Station map").get_by_role("button", name="Open").click()
+        app = a.frame_locator("#appframe iframe")
+        row = app.locator("#stations li", has_text="DEMO2")
+        row.get_by_text("1535 km, 334°").wait_for(timeout=60_000)
+        assert "JO62" in row.inner_text() and app.locator("#ask").is_hidden()
+        frame = next(f for f in a.frames if "/apps/" in f.url)
+        assert frame.evaluate("world.length") > 1_000  # the coastlines are read
+        way = "from({ lon: -0.128, lat: 51.507 }, -74.006, 40.713)"  # New York from London
+        assert abs(frame.evaluate(f"{way}.km") - 5_570) < 5
+        assert abs(frame.evaluate(f"{way}.bearing / RAD") + 360 - 288) < 1
+        assert frame.evaluate("place('ZZ10') === null && place('KN10A') === null")
+        # The operator takes his locator away: the app asks for one, which it keeps to itself.
+        a.click("#appclose")
+        a.evaluate("api('POST', '/api/v1/beacon/place', { locator: null })")
+        a.locator("#applist li", has_text="Station map").get_by_role("button", name="Open").click()
+        app.locator("#mine").fill("kn1")
+        app.locator("#use").click()
+        app.get_by_text("This is not a locator").wait_for(timeout=10_000)
+        app.locator("#mine").fill("kn10")
+        app.locator("#mine").press("Enter")
+        row.get_by_text("1535 km, 334°").wait_for(timeout=10_000)
+        a.evaluate("api('POST', '/api/v1/beacon/place', { locator: 'KN10' })")
+        browser.close()
+    assert errors == []
 
 
 @pytest.fixture

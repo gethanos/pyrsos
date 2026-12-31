@@ -33,6 +33,7 @@ that a station is there.
    afterwards. Turned off, one that waits is withdrawn.
 8. **Nothing makes a beacon go out on a busy channel.** "Send anyway" is not for it (decision 0130).
 9. **It announces the link profile and nothing about the place:** no locator. For a callsign of up to seven characters it fits the shortest burst.
+   *Changed in 0171: an operator may have it say his locator.*
 10. **The API** has `GET` and `POST /api/v1/beacon`: whether beacons are on, whether one waits, and when the next is planned. Only an
     operator changes it.
 

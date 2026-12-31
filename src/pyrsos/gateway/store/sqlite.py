@@ -561,6 +561,21 @@ class Store:
         )
 
     @_serialized
+    def locator(self) -> str | None:
+        """Where the station is, if its operator has told (decision 0171)."""
+        row = self.db.execute("SELECT locator FROM place").fetchone()
+        return None if row is None else str(row[0])
+
+    @_serialized
+    def set_locator(self, locator: str | None) -> None:
+        if locator is None:
+            self.db.execute("DELETE FROM place")
+        else:
+            self.db.execute(
+                "INSERT OR REPLACE INTO place (only, locator) VALUES (1, ?)", (locator,)
+            )
+
+    @_serialized
     def moves_by_itself(self) -> bool:
         """Whether the station goes along with a QSY inside its band (decision 0170)."""
         row = self.db.execute("SELECT by_itself FROM moves").fetchone()

@@ -66,6 +66,7 @@ from pyrsos.gateway.station_setup import (
     InvalidChoice,
     SetupError,
     check_callsign,
+    check_locator,
     confirmations,
     connection_hint,
     connection_test,
@@ -91,6 +92,7 @@ from pyrsos.gateway.station_setup import (
     station_toml,
     suggested_profiles,
 )
+from pyrsos.gateway.store import Store
 
 __all__ = [
     "STORE_NAME",
@@ -194,6 +196,7 @@ class Wizard:
         self._ptt_and_rate(c, args)
         self._audio(c, candidate, found)
         c.callsign = self._callsign(args)
+        c.locator = self._locator(args)
         self._test(c, args)
         if c.checklist:
             ui.say("")
@@ -203,6 +206,9 @@ class Wizard:
         path.parent.mkdir(parents=True, exist_ok=True)
         text = station_toml(c, args.store)
         config = create_station_file(path, text, self.profiles, replace_it=args.force)
+        if c.locator is not None:
+            with Store(config.store_path) as store:
+                store.set_locator(c.locator)
         ui.say("")
         ui.say(f"Wrote {path}.")
         self._ptt_test(c, config, path, args)
@@ -389,6 +395,18 @@ class Wizard:
                     ) from None
                 self.ui.say(f"  {e}")
 
+    def _locator(self, args: argparse.Namespace) -> str | None:
+        """Not needed; the beacons say it, once they are on (decision 0171)."""
+        while True:
+            try:
+                if args.locator is not None:
+                    return check_locator(args.locator)
+                return check_locator(self.ui.ask("Your locator, for the beacons (optional)", ""))
+            except InvalidChoice as e:
+                if args.locator is not None:
+                    raise SetupError(f"--locator {args.locator!r}: {e}") from None
+                self.ui.say(f"  {e}")
+
     def _test(self, c: Choices, args: argparse.Namespace) -> None:
         ui = self.ui
         if args.no_test:
@@ -438,6 +456,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     p.add_argument("--force", action="store_true", help="replace an existing file")
     p.add_argument("--yes", action="store_true", help="accept every default")
     p.add_argument("--callsign")
+    p.add_argument("--locator", help="where the station is, such as KN10; its beacons say it")
     p.add_argument("--serial", help="the CAT serial device, instead of choosing a found one")
     p.add_argument("--model", help="a radio profile ID")
     p.add_argument("--hamlib-model", type=int, help="a Hamlib model number")

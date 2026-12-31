@@ -24,6 +24,7 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
+from pyrsos.codec import valid_locator
 from pyrsos.codec.callsign import is_canonical
 from pyrsos.gateway.config import ConfigError, GatewayConfig, load_config
 from pyrsos.gateway.radio.discovery import Discovery, RadioCandidate, SerialPort, SoundCard
@@ -77,6 +78,7 @@ class InvalidChoice(ValueError):
 @dataclass
 class Choices:
     callsign: str = ""
+    locator: str | None = None  # where the station is, if the operator tells (decision 0171)
     device: str = ""
     device_name: str | None = None
     hamlib_model: int = 0
@@ -433,6 +435,14 @@ def report_lines(report: ConnectionReport) -> list[str]:
     return lines
 
 
+def check_locator(text: str) -> str | None:
+    """A Maidenhead locator as the beacons carry it; None for an empty text."""
+    locator = text.strip().upper()
+    if locator and not valid_locator(locator):
+        raise InvalidChoice("This is not a locator, such as KN10 or KN10AB.")
+    return locator or None
+
+
 # ------------------------------------------------------------- all choices at once
 
 
@@ -444,6 +454,7 @@ def resolve(
     device: str,
     callsign: str,
     ptt: str,
+    locator: str = "",
     usb_path: str | None = None,
     profile: str | None = None,
     hamlib_model: int | None = None,
@@ -503,7 +514,7 @@ def resolve(
     note = set_sound_card(c, card, missing)
     if note:
         notes.append(note)
-    c.callsign = check_callsign(callsign)
+    c.callsign, c.locator = check_callsign(callsign), check_locator(locator)
     return c, notes
 
 

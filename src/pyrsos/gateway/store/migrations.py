@@ -211,4 +211,11 @@ MIGRATIONS: dict[int, str] = {
         by_itself   INTEGER NOT NULL
     )
     """,
+    20: """
+    -- Where the station is, as a Maidenhead locator (decision 0171); no row: not told
+    CREATE TABLE place (
+        only        INTEGER PRIMARY KEY CHECK (only = 1),
+        locator     TEXT    NOT NULL
+    )
+    """,
 }

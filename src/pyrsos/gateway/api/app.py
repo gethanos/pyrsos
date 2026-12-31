@@ -88,6 +88,7 @@ from pyrsos.gateway.radio.discovery import (
 )
 from pyrsos.gateway.radio.profiles import RadioProfile, load_profiles
 from pyrsos.gateway.sound.cards import card_title
+from pyrsos.gateway.station_setup import InvalidChoice, check_locator
 from pyrsos.gateway.store import Store, StoreFailed
 from pyrsos.gateway.txcontrol import TxDenied
 from pyrsos.transport.runtime import CallProgress, SessionsUnavailable, StationRuntime
@@ -284,6 +285,13 @@ class MoveIn(BaseModel):
     frequencies_hz: list[Annotated[int, Field(gt=0, le=0xFFFFFFFF, strict=True)]] = Field(
         min_length=1, max_length=QSY_MAX_CANDIDATES
     )
+
+
+class PlaceIn(BaseModel):
+    """Where the station is, as a Maidenhead locator; null: its beacons do not say."""
+
+    model_config = ConfigDict(extra="forbid")
+    locator: str | None = Field(max_length=10, strict=True)
 
 
 class MoveAnswerIn(BaseModel):
@@ -952,6 +960,7 @@ def create_app(gw: Gateway) -> FastAPI:
                     "heard_utc": None if utc is None or heard_age is None else utc - heard_age,
                     "two_way_age_s": None if exchanged is None else (now - exchanged) // 1000,
                     "reachable": table.reachable(call, now),
+                    "locator": table.locator(call),
                     "link": link,
                 }
             )
@@ -969,6 +978,18 @@ def create_app(gw: Gateway) -> FastAPI:
         if beacons.view()["on"] != body.on:
             beacons.choose(body.on)
             log.info("%s turns the station's beacons %s", c.name, _on(body.on))
+        return beacons.view()
+
+    @app.post("/api/v1/beacon/place")
+    async def say_place(body: PlaceIn, c: Operator) -> dict[str, Any]:
+        beacons = gw.beaconing()
+        try:
+            locator = check_locator(body.locator or "")
+        except InvalidChoice:
+            raise HTTPException(422, "not_a_locator") from None
+        if beacons.view()["locator"] != locator:
+            beacons.say_place(locator)
+            log.info("%s sets the station's locator: %s", c.name, locator or "none")
         return beacons.view()
 
     @app.get("/api/v1/sessions")

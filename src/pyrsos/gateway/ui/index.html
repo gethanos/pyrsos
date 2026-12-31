@@ -46,7 +46,7 @@
 <main>
   <section class="login" id="login" hidden>
     <h1>Sign in to this gateway</h1>
-    <p class="muted">On the computer where the gateway runs, this page opens without a token. Another device needs one: the station's operator makes it on that computer's page, under <i>Status</i>, <i>Advanced</i>.</p>
+    <p class="muted">On the computer where the gateway runs, this page opens without a token. Another device needs one: the station's operator makes it on that computer's page, under <i>Status</i>, <i>Settings</i>.</p>
     <form id="loginform" autocomplete="off">
       <label for="token">Access token</label>
       <input id="token" type="password" spellcheck="false" required>
@@ -95,6 +95,16 @@
       <div class="row">
         <label for="callsign">Callsign</label>
         <input id="callsign" maxlength="12" spellcheck="false" required>
+      </div>
+      <div class="row">
+        <label for="setuplocator">Locator</label>
+        <div class="value">
+          <div class="inline">
+            <input id="setuplocator" maxlength="10" placeholder="KN10" spellcheck="false" autocomplete="off">
+            <button class="btn ghost pin" id="setupfind" type="button" title="Find my position" aria-label="Find my position" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 21c-4-4.6-7-8-7-11.5a7 7 0 0 1 14 0C19 13 16 16.4 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></button>
+          </div>
+          <p class="muted small" id="setupplacetext" role="status">Optional. Your beacons say it, so that others see you on their map.</p>
+        </div>
       </div>
       <div class="row">
         <span></span>
@@ -179,7 +189,6 @@
         <div class="answering" id="answering" hidden>
           <label class="switch"><span>Answer calls automatically</span> <input type="checkbox" role="switch" id="automatic"></label>
           <label class="switch"><span>Sound when a station calls</span> <input type="checkbox" role="switch" id="ring"></label>
-          <label class="switch" id="moving" hidden><span>Go along with a QSY inside the band</span> <input type="checkbox" role="switch" id="movesbyitself"></label>
           <p class="error" id="answeringerror" role="alert"></p>
         </div>
         <div class="answering" id="beaconing" hidden>
@@ -309,11 +318,25 @@
   </p>
   <p class="small" id="statusresult" role="status"></p>
   <details id="statusadvanced" hidden>
-    <summary>Advanced</summary>
+    <summary>Settings</summary>
     <p class="tabs">
+      <button class="btn ghost small" id="stationstab" type="button">Station</button>
       <button class="btn ghost small" id="levelstab" type="button">Levels</button>
       <button class="btn ghost small" id="devicestab" type="button">Other devices</button>
     </p>
+    <div id="stationadvanced">
+    <div class="deviceform">
+      <span class="muted">Callsign</span> <b id="stationcall"></b>
+      <label for="locator" class="placerow">Locator</label>
+      <div class="inline placerow">
+        <input id="locator" maxlength="10" placeholder="KN10" spellcheck="false" autocomplete="off">
+        <button class="btn ghost pin" id="findplace" type="button" title="Find my position" aria-label="Find my position" hidden><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 21c-4-4.6-7-8-7-11.5a7 7 0 0 1 14 0C19 13 16 16.4 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg></button>
+      </div>
+    </div>
+    <p class="muted small placerow" id="placetext" role="status"></p>
+    <label class="switch" id="moving" hidden><span>Go along with a QSY inside the band<small>Another band is always asked.</small></span> <input type="checkbox" role="switch" id="movesbyitself"></label>
+    <p class="error" id="stationerror" role="alert"></p>
+    </div>
     <div id="leveladvanced">
     <p class="muted small">The gateway sets the receive level itself. Change these only if your station differs.</p>
     <p class="level"><meter id="heard" min="-90" max="0" low="-60" high="-10" optimum="-30" value="-90" aria-label="Level heard"></meter> <span class="small" id="heardtext"></span></p>
@@ -390,7 +413,7 @@
     <p>Each band has a calling frequency where Pyrsos-IM stations meet. Choosing one sets the radio's dial and its mode for data. To work elsewhere, turn the dial there and press <i>Use the dial's frequency</i>. If the dial is moved, the station pauses, an open session with it. <i>Back to</i> the frequency sets the radio again.</p>
     <p><i>Tune</i>, for a radio whose antenna tuner Pyrsos can start, tunes on this frequency. The radio transmits a carrier for some seconds, with its own tuning power. A session waits and goes on after it. Pyrsos never tunes by itself.</p>
     <h3>QSY</h3>
-    <p><i>QSY</i>, in an open conversation, asks the other station to go to another frequency with you, so that the calling frequency stays free. It takes a minute or two. If the two stations don't find each other there, both come back by themselves. When the session ends, your radio returns to the calling frequency. The station that opened the session can ask, and the operator of the other one answers, anywhere he likes. With <i>Go along with a QSY inside the band</i>, under the stations, your station goes by itself, but only inside the band it is on: anything else is still asked.</p>
+    <p><i>QSY</i>, in an open conversation, asks the other station to go to another frequency with you, so that the calling frequency stays free. It takes a minute or two. If the two stations don't find each other there, both come back by themselves. When the session ends, your radio returns to the calling frequency. The station that opened the session can ask, and the operator of the other one answers, anywhere he likes. With <i>Go along with a QSY inside the band</i>, under <i>Status</i>, <i>Settings</i>, your station goes by itself, but only inside the band it is on: anything else is still asked.</p>
     <h3>Levels</h3>
     <p>The gateway sets how loud it hears the radio. What it sends to the radio starts low. <i>Check the transmit level</i>, under <i>Status</i>, finds the right level for the power your radio is set to.</p>
   </div>
@@ -399,7 +422,7 @@
   <h3>A busy channel</h3>
   <p>A station sends only when it hears nothing. If your call waits on a busy channel and you can tell that nobody is using it, for example because it is a steady noise, <i>Send anyway</i> sends the call once.</p>
   <h3>Other devices</h3>
-  <p>On the computer where the gateway runs, this page needs no token. For a phone or another computer an operator makes one under <i>Status</i>, <i>Advanced</i>, and can revoke it there. The device then stays signed in.</p>
+  <p>On the computer where the gateway runs, this page needs no token. For a phone or another computer an operator makes one under <i>Status</i>, <i>Settings</i>, and can revoke it there. The device then stays signed in.</p>
   <h3>Signing out</h3>
   <p>Signing out closes this page only. The station keeps running: its sessions stay open and it keeps receiving messages, which are here when you sign in again.</p>
   <p class="muted small" id="helpdemo">This is the demo, running on the Pyrsos simulator: both stations run on this computer, and nothing is transmitted.</p>

@@ -36,6 +36,7 @@ frequency.
    record, the records that came, the outcome of those it sent, the airtime left, and a small store for its own settings, since the browser
    gives it none.
 4. **It gets nothing else:** no messages of Pyrsos-IM, token, settings, call, frequency, tune or PTT.
+   *Added since in 0171: it is told which stations were heard, and where the station is.*
 
 ### Which app is meant
 
