@@ -648,9 +648,9 @@ class Store:
     def app_update(self, app: int, file: AppFile) -> None:
         """Another release of ``app``; its data stays."""
         self.db.execute(
-            "UPDATE app SET version = ?, name = ?, release = ?, author = ?, licence = ?, page = ?"
-            " WHERE id = ?",
-            (file.profile.version, *_texts(file), app),
+            "UPDATE app SET profile = ?, version = ?, name = ?, release = ?, author = ?,"
+            " licence = ?, page = ? WHERE id = ?",
+            (file.profile.profile_id, file.profile.version, *_texts(file), app),
         )
 
     @_serialized

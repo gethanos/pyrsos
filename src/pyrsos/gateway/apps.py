@@ -24,6 +24,7 @@ from pyrsos.codec.tlv import Tlv
 from pyrsos.gateway.airtime import Airtime
 from pyrsos.gateway.appfile import AppFile
 from pyrsos.gateway.logs import LOGGER
+from pyrsos.gateway.registered import may_use
 from pyrsos.gateway.store import SentRecord, Store, StoredApp, StoreFailed
 from pyrsos.state import AppSupport, Phase
 from pyrsos.transport.runtime import (
@@ -112,12 +113,9 @@ class Apps:
         """A new app, which is off; or with ``update`` another release of one that is here. A file
         never replaces an app without it."""
         same = next((a for a in self.all() if a.identity == file.identity), None)
+        self._check_number(file)
         if same is None:
-            if any(a.profile.profile_id == file.profile.profile_id for a in self.all()):
-                raise AppRefused("number_in_use")
             return self.get(self.store.app_add(file))
-        if same.profile.profile_id != file.profile.profile_id:
-            raise AppRefused("another_number")
         if same.ours:
             raise AppRefused("comes_with_the_gateway")
         if not update:
@@ -128,13 +126,14 @@ class Apps:
         """The apps that come with this release of the gateway (decision 0172). A new one is on
         from the start; one that is here gets this release and stays on or off. One that the
         gateway has no longer becomes the operator's own, who may remove it."""
-        here = {(a.identity, a.profile.profile_id): a for a in self.all()}
+        here = {a.identity: a for a in self.all()}
         for file in files:
-            app = here.pop((file.identity, file.profile.profile_id), None)
+            app = here.pop(file.identity, None)
             try:
                 if app is None:
                     app = self.turn(self.add(file).id, True)
                 elif app.release != file.release:
+                    self._check_number(file)
                     self._update(app, file)
             except AppRefused as e:  # it is tried again at the next start
                 log.warning("app %r, %s, of the gateway: %s", file.name, file.release, e.code)
@@ -143,8 +142,16 @@ class Apps:
         for app in here.values():
             self.store.app_ours(app.id, False)
 
+    def _check_number(self, file: AppFile) -> None:
+        number = file.profile.profile_id
+        if not may_use(number, file.identity):
+            raise AppRefused("not_registered")
+        if any(a.profile.profile_id == number and a.identity != file.identity for a in self.all()):
+            raise AppRefused("number_in_use")
+
     def _update(self, same: StoredApp, file: AppFile) -> StoredApp:
-        """Another release of an app; its data stays."""
+        """Another release of an app; its data stays. It may have another number, as when an
+        experimental app was registered."""
         other_format = same.profile != file.profile
         if other_format and same.records:
             raise AppRefused("records_waiting")  # the new release might not understand them

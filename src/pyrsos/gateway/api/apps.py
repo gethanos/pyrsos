@@ -19,6 +19,7 @@ from pyrsos.gateway.appbox import boxed
 from pyrsos.gateway.appfile import NotAnApp, read_app
 from pyrsos.gateway.apps import RECORD_MAX, SETTINGS_MAX, AppRefused, Apps
 from pyrsos.gateway.logs import LOGGER
+from pyrsos.gateway.registered import is_registered
 from pyrsos.gateway.store import APP_BYTES, APP_RECORDS, SentRecord, StoredApp
 
 APP_FILES = "/api/v1/apps"  # the one path whose request may hold a whole app
@@ -63,6 +64,7 @@ def _app(a: StoredApp, apps: Apps) -> dict[str, Any]:
         "identity": a.identity.hex(),
         "on": a.on,
         "ours": a.ours,
+        "registered": is_registered(a.profile.profile_id, a.identity),
         "records": a.records,
         "records_bytes": a.records_bytes,
         "nearly_full": a.records >= NEARLY * APP_RECORDS or a.records_bytes >= NEARLY * APP_BYTES,

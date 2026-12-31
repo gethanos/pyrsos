@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from pyrsos.gateway.appfile import AppFile, NotAnApp, read_app
+from pyrsos.gateway.appfile import AppFile, read_app
 from pyrsos.gateway.apps import AppRefused
 from pyrsos.gateway.stationapps import station_apps
 from pyrsos.sim import Simulation
@@ -34,7 +34,7 @@ def station(tmp_path: Path) -> Iterator[Station]:
 
 
 def ours(**changes: object) -> AppFile:
-    return read_app(page(**changes), ours=True)
+    return read_app(page(**changes))
 
 
 def test_the_apps_of_this_release() -> None:
@@ -42,15 +42,6 @@ def test_the_apps_of_this_release() -> None:
     assert [a.name for a in apps] == ["Station map"]
     assert {a.licence for a in apps} <= FITS_THE_AGPL
     assert len({a.identity for a in apps}) == len({a.profile.profile_id for a in apps}) == len(apps)
-
-
-def test_only_an_app_of_the_gateway_has_a_registered_number() -> None:
-    assert ours(profile="0x0100").profile.profile_id == 0x0100
-    with pytest.raises(NotAnApp, match="experimental"):
-        read_app(page(profile="0x0100"))
-    for never in ("0x0000", "0x0001"):
-        with pytest.raises(NotAnApp, match="experimental"):
-            ours(profile=never)
 
 
 def test_an_app_of_the_gateway_is_on_from_the_start_and_stays_as_it_was_left(
@@ -94,9 +85,9 @@ def test_one_that_the_gateway_has_no_longer_may_be_removed(station: Station) -> 
 def test_one_that_cannot_be_brought_stops_nothing(station: Station) -> None:
     station.add()
     same_number = ours(identity="00000000000000aa", name="Other")
-    another_number = ours(profile="0x0101")
-    third = ours(identity="00000000000000bb", name="Third", profile="0x0100")
-    station.apps.bring([same_number, another_number, third])
+    not_its_own = ours(profile="0x0101", identity="00000000000000cc")
+    third = ours(identity="00000000000000bb", name="Third", profile="0xB002")
+    station.apps.bring([same_number, not_its_own, third])
     assert [(a.name, a.ours) for a in station.apps.all()] == [(ours().name, False), ("Third", True)]
     assert station.apps.get(1).profile == ours().profile
 

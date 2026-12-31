@@ -3,7 +3,8 @@
 # 0x0002-0x00FF interoperable, 0x0100-0x7FFF registered, 0x8000-0xFFFF
 # experimental. Interoperable and registered IDs require a published
 # definition and an open implementation (spec 15.3). Values are checked
-# against the defining document by tests/unit/test_spec_documents.py.
+# against the defining document by tests/unit/test_spec_documents.py. Only the
+# application named here may use its number (decision 0173).
 
 [[profile]]
 id = 0x0001
@@ -11,3 +12,21 @@ version = 1
 name = "Pyrsos-IM"
 range = "interoperable"
 definition = "Pyrsos Protocol Specification v1.0, section 10"
+
+[[profile]]
+id = 0x0100
+version = 1
+name = "Weather report"
+range = "registered"
+identity = "2e60514053d6cf6b"  # sent when a channel opens (decision 0168)
+definition = "docs/profiles/weather-report.md"
+implementation = "src/pyrsos/demo/weather-report.html"
+
+[[profile]]
+id = 0x0101
+version = 1
+name = "Four in a row"
+range = "registered"
+identity = "8bdb11425ec8e73f"
+definition = "docs/profiles/four-in-a-row.md"
+implementation = "apps/four-in-a-row.html"

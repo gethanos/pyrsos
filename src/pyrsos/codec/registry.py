@@ -123,6 +123,8 @@ class AppProfileId(enum.IntEnum):
     """docs/registry/app-profiles.toml; spec 5.8."""
 
     PYRSOS_IM = 0x0001
+    WEATHER_REPORT = 0x0100
+    FOUR_IN_A_ROW = 0x0101
 
 
 class StationStatus(enum.IntEnum):
