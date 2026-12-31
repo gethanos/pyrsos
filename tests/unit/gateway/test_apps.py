@@ -592,13 +592,13 @@ def test_the_store_of_an_earlier_release_gets_the_tables(tmp_path: Path) -> None
     path = tmp_path / "old.sqlite3"
     Store(path).close()
     db = sqlite3.connect(path)
-    for table in ("place", "moves", "app_air", "app_sent", "app_record", "app"):
+    for table in ("callsign_parts", "place", "moves", "app_air", "app_sent", "app_record", "app"):
         db.execute(f"DROP TABLE {table}")
     db.execute("PRAGMA user_version = 16")
     db.commit()
     db.close()
     with Store(path) as store:
-        assert store.apps() == [] == store.app_air() and store.version == 21
+        assert store.apps() == [] == store.app_air() and store.version == 22
 
 
 # -------------------------------------------------------------------- the box

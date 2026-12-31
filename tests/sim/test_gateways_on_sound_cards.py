@@ -571,6 +571,59 @@ def test_the_whole_ending_with_a_transmission_under_way(
     assert "cut after" in log and "the radio's port is closed" in log
 
 
+def test_with_another_callsign_the_station_starts_anew_on_the_same_card(
+    server: SoundServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Decision 0175: the card, the radio and the frequency are those of before."""
+    ends: list[asyncio.Event] = []
+
+    @contextmanager
+    def signal(ended: asyncio.Event) -> Iterator[None]:
+        ends.append(ended)
+        yield
+
+    monkeypatch.setattr("pyrsos.gateway.__main__.on_signal", signal)
+
+    async def test(radio: KenwoodRadio) -> None:
+        stations: list[Running] = []
+
+        async def start(path: Path) -> Running:
+            stations.append(
+                await open_station(
+                    path,
+                    find_devices=lambda: Discovery((), (), ()),
+                    to_stderr=False,
+                    lines=RecordedLines(),
+                    **READBACK,
+                )
+            )
+            return stations[-1]
+
+        async def works() -> Running:
+            now = stations[-1]
+            await until(lambda: now.modem.device is not None, 20, "the card is open")  # type: ignore[union-attr]
+            return now
+
+        path = station_file(tmp_path, "a", radio, f"[api]\nport = {free_port()}")
+        serving = asyncio.create_task(serve(await start(path), reopen=start))
+        first = await works()
+        assert first.gateway.use_frequency is not None
+        assert await first.gateway.use_frequency(None, False) == "ok"
+        assert first.gateway.own_callsign is not None and first.modem is not None
+        first.gateway.own_callsign.choose("", "P")
+        await until(lambda: len(stations) == 2, 20, "another start")
+        second = await works()
+        assert first.modem.device is None and second.modem is not None
+        assert second.modem.runtime.callsign == f"{CALLS['a']}/P"
+        assert second.radio.works_on_hz == first.radio.works_on_hz
+        ends[-1].set()
+        assert await asyncio.wait_for(serving, 10) == 0
+        assert "TX" not in radio.heard
+
+    with KenwoodRadio() as radio:
+        asyncio.run(test(radio))
+
+
 def test_a_missing_card_leaves_the_gateway_running_and_the_modem_unavailable(
     server: SoundServer, tmp_path: Path
 ) -> None:

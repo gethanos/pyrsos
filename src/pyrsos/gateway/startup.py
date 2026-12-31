@@ -27,9 +27,10 @@ from __future__ import annotations
 import logging
 import ssl
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from pyrsos.gateway.callsign import OwnCallsign
 from pyrsos.gateway.config import ConfigError, GatewayConfig, load_config
 from pyrsos.gateway.logs import FaultLog, setup_logging
 from pyrsos.gateway.store import Store, StoreError
@@ -99,6 +100,7 @@ class Started:
     radio: Ptt
     faults: FaultLog
     inhibited: str | None  # why transmission is inhibited, or None
+    callsign: OwnCallsign  # with its prefix and suffix; ``config`` has it as it is on the air
 
 
 RadioOpener = Callable[[GatewayConfig], Awaitable[Ptt]]
@@ -122,7 +124,6 @@ async def start(
         except (OSError, ssl.SSLError) as e:
             raise StartupError(f"api.tls_cert and api.tls_key cannot be used: {e}") from e
     logger = setup_logging(config.log, to_stderr)  # 2
-    logger.info("station %s, store %s", config.callsign, config.store_path)
     for note in config.notes:
         logger.warning("%s", note)
     try:
@@ -130,6 +131,9 @@ async def start(
     except StoreError as e:
         logger.error("cannot start: %s", e)
         raise StartupError(str(e)) from e
+    callsign = OwnCallsign(config.callsign, store)
+    config = replace(config, callsign=callsign.in_use)
+    logger.info("station %s, store %s", config.callsign, config.store_path)
     try:
         try:
             radio = await open_radio(config)  # 4
@@ -150,7 +154,7 @@ async def start(
         faults.fault("radio", "the radio does not answer; transmission inhibited")
     else:
         logger.info("PTT released and verified; the radio answers")
-    return Started(config, logger, store, radio, faults, inhibited)
+    return Started(config, logger, store, radio, faults, inhibited, callsign)
 
 
 __all__ = ["RadioOpener", "Started", "StartupError", "release_ptt", "start", "tls_context"]

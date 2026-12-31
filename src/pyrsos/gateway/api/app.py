@@ -65,6 +65,7 @@ from pyrsos.gateway.appfile import FILE_MAX
 from pyrsos.gateway.apps import Apps
 from pyrsos.gateway.beacons import Beacons
 from pyrsos.gateway.calls import Calls
+from pyrsos.gateway.callsign import OwnCallsign
 from pyrsos.gateway.config import GatewayConfig
 from pyrsos.gateway.devices import DeviceRef
 from pyrsos.gateway.events import Event, EventBus
@@ -154,6 +155,8 @@ class Gateway:
     use_card: Callable[[str], bool] | None = None
     # Where the gateway listens (decision 0146); None: on this computer, and nothing else.
     network: Network | None = None
+    # Its callsign on the air (decision 0175); None: the page does not change it.
+    own_callsign: OwnCallsign | None = None
     dial: Callable[[], Dial] = lambda: Dial(None, None, False)
     # The operator's choice: Pyrsos works on this frequency, or for None where the dial is
     # now; and whether the modem keeps to its narrow modes there. None without a modem on
@@ -322,6 +325,12 @@ class CallsIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     automatic: bool | None = Field(default=None, strict=True)
     ring: bool | None = Field(default=None, strict=True)
+
+
+class CallsignIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    prefix: str = Field(max_length=12)
+    suffix: str = Field(max_length=12)
 
 
 def _another_station(gw: Gateway, callsign: str) -> None:
@@ -595,6 +604,10 @@ def create_app(gw: Gateway) -> FastAPI:
             raise HTTPException(403, NOT_HERE)
         return {"token": gw.clients.here()}
 
+    def open_sessions() -> int:
+        sessions = () if gw.runtime is None else gw.runtime.sessions.values()
+        return sum(s.state.phase.value != "closed" for s in sessions)
+
     @app.get("/api/v1/clients")
     async def clients(c: Operator) -> dict[str, Any]:
         """The devices with a token of their own, when it was made and last used, and how
@@ -632,11 +645,30 @@ def create_app(gw: Gateway) -> FastAPI:
             raise HTTPException(404, "no client of that name has a token")
         log.info("token of %r revoked by %r", body.name, c.name)
 
+    @app.get("/api/v1/callsign")
+    async def callsign(c: Viewer) -> dict[str, str]:
+        if gw.own_callsign is None:
+            raise HTTPException(404, "the page cannot change this station's callsign")
+        return gw.own_callsign.view()
+
+    @app.post("/api/v1/callsign", status_code=202)
+    async def choose_callsign(body: CallsignIn, c: Operator) -> None:
+        """Another prefix or suffix (decision 0175). It is another station on the air, so this
+        one ends and starts anew; every connection to the gateway is made again."""
+        if gw.own_callsign is None:
+            raise HTTPException(404, "the page cannot change this station's callsign")
+        try:
+            prefix, suffix = gw.own_callsign.check(body.prefix, body.suffix)
+        except InvalidChoice:
+            raise HTTPException(422, "not_a_callsign") from None
+        if open_sessions():
+            raise HTTPException(409, "session_open")
+        log.info("prefix %r and suffix %r chosen by %r", prefix, suffix, c.name)
+        gw.own_callsign.choose(prefix, suffix)
+
     @app.get("/api/v1/status")
     async def status(c: Viewer) -> dict[str, Any]:
         rt = gw.runtime
-        sessions = [] if rt is None else list(rt.sessions.values())
-        open_sessions = [s for s in sessions if s.state.phase.value != "closed"]
         return {
             "callsign": gw.config.callsign,
             "version": gw.version,
@@ -649,7 +681,7 @@ def create_app(gw: Gateway) -> FastAPI:
             "channel_busy": gw.channel_busy() and not gw.transmitting(),
             "transmitting": gw.transmitting(),
             "radio": gw.config.radio.kind,  # "sim" in the demo, "rigctld" on a real radio
-            "sessions": len(open_sessions),
+            "sessions": open_sessions(),
             "you": {"name": c.name, "role": c.role, "here": c.name == HERE},
             "can_end": c.name == HERE and ending.from_the_page(),
         }
