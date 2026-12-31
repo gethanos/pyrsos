@@ -29,6 +29,7 @@ listens, can tell.
    `other_frequency`, before the dial is touched. A tune waits while the radio is being set, and a choice of a frequency is refused as
    `radio_busy` from the request of a tune to its end. On a radio, a tune asked for right after another band was chosen had turned the
    dial back to the band that was left.*
+   *Changed since: a dial that is there already is read and not set again. The G90 refuses the command, and may take 1.6 s for it.*
 4. **Pause.** The operator pauses the station and lets it continue. The answer to Pause comes when the
    transmission under way is over and PTT was read back. While paused, frames are still heard, and a session is
    kept within the limits it has. Pause is not the emergency stop, which ends a transmission at once and needs
