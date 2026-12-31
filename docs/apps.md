@@ -1,0 +1,190 @@
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+# Write an app for the Pyrsos gateway
+
+An app is one HTML file. An operator adds it to his gateway, and it exchanges data with the same app at another station, over HF. You write no radio
+code: the gateway finds the station, sends the data, repeats what was lost and keeps what arrives.
+
+Apps are experimental. What this page describes may still change, and the gateway marks them so.
+
+## See one work
+
+You need no radio. Start the demo ([README](../README.md)), open the page of each of its two stations, and choose *Apps*, *Weather report*, *Open*. Connect
+from the bar above the app and send a report. The app is one file, [`weather-report.html`](../src/pyrsos/demo/weather-report.html): copy it and change it.
+
+## The smallest app
+
+```html
+<!doctype html>
+<meta charset="utf-8">
+<title>Hello</title>
+<script type="application/json" id="pyrsos-app">
+{
+  "name": "Hello",
+  "release": "0.1",
+  "author": "YOURCALL",
+  "licence": "MIT",
+  "profile": "0x9A41",
+  "version": 1,
+  "identity": "0123456789abcdef"
+}
+</script>
+<button id="hello" type="button">Say hello</button>
+<ul id="heard"></ul>
+<script>
+let number = 0, stations = [];
+const waiting = new Map();
+
+// Asks the gateway's page for something; the answer comes as a message.
+function ask(what, more) {
+  return new Promise((resolve) => {
+    waiting.set(++number, resolve);
+    parent.postMessage({ ask: what, id: number, ...more }, "*");
+  });
+}
+
+addEventListener("message", async (event) => {
+  if (event.source !== parent) return;
+  const m = event.data;
+  if (m.answer !== undefined) {
+    waiting.get(m.answer)?.(m);
+    waiting.delete(m.answer);
+  } else if (m.tell === "stations") {
+    stations = m.stations;
+  } else if (m.tell === "record") {
+    const line = document.createElement("li");
+    line.textContent = m.from + ": " + new TextDecoder().decode(m.data);
+    document.getElementById("heard").append(line);
+    await ask("finished", { record: m.id });
+  }
+});
+
+document.getElementById("hello").addEventListener("click", async () => {
+  const data = new TextEncoder().encode("Hello over HF");
+  for (const to of stations) await ask("send", { to, key: to + "-" + Date.now(), data });
+});
+
+ask("start").then((s) => { stations = s.stations; });
+</script>
+```
+
+Choose your own `profile` and `identity` before you give it to anybody (see below). Then try it in the demo: *Apps*, *Add an app from a file*, at both
+stations, and turn it on at both.
+
+## The block that names the app
+
+It is a `script` element of type `application/json` with the id `pyrsos-app`.
+
+| Field | |
+| --- | --- |
+| `name`, `release`, `author`, `licence` | Shown to the operator, at most 60 characters each |
+| `profile` | The app's number on the air, from `"0x8000"` to `"0xFFFF"`. Pick one at random. Nobody registers it |
+| `version` | Of the format of your data, 1 to 255. Raise it when an older release would not understand what a new one sends |
+| `identity` | 8 bytes, 16 hexadecimal digits, chosen at random **once**. Every later release keeps it |
+
+Two apps that happen to have the same number are told apart by the identity. The version has to be the same at both stations, the release need
+not. This gives you an identity:
+
+```sh
+python3 -c "import secrets; print(secrets.token_hex(8))"
+```
+
+## What an app asks
+
+The app sends `{ask, id, ...}` to `parent`, and gets `{answer: id, ...}`, or `{answer: id, error}`. `start` comes first.
+
+| `ask` | With | Answer |
+| --- | --- | --- |
+| `start` | | `callsign` of this station; `stations` with a session; `language` of the page, such as `"en"`; `settings`, what you saved; `air_left_s`; `sent`, the last 100 records you sent, each with `key`, `to`, `state`, `reason` |
+| `send` | `to`, a callsign; `key`, your own name for this record; `data`, a `Uint8Array` of 1 to 4,000 bytes | `state`, `reason` |
+| `finished` | `record`, the `id` of a record that came | |
+| `save` | `settings`, a text of at most 32 KiB | |
+
+## What an app is told
+
+| `tell` | With |
+| --- | --- |
+| `record` | `id`; `from`, a callsign; `arrived`, in UTC seconds, or `null`; `data`, a `Uint8Array` |
+| `result` | `key`, `state` and `reason` of a record you sent |
+| `stations` | `stations` with a session now |
+| `air` | `left_s`, the seconds of transmission the app has left |
+
+The states of a record you sent:
+
+| State | |
+| --- | --- |
+| `queued` | It waits: for the channel, for time on the air, or for a link that is being recovered |
+| `sending` | It is under way |
+| `accepted` | The other gateway has it on its disk. Whether somebody has seen it is not known |
+| `not_sent` | It did not leave |
+| `rejected` | The other station refused it |
+| `delivery_unknown` | It may have arrived, or not |
+
+## Four rules
+
+1. **Keep a record, then finish with it.** A record that you have not said `finished` for comes again when the app is opened next. So save
+   what you need from it first (`save`), and only then ask `finished`.
+2. **Expect a record twice.** Put a mark of your own into each record, and ignore one you already have. If your user sends again what is
+   `delivery_unknown`, give it the same mark and a new `key`. The same `key` with the same data is the same record and is not sent twice.
+3. **Do not trust what comes.** It was sent by a radio station you do not know. Check it like any input, and show it with `textContent`, never with
+   `innerHTML`.
+4. **Be short.** HF is slow: 1,000 bytes take about half a minute in the mode a session starts with. Send what is needed, and pack it well.
+
+## Time on the air
+
+Each app may transmit for 5 minutes in any 60, repeats included. A record that does not fit waits, and the page says until when. The operator can allow
+5 minutes more. A record that needs more than an app may have at all ends as `not_sent`, with the reason `airtime`. Messages of
+Pyrsos-IM always go first.
+
+## What an app cannot do
+
+An app runs in a closed frame. It has no internet, no cookies, no storage of the browser and no address of its own, and it reaches nothing of the gateway but
+the messages above.
+
+- Everything is in the one file: scripts, styles and pictures (as `data:` addresses), at most 1 MB.
+- No script is loaded from elsewhere, written into the page later, or put into an attribute such as `onclick`. Use `addEventListener`.
+- A form is not submitted. Use a button of type `button`.
+- An app does not call a station, choose a frequency or key the radio. The operator connects, in the bar above the app.
+- It sends only to a station with an open session, and never to everybody.
+- While it is closed, the gateway keeps what comes for it. It runs only while it is open.
+
+## Errors
+
+| `error` | |
+| --- | --- |
+| `not_started` | Ask `start` first |
+| `not_understood` | The question, or what came with it |
+| `no_session` | There is no session with this station now |
+| `app_off` | The operator has turned the app off |
+| `record_size` | `data` is empty or longer than 4,000 bytes |
+| `too_many_waiting` | 8 records of the app are not over yet |
+| `key_used` | This `key` was used for other data |
+| `too_large` | The settings are longer than 32 KiB |
+| `too_many` | 50 questions wait for an answer |
+| `too_fast`, `no_answer`, `refused` | Try again later |
+
+A record that ends without having arrived has a `reason`:
+
+| `reason` | |
+| --- | --- |
+| `status_1` | The other station does not have the app, or it is off |
+| `status_2` | It has another version of your data, or another app with your number |
+| `status_3`, `no_channel_free` | No channel is free there, or here |
+| `no_answer` | The other station did not answer about the app |
+| `session_ended` | The session ended before the record left |
+| `record_size` | The other station takes only shorter records |
+| `airtime` | The app has used its time |
+
+## Fit in
+
+The gateway's page is dark or light, as the user's device is: `prefers-color-scheme` tells you. `language` tells you which language the page is in. The
+example has the colours and shows both.
+
+## Give it to others
+
+Give the file to whoever wants it: there is no store and no registration, and the operator decides what he adds to his gateway. Amateur radio traffic is
+in the clear, so say in the app what it sends. A new release of the app has the same `identity`; the gateway then offers it as an update and keeps the data.
+
+The gateway is under the AGPL. Your app is your own work and has the licence you give it. The weather report is under the MIT licence: an app made from it
+keeps the notice at its top.
+
+For what is behind this, see [decision 0168](decisions/0168-apps-on-the-gateways-page.md).
