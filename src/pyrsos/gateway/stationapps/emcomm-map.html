@@ -185,7 +185,7 @@ const TEXTS = { el: {
   "It is not known whether it arrived.": "Δεν είναι γνωστό αν παραδόθηκε.", "Sending failed.": "Η αποστολή απέτυχε.", "{station} does not have this app, or it is off.": "Ο {station} δεν έχει αυτή την εφαρμογή ή δεν την έχει ενεργοποιημένη.",
   "Not found.": "Δεν βρέθηκε.", "near {town}": "κοντά σε: {town}", "Enter coordinates, such as 38.1234, 23.5678, or a locator, such as KM18SC.": "Δώστε συντεταγμένες, π.χ. 38.1234, 23.5678, ή locator, π.χ. KM18SC.",
   "State": "Κατάσταση", "Description": "Περιγραφή", "Coordinates": "Συντεταγμένες", "From here": "Από εδώ", "Area": "Περιοχή", "radius {m} m": "ακτίνα {m} m",
-  "Marked by": "Καταχωρίστηκε από", "Last change": "Τελευταία αλλαγή", "Known to": "Το γνωρίζουν οι σταθμοί", "Delivered to {stations}": "Παραδόθηκε: {stations}", "On the way to {stations}": "Αποστέλλεται: {stations}", "new": "νέο", "time not known": "άγνωστη ώρα",
+  "Marked by": "Καταχωρίστηκε από", "Last change": "Τελευταία αλλαγή", "Known to": "Το γνωρίζουν οι σταθμοί", "Delivered to {stations}": "Παραδόθηκε: {stations}", "Not sent yet": "Δεν έχει σταλεί ακόμη", "Not sent yet: {n}.": "Δεν έχουν σταλεί ακόμη: {n}.", "On the way to {stations}": "Αποστέλλεται: {stations}", "new": "νέο", "time not known": "άγνωστη ώρα",
   "There is no room for more points. Empty the map, after saving it.": "Δεν υπάρχει χώρος για άλλα σημεία. Αποθηκεύστε πρώτα τον χάρτη και μετά καθαρίστε τον.",
   "The gateway did not keep this. Try again.": "Το Gateway δεν μπόρεσε να το αποθηκεύσει. Δοκιμάστε ξανά.", "This file has no points.": "Το αρχείο δεν περιέχει σημεία.",
 }, es: {
@@ -221,7 +221,7 @@ const TEXTS = { el: {
   "Enter coordinates, such as 38.1234, 23.5678, or a locator, such as KM18SC.": "Escriba coordenadas, como 38.1234, 23.5678, o un locator, como KM18SC.",
   "State": "Estado", "Description": "Descripción", "Coordinates": "Coordenadas", "From here": "Desde aquí", "Area": "Zona",
   "radius {m} m": "radio {m} m", "Marked by": "Marcado por", "Last change": "Último cambio", "Known to": "Conocido por",
-  "Delivered to {stations}": "Entregado a {stations}", "On the way to {stations}": "En camino a {stations}", "new": "nuevo",
+  "Delivered to {stations}": "Entregado a {stations}", "Not sent yet": "Sin enviar todavía", "Not sent yet: {n}.": "Sin enviar todavía: {n}.", "On the way to {stations}": "En camino a {stations}", "new": "nuevo",
   "time not known": "hora desconocida",
   "There is no room for more points. Empty the map, after saving it.": "No hay espacio para más puntos. Guarde primero el mapa y después vacíelo.",
   "The gateway did not keep this. Try again.": "El gateway no lo guardó. Inténtelo de nuevo.",
@@ -399,6 +399,7 @@ async function receive(m) {
 // ---- Sending. A station gets what it is not known to have, one record after the other.
 const missing = (to) => [...points.values()].filter((p) => p.has[to] !== versionOf(p) && !(p.state === "x" && !p.has[to]))
   .sort((a, b) => (a.state === "r") - (b.state === "r") || b.time - a.time);
+const unsent = () => [...points.values()].filter((p) => !knownBy(p).length && !(p.state === "x" && !Object.keys(p.has).length));
 const underWay = (to) => Object.keys(sent).find((key) => sent[key].to === to);
 
 function record(to) {
@@ -1188,7 +1189,8 @@ function arrival(p) {
   const there = knownBy(p).filter((station) => station !== p.by);
   const onTheWay = Object.values(sent).filter((one) => one.versions.some(([name, version]) => name === nameOf(p) && version === versionOf(p))).map((one) => one.to);
   return [there.length && line("span", "✓ " + t("Delivered to {stations}", { stations: there.join(", ") }), "small arrived"),
-    onTheWay.length && line("span", t("On the way to {stations}", { stations: onTheWay.join(", ") }), "small")].filter(Boolean);
+    onTheWay.length && line("span", t("On the way to {stations}", { stations: onTheWay.join(", ") }), "small"),
+    !knownBy(p).length && !onTheWay.length && line("span", t("Not sent yet"), "small")].filter(Boolean);
 }
 
 // For each station with a session: what it does not have yet, and what sending that would cost.
@@ -1220,7 +1222,8 @@ async function renderStations() {
     return row;
   }));
   if (mine !== round) return; // it was asked for again meanwhile
-  $("stations").replaceChildren(...(rows.length ? rows : [line("p", t("No session is open. Connect with the button above to exchange points."), "small")]));
+  const wait = unsent().length, closed = [t("No session is open. Connect with the button above to exchange points."), wait && t("Not sent yet: {n}.", { n: wait })];
+  $("stations").replaceChildren(...(rows.length ? rows : [line("p", closed.filter(Boolean).join(" "), "small")]));
 }
 
 function show(p) {
