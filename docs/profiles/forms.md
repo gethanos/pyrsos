@@ -13,9 +13,9 @@ Status: registered (decision 0173). Forms that two stations send to each other. 
 | Code | Which form it is: a letter from `A` to `Z`, and perhaps a second one or a digit |
 | Exercise | `x` if the form is part of an exercise, else empty |
 | Station of origin | The callsign of the station that filled it in, or empty if it is the one that sends the record |
-| Number | The station of origin counts its forms from 1, 1 to 9 digits |
+| Number | The station of origin counts its forms from 1, 1 to 9 digits. It gives no number again, also when a form was deleted |
 | Time | When it was filled in, in UTC Unix seconds, by the clock of the station of origin |
-| About | The identity of another form that this one is about, or empty |
+| About | Another form that this one is about: its identity, a colon and its station of origin, such as `5be1070a:SV1TEU`; or empty |
 | Values | What was filled in, one part for each field, in the order of the form. An empty field is an empty part |
 
 A value is text and may have line feeds (U+000A), and no other control or format character. In a field with a choice it is the letter of the choice.
@@ -44,6 +44,9 @@ not know without a name. So a later release can have more forms, and more fields
 
 **Passing on.** A station that sends a form of another one leaves everything in it as it is and names the station of origin. Nothing proves who that was: the
 receiver shows the station that passed it on as well.
+
+**An answer goes to the station that sent the form.** If that station only passed the form on, nothing sends the answer further by itself: its operator passes the answer on, as any
+form, and the station of origin finds the form that it is about.
 
 **An accepted record is not an answer.** It says that the other gateway has the form. That somebody saw it, agrees or has done something is said by an answer.
 

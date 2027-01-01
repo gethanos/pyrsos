@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
-# 0176 What else an app may ask
+# 0176 What else an app may ask for
 
 - Task: T7.31
 - Status: accepted

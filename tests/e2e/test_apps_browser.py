@@ -547,6 +547,38 @@ def test_forms_go_between_two_stations(demo: Any) -> None:
         there.locator("#back").click()
         there.locator("#forms button", has_text="From DEMO1").first.click()
 
+        # A form that came by another station is answered there. That station passes the answer
+        # on, and it is shown with the form. Nothing sends it further by itself.
+        frame = next(f for f in a.frames if "/apps/" in f.url)
+        assert frame.evaluate("""async () => {
+          const mine = forms.find((f) => f.code === "C" && f.to);
+          const answer = { code: "A", origin: "Q3CC", count: 4, written: 9, exercise: false,
+            values: ["d", "by way of Q2BB"] };
+          const come = (id, about) => receive({ id: 999, from: "Q2BB", arrived: 10,
+            data: pack({ ...answer, id, about }) });
+          const shown = () => around(mine).flat().join().includes("Done, by way of Q2BB (Q3CC");
+          await come("00000001", mine.id + ":Q9ZZ"); // another station's form, the same identity
+          const other = shown();
+          await come("00000002", mine.id + ":" + mine.origin);
+          const came = forms.find((f) => f.id === "00000002");
+          return !other && shown() && details(came).includes("Passed on by Q2BB");
+        }""")
+        # Its number is not given again when the form is deleted.
+        assert (
+            frame.evaluate("""async () => {
+          const mine = forms.filter((f) => f.origin === me);
+          for (const f of mine) await ask("forget", { name: f.item });
+          return last;
+        }""")
+            == 2
+        )
+        a.click("#appclose")
+        a.locator("#applist li", has_text="Forms").get_by_role("button", name="Open").click()
+        here.get_by_role("button", name="Message").wait_for(timeout=10_000)
+        frame = next(f for f in a.frames if "/apps/" in f.url)
+        kept = "ready.then(() => [last, forms.filter((f) => f.origin === me).length])"
+        assert frame.evaluate(kept) == [2, 0]
+
         # A file goes to the computer once the operator agrees.
         there.locator("#file").click()
         b.locator("#appasktext", has_text="Check-in DEMO1 1.txt").wait_for()
@@ -572,7 +604,8 @@ def test_forms_go_between_two_stations(demo: Any) -> None:
           const passed = new TextDecoder().decode(pack(odd)).replaceAll(BETWEEN, "|");
           return ["", "0a1b2c3d", "0a1b2c3|M|||7|1|", "0a1b2c3d|m|||7|1|", "0a1b2c3d|M|y||7|1|",
               "0a1b2c3d|M||q1|7|1|", "0a1b2c3d|M|||-7|1|", "0a1b2c3d|M|||7|now|",
-              "0a1b2c3d|M|||7|1|zz", good + "|".repeat(41)].every((x) => read(x) === null)
+              "0a1b2c3d|M|||7|1|zz", "0a1b2c3d|M|||7|1|5be1070a",
+              good + "|".repeat(41)].every((x) => read(x) === null)
             && unpack(new Uint8Array([255]), "Q1AA") === null
             && odd.exercise && odd.origin === "Q2BB" && odd.values[0] === "ab"
             && shown(odd)[1].join() === "2,<b>x" && timeText(odd.written)

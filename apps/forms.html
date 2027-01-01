@@ -131,7 +131,7 @@ const TEXTS = { el: {
   "Type a callsign.": "Πληκτρολογήστε ένα διακριτικό κλήσης.", "Not connected with {station}.": "Δεν υπάρχει σύνδεση με τον σταθμό {station}.",
   "About {n} s on the air, if nothing is repeated.": "Περίπου {n} δευτερόλεπτα εκπομπής, χωρίς επαναμεταδόσεις.",
   "About {n} s on the air. The app has less time left, so it will wait.": "Περίπου {n} δευτερόλεπτα εκπομπής. Ο διαθέσιμος χρόνος εκπομπής της εφαρμογής δεν επαρκεί. Η αποστολή θα περιμένει.",
-  "This is too long: {n} of at most 4,000 bytes.": "Το έντυπο υπερβαίνει το όριο μεγέθους: {n} byte, με όριο τα 4.000.",
+  "This is too long: {n} of at most 4,000 bytes. Shorten the text.": "Το έντυπο υπερβαίνει το όριο μεγέθους: {n} byte, με όριο τα 4.000. Συντομεύστε το κείμενο.",
   "Turn the app on first.": "Ενεργοποιήστε πρώτα την εφαρμογή.",
   "There is no room for more forms. Delete some that you do not need.": "Δεν υπάρχει διαθέσιμος χώρος για άλλα έντυπα. Διαγράψτε όσα δεν χρειάζεστε.",
   "The gateway did not keep this. Try again.": "Το Gateway δεν αποθήκευσε το έντυπο. Δοκιμάστε ξανά.",
@@ -155,7 +155,8 @@ const BYTES = 4000, BETWEEN = "\x1f";
 const nameOf = (code) => (Object.hasOwn(FORMS, code) ? t(FORMS[code][0]) : t("Form {code}, which this release does not know", { code }));
 
 // Behind the number and the code: x for an exercise, the station of origin if it is not the one
-// that sends, its own count of its forms, when it was filled in, and the form that this is about.
+// that sends, its own count of its forms, when it was filled in, and the form that this is about:
+// its identity and its station of origin.
 function pack(form) {
   const { id, code, exercise, origin, count, written, about, values } = form;
   return new TextEncoder().encode([id, code, exercise ? "x" : "", origin === me ? "" : origin, count, written, about, ...values].join(BETWEEN));
@@ -171,7 +172,7 @@ function unpack(data, from) {
   }
   const [id, code, mark, origin, count, written, about, ...values] = parts;
   if (!/^[0-9a-f]{8}$/.test(id) || !/^[A-Z][A-Z0-9]?$/.test(code) || !/^x?$/.test(mark) || !/^([A-Z0-9/]{1,12})?$/.test(origin)
-    || !/^[0-9]{1,9}$/.test(count) || !/^[0-9]{1,11}$/.test(written) || !/^([0-9a-f]{8})?$/.test(about) || values.length > 40) return null;
+    || !/^[0-9]{1,9}$/.test(count) || !/^[0-9]{1,11}$/.test(written) || !/^([0-9a-f]{8}:[A-Z0-9/]{1,12})?$/.test(about) || values.length > 40) return null;
   return { id, code, exercise: mark === "x", origin: origin || from, count: Number(count), written: Number(written), about, values: values.map(clean) };
 }
 
@@ -216,6 +217,7 @@ addEventListener("message", (event) => {
 // { item, id, code, exercise, origin, count, written, about, values, from or to, arrived, read, key,
 // state, reason }.
 let forms = [], stations = [], heard = [], open = null, draft = null, me = "";
+let last = 0; // the number of the last form that was filled in here, kept also when it is deleted
 let exercising = false; // what the operator chose for new forms, until the app is closed
 const progress = new Map();
 const random = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -251,6 +253,7 @@ async function load(sent) {
       await keep(form);
     }
   }
+  last = Math.max(last, ...forms.filter((f) => f.origin === me).map((f) => f.count));
   loaded();
   render();
 }
@@ -318,10 +321,13 @@ function when(form) {
 const titleOf = (form) => (form.values[TITLE[form.code] ?? 0] || "").split("\n")[0].slice(0, 80);
 const named = (form) => nameOf(form.code) + (titleOf(form) && form.code !== "A" ? ": " + titleOf(form) : "");
 
+const nameFor = (form) => form.id + ":" + form.origin; // no other form has it
+const aboutWhat = (about) => (about ? forms.find((f) => nameFor(f) === about) : undefined);
+
 // What is not in the form itself: what it is about, who passed it on, and the answers to it.
 function around(form) {
-  const about = form.about && forms.find((f) => f.id === form.about);
-  const answers = forms.filter((f) => f.about === form.id && f.code === "A");
+  const about = aboutWhat(form.about);
+  const answers = forms.filter((f) => f.about === nameFor(form) && f.code === "A");
   return [
     form.about && [t("About"), about ? named(about) : t("a form that is not here")],
     answers.length && [t("Answers"), answers.map((f) => shown(f).map(([, value]) => value).join(", ") + " (" + f.origin + ", " + timeText(f.written) + ")").join("\n")],
@@ -407,7 +413,7 @@ function edit(code, values = [], fixed = {}) {
   }));
   $("exercise").checked = "exercise" in fixed ? fixed.exercise : exercising;
   $("exercise").disabled = "exercise" in fixed;
-  const about = fixed.about && forms.find((f) => f.id === fixed.about);
+  const about = aboutWhat(fixed.about);
   $("aboutwhat").textContent = fixed.id ? t("Pass on") + ": " + fixed.origin + " " + fixed.count : about ? t("About") + ": " + named(about) : "";
   if (!$("to").value) $("to").value = stations[0] || "";
   view("edit");
@@ -418,8 +424,7 @@ function edit(code, values = [], fixed = {}) {
 function filled() {
   const values = [...$("fields").querySelectorAll("input,select,textarea")].map((field) => clean(field.value).trim());
   if (draft.id) return { ...draft }; // passed on
-  const count = Math.max(0, ...forms.filter((f) => f.origin === me).map((f) => f.count)) + 1;
-  return { id: random(), origin: me, count, written: now(), about: "", ...draft, exercise: $("exercise").checked, values };
+  return { id: random(), origin: me, count: last + 1, written: now(), about: "", ...draft, exercise: $("exercise").checked, values };
 }
 
 const typed = () => $("to").value.trim().toUpperCase();
@@ -441,7 +446,7 @@ function reckon() {
   clearTimeout(pause);
   asking++;
   if (long || !linked) {
-    $("cost").textContent = long ? t("This is too long: {n} of at most 4,000 bytes.", { n: size })
+    $("cost").textContent = long ? t("This is too long: {n} of at most 4,000 bytes. Shorten the text.", { n: size })
       : to ? t("Not connected with {station}.", { station: to }) : t("Type a callsign.");
     return;
   }
@@ -465,6 +470,16 @@ $("send").addEventListener("click", async () => {
   $("send").disabled = true;
   const form = filled();
   Object.assign(form, { item: itemName(now(), form.id), to: typed() });
+  if (form.origin === me && form.count > last) { // first keep the number, so that no other form gets it
+    const saved = await ask("save", { settings: JSON.stringify({ last: form.count }) });
+    if (saved.error) {
+      $("cost").textContent = t("The gateway did not keep this. Try again.");
+      $("cost").className = "small bad";
+      $("send").disabled = false;
+      return;
+    }
+    last = form.count;
+  }
   forms.unshift(form);
   if (await send(form)) {
     show(form);
@@ -488,7 +503,7 @@ $("pass").addEventListener("click", () => {
 });
 $("answer").addEventListener("click", () => {
   $("to").value = open.from;
-  edit("A", [], { about: open.id, exercise: open.exercise });
+  edit("A", [], { about: nameFor(open), exercise: open.exercise });
 });
 $("file").addEventListener("click", () => {
   const text = [nameOf(open.code), ...(open.exercise ? [t("EXERCISE")] : []), details(open), "", ...[...shown(open), ...around(open)].flatMap(([name, value]) => [name + ":", value, ""])].join("\r\n");
@@ -519,6 +534,11 @@ ask("start").then((s) => {
     return button;
   }));
   me = s.callsign;
+  try {
+    last = Number(JSON.parse(s.settings || "{}").last) || 0;
+  } catch {
+    last = 0;
+  }
   stations = s.stations;
   heard = s.heard;
   load(s.sent);
