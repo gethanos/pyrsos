@@ -517,6 +517,19 @@ def test_two_stations_keep_a_map_of_points(demo: Any) -> None:
         here.locator("#which").select_option("all")
         here.locator("#points li", has_text="Resolved").get_by_text("DEMO2").wait_for()
 
+        # What it changes without a session goes by itself when the next one opens.
+        a.click("#applink")
+        a.locator("#appstations li", has_text="DEMO2").get_by_role("button").click()
+        there.get_by_text("No session is open.").wait_for(state="attached", timeout=60_000)
+        there.get_by_role("button", name="Reopen").click()
+        here.get_by_text("No session is open.").wait_for(timeout=60_000)
+        a.locator("#applink", has_text="Connect").wait_for(timeout=30_000)
+        if a.is_hidden("#applinks"):
+            a.click("#applink")
+        a.fill("#appconnectpeer", "demo2")
+        a.click("#appconnectform button")
+        here.locator("#points li", has_text="Resolved").wait_for(state="detached", timeout=90_000)
+
         # Removed here, and then there. It is kept over a restart of the app.
         here.locator("#points button").click()
         here.locator("#remove").click()
@@ -527,7 +540,7 @@ def test_two_stations_keep_a_map_of_points(demo: Any) -> None:
         row = a.locator("#applist li", has_text="EmComm Map")
         row.get_by_role("button", name="Open").click()
         here.locator("#stations", has_text="DEMO2 has every point.").wait_for(timeout=60_000)
-        assert frame_of(a).evaluate("[...points.values()].map((p) => p.state + p.count)") == ["x4"]
+        assert frame_of(a).evaluate("[...points.values()].map((p) => p.state + p.count)") == ["x5"]
 
         # What comes is checked, and every order of the versions ends with the same one.
         asked = (Path(__file__).parent / "apps/map.js").read_text(encoding="utf-8")

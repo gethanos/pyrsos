@@ -274,7 +274,7 @@ addEventListener("message", (event) => {
     waiting.delete(m.answer);
     if (resolve) resolve(m);
   }
-  if (m.tell === "stations") { stations = m.stations; failed.clear(); renderStations(); }
+  if (m.tell === "stations") { stations = m.stations; failed.clear(); renderStations(); ready.then(sendOn); }
   if (m.tell === "radio") renderStations();
   if (m.tell === "map") setRoads(m.map);
   if (m.tell === "heard") { heard = m.heard; draw(); }
