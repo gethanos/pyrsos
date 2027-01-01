@@ -16,8 +16,19 @@ async () => {
     }
     ends.add([...points.values()].map(versionOf).join());
   }
+  // Two that come together, the newer one first.
+  points.clear();
+  await Promise.all([3, 0].map((i) => take({ ...good, count: versions[i][0], time: versions[i][1], by: versions[i][2] }, "QA1AA")));
+  const together = [...points.values()].map(versionOf).join();
+  // A file has every point, whatever the list shows, and takes the area of a strange one.
+  await take({ ...good, id: "8ea89be2", state: "r" });
+  await take({ ...good, id: "8ea89be3", state: "x" });
+  $("which").value = "open";
+  const shown = visible().length, file = JSON.parse(geojson()).features.length;
+  await readFile(JSON.stringify({ type: "Feature", geometry: { type: "Point", coordinates: [23.5, 38.1] }, properties: { name: "Strange", radius_m: 250 } }));
+  const strange = [...points.values()].find((p) => p.name === "Strange");
   const close = (at, lat, lon) => Math.abs(at.lat - lat) < 1e-4 && Math.abs(at.lon - lon) < 1e-4;
   return [bad.every((one) => one === null), again.origin, again.more[0], good.name === "A", [...ends].join(" "),
     close(whereIs("-33,9 18,4"), -33.9, 18.4), close(whereIs("KN10"), 40.5, 23), whereIs("91, 0"),
-    close(unproject(project(23.5, 38.1)), 38.1, 23.5)];
+    close(unproject(project(23.5, 38.1)), 38.1, 23.5), together, shown, file, strange.radius];
 }

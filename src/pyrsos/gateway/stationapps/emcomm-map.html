@@ -325,8 +325,17 @@ async function load(was) {
   render();
 }
 
+// What changes the points is done one after the other: each looks at what the one before it left.
+let turn = Promise.resolve();
+const inTurn = (work) => {
+  const done = turn.then(work);
+  turn = done.catch(() => {});
+  return done;
+};
+
 // Keeps a version that is newer than the one that is here. Returns whether it was.
-async function take(p, from) {
+const take = (p, from) => inTurn(() => takeNow(p, from));
+async function takeNow(p, from) {
   const name = nameOf(p), old = points.get(name);
   if (old && !isNewer(p, old)) {
     if (from) { old.has[from] = versionOf(p); return keep(old); }
@@ -389,12 +398,14 @@ async function became(key, state, reason) {
   if (!one || !OVER.includes(state)) return;
   delete sent[key];
   if (state === "accepted") {
-    for (const [name, version] of one.versions) {
-      const p = points.get(name);
-      if (!p) continue;
-      p.has[one.to] = version;
-      await keep(p);
-    }
+    await inTurn(async () => {
+      for (const [name, version] of one.versions) {
+        const p = points.get(name);
+        if (!p) continue;
+        p.has[one.to] = version;
+        await keep(p);
+      }
+    });
   } else {
     going.delete(one.to);
     if (reason !== "cancelled") failed.set(one.to, state === "delivery_unknown" ? state : reason || state);
@@ -1181,7 +1192,7 @@ function show(p) {
   $("show").hidden = false;
   draft = null;
   clearMark();
-  if (!p.seen) { p.seen = true; keep(p); }
+  if (!p.seen) { p.seen = true; inTurn(() => points.get(nameOf(p)) === p && keep(p)); }
   render();
 }
 
@@ -1231,7 +1242,7 @@ function renderKinds() {
 
 // A change of any station is the next version of the point.
 async function change(p, more) {
-  const next = { ...p, ...more, count: p.count + 1, time: now(), by: me };
+  const next = { ...p, ...more, count: Math.min(99_999, p.count + 1), time: now(), by: me };
   delete next.has;
   delete next.seen;
   const kept = await take(next);
@@ -1254,9 +1265,10 @@ async function done() {
   else $("wrong").textContent = $("trouble").textContent;
 }
 
-// ---- Files. A point that an app like this wrote comes back as it was; any other point is new.
+// ---- Files. All points are in one, whatever the list shows. A point that an app like this wrote
+// comes back as it was; any other point is new.
 function geojson() {
-  return JSON.stringify({ type: "FeatureCollection", features: visible().map((p) => ({
+  return JSON.stringify({ type: "FeatureCollection", features: [...points.values()].filter((p) => p.state !== "x").map((p) => ({
     type: "Feature",
     geometry: { type: "Point", coordinates: [p.lon, p.lat] },
     properties: { name: titleOf(p), description: p.note, kind: kindOf(p)[0], state: STATES[p.state] || "Open", exercise: p.exercise, radius_m: p.radius,
@@ -1276,7 +1288,7 @@ async function readFile(text) {
     if (same && same.origin) { if (await take(same)) many++; continue; }
     if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) continue;
     const kind = Object.keys(KINDS).find((k) => KINDS[k][0] === more.kind) || "o", short = (value, most) => clean(typeof value === "string" ? value : "").trim().slice(0, most);
-    if (await take({ id: random(), origin: me, count: 1, time: now(), by: me, exercise: more.exercise === true, kind, state: "o", lat, lon, radius: 0, name: short(more.name, 40), note: short(more.description, 200), more: [] })) many++;
+    if (await take({ id: random(), origin: me, count: 1, time: now(), by: me, exercise: more.exercise === true, kind, state: "o", lat, lon, radius: Math.max(0, Math.min(1e5, Math.round(Number(more.radius_m) || 0))), name: short(more.name, 40), note: short(more.description, 200), more: [] })) many++;
   }
   if (!many) $("trouble").textContent = t("This file has no points.");
   fit();
@@ -1329,10 +1341,12 @@ $("empty").addEventListener("click", async () => {
     return;
   }
   $("empty").textContent = t("Empty the map");
-  for (const name of [...points.keys()]) {
-    const answer = await ask("forget", { name: "point-" + name });
-    if (!answer.error) points.delete(name);
-  }
+  await inTurn(async () => {
+    for (const name of [...points.keys()]) {
+      const answer = await ask("forget", { name: "point-" + name });
+      if (!answer.error) points.delete(name);
+    }
+  });
   render();
 });
 new ResizeObserver(draw).observe($("map"));

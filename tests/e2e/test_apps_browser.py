@@ -545,7 +545,8 @@ def test_two_stations_keep_a_map_of_points(demo: Any) -> None:
         # What comes is checked, and every order of the versions ends with the same one.
         asked = (Path(__file__).parent / "apps/map.js").read_text(encoding="utf-8")
         found = frame_of(b).evaluate(asked)
-        assert found == [True, "SV1TEU", "later", True, "2.3.B", True, True, None, True]
+        assert found[:9] == [True, "SV1TEU", "later", True, "2.3.B", True, True, None, True]
+        assert found[9:] == ["2.3.B", 1, 2, 250]
         browser.close()
     assert errors == []
 
