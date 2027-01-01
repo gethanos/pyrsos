@@ -30,6 +30,8 @@ const NOT_SENT = {
   status_3: t("The other station has no channel free."),
   no_answer: t("The other station did not answer."),
   no_channel_free: t("This station has no channel free."),
+  calling_frequency: t("This was not sent: on a calling frequency apps send nothing. Press QSY first."),
+  transfer_over: t("The transfer is over before everything was sent: its time is used up, or the station is on a calling frequency again."),
   airtime: t("This did not go out completely: it needs more time on the air than the app may use. Allow more, then send it again."),
 };
 
@@ -106,7 +108,7 @@ async function loadApps() {
 function renderOpen(a) {
   const waits = waitsForAir(a);
   $("appstate").textContent = !a.on ? t("Off: it sends and receives nothing.") : waits || apps.open.said;
-  $("appmore").hidden = state.role !== "operator" || !a.on || !(waits || apps.open.short);
+  $("appmore").hidden = state.role !== "operator" || !a.on || !!a.transfer || !(waits || apps.open.short);
 }
 
 function appRow(a, operator) {
@@ -123,7 +125,7 @@ function appRow(a, operator) {
   const waits = waitsForAir(a);
   if (waits) text.append(span(waits, "what wait"));
   const parts = [text];
-  if (operator && waits) parts.push(button(t("Allow more"), () => allowMore(a)));
+  if (operator && waits && !a.transfer) parts.push(button(t("Allow more"), () => allowMore(a)));
   if (operator) {
     const label = document.createElement("label");
     label.className = "switch";
@@ -154,6 +156,7 @@ function appRow(a, operator) {
 // An app has 5 minutes on the air in any 60; the gateway counts.
 function waitsForAir(a) {
   if (a.goes_on_in_s === null) return "";
+  if (a.transfer) return t("The radio rests. It goes on at {time}.", { time: clockTime(Date.now() / 1000 + a.goes_on_in_s) });
   return t("It has used its time on the air. It goes on at {time}.", { time: clockTime(Date.now() / 1000 + a.goes_on_in_s) });
 }
 
@@ -364,14 +367,17 @@ async function bringRecords(open) {
 }
 
 // A question of the open app to the operator, above its frame. Nothing happens before he presses
-// a button there, and after a No the same question waits for a while.
-function askOperator(open, kind, text, yes) {
+// a button there, and after a No the same question waits for a while. The answer is false, true,
+// or "also" for the second way to agree that some questions have.
+function askOperator(open, kind, text, yes, also = "") {
   if (open.question) throw new Error("question_open");
   if (Date.now() < (open.refused[kind] || 0)) throw new Error("declined");
   $("appasktext").textContent = text;
   $("appaskyes").textContent = yes;
+  $("appaskalso").textContent = also;
+  $("appaskalso").hidden = !also;
   $("appask").hidden = false;
-  const buttons = [$("appaskyes"), $("appaskno")];
+  const buttons = [$("appaskyes"), $("appaskalso"), $("appaskno")];
   for (const b of buttons) b.disabled = true;
   setTimeout(() => { for (const b of buttons) b.disabled = false; }, READ_MS);
   return new Promise((resolve) => { open.question = { kind, resolve }; });
@@ -403,6 +409,16 @@ async function pace(open, ms) {
 function itemPath(open, asked) {
   if (typeof asked.name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(asked.name)) throw new Error("not_understood");
   return "/api/v1/apps/" + open.id + "/items/" + asked.name;
+}
+
+function estimatePath(open, asked) {
+  const piece = Number.isSafeInteger(asked.piece) ? "&piece=" + asked.piece : "";
+  return "/api/v1/apps/" + open.id + "/estimate?to=" + encodeURIComponent(asked.to) + "&size=" + asked.bytes + piece;
+}
+
+// A time as an operator says it: seconds up to a minute and a half, then minutes.
+function lasting(seconds) {
+  return seconds < 90 ? t("{n} {n|second|seconds}", { n: seconds }) : t("{n} {n|minute|minutes}", { n: Math.round(seconds / 60) });
 }
 
 function base64(data) {
@@ -466,10 +482,14 @@ const ASKED = {
   },
   async estimate(open, asked) {
     if (typeof asked.to !== "string" || !Number.isSafeInteger(asked.bytes)) throw new Error("not_understood");
-    const query = "?to=" + encodeURIComponent(asked.to) + "&size=" + asked.bytes;
-    const result = await api("GET", "/api/v1/apps/" + open.id + "/estimate" + query);
+    const result = await api("GET", estimatePath(open, asked));
     if (result.status >= 300) throw new Error(appError(result));
     return result.data;
+  },
+  async end_transfer(open) {
+    const result = await api("DELETE", "/api/v1/apps/" + open.id + "/transfer");
+    if (result.status >= 300) throw new Error(appError(result));
+    return {};
   },
   async cancel(open, asked) {
     if (typeof asked.key !== "string" || !/^[\x21-\x7e]{1,128}$/.test(asked.key)) throw new Error("not_understood");
@@ -520,6 +540,32 @@ const OPERATOR = {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
     return {};
+  },
+  // More time than an app may use by itself, away from the calling frequencies (decision 0177).
+  async transfer(open, asked) {
+    const { to, bytes: size, piece } = asked;
+    if (typeof to !== "string" || !Number.isSafeInteger(size) || !Number.isSafeInteger(piece)) throw new Error("not_understood");
+    if (state.role !== "operator") throw new Error("not_operator");
+    const now = await api("GET", estimatePath(open, asked));
+    if (now.status >= 300) throw new Error(appError(now));
+    if (now.data.calling) {
+      open.said = t("Not on a calling frequency: press {station}, choose another one and press QSY.", { station: to });
+      loadApps();
+      throw new Error("calling_frequency");
+    }
+    const what = { app: open.name, station: to, time: lasting(now.data.seconds) };
+    const text = [
+      t("{app} asks to transmit for about {time} to {station}. Repeats take longer.", what),
+      now.data.seconds > 300 && t("The radio rests for a minute after every 5."),
+      now.data.calling === null && t("Pyrsos does not know the frequency: agree only if this is no calling frequency."),
+    ].filter(Boolean).join(" ");
+    const agreed = await askOperator(open, "transfer", text, t("Transmit"), now.data.seconds > 300 ? t("Transmit without resting") : "");
+    if (!agreed) throw new Error("declined");
+    const body = { to, size, piece, away: now.data.calling === null, rest: agreed !== "also" };
+    const result = await api("POST", "/api/v1/apps/" + open.id + "/transfer", body);
+    if (result.status >= 300) throw new Error(appError(result));
+    open.said = "";
+    return result.data;
   },
   async connect(open, asked) {
     const to = asked.to;
@@ -593,6 +639,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("appno").addEventListener("click", () => answerFirst(false));
   $("appclose").addEventListener("click", closeApp);
   $("appaskyes").addEventListener("click", () => apps.open && answerQuestion(apps.open, true));
+  $("appaskalso").addEventListener("click", () => apps.open && answerQuestion(apps.open, "also"));
   $("appaskno").addEventListener("click", () => apps.open && answerQuestion(apps.open, false));
   $("applink").addEventListener("click", () => {
     showAppLinks($("applinks").hidden);

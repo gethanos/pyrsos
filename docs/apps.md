@@ -101,21 +101,23 @@ The app sends `{ask, id, ...}` to `parent`, and gets `{answer: id, ...}`, or `{a
 | `send` | `to`, a callsign; `key`, your own name for this record; `data`, a `Uint8Array` of 1 to 4,000 bytes | `state`, `reason` |
 | `finished` | `record`, the `id` of a record that came | |
 | `save` | `settings`, a text of at most 32 KiB | |
-| `estimate` | `to`, a station with a session; `bytes`, how long the record would be | `seconds` on the air in the mode of the moment, without repeats; `fits`, whether it could go now, in the time the app has left |
+| `estimate` | `to`, a station with a session; `bytes`, how much; for more than 4,000 also `piece`, the size of each record | `seconds` on the air in the mode of the moment, without repeats; `fits`, whether it could go now, in the time the app has left; `calling`, whether the station is on a calling frequency, or `null` if the gateway does not know |
 | `cancel` | `key` of a record you sent | `state` and `reason`. One that waits ends at once. For one that is under way a `result` follows: it may have arrived |
 | `keep` | `name`, 1 to 100 letters, digits, `.`, `_` or `-`, the first a letter or a digit; `data`, a `Uint8Array` of at most 48,000 bytes | |
 | `item` | `name` | `data`, or `null` if you keep nothing under this name |
 | `items` | | `items`: for each, `name` and `bytes` |
 | `forget` | `name` | |
 | `file` | `name` of the file, `data`, a `Uint8Array` of at most 2,000,000 bytes | The operator is asked. Once he agrees, the browser saves the file |
+| `transfer` | `to`, `bytes` and `piece` as for `estimate`, at most 250,000 bytes | `seconds`. The operator is asked. Once he agrees, what you send to this station goes in [the time of the transfer](#a-transfer) |
+| `end_transfer` | | |
 | `connect` | `to`, a callsign | The operator is asked. Once he agrees, the station calls; `stations` tells you when there is a session |
 
 What you `keep` stays in the gateway, for every browser that opens the app, also after an update of the app: at most 1,000 items and 2,000,000 bytes together.
 
-`file` and `connect` are answered when the operator has pressed a button, in the line above your app. Meanwhile you can go on asking other things. To take a
+`file`, `transfer` and `connect` are answered when the operator has pressed a button, in the line above your app. Meanwhile you can go on asking other things. To take a
 file **from** the computer you need nothing from the gateway: `<input type="file">` works in an app.
 
-`estimate`, `cancel`, `keep`, `item`, `items`, `forget`, `file` and `connect` came after release 0.5.0, whose page answers `not_understood` to them.
+`estimate`, `cancel`, `keep`, `item`, `items`, `forget`, `file`, `transfer`, `end_transfer` and `connect` came after release 0.5.0, whose page answers `not_understood` to them.
 
 ## What an app is told
 
@@ -140,7 +142,7 @@ The states of a record you sent:
 | `rejected` | The other station refused it |
 | `delivery_unknown` | It may have arrived, or not |
 
-## Four rules
+## Five rules
 
 1. **Keep a record, then finish with it.** A record that you have not said `finished` for comes again when the app is opened next. So save
    what you need from it first (`save`), and only then ask `finished`.
@@ -149,12 +151,24 @@ The states of a record you sent:
 3. **Do not trust what comes.** It was sent by a radio station you do not know. Check it like any input, and show it with `textContent`, never with
    `innerHTML`.
 4. **Be short.** HF is slow: 1,000 bytes take about half a minute in the mode a session starts with. Send what is needed, and pack it well.
+5. **Keep off the calling frequencies.** They are where stations find each other. An app is used on another frequency, after a QSY, unless what it sends is short and cannot wait,
+   such as emergency traffic. On one the gateway sends nothing for an app (`calling_frequency`), except for the few that it has in a list for this reason. `estimate` tells you with
+   `calling` whether the station is on one: then say that the operator should press QSY. If it
+   is `null`, the gateway does not know the frequency, as in the demo: remind him. The [weather report](../src/pyrsos/demo/weather-report.html) shows how.
 
 ## Time on the air
 
 Each app may transmit for 5 minutes in any 60, repeats included. A record that does not fit waits, and the page says until when. The operator can allow
 5 minutes more. A record that needs more than an app may have at all ends as `not_sent`, with the reason `airtime`. Messages of
 Pyrsos-IM always go first.
+
+### A transfer
+
+For more at once, such as a file, ask for a `transfer`. The operator sees the time and agrees, or not. Its records do not count for the 5 minutes. They get
+the time that was shown, half as much again for repeats and at least a minute more. After 5 minutes of transmitting the radio rests for 1, unless the operator chose otherwise.
+
+A transfer is refused on a calling frequency (`calling_frequency`): the operator presses QSY first. `estimate` tells you beforehand. It ends with the session, and when the station is on
+a calling frequency again. [File Transfer](../src/pyrsos/gateway/stationapps/files.html), which comes with the gateway, shows how to cut a file into pieces and go on after an interruption.
 
 ## What an app cannot do
 
@@ -185,7 +199,8 @@ the messages above.
 | `no_such_record` | No record was sent with this `key`, or it was long ago |
 | `declined` | The operator said no. The same question is not put to him again for 30 seconds |
 | `question_open` | He has not answered another question yet |
-| `not_operator` | Whoever has the page open may not call a station |
+| `not_operator` | Whoever has the page open may not call a station or approve a transfer |
+| `calling_frequency` | The station is on a calling frequency, where apps send nothing |
 | `too_many` | 50 questions wait for an answer |
 | `too_fast`, `no_answer`, `refused` | Try again later |
 
@@ -201,10 +216,12 @@ A record that ends without having arrived has a `reason`:
 | `record_size` | The other station takes only shorter records |
 | `airtime` | The app has used its time |
 | `cancelled` | You withdrew it with `cancel` |
+| `calling_frequency` | The station went to a calling frequency before the record left |
+| `transfer_over` | The transfer it was sent in was over before it left |
 
 ## What fits, and what does not yet
 
-An app suits two operators who exchange small pieces of data: reports, forms, confirmations of contacts, positions, moves of a game, short files. What
+An app suits two operators who exchange small pieces of data: reports, forms, confirmations of contacts, positions, moves of a game, files of some kilobytes. What
 arrives is kept while the app is closed. These are not possible today:
 
 - **Working by itself.** An app runs only while it is open, and only the operator calls a station. A mailbox that answers alone, or a relay, cannot be an app.
@@ -231,8 +248,8 @@ keeps the notice at its top.
 
 An experimental number is anybody's, so two apps may have the same. An app that is ready for others may get a registered one, from `0x0100` to `0x7FFF`, which no other app
 can use. It needs a published definition of everything it sends, such that somebody else could write it again, and an implementation under an OSI-approved
-licence. To ask for one, open an issue in the repository. The definitions of [Four in a row](profiles/four-in-a-row.md),
-[Forms](profiles/forms.md) and the [weather report](profiles/weather-report.md) show how one looks.
+licence, and it keeps off the calling frequencies (rule 5). To ask for one, open an issue in the repository. The definitions of [Four in a row](profiles/four-in-a-row.md),
+[EmComm Forms](profiles/forms.md), [File Transfer](profiles/files.md) and the [weather report](profiles/weather-report.md) show how one looks.
 
 The app keeps its `identity` and is offered as an update. Gateways take the number from the release of Pyrsos that has it in its list, so go on with the
 experimental one until then. See [decision 0173](decisions/0173-registered-apps.md).

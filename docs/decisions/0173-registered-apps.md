@@ -13,7 +13,7 @@ A gateway took a registered number only from an app that comes with it (0172), s
 
 1. **An app may be registered without coming with the gateway.** It gets a number from `0x0100` to `0x7FFF` (spec 5.8, 15.3) from the maintainer, once
    what it sends is published and it has an open implementation. The registry, `docs/registry/app-profiles.toml`, has its number, identity, definition and
-   implementation.
+   implementation. *Added since in 0177: it keeps off the calling frequencies, unless what it sends is short and cannot wait.*
 2. **A registered number belongs to one app.** The gateway knows the number and the identity of each registered app (`gateway/registered.py`). A file with a
    registered number that is not its own is refused, also if nobody has the number yet. Numbers below `0x0100` are for no app.
 3. **An app is known as registered from the release that has it in its list.** Until then its developer uses an experimental number.

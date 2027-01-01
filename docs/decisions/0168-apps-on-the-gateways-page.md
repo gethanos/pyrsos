@@ -79,6 +79,7 @@ frequency.
 
 17. **An app has 5 minutes of transmission in any 60 minutes.** What counts is the time its records are on the air at this station, repeats
     included. In a burst shared with others it is its part. Acknowledgements of what the other station sends do not count.
+    *Changed since in 0177: an operator may approve a transfer, such as a file, for which this does not hold, away from the calling frequencies.*
 18. **A record starts only if its time in the mode of the moment, without repeats, fits what is left.** If repeats use up the rest, the record is
     cancelled before the next burst and its outcome is the one the transport reports, usually "delivery unknown"; apps have no outcomes of
     their own. A burst is never cut for this.

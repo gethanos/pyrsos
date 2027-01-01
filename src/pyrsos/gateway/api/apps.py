@@ -46,6 +46,18 @@ class AppRecordIn(BaseModel):
     data: str = Field(min_length=1, max_length=4 * (RECORD_MAX // 3 + 1))
 
 
+class AppTransferIn(BaseModel):
+    """``size`` bytes in records of ``piece``. ``away``: the operator says that the station is on
+    no calling frequency. ``rest``: the radio rests for a minute after every 5."""
+
+    model_config = ConfigDict(extra="forbid")
+    to: str = Field(min_length=1, max_length=12)
+    size: int = Field(strict=True)
+    piece: int = Field(strict=True)
+    away: bool = Field(default=False, strict=True)
+    rest: bool = Field(default=True, strict=True)
+
+
 class AppItemIn(BaseModel):
     """``data`` is in base64."""
 
@@ -60,6 +72,7 @@ class AppSettingsIn(BaseModel):
 
 def _app(a: StoredApp, apps: Apps) -> dict[str, Any]:
     goes_on = apps.goes_on_in_ms(a.id)
+    transfer = apps.transfer(a.id)
     return {
         "id": a.id,
         "name": a.name,
@@ -76,6 +89,9 @@ def _app(a: StoredApp, apps: Apps) -> dict[str, Any]:
         "records_bytes": a.records_bytes,
         "nearly_full": a.records >= NEARLY * APP_RECORDS or a.records_bytes >= NEARLY * APP_BYTES,
         "air_left_s": apps.airtime.left_ms(a.id) // 1_000,
+        "transfer": None
+        if transfer is None
+        else {"to": transfer.peer, "left_s": max(0, transfer.left_ms) // 1_000},
         "goes_on_in_s": None if goes_on is None else -(-goes_on // 1_000),  # it waits for time
     }
 
@@ -266,11 +282,35 @@ def add_app_routes(
         return _sent(served().cancel(number, idempotency_key))
 
     @app.get("/api/v1/apps/{number}/estimate")
-    async def estimate(number: Number, c: User, to: str, size: int) -> dict[str, Any]:
-        """For how long a record of ``size`` bytes would be on the air now, without repeats, and
-        whether it fits in the time that the app has left."""
-        ms, fits = served().estimate(number, to, size)
-        return {"seconds": -(-ms // 1_000), "fits": fits}
+    async def estimate(
+        number: Number, c: User, to: str, size: int, piece: int = RECORD_MAX
+    ) -> dict[str, Any]:
+        """For how long ``size`` bytes, in records of ``piece``, would be on the air now, without
+        repeats; whether they fit in the time that the app has left; and whether the station is on
+        a calling frequency."""
+        ms, fits, calling = served().estimate(number, to, size, piece)
+        return {"seconds": -(-ms // 1_000), "fits": fits, "calling": calling}
+
+    @app.post("/api/v1/apps/{number}/transfer")
+    async def approve(number: Number, body: AppTransferIn, c: Operator) -> dict[str, Any]:
+        """The operator approves a transfer (decision 0177). 409 ``calling_frequency``, or
+        ``frequency_not_known`` if the gateway cannot tell and he has not said that it is none."""
+        known = served()
+        ms = known.approve(number, body.to, body.size, body.piece, body.away, body.rest)
+        log.info(
+            "app %r: %d bytes to %s, about %d s, approved by %r",
+            known.get(number).name,
+            body.size,
+            body.to,
+            -(-ms // 1_000),
+            c.name,
+        )
+        return {"seconds": -(-ms // 1_000)}
+
+    @app.delete("/api/v1/apps/{number}/transfer", status_code=204)
+    async def end_transfer(number: Number, c: User) -> None:
+        """What waits in it is not sent. Said twice, it is no fault."""
+        served().end_transfer(number)
 
     @app.get("/api/v1/apps/{number}/items")
     async def items(number: Number, c: User) -> list[dict[str, Any]]:

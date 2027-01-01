@@ -7,7 +7,9 @@ keeps what arrives and answers ACCEPTED once it is stored, whether a browser has
 not; the app says when it is finished with a record. What an app sends goes over one channel to
 each station, opened with the first record. Each app has a limited time on the air
 (``gateway/airtime.py``): a record that does not fit in what is left waits, and one that is
-under way when the time is used up is withdrawn. Nothing of an app runs here.
+under way when the time is used up is withdrawn. For more at once, such as a file, the operator
+approves a transfer, away from the calling frequencies (decision 0177). Nothing of an app runs
+here.
 """
 
 from __future__ import annotations
@@ -16,8 +18,10 @@ import hashlib
 import logging
 import re
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import Any, NamedTuple
 
+from pyrsos.apps.im.calling import on_calling
 from pyrsos.codec import ProfileRef
 from pyrsos.codec.constants import TLV_CRITICAL
 from pyrsos.codec.registry import RecordRejectReason
@@ -25,7 +29,7 @@ from pyrsos.codec.tlv import Tlv
 from pyrsos.gateway.airtime import Airtime
 from pyrsos.gateway.appfile import AppFile
 from pyrsos.gateway.logs import LOGGER
-from pyrsos.gateway.registered import may_use
+from pyrsos.gateway.registered import may_use, sends_on_calling
 from pyrsos.gateway.store import SentRecord, Store, StoredApp, StoreFailed
 from pyrsos.state import AppSupport, Phase
 from pyrsos.transport.runtime import (
@@ -44,6 +48,11 @@ WAITING_MAX = 8  # records of one app that are not over
 SETTINGS_MAX = 32_768  # bytes
 ITEM_MAX = 48_000  # bytes that an app keeps under one name
 ITEM_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
+
+TRANSFER_MAX = 250_000  # bytes that an operator may approve at once
+MARGIN = 1.5  # of the time shown to the operator: for repeats
+WORK_MS = 5 * 60_000  # a transfer keeps the radio transmitting for this long,
+REST_MS = 60_000  # and then lets it cool
 
 log = logging.getLogger(LOGGER)
 
@@ -70,6 +79,26 @@ class _Waiting(NamedTuple):
     app: ProfileRef
     session: int
     data: bytes
+    transfer: bool = False  # it goes in the time of a transfer, or not at all
+
+
+@dataclass
+class _Transfer:
+    """What the operator approved: as much time in one session, away from the calling
+    frequencies."""
+
+    session: int
+    peer: str
+    left_ms: int
+    rest: bool = True
+    work_ms: int = WORK_MS  # until the radio rests
+    rests_until: int = 0  # by the station's clock
+
+
+class Estimate(NamedTuple):
+    ms: int  # on the air, in the mode of the moment, without repeats
+    fits: bool  # in what the app has left
+    calling: bool | None  # the station is on a calling frequency; None: not known
 
 
 def support(app: StoredApp) -> AppSupport:
@@ -88,6 +117,8 @@ class Apps:
         self.store = store
         self.airtime = Airtime(store, runtime.clock)
         self.listeners: list[Callable[[str, dict[str, Any]], object]] = []
+        self.place_hz: Callable[[], int | None] = lambda: None  # where Pyrsos works, if known
+        self._transfers: dict[int, _Transfer] = {}
         self._waiting: dict[_Sent, _Waiting] = {}  # in order
         self._under_way: dict[tuple[int, int, int], _Sent] = {}  # session, channel, record
         self._cancelled: set[_Sent] = set()  # under way, and withdrawn by their app
@@ -227,8 +258,17 @@ class Apps:
         if found is None:
             return
         app = found.id
-        self.airtime.add(app, ms)
         self._planned[app] = max(0, self._planned.get(app, 0) - ms)
+        transfer = self._transfers.get(app)
+        if transfer is not None:
+            transfer.left_ms -= ms
+            transfer.work_ms -= ms
+            if transfer.rest and transfer.work_ms <= 0:
+                transfer.work_ms = WORK_MS
+                transfer.rests_until = self._now() + REST_MS
+            self._tell("changed", {"app": app})
+            return
+        self.airtime.add(app, ms)
         if not self.airtime.left_ms(app) and app not in self._spent:
             log.info("app %r has used its time on the air", found.name)
             self._spent[app] = used_by
@@ -262,6 +302,85 @@ class Apps:
             self._tell("changed", {"app": app})
         return False
 
+    # ------------------------------------------------------------- a transfer
+
+    def on_calling(self) -> bool | None:
+        """Whether the station is on a calling frequency; None: its frequency is not known."""
+        hz = self.place_hz()
+        return None if hz is None else on_calling(hz)
+
+    def _kept_off(self, app: StoredApp) -> bool:
+        """The station is on a calling frequency, where ``app`` sends nothing."""
+        return self.on_calling() is True and not sends_on_calling(
+            app.profile.profile_id, app.identity
+        )
+
+    def transfer(self, app: int) -> _Transfer | None:
+        """The one that the operator approved for ``app``, while its session is open and the
+        station away from the calling frequencies."""
+        transfer = self._transfers.get(app)
+        if transfer is None:
+            return None
+        session = self.runtime.sessions.get(transfer.session)
+        if session is None or session.state.phase is Phase.CLOSED or self.on_calling():
+            del self._transfers[app]
+            return None
+        return transfer
+
+    def approve(
+        self, app: int, peer: str, size: int, piece: int, away: bool, rest: bool = True
+    ) -> int:
+        """The operator lets ``app`` send ``size`` bytes to ``peer`` in records of ``piece``, for
+        as long as they take. Returns the time, in milliseconds. ``away``: he says that this is
+        no calling frequency, for a radio whose frequency is not known. ``rest``: the radio rests
+        for ``REST_MS`` after every ``WORK_MS``."""
+        ms, _, calling = self.estimate(app, peer, size, piece)
+        if calling:
+            raise AppRefused("calling_frequency")
+        if calling is None and not away:
+            raise AppRefused("frequency_not_known")
+        session = self._session_with(peer)
+        assert session is not None
+        allowed_ms = max(round(ms * MARGIN), ms + REST_MS)
+        self._transfers[app] = _Transfer(session.key, peer, allowed_ms, rest)
+        profile = self._spent.pop(app, None)
+        if profile is not None:
+            self.runtime.hold(profile, False)
+        self._goes_on.pop(app, None)
+        self._tell("changed", {"app": app})
+        self._soon()
+        return ms
+
+    def end_transfer(self, app: int) -> None:
+        """What waits in it is not sent; a record that is under way goes on."""
+        self.get(app)
+        if self._transfers.pop(app, None) is not None:
+            self._goes_on.pop(app, None)
+            self._tell("changed", {"app": app})
+            self._soon()
+
+    def _goes(self, app: int, need_ms: int) -> bool | None:
+        """Whether a record of a transfer may start; None: the transfer is over."""
+        transfer = self.transfer(app)
+        if transfer is None:
+            return None
+        if transfer.left_ms - self._planned.get(app, 0) < need_ms:
+            if any(s.app == app for s in self._under_way.values()):
+                return False  # it may take less than was planned for it
+            self._transfers.pop(app)
+            return None
+        rests_ms = transfer.rests_until - self._now()
+        if rests_ms > 0:
+            if self._goes_on.get(app) != transfer.rests_until:
+                self._goes_on[app] = transfer.rests_until
+                self._tell("changed", {"app": app})
+                scheduler = self.runtime.scheduler
+                scheduler.schedule(scheduler.now_ms + rests_ms, self._pump)
+            return False
+        if self._goes_on.pop(app, None) is not None:
+            self._tell("changed", {"app": app})
+        return True
+
     def _now(self) -> int:
         return self.runtime.clock.monotonic_ms()
 
@@ -294,13 +413,17 @@ class Apps:
             session = self._session_with(peer)
             if session is None:
                 raise AppRefused("no_session")
+            if self._kept_off(found):
+                raise AppRefused("calling_frequency")
             if sum(s.state in ("queued", "sending") for s in self.store.app_sent(app)) >= (
                 WAITING_MAX
             ):
                 raise AppRefused("too_many_waiting")
             before, new = self.store.app_send_once(app, key, peer, digest)
             if new:
-                waiting = _Waiting(found.profile, session.key, data)
+                transfer = self.transfer(app)
+                in_transfer = transfer is not None and transfer.session == session.key
+                waiting = _Waiting(found.profile, session.key, data, in_transfer)
                 self._waiting[_Sent(before.id, app, key)] = waiting
                 self._pump()
                 return self.store.app_sent_by_key(app, key) or before, True
@@ -327,28 +450,32 @@ class Apps:
                     break
         return self.store.app_sent_by_key(app, key) or found
 
-    def estimate(self, app: int, peer: str, size: int) -> tuple[int, bool]:
-        """For how long a record of ``size`` bytes would be on the air in the mode of the moment,
-        without repeats, in milliseconds; and whether it fits in what the app has left, after
-        what it sends already."""
+    def estimate(self, app: int, peer: str, size: int, piece: int = RECORD_MAX) -> Estimate:
+        """What ``size`` bytes would take now, in records of ``piece`` bytes, after what the app
+        sends already."""
         found = self.get(app)
         if not found.on:
             raise AppRefused("app_off")
-        if not 1 <= size <= RECORD_MAX:
+        if not 1 <= piece <= RECORD_MAX or not 1 <= size <= TRANSFER_MAX:
             raise AppRefused("record_size")
         session = self._session_with(peer)
         if session is None or session.records_machine is None:
             raise AppRefused("no_session")
         links = self.runtime.channels_to(peer, found.profile)
         channel = next((c.channel for c in links if c.session == session.key), 1)
+
+        def takes(size: int) -> int:
+            return self.runtime.record_ms(session.key, channel, size)
+
         ahead = sum(
-            self.runtime.record_ms(session.key, channel, len(waiting.data))
+            takes(len(waiting.data))
             for waiting in self._waiting.values()
             if (waiting.app, waiting.session) == (found.profile, session.key)
         )
-        need = self.runtime.record_ms(session.key, channel, size)
+        full, rest = divmod(size, piece)
+        need = (full * takes(piece) if full else 0) + (takes(rest) if rest else 0)
         left = self.airtime.left_ms(app) - self._planned.get(app, 0) - ahead
-        return need, need <= left
+        return Estimate(need, need <= left, self.on_calling())
 
     # ---------------------------------------------------- what an app keeps
 
@@ -385,6 +512,9 @@ class Apps:
         held: set[tuple[ProfileRef, int]] = set()
         for sent, waiting in list(self._waiting.items()):
             where = waiting.app, waiting.session
+            if self._kept_off(self.get(sent.app)):  # the station went there while it waited
+                self._over(sent, "not_sent", "calling_frequency")
+                continue
             session = self.runtime.sessions.get(waiting.session)
             if session is None or session.state.phase is Phase.CLOSED:
                 self._over(sent, "not_sent", "session_ended")
@@ -408,9 +538,9 @@ class Apps:
                     held.discard(where)
                 continue
             need_ms = self.runtime.record_ms(link.session, link.channel, len(waiting.data))
-            fits = self._fits(sent.app, need_ms)
+            fits = (self._goes if waiting.transfer else self._fits)(sent.app, need_ms)
             if fits is None:
-                self._over(sent, "not_sent", "airtime")
+                self._over(sent, "not_sent", "transfer_over" if waiting.transfer else "airtime")
                 held.discard(where)
             if not fits:
                 continue

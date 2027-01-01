@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
-# Application profile 0x0102 v1: Forms
+# Application profile 0x0102 v1: EmComm Forms
 
 Status: registered (decision 0173). Forms that two stations send to each other. Section numbers refer to the Pyrsos Protocol Specification v1.0.
 
@@ -50,4 +50,4 @@ form, and the station of origin finds the form that it is about.
 
 **An accepted record is not an answer.** It says that the other gateway has the form. That somebody saw it, agrees or has done something is said by an answer.
 
-**Implementation:** [`forms.html`](../../apps/forms.html), AGPL-3.0-or-later.
+**Implementation:** [`forms.html`](../../src/pyrsos/gateway/stationapps/forms.html), AGPL-3.0-or-later. It comes with the gateway (decision 0172).

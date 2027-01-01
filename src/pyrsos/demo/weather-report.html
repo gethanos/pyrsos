@@ -28,7 +28,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SO
 <script type="application/json" id="pyrsos-app">
 {
   "name": "Weather report",
-  "release": "0.6",
+  "release": "0.7",
   "author": "SV1TEU",
   "licence": "MIT",
   "profile": "0x0100",
@@ -110,6 +110,8 @@ const TEXTS = { el: {
   "There is no session with this station any more.": "Δεν υπάρχει πια σύνδεση με αυτόν τον σταθμό.",
   "Eight reports wait already. Try again later.": "Περιμένουν ήδη οκτώ αναφορές. Δοκιμάστε αργότερα.",
   "No session is open. Press Connect above and choose a station.": "Δεν υπάρχει ανοιχτή σύνδεση. Πατήστε Σύνδεση πιο πάνω και επιλέξτε σταθμό.",
+  "Not on a calling frequency. Press {station} above, choose another frequency and press QSY.": "Όχι σε συχνότητα κλήσης. Πατήστε {station} πάνω, επιλέξτε άλλη συχνότητα και πατήστε QSY.",
+  "If this is a calling frequency, press {station} above and QSY first.": "Αν αυτή είναι συχνότητα κλήσης, πατήστε πρώτα {station} πάνω και μετά QSY.",
   "The gateway refused it.": "Το Gateway δεν το δέχτηκε.",
 } };
 let texts = {};
@@ -142,6 +144,7 @@ addEventListener("message", (event) => {
     if (resolve) resolve(m);
   }
   if (m.tell === "stations") showStations(m.stations);
+  if (m.tell === "radio") look();
   if (m.tell === "record") receive(m);
   if (m.tell === "result") showResult(m.key, m.state);
 });
@@ -168,9 +171,23 @@ const PROBLEMS = {
 function showStations(stations) {
   $("to").replaceChildren(...stations.map((s) => new Option(s)));
   $("choice").hidden = stations.length < 2; // with one session there is nothing to choose
-  $("send").disabled = !stations.length;
-  $("note").textContent = stations.length ? ""
-    : t("No session is open. Press Connect above and choose a station.");
+  $("send").disabled = true;
+  $("note").textContent = t("No session is open. Press Connect above and choose a station.");
+  look();
+}
+
+// Reports are not sent on a calling frequency. The gateway says with an estimate whether the
+// station is on one, or null if it does not know; one of release 0.5.0 does not say.
+let calling = null;
+async function look() {
+  const station = $("to").value;
+  if (!station) return;
+  calling = (await ask("estimate", { to: station, bytes: 100 })).calling ?? null;
+  if (!$("to").value) return; // the session ended meanwhile
+  const say = calling ? "Not on a calling frequency. Press {station} above, choose another frequency and press QSY."
+    : calling === null ? "If this is a calling frequency, press {station} above and QSY first." : "";
+  $("note").textContent = t(say).replace("{station}", station);
+  $("send").disabled = calling === true;
 }
 
 function part(kind, text, name) {
@@ -249,7 +266,7 @@ $("send").addEventListener("click", async () => {
   states.set(mark, "queued");
   keep({ ...report, to, time: Math.floor(Date.now() / 1000) });
   const answer = await ask("send", { to, key: mark, data });
-  $("send").disabled = !$("to").options.length;
+  $("send").disabled = !$("to").options.length || calling === true;
   save();
   if (answer.error) {
     showResult(mark, "not_sent");

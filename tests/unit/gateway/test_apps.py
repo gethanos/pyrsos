@@ -14,14 +14,16 @@ import pytest
 from fastapi.testclient import TestClient
 
 from pyrsos.codec import ProfileRef
+from pyrsos.codec.registry import AppProfileId
 from pyrsos.gateway.api.app import Gateway, create_app
 from pyrsos.gateway.api.auth import new_token, token_hash
 from pyrsos.gateway.appbox import NO_WEBRTC, boxed
 from pyrsos.gateway.appfile import FILE_MAX, NotAnApp, read_app
-from pyrsos.gateway.apps import RECORD_MAX, AppRefused, Apps
+from pyrsos.gateway.apps import RECORD_MAX, REST_MS, TRANSFER_MAX, WORK_MS, AppRefused, Apps
 from pyrsos.gateway.config import GatewayConfig, RadioConfig
 from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import ImService
+from pyrsos.gateway.registered import REGISTERED
 from pyrsos.gateway.store import Store, StoreFailed
 from pyrsos.gateway.store import sqlite as store_module
 from pyrsos.sim import Simulation
@@ -447,6 +449,8 @@ ENDPOINTS = [
     ("GET", "/1/sent", "user"),
     ("DELETE", "/1/sent", "user"),
     ("GET", "/1/estimate", "user"),
+    ("POST", "/1/transfer", "operator"),
+    ("DELETE", "/1/transfer", "user"),
     ("GET", "/1/items", "user"),
     ("GET", "/1/items/a", "user"),
     ("PUT", "/1/items/a", "user"),
@@ -493,6 +497,7 @@ def test_an_apps_life_over_the_endpoints(api: Api) -> None:
         "registered": False,
         "records": 0,
         "records_bytes": 0,
+        "transfer": None,
         "nearly_full": False,
         "air_left_s": 300,
         "goes_on_in_s": None,
@@ -747,22 +752,24 @@ def test_the_estimate_is_what_a_record_takes(pair: Pair) -> None:
     with pytest.raises(AppRefused, match="no_session"):
         a.apps.estimate(app, B, 100)
     pair.connect()
-    for size in (0, RECORD_MAX + 1):
+    for size, piece in ((0, 1), (TRANSFER_MAX + 1, 1), (1, 0), (1, RECORD_MAX + 1)):
         with pytest.raises(AppRefused, match="record_size"):
-            a.apps.estimate(app, B, size)
+            a.apps.estimate(app, B, size, piece)
+    two = a.apps.estimate(app, B, 3_000, 2_000).ms
+    assert two == a.apps.estimate(app, B, 2_000).ms + a.apps.estimate(app, B, 1_000).ms
     a.apps.send(app, "first", B, b"opens the channel")
     pair.run(60)
-    ms, fits = a.apps.estimate(app, B, 2_000)
+    ms, fits, _ = a.apps.estimate(app, B, 2_000)
     before = a.apps.airtime.left_ms(app)
     a.apps.send(app, "k", B, bytes(2_000))
     pair.run(120)
     assert a.outcomes()[-1] == ("k", "accepted", None)
     assert fits and abs(before - a.apps.airtime.left_ms(app) - ms) <= 1
     a.apps.airtime.add(app, a.apps.airtime.left_ms(app) - ms - 5)
-    assert a.apps.estimate(app, B, 2_000) == (ms, True)
+    assert a.apps.estimate(app, B, 2_000)[:2] == (ms, True)
     a.runtime.channel_busy(True, a.runtime.now())
     a.apps.send(app, "one more", B, b"x")
-    assert a.apps.estimate(app, B, 2_000) == (ms, False)  # what goes before it counts
+    assert a.apps.estimate(app, B, 2_000)[:2] == (ms, False)  # what goes before it counts
     a.apps.turn(app, False)
     with pytest.raises(AppRefused, match="app_off"):
         a.apps.estimate(app, B, 100)
@@ -830,3 +837,148 @@ def test_estimate_and_withdrawal_over_the_endpoints(api: Api) -> None:
     assert (r.json()["state"], r.json()["reason"]) == ("not_sent", "cancelled")
     r = api.ask("DELETE", f"/{app}/sent", headers={"Idempotency-Key": "other"})
     assert (r.status_code, r.json()["detail"]) == (404, "no_such_record")
+
+
+# ------------------------------------------------------------ a transfer (0177)
+
+
+def test_the_operator_approves_more_than_an_app_may_use(pair: Pair) -> None:
+    a, b = pair.a, pair.b
+    app = a.add()
+    b.add()
+    pair.connect()
+    a.apps.airtime.add(app, 300_000)  # it has used its 5 minutes
+    place: list[int | None] = [14_113_000]
+    a.apps.place_hz = lambda: place[0]
+
+    def approve(away: bool = False) -> int:
+        return a.apps.approve(app, B, 20_000, RECORD_MAX, away)
+
+    for hz, why in ((14_113_000, "calling_frequency"), (14_115_900, "calling_frequency")):
+        place[0] = hz
+        with pytest.raises(AppRefused, match=why):
+            approve(away=True)
+    place[0] = None
+    with pytest.raises(AppRefused, match="frequency_not_known"):
+        approve()
+    assert a.apps.transfer(app) is None and approve(away=True) > 0
+    place[0] = 14_116_000
+    ms = approve()
+    assert a.apps.estimate(app, B, 20_000) == (ms, False, False)
+    for n in range(5):
+        a.apps.send(app, f"k{n}", B, bytes([n]) * RECORD_MAX)
+    pair.run(1_500)
+    assert [s for _, s, _ in a.outcomes()] == ["accepted"] * 5
+    assert [len(d) for _, d in b.got()] == [RECORD_MAX] * 5
+    assert a.apps.airtime.left_ms(app) == 0  # its own time is as it was
+    transfer = a.apps.transfer(app)
+    assert transfer is not None and transfer.left_ms >= ms * 0.4
+    a.apps.end_transfer(app)
+    a.apps.end_transfer(app)
+    a.apps.send(app, "after", B, b"x")
+    pair.run(60)
+    assert a.outcomes()[-1] == ("after", "queued", None)  # the 5 minutes hold again
+
+
+def test_a_transfer_ends_on_a_calling_frequency_and_with_its_time(pair: Pair) -> None:
+    a = pair.a
+    app = a.add()
+    pair.b.add()
+    key = pair.connect()
+    place = [14_116_000]
+    a.apps.place_hz = lambda: place[0]
+    a.apps.send(app, "first", B, b"opens the channel")
+    pair.run(60)
+    for change in ("place", "time", "session"):
+        a.apps.approve(app, B, 4_000, RECORD_MAX, False)
+        a.runtime.channel_busy(True, a.runtime.now())
+        for n in range(3):
+            a.apps.send(app, f"{change}{n}", B, bytes(RECORD_MAX))
+        transfer = a.apps.transfer(app)
+        assert transfer is not None
+        if change == "place":
+            place[0] = 14_113_000
+        elif change == "time":
+            transfer.left_ms = 0
+        else:
+            a.runtime.leave(key)
+        a.runtime.channel_busy(False, a.runtime.now())
+        pair.run(240)
+        why = {"place": "calling_frequency", "time": "transfer_over", "session": "session_ended"}
+        assert a.outcomes()[-1] == (f"{change}2", "not_sent", why[change])
+        assert a.apps.transfer(app) is None
+        place[0] = 14_116_000
+
+
+@pytest.mark.parametrize("rest", [True, False])
+def test_the_radio_rests_in_a_long_transfer_unless_told_not_to(pair: Pair, rest: bool) -> None:
+    a = pair.a
+    app = a.add()
+    pair.b.add()
+    pair.connect()
+    a.apps.place_hz = lambda: 14_116_000
+    a.apps.approve(app, B, 40_000, RECORD_MAX, False, rest)
+    transfer = a.apps.transfer(app)
+    assert transfer is not None
+    transfer.work_ms = 1
+    a.apps.send(app, "k0", B, b"x")
+    for _ in range(600):
+        pair.run(0.5)
+        if a.outcomes()[0][1] == "accepted":
+            break
+    a.apps.send(app, "k1", B, b"x")
+    if not rest:
+        pair.run(30)
+        assert a.outcomes()[1][1] == "accepted"
+        return
+    waits = a.apps.goes_on_in_ms(app)
+    assert waits is not None and 0 < waits <= REST_MS and 0 < transfer.work_ms <= WORK_MS
+    assert a.outcomes()[1][1] == "queued"
+    pair.run(REST_MS / 1_000 + 30)
+    assert a.outcomes()[1][1] == "accepted" and a.apps.goes_on_in_ms(app) is None
+
+
+def test_a_transfer_over_the_endpoints(api: Api) -> None:
+    app = api.a.add()
+    api.b.add()
+    api.connect()
+    body = {"to": B, "size": 9_000, "piece": 4_000}
+    r = api.ask("POST", f"/{app}/transfer", json=body)
+    assert (r.status_code, r.json()["detail"]) == (409, "frequency_not_known")
+    r = api.ask("GET", f"/{app}/estimate?to={B}&size=9000&piece=4000")
+    assert r.json()["calling"] is None
+    seconds = r.json()["seconds"]
+    r = api.ask("POST", f"/{app}/transfer", json={**body, "away": True})
+    assert r.json() == {"seconds": seconds}
+    told = api.ask("GET", "").json()[0]["transfer"]
+    assert told["to"] == B and told["left_s"] >= seconds
+    for _ in range(2):
+        assert api.ask("DELETE", f"/{app}/transfer").status_code == 204
+    assert api.ask("GET", "").json()[0]["transfer"] is None
+
+
+def test_on_a_calling_frequency_an_app_sends_nothing(pair: Pair) -> None:
+    a, b = pair.a, pair.b
+    forms = {"profile": "0x0102", "identity": REGISTERED[AppProfileId.EMCOMM_FORMS].hex()}
+    other = a.add()
+    urgent = a.add(name="EmComm Forms", **forms)
+    b.add()
+    b.add(name="EmComm Forms", **forms)
+    pair.connect()
+    place = [14_113_000]
+    a.apps.place_hz = lambda: place[0]
+    with pytest.raises(AppRefused, match="calling_frequency"):
+        a.apps.send(other, "k0", B, b"x")
+    a.apps.send(urgent, "help", B, b"x")
+    place[0] = 14_116_000
+    a.runtime.channel_busy(True, a.runtime.now())
+    a.apps.send(other, "k1", B, b"x")
+    place[0] = 14_113_000  # back before it left
+    a.runtime.channel_busy(False, a.runtime.now())
+    pair.run(120)
+    assert a.outcomes(urgent) == [("help", "accepted", None)]
+    assert a.outcomes(other) == [("k1", "not_sent", "calling_frequency")]
+    place[0] = 14_116_000
+    a.apps.send(other, "k2", B, b"x")
+    pair.run(60)
+    assert a.outcomes(other)[-1] == ("k2", "accepted", None)

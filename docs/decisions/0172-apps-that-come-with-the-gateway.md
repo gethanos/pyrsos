@@ -31,7 +31,7 @@ number, although the specification has room for them (5.8, 15.3).
 8. **The box is the same for both.** A station app gets no more than any other: no internet, token, message, frequency or PTT, and the same time on the air.
 9. **The page says which is which:** "Comes with Pyrsos", or the release, the author and "experimental".
    *Added since in 0173: or "registered".*
-10. **The station map (0171) is the first station app.** The weather report stays an example, in the demo only.
+10. **The station map (0171) is the first station app.** *Added since in 0177: File Transfer and EmComm Forms.* The weather report stays an example, in the demo only.
     *Added since: apps to download and try, which do not come with the gateway, are in the folder `apps` of the repository.*
 
 ## Limits

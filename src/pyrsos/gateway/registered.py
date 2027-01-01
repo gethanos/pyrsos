@@ -10,12 +10,22 @@ from pyrsos.gateway.appfile import EXPERIMENTAL
 REGISTERED: dict[int, bytes] = {
     AppProfileId.WEATHER_REPORT: bytes.fromhex("2e60514053d6cf6b"),
     AppProfileId.FOUR_IN_A_ROW: bytes.fromhex("8bdb11425ec8e73f"),
-    AppProfileId.FORMS: bytes.fromhex("a0cdd1799bc83bd0"),
+    AppProfileId.EMCOMM_FORMS: bytes.fromhex("a0cdd1799bc83bd0"),
+    AppProfileId.FILE_TRANSFER: bytes.fromhex("61cd4a4154c05db8"),
 }
+
+# What these send is short and may not be able to wait, such as emergency traffic. No other app
+# sends on a calling frequency (decision 0177).
+ON_CALLING = frozenset({AppProfileId.EMCOMM_FORMS})
 
 
 def is_registered(number: int, identity: bytes) -> bool:
     return REGISTERED.get(number) == identity
+
+
+def sends_on_calling(number: int, identity: bytes) -> bool:
+    """Whether the app may send on a calling frequency."""
+    return number in ON_CALLING and is_registered(number, identity)
 
 
 def may_use(number: int, identity: bytes) -> bool:

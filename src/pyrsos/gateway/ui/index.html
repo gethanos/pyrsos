@@ -281,6 +281,7 @@
       <p class="statusactions" id="appask" role="alert" hidden>
         <span id="appasktext"></span>
         <button class="btn primary small" id="appaskyes" type="button"></button>
+        <button class="btn ghost small" id="appaskalso" type="button" hidden></button>
         <button class="btn ghost small" id="appaskno" type="button">No</button>
       </p>
       <div class="appframe" id="appframe"></div>
@@ -453,12 +454,20 @@
       <p>An app exchanges data with a station that has the same app, turned on, while a session with it is open. Press <i>Open</i> next to an app, and connect with the button at the top of it.</p>
       <h4>The station map</h4>
       <p>It comes with Pyrsos and is on from the start. It shows the stations whose beacons say where they are, and needs no internet. Press a callsign to put that station in the middle.</p>
+      <h4>EmComm Forms</h4>
+      <p>It comes with Pyrsos too. Messages, check-ins, situation reports and requests, for emergency nets and exercises. Each station reads them in its own language, and can answer them or pass them on. A form of an exercise is marked as one. A form is sent like a message: nobody is listening for it unless a station is there.</p>
+      <h4>File Transfer</h4>
+      <p>It comes with Pyrsos too. Choose a file, connect, press <i>QSY</i>, then send. It shows how long it takes on the air, and the other operator accepts it first. Text becomes much smaller on the way, a picture if you let it. After an interruption it goes on from where it was.</p>
       <h4>Adding an app</h4>
-      <p>An app is one file. Press <i>Add an app from a file</i> and choose it, then turn it on. A newer file of the same app replaces the older one and keeps its data. Add only files from people you trust.</p>
+      <p>An app is one file. Press <i>Add an app from a file</i> and choose it, then turn it on. A newer file of the same app replaces the older one and keeps its data. Add only files from people you trust. Apps to try are at <b>pyrsos.sv1teu.me/apps</b>, on the internet.</p>
       <h4>When it is closed</h4>
       <p>What arrives for it is kept, and its row says how many new messages wait. It works on them when you open it. An app that is off receives nothing.</p>
       <h4>When it asks you</h4>
       <p>An app cannot save a file on this computer or call a station by itself. It asks, in a line above it, and nothing happens until you press a button there.</p>
+      <h4>Not on a calling frequency</h4>
+      <p>Stations find each other there, so apps send nothing on it: connect, then press <i>QSY</i>. Only EmComm Forms may, since it may be urgent.</p>
+      <h4>Files and longer transmissions</h4>
+      <p>An app that needs longer than its 5 minutes, such as one that sends files, asks you too, with the time. The radio rests for a minute after every 5 minutes of transmitting, unless you choose otherwise.</p>
       <h4>Time on the air</h4>
       <p>Each app may transmit for 5 minutes in any hour, so that the frequency stays free for others. What does not fit waits. <i>Allow more</i> gives it 5 minutes more.</p>
     </section>
