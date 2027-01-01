@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 500" role="img" aria-labelledby="t" font-family="Inter, 'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+<!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
+<title id="t">Applications on top, Pyrsos in the middle, modems below, and then the radio</title>
+<rect width="1100" height="500" rx="16" fill="#0f1b38"/>
+<text x="40" y="48" font-size="13" font-weight="600" fill="#a8b0c4" text-anchor="start">APPLICATIONS</text>
+<text x="1060" y="48" font-size="15" font-weight="400" fill="#a8b0c4" text-anchor="end">what people do with it</text>
+<path d="M135.6 118V152" stroke="#3b4a76" stroke-width="2"/>
+<rect x="40.0" y="64" width="191.2" height="54" rx="10" fill="#16244a" stroke="#3b4a76" stroke-width="1.5"/>
+<text x="135.6" y="97.0" font-size="17" font-weight="500" fill="#ece5d3" text-anchor="middle">Pyrsos-IM</text>
+<path d="M342.79999999999995 118V152" stroke="#3b4a76" stroke-width="2"/>
+<rect x="247.2" y="64" width="191.2" height="54" rx="10" fill="#16244a" stroke="#3b4a76" stroke-width="1.5"/>
+<text x="342.79999999999995" y="97.0" font-size="17" font-weight="500" fill="#ece5d3" text-anchor="middle">EmComm Map</text>
+<path d="M550.0 118V152" stroke="#3b4a76" stroke-width="2"/>
+<rect x="454.4" y="64" width="191.2" height="54" rx="10" fill="#16244a" stroke="#3b4a76" stroke-width="1.5"/>
+<text x="550.0" y="97.0" font-size="17" font-weight="500" fill="#ece5d3" text-anchor="middle">EmComm Forms</text>
+<path d="M757.1999999999999 118V152" stroke="#3b4a76" stroke-width="2"/>
+<rect x="661.5999999999999" y="64" width="191.2" height="54" rx="10" fill="#16244a" stroke="#3b4a76" stroke-width="1.5"/>
+<text x="757.1999999999999" y="97.0" font-size="17" font-weight="500" fill="#ece5d3" text-anchor="middle">File Transfer</text>
+<path d="M964.4 118V152" stroke="#3b4a76" stroke-width="2"/>
+<rect x="868.8" y="64" width="191.2" height="54" rx="10" fill="none" stroke="#f2a33a" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="964.4" y="97.0" font-size="17" font-weight="500" fill="#f2a33a" text-anchor="middle">Your app</text>
+<rect x="40" y="152" width="1020" height="120" rx="12" fill="#f2a33a"/>
+<text x="68" y="203" font-size="30" font-weight="700" fill="#1a1205" text-anchor="start">Pyrsos</text>
+<text x="68" y="242" font-size="19" font-weight="500" fill="#1a1205" text-anchor="start">finds the stations, opens the session, brings the data across, repeats what was lost</text>
+<text x="1032" y="200" font-size="16" font-weight="500" fill="#1a1205" text-anchor="end">written once, the same for all</text>
+<path d="M292 272V306" stroke="#3b4a76" stroke-width="2"/>
+<path d="M808 272V306" stroke="#3b4a76" stroke-width="2"/>
+<rect x="40" y="306" width="504" height="54" rx="10" fill="#16244a" stroke="#3b4a76" stroke-width="1.5"/>
+<text x="292.0" y="339.0" font-size="17" font-weight="500" fill="#ece5d3" text-anchor="middle">Pyrsos-DATAC, the first modem</text>
+<rect x="556" y="306" width="504" height="54" rx="10" fill="none" stroke="#f2a33a" stroke-width="1.5" stroke-dasharray="6 5"/>
+<text x="808.0" y="339.0" font-size="17" font-weight="500" fill="#f2a33a" text-anchor="middle">Your modem</text>
+<text x="40" y="388" font-size="13" font-weight="600" fill="#a8b0c4" text-anchor="start">MODEMS</text>
+<text x="1060" y="388" font-size="15" font-weight="400" fill="#a8b0c4" text-anchor="end">how it sounds on the air</text>
+<path d="M40 440H455.0M645.0 440H1060" stroke="#3b4a76" stroke-width="1.5"/>
+<text x="550.0" y="446" font-size="17" font-weight="500" fill="#66d4e3" text-anchor="middle">your HF radio</text>
+</svg>
