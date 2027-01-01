@@ -130,6 +130,7 @@ pub enum Header {
         sequence: u16,
         dir_responder: bool,
         poll: bool,
+        packed: bool,
     },
 }
 
@@ -465,7 +466,14 @@ pub fn decode(data: &[u8], ctx: &Context) -> Result<Frame, DecodeError> {
     }
     // Step 5: reserved flag bits.
     let flags = content[2];
-    let reserved = if discovery { 0xFF } else { 0xFC };
+    // PACKED is for record data only.
+    let reserved = if discovery {
+        0xFF
+    } else if matches!(t, ftype::RECORD_SINGLE | ftype::RECORD_FRAGMENT) {
+        0xF8
+    } else {
+        0xFC
+    };
     if flags & reserved != 0 {
         return discard("5.4 step 5", "reserved flag bit set");
     }
@@ -505,6 +513,7 @@ pub fn decode(data: &[u8], ctx: &Context) -> Result<Frame, DecodeError> {
             sequence,
             dir_responder: flags & 0x01 != 0,
             poll: flags & 0x02 != 0,
+            packed: flags & 0x04 != 0,
         }
     };
     // Step 8: the payload.
@@ -926,9 +935,10 @@ pub fn encode(frame: &Frame, ctx: &Context) -> Result<Vec<u8>, EncodeError> {
             sequence,
             dir_responder,
             poll,
+            packed,
         } => {
             out.push(*ftype);
-            out.push(u8::from(*dir_responder) | (u8::from(*poll) << 1));
+            out.push(u8::from(*dir_responder) | (u8::from(*poll) << 1) | (u8::from(*packed) << 2));
             out.extend_from_slice(&session_id.to_be_bytes());
             out.extend_from_slice(&sequence.to_be_bytes());
         }
@@ -1271,6 +1281,7 @@ mod tests {
             sequence: 0,
             dir_responder: false,
             poll: true,
+            packed: false,
         };
         let probe = Frame {
             header: header.clone(),
@@ -1293,6 +1304,7 @@ mod tests {
                 sequence: 0,
                 dir_responder: true,
                 poll: false,
+                packed: false,
             },
             body: Body::LinkProbeReply {
                 probe_id: 1,

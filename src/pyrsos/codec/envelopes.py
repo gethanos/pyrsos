@@ -27,6 +27,7 @@ from pyrsos.codec.constants import (
     DISCOVERY_OVERHEAD,
     DISCOVERY_TYPE_MAX,
     FLAG_DIR,
+    FLAG_PACKED,
     FLAG_POLL,
     SEQUENCE_MODULUS,
     SESSION_FLAGS_DEFINED,
@@ -50,6 +51,7 @@ from pyrsos.codec.registry import Envelope, FrameType
 _VERSION = 0
 _TYPE = 1
 _FLAGS = 2
+RECORD_DATA = (FrameType.RECORD_SINGLE, FrameType.RECORD_FRAGMENT)
 _DISC_SEQUENCE = slice(3, 5)
 _DISC_SOURCE_LEN = 5
 _DISC_DEST_LEN = 6
@@ -114,7 +116,7 @@ def decode_envelope(data: bytes, ctx: DecodeContext) -> RawFrame:
     # spec 5.3, 5.4 step 5: reserved flag bits must be zero.
     defined = DISCOVERY_FLAGS_DEFINED if discovery else SESSION_FLAGS_DEFINED
     flags = data[_FLAGS]
-    if flags & ~defined:
+    if flags & ~defined or (flags & FLAG_PACKED and ftype not in RECORD_DATA):
         raise _discard("5.4/5")
 
     view = memoryview(data).toreadonly()
@@ -127,6 +129,7 @@ def decode_envelope(data: bytes, ctx: DecodeContext) -> RawFrame:
             sequence=int.from_bytes(data[_SESS_SEQUENCE], "big"),
             dir_responder=bool(flags & FLAG_DIR),
             poll=bool(flags & FLAG_POLL),
+            packed=bool(flags & FLAG_PACKED),
         )
         return RawFrame(session_header, view[SESSION_HEADER_SIZE:end])
 
@@ -197,7 +200,13 @@ def encode_envelope(header: Header, payload: bytes) -> bytes:
         ftype = _frame_type(header.type, Envelope.SESSION)
         if not 0 <= header.session_id < SESSION_ID_MODULUS:
             raise ValueError(f"session ID {header.session_id} outside 32 bits (spec 4.2)")
-        flags = (FLAG_DIR if header.dir_responder else 0) | (FLAG_POLL if header.poll else 0)
+        if header.packed and ftype not in RECORD_DATA:
+            raise ValueError(f"{ftype.name} carries no record (spec 5.3)")
+        flags = (
+            (FLAG_DIR if header.dir_responder else 0)
+            | (FLAG_POLL if header.poll else 0)
+            | (FLAG_PACKED if header.packed else 0)
+        )
         head = (
             bytes([WIRE_VERSION, ftype, flags])
             + header.session_id.to_bytes(4, "big")

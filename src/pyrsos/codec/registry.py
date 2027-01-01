@@ -66,14 +66,17 @@ class FrameType(enum.IntEnum):
 
 
 class Capability(enum.IntFlag):
-    """spec 5.6: transport capability bits (16 bits; 3-15 reserved, zero)."""
+    """spec 5.6: transport capability bits (16 bits; 4-15 reserved, zero)."""
 
     QSY = 1 << 0
     DATAGRAM = 1 << 1
     UTC_SYNCHRONIZED = 1 << 2
+    PACKED_RECORDS = 1 << 3
 
 
-CAPABILITIES_DEFINED = Capability.QSY | Capability.DATAGRAM | Capability.UTC_SYNCHRONIZED
+CAPABILITIES_DEFINED = (
+    Capability.QSY | Capability.DATAGRAM | Capability.UTC_SYNCHRONIZED | Capability.PACKED_RECORDS
+)
 
 
 class TlvType(enum.IntEnum):

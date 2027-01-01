@@ -957,6 +957,9 @@ class StationRuntime:
             return  # step 6: unknown Session ID (A05)
         if h.dir_responder is session.responder:
             return  # step 6: our own direction
+        taken = session.records_machine is not None and session.records_machine.config.packs
+        if h.packed and not taken:
+            return  # step 5: a flag that is reserved in this session (spec 5.6)
         verdict = session.window.check(h.sequence)
         if verdict is Verdict.STALE:
             return
@@ -1546,6 +1549,7 @@ class StationRuntime:
                 frames_per_burst=self.cfg.frames_per_burst,
                 ack_initial_ms=self.cfg.ack_initial_ms,
                 fragment_max=self.cfg.fragment_max,
+                packs=bool(state.accept.capabilities & Capability.PACKED_RECORDS),
             )
         )
         session.records_machine, session.records = sender, sender.initial()

@@ -38,6 +38,7 @@ from pyrsos.codec.frames import (
     RecordFragment,
     RecordSingle,
 )
+from pyrsos.codec.packing import TooLong, Unreadable, unpacked
 from pyrsos.codec.registry import ErrorCode, FrameType
 from pyrsos.state.channels import SessionEnding
 from pyrsos.state.interface import Action, CancelTimer, Event, StartTimer, Step, TimerFired
@@ -81,6 +82,7 @@ class Partial:
     parts: Mapping[int, bytes]
     size: int  # fragment bytes held
     touched_ms: int  # last progress
+    packed: bool = False  # as every fragment of the record says
 
 
 @dataclass(frozen=True, slots=True)
@@ -353,8 +355,8 @@ class RecordReceiver:
                 return Step(state)
             state = self._admit(state, channel, record_id)
         if isinstance(body, RecordSingle):
-            return self._single(state, body, now_ms)
-        return self._fragment(state, body, now_ms)
+            return self._single(state, body, h.packed, now_ms)
+        return self._fragment(state, body, h.packed, now_ms)
 
     @staticmethod
     def _window(records: ChannelRecords, record_id: int) -> str:
@@ -386,25 +388,48 @@ class RecordReceiver:
             state, channel, replace(records, newest=newest, seen=frozenset(seen))
         )
 
-    def _single(self, state: ReceiverState, body: RecordSingle, now_ms: int) -> Step[ReceiverState]:
-        channel, record_id, data = body.channel, body.record_id, body.record
-        if len(data) > self.config.max_record:
-            return Step(
-                self._finish(state, channel, record_id, Final(Status.REJECTED, REJECT_TOO_LARGE), 0)
-            )
-        if state.held_bytes + len(data) > self.config.reassembly_bytes:
-            return Step(
-                self._finish(state, channel, record_id, Final(Status.REJECTED, REJECT_RESOURCES), 0)
-            )
-        state = replace(state, held_bytes=state.held_bytes + len(data), used=state.used + 1)
-        state = self._finish(state, channel, record_id, Final(Status.RECEIVED, size=len(data)), 0)
-        wait = StartTimer(
-            _app_timer(channel, record_id), now_ms + self.config.application_timeout_ms
-        )
+    def _single(
+        self, state: ReceiverState, body: RecordSingle, is_packed: bool, now_ms: int
+    ) -> Step[ReceiverState]:
+        step = self._whole(state, body.channel, body.record_id, body.record, is_packed, 0, now_ms)
+        if step.actions:  # taken, and not rejected
+            step = Step(replace(step.state, used=step.state.used + 1), step.actions)
+        return step
+
+    def _whole(
+        self,
+        state: ReceiverState,
+        channel: int,
+        record_id: int,
+        data: bytes,
+        is_packed: bool,
+        held: int,
+        now_ms: int,
+    ) -> Step[ReceiverState]:
+        """Every byte of a record is here, ``held`` of them counted already. A packed one is
+        unpacked, and the limits hold for the record itself (spec 7.2)."""
+        cfg, why = self.config, None
+        if is_packed:
+            try:
+                data = unpacked(data, cfg.max_record)
+            except TooLong:
+                why = REJECT_TOO_LARGE
+            except Unreadable:
+                why = REJECT_INCONSISTENT
+        elif len(data) > cfg.max_record:
+            why = REJECT_TOO_LARGE
+        if why is None and state.held_bytes - held + len(data) > cfg.reassembly_bytes:
+            why = REJECT_RESOURCES
+        if why is not None:
+            final = Final(Status.REJECTED, why)
+            return Step(self._finish(state, channel, record_id, final, held))
+        final = Final(Status.RECEIVED, size=len(data))
+        state = self._finish(state, channel, record_id, final, held - len(data))
+        wait = StartTimer(_app_timer(channel, record_id), now_ms + cfg.application_timeout_ms)
         return Step(state, (RecordComplete(channel, record_id, data), wait))
 
     def _fragment(
-        self, state: ReceiverState, body: RecordFragment, now_ms: int
+        self, state: ReceiverState, body: RecordFragment, is_packed: bool, now_ms: int
     ) -> Step[ReceiverState]:
         cfg = self.config
         channel, record_id = body.channel, body.record_id
@@ -421,9 +446,9 @@ class RecordReceiver:
         if partial is None:
             if body.count > cfg.max_record:  # spec 7.2: before any allocation
                 return reject(REJECT_TOO_LARGE, 0)
-            partial = Partial(body.count, MappingProxyType({}), 0, now_ms)
+            partial = Partial(body.count, MappingProxyType({}), 0, now_ms, is_packed)
         held = partial.size
-        if body.count != partial.count:
+        if body.count != partial.count or is_packed is not partial.packed:
             return reject(REJECT_INCONSISTENT, held)
         existing = partial.parts.get(body.index)
         if existing is not None:
@@ -436,7 +461,7 @@ class RecordReceiver:
         if state.held_bytes + len(body.fragment) > cfg.reassembly_bytes:
             return reject(REJECT_RESOURCES, held)
         parts = MappingProxyType({**partial.parts, body.index: body.fragment})
-        partial = Partial(partial.count, parts, size, now_ms)
+        partial = Partial(partial.count, parts, size, now_ms, is_packed)
         state = replace(
             state, held_bytes=state.held_bytes + len(body.fragment), used=state.used + 1
         )
@@ -448,9 +473,8 @@ class RecordReceiver:
             state = self._changed(self._put(state, channel, records), channel, record_id)
             return Step(state, (StartTimer(timer, now_ms + cfg.expiry_ms),))
         data = b"".join(parts[i] for i in range(partial.count))
-        state = self._finish(state, channel, record_id, Final(Status.RECEIVED, size=size), 0)
-        wait = StartTimer(_app_timer(channel, record_id), now_ms + cfg.application_timeout_ms)
-        return Step(state, (CancelTimer(timer), RecordComplete(channel, record_id, data), wait))
+        step = self._whole(state, channel, record_id, data, is_packed, size, now_ms)
+        return Step(step.state, (CancelTimer(timer), *step.actions))
 
     # ------------------------------------------------------ acknowledgement
 

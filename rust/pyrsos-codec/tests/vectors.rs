@@ -163,6 +163,7 @@ fn expected(v: &Value) -> Frame {
             sequence: u16f(f, "sequence"),
             dir_responder: num(&f["flags"]["dir"]) == 1,
             poll: num(&f["flags"]["poll"]) == 1,
+            packed: f["flags"].get("packed").is_some_and(|p| num(p) == 1),
         }
     };
     let body = match name {
@@ -374,7 +375,7 @@ fn every_valid_frame_decodes_to_its_fields_and_encodes_to_its_bytes() {
             Err(e) => problems.push(format!("{id}: encode failed: {e:?}")),
         }
     }
-    assert_eq!(v["frames_valid"].as_array().unwrap().len(), 29);
+    assert_eq!(v["frames_valid"].as_array().unwrap().len(), 31);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
@@ -431,7 +432,7 @@ fn every_invalid_frame_gets_the_stated_outcome_under_the_cited_rule() {
             (_, got) => problems.push(format!("{id}: got {got:?}, expected {expected:?}")),
         }
     }
-    assert_eq!(v["frames_invalid"].as_array().unwrap().len(), 34);
+    assert_eq!(v["frames_invalid"].as_array().unwrap().len(), 35);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 

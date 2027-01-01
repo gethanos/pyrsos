@@ -387,6 +387,46 @@ V(
     ),
     **S_I,
 )
+report = b"QTH ATHENS QTH ATHENS QTH ATHENS 73 73 73"
+# Raw DEFLATE, RFC 1951: one of the ways to pack it, and any receiver reads every way.
+shorter = bytes.fromhex("0B0CF150700CF170F50B5608C4CA3437862000")
+p = b"\x01" + be(2, 2) + shorter
+V(
+    "V-RECORD-PACKED-SINGLE-001",
+    "Channel 1 record 2, packed: 'QTH ATHENS QTH ATHENS QTH ATHENS 73 73 73'",
+    "session",
+    sess(0x30, 0x06, 9, p),
+    p,
+    dict(
+        type="RECORD_SINGLE",
+        flags=dict(dir=0, poll=1, packed=1),
+        sequence=9,
+        channel=1,
+        record_id=2,
+        record_hex=shorter.hex().upper(),
+        unpacked_hex=report.hex().upper(),
+    ),
+    **S_I,
+)
+p = b"\x01" + be(3, 2) + be(1, 2) + be(2, 2) + shorter[9:]
+V(
+    "V-RECORD-PACKED-FRAGMENT-001",
+    "Channel 1 record 3 fragment 1 of 2 of a packed record",
+    "session",
+    sess(0x31, 0x04, 10, p),
+    p,
+    dict(
+        type="RECORD_FRAGMENT",
+        flags=dict(dir=0, poll=0, packed=1),
+        sequence=10,
+        channel=1,
+        record_id=3,
+        index=1,
+        count=2,
+        fragment_hex=shorter[9:].hex().upper(),
+    ),
+    **S_I,
+)
 p = be(64, 2) + b"\x01" + b"\x01" + be(0, 2) + b"\x02"
 V(
     "V-RECORD-ACK-ACCEPTED-001",
@@ -577,8 +617,15 @@ X(
 X("X-TYPE-ENVELOPE-001", "Type 0x00 (invalid)", sess(0x00, 0x00, 1, b""), "discard", "5.5")
 X(
     "X-FLAG-001",
-    "Probe with reserved flag bit 2 set",
+    "Probe with flag bit 2 set, which is for record data only",
     sess(0x20, 0x06, 1, be(5, 2) + be(0, 2) + be(0, 4)),
+    "discard",
+    "5.3, 5.4 step 5",
+)
+X(
+    "X-FLAG-002",
+    "Record with reserved flag bit 3 set",
+    sess(0x30, 0x08, 1, b"\x01" + be(0, 2) + b"x"),
     "discard",
     "5.3, 5.4 step 5",
 )

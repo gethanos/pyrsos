@@ -10,7 +10,7 @@ talks_with = "0.3.0"
 # question above. A change to one of them fails CI until it is answered again. They do not hold
 # everything: a change to a timer or a procedure can end a contact too, and is asked about in review.
 [defined_by]
-"vectors/pyrsos-v1-vectors.json" = "057072725f1bc02457c13ebecfddf322133e011a2f00920cac06146265fe5e65"
+"vectors/pyrsos-v1-vectors.json" = "a884bfef77dc25dd861ec10b214a8bc7f0ff0c3596a8b6599ecf98a296c9ac10"
 "vectors/pyrsos-datac-vectors.json" = "0ca338053e536b01fadfa2f96131b9e70c1b0258a633b16edced3681c8992d1d"
 "docs/registry/link-profiles.toml" = "e8006e7e03f55a23428b0acc1e6981ab9cb707e14222a619d35b6f5465c9e020"
 "docs/registry/app-profiles.toml" = "efc9c41fff2b5704167682a50f5008d9c513d123d2e4895372a1d3e6f8fc8252"

@@ -233,7 +233,8 @@ Overhead is 13 bytes.
 | --: | --- | --- |
 | 0 | DIR: 0 = sent by initiator, 1 = sent by responder | Reserved |
 | 1 | POLL: last frame of the sender's burst; the receiver SHOULD answer, starting with any due RECORD\_ACK, at the next turnaround | Reserved |
-| 2-7 | Reserved | Reserved |
+| 2 | PACKED: the bytes are of a packed record (7.2). On RECORD\_SINGLE and RECORD\_FRAGMENT only, and only where capability bit 3 is in effect (5.6); otherwise reserved | Reserved |
+| 3-7 | Reserved | Reserved |
 
 DIR MUST equal the peer's role for this session; a mismatch is discarded. POLL gives half-duplex turn-taking a generic hint; the link profile still owns turnaround timing.
 
@@ -294,7 +295,8 @@ All other values are reserved. A future frame type MUST be gated by a negotiated
 | 0 | QSY extension (section 12) |
 | 1 | Datagram service |
 | 2 | Synchronized UTC available |
-| 3-15 | Reserved, zero |
+| 3 | Packed records (7.2) |
+| 4-15 | Reserved, zero |
 
 A capability is in effect only when both stations set it in SESSION\_REQUEST and SESSION\_ACCEPT. Senders set reserved bits to zero and receivers ignore them, so a bit defined later is never in effect with a station that predates it. Link capabilities (native ARQ, soft combining, adaptive rate) belong to the link profile definition, and application capabilities to channel parameters; they never use these bits.
 
@@ -519,6 +521,13 @@ Rules:
 6. Otherwise (older and no longer tracked): stale; discard silently.
 
 Because a sender never has more than 256 records outstanding and uses consecutive IDs, a correct sender never triggers rule 4 or 6 for live data, in whatever order its frames arrive.
+
+**Packed records.** Where capability bit 3 is in effect (5.6), a sender MAY send a record packed: as one raw DEFLATE stream (RFC 1951) of the whole record, without a header, a dictionary or a checksum. It SHOULD do so only when that is shorter than the record, and then decides between RECORD\_SINGLE and fragments by the packed length.
+
+- Every frame with data of a packed record has the flag PACKED (5.3), also when it is sent again. Fragments of one record that differ in it reject the record (reason 0x02).
+- The receiver unpacks the record once it has all of it, before the application gets it (7.5). The application does not see that it was packed.
+- The declared maximum record size and the reassembly budget (7.3) hold for the record itself. A receiver MUST end unpacking once the record exceeds that size, and rejects it (reason 0x01). One that is not exactly one whole stream, or that unpacks to nothing, is rejected with reason 0x02.
+- A station without the capability neither gets nor sends such a record, and everything else is the same with it.
 
 ### 7.3 Receiver rules
 
@@ -1030,7 +1039,7 @@ An application that adds security features of its own, such as encryption or sig
 
 ## 14. Conformance
 
-An implementation conforms to Pyrsos v1 core when it reproduces every valid vector byte for byte, rejects every invalid vector as stated, and passes the core test catalogue in the deterministic simulator. The normative vector set is the file `vectors/pyrsos-v1-vectors.json`: 29 valid frames covering every frame type, 34 invalid frames (one or more per validation rule), 7 Pyrsos-IM record cases, anti-replay window sequences and callsign-ordering cases. It is produced by `vectors/generate_vectors.py`, which builds every byte by hand from this document and never imports the codec; all CRCs were cross-checked against an independent CRC-32C library.
+An implementation conforms to Pyrsos v1 core when it reproduces every valid vector byte for byte, rejects every invalid vector as stated, and passes the core test catalogue in the deterministic simulator. The normative vector set is the file `vectors/pyrsos-v1-vectors.json`: 31 valid frames covering every frame type, 35 invalid frames (one or more per validation rule), 7 Pyrsos-IM record cases, anti-replay window sequences and callsign-ordering cases. It is produced by `vectors/generate_vectors.py`, which builds every byte by hand from this document and never imports the codec; all CRCs were cross-checked against an independent CRC-32C library.
 
 ### 14.1 Vector format and rules
 
@@ -1292,7 +1301,7 @@ Nothing is open for development: every item below is a decided default that meas
 
 | Revision | Date | Changes |
 | --- | --- | --- |
-| 1.0 rev 15 | 2026-12-31 | 12, 12.1, 12.3, 16.1: the operator is asked about a QSY that another station proposes, and may go anywhere; by itself a station goes along only on the band it is on, when he lets it (decision 0170). 15.3: experimental numbers are not registered, and a withdrawn number is not given again (decision 0168). Wire format unchanged |
+| 1.0 rev 15 | 2026-12-31 | 12, 12.1, 12.3, 16.1: the operator is asked about a QSY that another station proposes, and may go anywhere; by itself a station goes along only on the band it is on, when he lets it (decision 0170). 15.3: experimental numbers are not registered, and a withdrawn number is not given again (decision 0168). 5.3, 5.6 and 7.2: two stations that both set the new capability bit 3 may send a record packed, as raw DEFLATE; with any other station no byte on the air changes (decision 0178) |
 | 1.0 rev 14 | 2026-12-31 | 4.4: a station that keeps its discovery sequence over a restart needs no start-up silence (decision 0161). Wire format unchanged |
 | 1.0 rev 13 | 2026-12-28 | 7.6, 7.7 and A.4: on a shared channel the record sender stretches its delivery ACK waits and limits new parts in flight by a congestion window, from its own loss estimate; nothing changes on a channel the station shares with no one (decision 0107). 12.1: which candidates a station can reach without a tuning carrier (decision 0100); 12.7: how sessions share the station's radio during and after a QSY (decision 0101); 16.1 row on antenna tuning during QSY. 6.2, 12.1 and 13.3: the operator chooses the frequency of the station, for traffic and for a tune, and no band plan is compared with that choice; a tune may be asked for during a session. 5.8: a channel profile restricts nobody. 13.1 and 13.6: the transport defines no encryption and does not restrict an application's data (decision 0127). 13.2: a gateway may serve its local network without TLS (decision 0146). 13.3 and the invariant on PTT: what the controller does after a fault, and what it cannot do once its process has died. No byte on the air changed |
 | 1.0 rev 12 | 2026-12-05 | 3.5 defines `degraded`: valid bursts still, named reduced capabilities, `failed` otherwise; 13.3 says what each adapter health state does to transmission and keeps adapter and radio recovery apart (decision 0071). 13.2 states what is normative: the safety and security rules for a gateway that offers an API; the reference implementation's resource and event names are informative, and an implementation need not offer this API. 6.3: a Request ID stays reserved toward its peer while its session lives and 240 s after it closes (decision 0075). 7.1 says what a channel close does to undecided and accepted records at each end, and 7.3 why an expired incomplete record is 0x84; 8.3 stops the record delivery timers during recovery (decision 0072). 8.3: CALLSIGN_ID never ends recovery, and DISCONNECT during recovery closes (decision 0073). 7.1: a closed channel sends nothing more and its number starts afresh; refusals are cached for duplicates; an OPEN in the quarantine is refused (decision 0074). 7.9: a retransmission stays in its channel's class, ahead of new data there (decision 0077). 11.6: what very poor lets through, and lost starting recovery (decision 0077). 3.5: how long a channel assessment holds; 13.3: the energy threshold is the busy detector's, and the controller keys only on a quiet assessment (decision 0078). No byte on the air changed |

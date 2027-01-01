@@ -8,6 +8,9 @@ burst, so rate changes are requested, refused, lost and rolled back. Both
 stations send records, of one frame and of many, and each application accepts
 most of them and rejects every fifth with reason 0x91.
 
+A third of the seeds has two stations that take packed records (spec 7.2), and a third one
+that does and one that does not.
+
 Invariant 4 (a link ACK never changes record state) has nothing to act on
 here: Pyrsos-SIM has no link ARQ. K01 and K03 check it on the fake adapter.
 """
@@ -98,9 +101,12 @@ def records_run(seed: int) -> list[str]:
 
 def _run(w: World, rng: random.Random) -> None:
     sim = w.sim
+    packing = w.seed % 3  # 1: both stations take packed records, 2: only one of them does
     for call in (A, B):
+        takes = packing == 1 or (packing == 2 and call == A)
+        capabilities = Capability.DATAGRAM | (Capability.PACKED_RECORDS if takes else 0)
         cfg = RuntimeConfig(
-            StationConfig(call, (SIM,), Capability.DATAGRAM, 20_000, 64), (IM,), auto_accept=True
+            StationConfig(call, (SIM,), capabilities, 20_000, 64), (IM,), auto_accept=True
         )
         station = runtime_station(sim, cfg, duty_fraction=1.0, rate_control=True)
         w.stations[call] = station
@@ -132,9 +138,13 @@ def _run(w: World, rng: random.Random) -> None:
         B: [rng.choice((60, 800)) for _ in range(4)],
     }
     keys = {A: key, B: peer.key}
+    sent: dict[str, list[bytes]] = {A: [], B: []}
+    content = random.Random(f"content:{w.seed}")
     for station, sizes in plan.items():
-        for n, size in enumerate(sizes):
-            w.stations[station].runtime.send_record(keys[station], 1, bytes([n]) * size)
+        for size in sizes:  # a third of it says nothing new, so that packing helps
+            data = content.randbytes(size - size // 3)
+            sent[station].append(data + data[: size // 3])
+            w.stations[station].runtime.send_record(keys[station], 1, sent[station][-1])
     sim.run(until_ms=sim.now_ms + waits(1_800_000))
 
     for sender, receiver in ((A, B), (B, A)):
@@ -159,6 +169,8 @@ def _run(w: World, rng: random.Random) -> None:
                 )
         got = [g.record_id for _, _, g in w.stations[receiver].runtime.received_records]
         w.expect(len(got) == len(set(got)), f"{receiver} got a record twice: {sorted(got)}")
+        for _, _, g in w.stations[receiver].runtime.received_records:
+            w.expect(g.data == sent[sender][g.record_id], f"{receiver} got another record")
     # Invariant 10: a sender ends in a mode its receiver confirmed (or mode 0),
     # data went out in an unconfirmed mode at most twice per change (checked as
     # it happened), and mode 0 worked throughout: every record above ended.

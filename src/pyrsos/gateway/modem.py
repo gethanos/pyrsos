@@ -319,7 +319,9 @@ class StationModem:
         self.port = ModemPort(self.adapter, controller, channel_profile=STATION_CHANNEL)
         qsy = _qsy(config.modem)
         profiles = self.adapter.capabilities.profiles
-        capabilities = Capability.DATAGRAM if qsy is None else Capability.DATAGRAM | Capability.QSY
+        capabilities = Capability.DATAGRAM | Capability.PACKED_RECORDS
+        if qsy is not None:
+            capabilities |= Capability.QSY
         station = StationConfig(config.callsign, profiles, capabilities, MAX_RECORD, CREDIT)
         beacon = BeaconConfig(
             config.callsign,

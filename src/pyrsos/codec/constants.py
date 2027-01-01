@@ -49,7 +49,8 @@ EXPERIMENTAL_TYPE_MIN: Final = 0xF0  # 0xF0-0xFF, local only
 # spec 5.3: flags.
 FLAG_DIR: Final = 0x01  # session: 0 = sent by initiator, 1 = sent by responder
 FLAG_POLL: Final = 0x02  # session: last frame of the sender's burst
-SESSION_FLAGS_DEFINED: Final = FLAG_DIR | FLAG_POLL
+FLAG_PACKED: Final = 0x04  # session, record data only: the record is packed (spec 7.2)
+SESSION_FLAGS_DEFINED: Final = FLAG_DIR | FLAG_POLL | FLAG_PACKED
 DISCOVERY_FLAGS_DEFINED: Final = 0x00
 
 # spec 5.7: TLVs.
