@@ -522,6 +522,7 @@ def test_two_stations_keep_a_map_of_points(demo: Any) -> None:
         here.locator("#none").wait_for(timeout=60_000)  # only what is open is shown
         here.locator("#which").select_option("all")
         here.locator("#points li", has_text="Resolved").get_by_text("DEMO2").wait_for()
+        there.locator("#show", has_text="✓ Delivered to DEMO1").wait_for(timeout=10_000)
 
         # What it changes without a session goes by itself when the next one opens.
         a.click("#applink")

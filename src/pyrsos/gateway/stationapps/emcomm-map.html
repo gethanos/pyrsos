@@ -185,7 +185,7 @@ const TEXTS = { el: {
   "It is not known whether it arrived.": "Δεν είναι γνωστό αν παραδόθηκε.", "Sending failed.": "Η αποστολή απέτυχε.", "{station} does not have this app, or it is off.": "Ο {station} δεν έχει αυτή την εφαρμογή ή δεν την έχει ενεργοποιημένη.",
   "Not found.": "Δεν βρέθηκε.", "near {town}": "κοντά σε: {town}", "Enter coordinates, such as 38.1234, 23.5678, or a locator, such as KM18SC.": "Δώστε συντεταγμένες, π.χ. 38.1234, 23.5678, ή locator, π.χ. KM18SC.",
   "State": "Κατάσταση", "Description": "Περιγραφή", "Coordinates": "Συντεταγμένες", "From here": "Από εδώ", "Area": "Περιοχή", "radius {m} m": "ακτίνα {m} m",
-  "Marked by": "Καταχωρίστηκε από", "Last change": "Τελευταία αλλαγή", "Known to": "Το γνωρίζουν οι σταθμοί", "Delivered to {stations}": "Παραδόθηκε: {stations}", "Not sent yet": "Δεν έχει σταλεί ακόμη", "Not sent yet: {n}.": "Δεν έχουν σταλεί ακόμη: {n}.", "On the way to {stations}": "Αποστέλλεται: {stations}", "new": "νέο", "time not known": "άγνωστη ώρα",
+  "Marked by": "Καταχωρίστηκε από", "Last change": "Τελευταία αλλαγή", "Delivered to {stations}": "Παραδόθηκε: {stations}", "Not sent yet": "Δεν έχει σταλεί ακόμη", "Not sent yet: {n}.": "Δεν έχουν σταλεί ακόμη: {n}.", "On the way to {stations}": "Αποστέλλεται: {stations}", "new": "νέο", "time not known": "άγνωστη ώρα",
   "There is no room for more points. Empty the map, after saving it.": "Δεν υπάρχει χώρος για άλλα σημεία. Αποθηκεύστε πρώτα τον χάρτη και μετά καθαρίστε τον.",
   "The gateway did not keep this. Try again.": "Το Gateway δεν μπόρεσε να το αποθηκεύσει. Δοκιμάστε ξανά.", "This file has no points.": "Το αρχείο δεν περιέχει σημεία.",
 }, es: {
@@ -220,7 +220,7 @@ const TEXTS = { el: {
   "near {town}": "cerca de {town}",
   "Enter coordinates, such as 38.1234, 23.5678, or a locator, such as KM18SC.": "Escriba coordenadas, como 38.1234, 23.5678, o un locator, como KM18SC.",
   "State": "Estado", "Description": "Descripción", "Coordinates": "Coordenadas", "From here": "Desde aquí", "Area": "Zona",
-  "radius {m} m": "radio {m} m", "Marked by": "Marcado por", "Last change": "Último cambio", "Known to": "Conocido por",
+  "radius {m} m": "radio {m} m", "Marked by": "Marcado por", "Last change": "Último cambio",
   "Delivered to {stations}": "Entregado a {stations}", "Not sent yet": "Sin enviar todavía", "Not sent yet: {n}.": "Sin enviar todavía: {n}.", "On the way to {stations}": "En camino a {stations}", "new": "nuevo",
   "time not known": "hora desconocida",
   "There is no room for more points. Empty the map, after saving it.": "No hay espacio para más puntos. Guarde primero el mapa y después vacíelo.",
@@ -1246,9 +1246,10 @@ function renderShow() {
     [t("State"), [p.name && t(kindOf(p)[0]), t(STATES[p.state] || "Open")].filter(Boolean).join(", ")],
     [t("Description"), p.note], [t("Coordinates"), written(p) + "\n" + locatorOf(p)], [t("From here"), fromHome(p)],
     [t("Area"), p.radius && t("radius {m} m", { m: p.radius })], [t("Marked by"), p.origin],
-    [t("Last change"), p.by + ", " + timeText(p.time)], [t("Known to"), knownBy(p).join(", ")],
+    [t("Last change"), p.by + ", " + timeText(p.time)],
   ];
   $("values").replaceChildren(...values.filter(([, value]) => value).flatMap(([name, value]) => [line("dt", name), line("dd", value)]));
+  $("values").append(...arrival(p).map((one) => { const row = document.createElement("dd"); row.append(one); return row; }));
   $("resolve").textContent = t(p.state === "r" ? "Reopen" : "Mark as resolved");
 }
 
