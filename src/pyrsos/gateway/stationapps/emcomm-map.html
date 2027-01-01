@@ -80,6 +80,7 @@
   li .old { opacity: .6; }
   .new { color: var(--accent); font-weight: 600; }
   .exercise { color: var(--good); font-weight: 600; }
+  li .arrived { color: var(--good); }
   #stations { margin: 0 0 12px; }
   #stations .row { margin: 0 0 6px; }
   #stations .small { flex: 1 1 160px; margin: 0; }
@@ -184,7 +185,7 @@ const TEXTS = { el: {
   "It is not known whether it arrived.": "Δεν είναι γνωστό αν παραδόθηκε.", "Sending failed.": "Η αποστολή απέτυχε.", "{station} does not have this app, or it is off.": "Ο {station} δεν έχει αυτή την εφαρμογή ή δεν την έχει ενεργοποιημένη.",
   "Not found.": "Δεν βρέθηκε.", "near {town}": "κοντά σε: {town}", "Enter coordinates, such as 38.1234, 23.5678, or a locator, such as KM18SC.": "Δώστε συντεταγμένες, π.χ. 38.1234, 23.5678, ή locator, π.χ. KM18SC.",
   "State": "Κατάσταση", "Description": "Περιγραφή", "Coordinates": "Συντεταγμένες", "From here": "Από εδώ", "Area": "Περιοχή", "radius {m} m": "ακτίνα {m} m",
-  "Marked by": "Καταχωρίστηκε από", "Last change": "Τελευταία αλλαγή", "Known by": "Το γνωρίζουν οι σταθμοί", "new": "νέο", "time not known": "άγνωστη ώρα",
+  "Marked by": "Καταχωρίστηκε από", "Last change": "Τελευταία αλλαγή", "Known by": "Το γνωρίζουν οι σταθμοί", "Delivered to {stations}": "Παραδόθηκε: {stations}", "On the way to {stations}": "Αποστέλλεται: {stations}", "new": "νέο", "time not known": "άγνωστη ώρα",
   "There is no room for more points. Empty the map, after saving it.": "Δεν υπάρχει χώρος για άλλα σημεία. Αποθηκεύστε πρώτα τον χάρτη και μετά καθαρίστε τον.",
   "The gateway did not keep this. Try again.": "Το Gateway δεν μπόρεσε να το αποθηκεύσει. Δοκιμάστε ξανά.", "This file has no points.": "Το αρχείο δεν περιέχει σημεία.",
 } };
@@ -375,7 +376,7 @@ async function send(to) {
   sent[key] = { to, versions };
   going.add(to);
   failed.delete(to);
-  renderStations();
+  render();
   await keepSettings(); // first keep what is in it, then send it
   const answer = await ask("send", { to, key, data });
   if (answer.error) await became(key, "not_sent", answer.error);
@@ -1122,6 +1123,7 @@ function render() {
     text.append(line("span", titleOf(p)));
     if (!p.seen) text.append(" ", line("span", t("new"), "new"));
     text.append(line("span", [p.state === "r" && t("Resolved"), fromHome(p), p.by + ", " + timeText(p.time)].filter(Boolean).join(" · "), "small"));
+    text.append(...arrival(p));
     button.append(picture(p.kind), text);
     button.addEventListener("click", () => { show(p); centre = project(p.lon, p.lat); level = Math.max(level, 9); });
     row.append(button);
@@ -1129,6 +1131,15 @@ function render() {
   }));
   renderShow();
   draw();
+}
+
+// The stations whose gateway has the point as it is now, the one that changed it last aside.
+const knownBy = (p) => Object.keys(p.has).filter((station) => p.has[station] === versionOf(p));
+function arrival(p) {
+  const there = knownBy(p).filter((station) => station !== p.by);
+  const onTheWay = Object.values(sent).filter((one) => one.versions.some(([name, version]) => name === nameOf(p) && version === versionOf(p))).map((one) => one.to);
+  return [there.length && line("span", "✓ " + t("Delivered to {stations}", { stations: there.join(", ") }), "small arrived"),
+    onTheWay.length && line("span", t("On the way to {stations}", { stations: onTheWay.join(", ") }), "small")].filter(Boolean);
 }
 
 // For each station with a session: what it does not have yet, and what sending that would cost.
@@ -1179,12 +1190,11 @@ function renderShow() {
   if (!p) return;
   $("showname").replaceChildren(picture(p.kind), " " + titleOf(p));
   $("isexercise").hidden = !p.exercise;
-  const known = Object.entries(p.has).filter(([, version]) => version === versionOf(p)).map(([station]) => station);
   const values = [
     [t("State"), [p.name && t(kindOf(p)[0]), t(STATES[p.state] || "Open")].filter(Boolean).join(", ")],
     [t("Description"), p.note], [t("Coordinates"), written(p) + "\n" + locatorOf(p)], [t("From here"), fromHome(p)],
     [t("Area"), p.radius && t("radius {m} m", { m: p.radius })], [t("Marked by"), p.origin],
-    [t("Last change"), p.by + ", " + timeText(p.time)], [t("Known by"), known.join(", ")],
+    [t("Last change"), p.by + ", " + timeText(p.time)], [t("Known by"), knownBy(p).join(", ")],
   ];
   $("values").replaceChildren(...values.filter(([, value]) => value).flatMap(([name, value]) => [line("dt", name), line("dd", value)]));
   $("resolve").textContent = t(p.state === "r" ? "Reopen" : "Mark as resolved");

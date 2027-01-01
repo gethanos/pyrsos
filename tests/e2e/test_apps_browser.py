@@ -481,7 +481,10 @@ def test_two_stations_keep_a_map_of_points(demo: Any) -> None:
         a.locator("#applink.up", has_text="DEMO2").wait_for(timeout=90_000)
         here.locator("#stations", has_text="1 to send to DEMO2, about").wait_for(timeout=10_000)
         here.locator("#stations button").click()
+        here.locator("#points li", has_text="On the way to DEMO2").wait_for(timeout=10_000)
         here.locator("#stations", has_text="DEMO2 has every point.").wait_for(timeout=60_000)
+        here.locator("#points li", has_text="✓ Delivered to DEMO2").wait_for()
+        assert there.locator("#points .arrived").count() == 0  # it came from there
 
         # The closed group says what waits in it, also after the page was loaded anew.
         b.click("#appclose")
