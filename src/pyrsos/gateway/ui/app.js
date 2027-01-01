@@ -391,7 +391,8 @@ async function showStatus() {
   $("checkactions").hidden = $("levelstab").hidden = !levels || s.you.role !== "operator";
   $("statusadvanced").hidden = s.you.role !== "operator";
   showAdvanced(state.advanced === "level" && !levels ? "station" : state.advanced);
-  if (s.you.role === "operator") await Promise.all([loadStation(), showDevices()]);
+  if (s.you.role === "operator") await Promise.all([loadStation(), showDevices(), showMaps()]);
+  mapAroundHere();
   if (levels) renderLevels(levels);
   $("statuslist").replaceChildren(
     ...rows.flatMap(([term, text]) => {
@@ -426,8 +427,8 @@ async function endPyrsos() {
 
 // Settings shows one thing at a time.
 function showAdvanced(tab) {
-  for (const name of ["station", "level", "device"]) {
-    $(name + "advanced").hidden = name !== tab;
+  for (const name of ["station", "level", "map", "device"]) {
+    $(name + (name === "map" ? "sadvanced" : "advanced")).hidden = name !== tab;
     $(name + "stab").setAttribute("aria-pressed", name === tab);
   }
 }
@@ -514,6 +515,70 @@ async function lookDaily() {
   if (!await askNewer("/api/v1/newer/daily", { daily: $("newerdaily").checked })) {
     $("newerdaily").checked = !$("newerdaily").checked;
   } else if ($("newerdaily").checked) loadNewer(); // the first of them now
+}
+
+// ------------------------------------------------------------- maps (decision 0179)
+
+const MAP_REFUSED = {
+  locator: t("This is not a locator, such as KN10 or KN10AB."),
+  map_is_there: t("This map is here already."),
+  disk_full: t("There is no room for it on the disk."),
+  no_answer: t("The map service did not respond. Is there an internet connection?"),
+  nothing_there: t("There is no map of this place."),
+};
+
+const megabytes = (n) => t("{n} MB", { n: Math.max(1, Math.round(n / 1e6)) });
+
+// Around this station, unless the operator writes another place.
+function chooseMaps() {
+  state.mapsHere = true;
+  chooseAdvanced("map");
+  mapAroundHere();
+}
+
+function mapAroundHere() {
+  if (state.mapsHere && !$("mapplace").value) $("mapplace").value = $("locator").value;
+}
+
+async function showMaps() {
+  const result = await api("GET", "/api/v1/maps").catch(() => null);
+  if (result && result.status === 200) renderMaps(result.data);
+}
+
+function renderMaps({ folder, maps, work }) {
+  clearTimeout(state.mapsTimer);
+  $("maps").replaceChildren(...maps.map((map) => {
+    const about = span(map.name, "grow");
+    about.append(span(megabytes(map.bytes), "muted"));
+    return item([about, button(t("Remove"), () => changeMaps("DELETE", "/" + encodeURIComponent(map.name)))]);
+  }));
+  $("maps").title = folder;
+  const busy = work && work.state !== "failed";
+  $("mapform").hidden = Boolean(busy);
+  $("mapget").hidden = !work || work.state !== "found";
+  $("mapend").hidden = !busy;
+  if (work) $("maptext").textContent = {
+    looking: t("Looking for {name}…", work),
+    found: t("{name}: about {size}.", { name: work.name, size: megabytes(work.bytes) }),
+    getting: t("{name}: {done} of {size}.", { name: work.name, done: megabytes(work.done), size: megabytes(work.bytes) }),
+    failed: MAP_REFUSED[work.why] || t("The map could not be downloaded."),
+  }[work.state];
+  else if (state.mapsBusy) $("maptext").textContent = t("The map has been saved.");
+  state.mapsBusy = Boolean(busy);
+  if (busy && work.state !== "found") state.mapsTimer = setTimeout(showMaps, $("status").open ? 1000 : 5000);
+  const names = maps.map((map) => map.name).join("\n");
+  if (state.mapNames !== undefined && state.mapNames !== names) appMap();
+  state.mapNames = names;
+}
+
+async function changeMaps(method, path, body) {
+  $("maptext").textContent = "";
+  state.mapsBusy = false;
+  const result = await api(method, "/api/v1/maps" + path, body).catch(() => null);
+  const why = result && result.data && result.data.detail;
+  await showMaps();
+  if (!result) $("maptext").textContent = t("The gateway did not answer.");
+  else if (result.status >= 300) $("maptext").textContent = MAP_REFUSED[why] || (result.status === 422 ? MAP_REFUSED.locator : detail(result));
 }
 
 // -------------------------------------------------- other devices (decision 0145)
@@ -2481,6 +2546,10 @@ document.addEventListener("DOMContentLoaded", () => {
   $("newerbutton").addEventListener("click", lookForNewer);
   $("newerdaily").addEventListener("change", lookDaily);
   $("newerpill").addEventListener("click", showStatus);
+  $("mapstab").addEventListener("click", chooseMaps);
+  $("maplook").addEventListener("click", () => changeMaps("POST", "", { locator: $("mapplace").value.trim(), km: Number($("mapsize").value) }));
+  $("mapget").addEventListener("click", () => changeMaps("POST", "/agree"));
+  $("mapend").addEventListener("click", () => changeMaps("POST", "/end"));
   $("devicestab").addEventListener("click", () => chooseAdvanced("device"));
   $("deviceform").addEventListener("submit", addDevice);
   $("network").addEventListener("change", openNetwork);

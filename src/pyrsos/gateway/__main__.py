@@ -62,6 +62,7 @@ from pyrsos.gateway.ending import on_signal
 from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import ImService
 from pyrsos.gateway.logs import build_info, setup_logging
+from pyrsos.gateway.maps import Maps
 from pyrsos.gateway.network import LocalOnly, Network
 from pyrsos.gateway.newer import Newer
 from pyrsos.gateway.radio.discovery import Discovery, discover
@@ -319,6 +320,7 @@ def _assembled(
         inhibited=lambda: controller.inhibited,
         events=events,
         apps=apps,
+        maps=Maps(started.config.store_path.parent / "maps"),
         clock=clock,
         radio_answers=lambda: ptt.healthy,
         tune=station.tune if station.can_tune else None,

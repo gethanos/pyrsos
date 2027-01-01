@@ -16,6 +16,7 @@ import pytest
 
 from tests.e2e.test_ui_browser import demo, launch, sign_in, sync_api
 from tests.unit.gateway.test_apps_guide import smallest_app
+from tests.unit.gateway.test_maps import world
 
 __all__ = ["demo"]  # the fixture
 
@@ -480,7 +481,10 @@ def test_two_stations_keep_a_map_of_points(demo: Any) -> None:
         a.locator("#applink.up", has_text="DEMO2").wait_for(timeout=90_000)
         here.locator("#stations", has_text="1 to send to DEMO2, about").wait_for(timeout=10_000)
         here.locator("#stations button").click()
+        here.locator("#points li", has_text="On the way to DEMO2").wait_for(timeout=10_000)
         here.locator("#stations", has_text="DEMO2 has every point.").wait_for(timeout=60_000)
+        here.locator("#points li", has_text="✓ Delivered to DEMO2").wait_for()
+        assert there.locator("#points .arrived").count() == 0  # it came from there
 
         # The closed group says what waits in it, also after the page was loaded anew.
         b.click("#appclose")
@@ -513,6 +517,19 @@ def test_two_stations_keep_a_map_of_points(demo: Any) -> None:
         here.locator("#which").select_option("all")
         here.locator("#points li", has_text="Resolved").get_by_text("DEMO2").wait_for()
 
+        # What it changes without a session goes by itself when the next one opens.
+        a.click("#applink")
+        a.locator("#appstations li", has_text="DEMO2").get_by_role("button").click()
+        there.get_by_text("No session is open.").wait_for(state="attached", timeout=60_000)
+        there.get_by_role("button", name="Reopen").click()
+        here.get_by_text("No session is open.").wait_for(timeout=60_000)
+        a.locator("#applink", has_text="Connect").wait_for(timeout=30_000)
+        if a.is_hidden("#applinks"):
+            a.click("#applink")
+        a.fill("#appconnectpeer", "demo2")
+        a.click("#appconnectform button")
+        here.locator("#points li", has_text="Resolved").wait_for(state="detached", timeout=90_000)
+
         # Removed here, and then there. It is kept over a restart of the app.
         here.locator("#points button").click()
         here.locator("#remove").click()
@@ -523,12 +540,13 @@ def test_two_stations_keep_a_map_of_points(demo: Any) -> None:
         row = a.locator("#applist li", has_text="EmComm Map")
         row.get_by_role("button", name="Open").click()
         here.locator("#stations", has_text="DEMO2 has every point.").wait_for(timeout=60_000)
-        assert frame_of(a).evaluate("[...points.values()].map((p) => p.state + p.count)") == ["x4"]
+        assert frame_of(a).evaluate("[...points.values()].map((p) => p.state + p.count)") == ["x5"]
 
         # What comes is checked, and every order of the versions ends with the same one.
         asked = (Path(__file__).parent / "apps/map.js").read_text(encoding="utf-8")
         found = frame_of(b).evaluate(asked)
-        assert found == [True, "SV1TEU", "later", True, "2.3.B", True, True, None, True]
+        assert found[:9] == [True, "SV1TEU", "later", True, "2.3.B", True, True, None, True]
+        assert found[9:] == ["2.3.B", 1, 2, 250]
         browser.close()
     assert errors == []
 
@@ -581,6 +599,122 @@ def test_the_list_of_apps_is_put_in_order(demo: Any) -> None:
         page.click("#appstab")
         rows.nth(5).wait_for(state="attached")
         assert order() == "Sm FT Wr E EF EM"
+        browser.close()
+    assert errors == []
+
+
+def until(frame: Any, true: str) -> None:
+    """An app's box lets nothing be evaluated later, which the browser's own waiting needs."""
+    for _ in range(100):
+        if frame.evaluate(f"Boolean({true})"):
+            return
+        frame.page.wait_for_timeout(100)
+    raise AssertionError(true)
+
+
+def vector_tile(z: int, x: int, y: int) -> bytes:
+    """A road through the middle of every tile, and a town in one of them."""
+
+    def part(number: int, body: bytes | int) -> bytes:
+        def size(n: int) -> bytes:
+            return bytes([n]) if n < 128 else bytes([n & 127 | 128]) + size(n >> 7)
+
+        if isinstance(body, int):
+            return size(number << 3) + size(body)
+        return size(number << 3 | 2) + size(len(body)) + body
+
+    def layer(name: bytes, kind: bytes, shape: int, geometry: list[int], called: bytes) -> bytes:
+        feature = part(2, bytes([0, 0, 1, 1, 2, 2])) + part(3, shape) + part(4, bytes(geometry))
+        keys = part(3, b"kind") + part(3, b"name") + part(3, b"min_zoom")
+        values = part(4, part(1, kind)) + part(4, part(1, called))
+        values += part(4, part(6, 7 * 2))  # 7, as a number with its sign is written
+        return part(3, part(1, name) + part(2, feature) + keys + values + part(5, 64))
+
+    road = layer(b"roads", b"highway", 2, [9, 0, 64, 10, 128, 1, 0], b"A1")
+    town = layer(b"places", b"locality", 1, [9, 64, 64], b"Roadtown")
+    return road + (town if (z, x, y) == (7, 72, 49) else b"")
+
+
+@pytest.mark.timeout(300)
+def test_a_map_with_roads_is_shown(demo: Any, tmp_path: Path) -> None:
+    port, _ = demo
+    errors: list[str] = []
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page()
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        sign_in(a, port)
+        a.click("#appstab")
+        row = a.locator("#applist li", has_text="EmComm Map")
+        row.locator("input:checked").wait_for(timeout=10_000)
+        row.get_by_role("button", name="Open").click()
+        app = a.frame_locator("#appframe iframe")
+        app.get_by_text("No session is open.").wait_for(timeout=10_000)
+        assert frame_of(a).evaluate("roads") is None
+
+        # Getting one, with a gateway that answers as if there were internet.
+        folder = tmp_path / "data/maps"
+        work: dict[str, Any] = {"name": "KM18 50 km", "state": "looking", "bytes": 0, "done": 0}
+        says: dict[str, Any] = {"folder": str(folder), "maps": [], "work": None}
+        asked: list[Any] = []
+
+        def answer(route: Any) -> None:
+            request = route.request
+            if request.method == "POST":
+                asked.append((request.url.rsplit("/", 1)[1], request.post_data_json))
+                says["work"] = None if request.url.endswith("end") else {**work, "why": ""}
+            route.fulfill(json=says)
+
+        a.route("**/api/v1/maps", answer)
+        a.route("**/api/v1/maps/agree", answer)
+        assert a.is_hidden("#status")
+        app.get_by_role("button", name="Get a map of your region").click()  # in the app's map
+        a.locator("#mapsadvanced").wait_for(timeout=10_000)
+        assert a.input_value("#mapplace") == "KN10"  # the station's own
+        a.fill("#mapplace", "KM18")
+        a.click("#maplook")
+        a.locator("#maptext", has_text="Looking for KM18 50 km").wait_for()
+        assert asked == [("maps", {"locator": "KM18", "km": 50})] and a.is_hidden("#mapform")
+        says["work"] |= {"state": "found", "bytes": 38_400_000}
+        a.locator("#maptext", has_text="KM18 50 km: about 38 MB.").wait_for(timeout=10_000)
+        work |= {"state": "getting", "bytes": 38_400_000, "done": 12_000_000}
+        a.click("#mapget")
+        a.locator("#maptext", has_text="12 MB of 38 MB").wait_for(timeout=10_000)
+        says["work"] |= {"state": "failed", "why": "no_answer"}
+        a.locator("#maptext", has_text="Is there an internet connection?").wait_for(timeout=10_000)
+        a.unroute("**/api/v1/maps")
+        a.unroute("**/api/v1/maps/agree")
+
+        # A file in the folder is a map. Its roads are in the app, closer than it goes as well.
+        folder.mkdir(parents=True)
+        (folder / "test.pmtiles").write_bytes(world(7, content=vector_tile))
+        a.click("#statusclose")
+        a.click("#statusbutton")
+        a.locator("#maps li", has_text="test").wait_for(timeout=10_000)
+        a.click("#statusclose")
+        app.locator("#from", has_text="OpenStreetMap").wait_for(timeout=10_000)
+        app.get_by_text("No session is open.").wait_for(timeout=10_000)
+        assert app.locator("#noroads").is_hidden()  # it was told, and is still open
+        frame = frame_of(a)
+        frame.evaluate("centre = { x: 72.5 / 128, y: 49.5 / 128 }, level = 8; draw()")
+        until(frame, "tiles.get('7/72/49')?.labels.length === 2")
+        assert frame.evaluate("tiles.get('7/72/49').labels.find((l) => !l.road).from") == 7
+        until(frame, "[...tiles.values()].every(Boolean) && asked === 0")
+        ink = """() => { paint(); const at = (x, y) => c.getImageData(x, y, 1, 1).data.join();
+          const wide = canvas.width / 2 + 100 * devicePixelRatio, tall = canvas.height / 2;
+          return at(wide, tall) !== at(wide, tall - 30 * devicePixelRatio); }"""
+        assert frame.evaluate(ink)
+        frame.evaluate("level = 12; draw()")
+        until(frame, "tiles.size > 20 || asked === 0")
+        assert frame.evaluate(ink)
+        assert frame.evaluate(
+            "(() => { try { readTile(new Uint8Array([26, 200, 1])); } catch { return true; } })()"
+        )
+        a.click("#statusbutton")
+        a.click("#mapstab")
+        a.locator("#maps li", has_text="test").get_by_role("button", name="Remove").click()
+        a.locator("#maps li").wait_for(state="detached", timeout=10_000)
+        app.locator("#noroads").wait_for(timeout=10_000)
         browser.close()
     assert errors == []
 

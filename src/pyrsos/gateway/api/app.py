@@ -61,6 +61,7 @@ from pyrsos.gateway import ending
 from pyrsos.gateway.api.apps import APP_FILES, add_app_routes
 from pyrsos.gateway.api.auth import HERE, Client, Clients
 from pyrsos.gateway.api.local import not_the_operator
+from pyrsos.gateway.api.maps import add_map_routes
 from pyrsos.gateway.appfile import FILE_MAX
 from pyrsos.gateway.apps import Apps
 from pyrsos.gateway.beacons import Beacons
@@ -76,6 +77,7 @@ from pyrsos.gateway.levels import (
     TransmitCheck,
 )
 from pyrsos.gateway.logs import LOGGER
+from pyrsos.gateway.maps import Maps
 from pyrsos.gateway.moves import Moves
 from pyrsos.gateway.network import Network
 from pyrsos.gateway.newer import Newer
@@ -189,6 +191,7 @@ class Gateway:
     beacons: Beacons | None = field(init=False, default=None)  # the same
     newer: Newer | None = None  # None: nothing to look for, as in the demo
     apps: Apps | None = None  # None: this gateway has none (decision 0168)
+    maps: Maps | None = None  # for the apps (decision 0179)
     clients: Clients = field(init=False)
     _recent: dict[int, deque[int]] = field(default_factory=dict)
 
@@ -1252,6 +1255,7 @@ def create_app(gw: Gateway) -> FastAPI:
         return _outbound(gw.store.outbox_entry(entry.id))
 
     add_app_routes(app, lambda: gw.apps, User, Operator, lambda c: _rate_limit(gw, c))
+    add_map_routes(app, gw.maps, User, Operator)
 
     @app.websocket("/api/v1/events")
     async def events(ws: WebSocket) -> None:

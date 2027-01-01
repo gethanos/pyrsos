@@ -52,6 +52,6 @@ Nothing proves who marked or changed a point.
 
 **An accepted record is not an answer.** It says that the other gateway has the points, not that somebody saw them.
 
-**The map itself is never sent.**
+**The map itself is never sent.** Each station has its own (decision 0179).
 
 **Implementation:** [`emcomm-map.html`](../../src/pyrsos/gateway/stationapps/emcomm-map.html), AGPL-3.0-or-later. It comes with the gateway (decision 0172).

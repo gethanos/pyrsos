@@ -30,7 +30,7 @@ VOID = ("meta", "link", "input", "br")
 MAY_STAY = {
     "PTT", "SNR", "QSY", "W", "kHz", "Pyrsos-IM", "/dev/serial/by-id/...", "Pause", "Stop",
     "Recover", "Tune", "Status", "Set up", "Gateway", "Modem", "Tuner", "USB data mode",
-    "mode {mode}", "Beacons", "KN10", "DL", "P",
+    "mode {mode}", "Beacons", "KN10", "DL", "P", "25 km", "50 km", "100 km", "200 km",
 }  # fmt: skip
 
 
