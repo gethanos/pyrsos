@@ -111,10 +111,18 @@ function renderOpen(a) {
   $("appmore").hidden = state.role !== "operator" || !a.on || !!a.transfer || !(waits || apps.open.short);
 }
 
+// Apps that come with Pyrsos or are registered have a name in the language of the page too.
+const APP_NAMES = {
+  "Station map": t("Station map"),
+  "EmComm Forms": t("EmComm Forms"),
+  "File Transfer": t("File Transfer"),
+};
+const appName = (a) => ((a.ours || a.registered) && Object.hasOwn(APP_NAMES, a.name) ? APP_NAMES[a.name] : a.name);
+
 function appRow(a, operator) {
   const text = document.createElement("div");
   text.className = "grow";
-  text.append(span(a.name, "who"), span(a.ours ? t("Comes with Pyrsos")
+  text.append(span(appName(a), "who"), span(a.ours ? t("Comes with Pyrsos")
     : [a.release, a.author, a.registered ? t("registered") : t("experimental")].join(" · "), "what"));
   if (a.records) {
     const news = a.nearly_full
@@ -140,13 +148,13 @@ function appRow(a, operator) {
   parts.push(button(t("Open"), () => openApp(a)));
   if (operator && a.records) {
     parts.push(button(t("Discard"), () => askFirst(
-      t("Discard the new messages of {name}, unread?", { name: a.name }), t("Discard"),
+      t("Discard the new messages of {name}, unread?", { name: appName(a) }), t("Discard"),
       () => changeApp("DELETE", a, "/records"))));
   }
   if (operator && !a.ours) {
     const question = a.records
-      ? t("Remove {name} and all its data? It has {n} new {n|message|messages}.", { name: a.name, n: a.records })
-      : t("Remove {name} and all its data?", { name: a.name });
+      ? t("Remove {name} and all its data? It has {n} new {n|message|messages}.", { name: appName(a), n: a.records })
+      : t("Remove {name} and all its data?", { name: appName(a) });
     parts.push(button(t("Remove"), () => askFirst(question, t("Remove"),
       () => changeApp("DELETE", a, "?with_records=" + (a.records > 0)))));
   }
@@ -258,10 +266,10 @@ async function openApp(a) {
   }
   const frame = document.createElement("iframe");
   frame.setAttribute("sandbox", "allow-scripts"); // before it has an address
-  frame.title = a.name;
+  frame.title = appName(a);
   frame.src = result.data.path;
-  apps.open = { id: a.id, name: a.name, release: a.release, frame, asks: [], busy: false, started: false, last: 0, bringing: false, saved: 0, stations: "", heard: "", radio: state.place, said: "", short: false, left: null, question: null, refused: {} };
-  $("appname").textContent = a.name;
+  apps.open = { id: a.id, name: appName(a), release: a.release, frame, asks: [], busy: false, started: false, last: 0, bringing: false, saved: 0, stations: "", heard: "", radio: state.place, said: "", short: false, left: null, question: null, refused: {} };
+  $("appname").textContent = appName(a);
   renderOpen(a);
   $("appchoice").hidden = true;
   $("appopen").hidden = false;

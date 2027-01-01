@@ -106,15 +106,15 @@
 const $ = (id) => document.getElementById(id);
 
 const TEXTS = { el: {
-  "EmComm Forms": "EmComm Forms", "To the station": "Προς τον σταθμό", "Send": "Αποστολή", "Connect": "Σύνδεση", "Back": "Πίσω",
-  "Send again": "Επαναποστολή", "Cancel sending": "Ακύρωση αποστολής", "Use as a new form": "Χρήση ως νέο έντυπο",
+  "EmComm Forms": "Φόρμες EmComm", "To the station": "Προς τον σταθμό", "Send": "Αποστολή", "Connect": "Σύνδεση", "Back": "Πίσω",
+  "Send again": "Επαναποστολή", "Cancel sending": "Ακύρωση αποστολής", "Use as a new form": "Χρήση ως νέα φόρμα",
   "Save as a file": "Αποθήκευση σε αρχείο", "Delete": "Διαγραφή", "Really delete": "Οριστική διαγραφή",
-  "No forms yet. Choose one above and fill it in.": "Δεν υπάρχουν ακόμη έντυπα. Επιλέξτε ένα από τα παραπάνω και συμπληρώστε το.",
+  "No forms yet. Choose one above and fill it in.": "Δεν υπάρχουν ακόμη φόρμες. Επιλέξτε μία από τις παραπάνω και συμπληρώστε την.",
   "Message": "Μήνυμα", "Check-in": "Δήλωση παρουσίας", "Situation report": "Αναφορά κατάστασης", "Request": "Αίτημα",
   "Precedence": "Προτεραιότητα", "Routine": "Συνήθης", "Emergency": "Έκτακτη ανάγκη", "EXERCISE": "ΑΣΚΗΣΗ",
   "Welfare: how somebody is": "Υγεία και ασφάλεια προσώπου", "Priority: urgent": "Υψηλή προτεραιότητα: επείγουσα ανάγκη", "Emergency: a life is in danger": "Έκτακτη ανάγκη: κινδυνεύει ανθρώπινη ζωή",
   "This is an exercise": "Πρόκειται για άσκηση", "Pass on": "Προώθηση", "Answer": "Απάντηση", "Answers": "Απαντήσεις", "About": "Σχετικά με",
-  "a form that is not here": "έντυπο που δεν υπάρχει εδώ", "Passed on by {station}": "Προωθήθηκε από τον σταθμό {station}", "Number {n}": "Αριθμός {n}",
+  "a form that is not here": "φόρμα που δεν υπάρχει εδώ", "Passed on by {station}": "Προωθήθηκε από τον σταθμό {station}", "Number {n}": "Αριθμός {n}",
   "Status": "Κατάσταση", "Seen": "Ελήφθη γνώση", "Agreed": "Εγκρίθηκε", "Under way": "Σε εξέλιξη", "Done": "Ολοκληρώθηκε", "Not possible": "Δεν είναι εφικτό", "Withdrawn": "Αποσύρθηκε",
   "Open": "Ανοιχτό", "With difficulty": "Δυσχερής διέλευση", "Closed": "Κλειστό", "Can offer": "Δυνατότητα παροχής",
   "Addressed to": "Αποδέκτης", "Signed by": "Υπογράφων", "Subject": "Θέμα", "Text": "Κείμενο",
@@ -124,18 +124,18 @@ const TEXTS = { el: {
   "Not known": "Άγνωστη κατάσταση", "Working": "Κανονική", "Partly": "Μερική", "Not working": "Διακοπή", "Needed": "Ανάγκες",
   "What is needed": "Είδος ανάγκης", "How much": "Ποσότητα", "Deliver to": "Σημείο παράδοσης", "Needed by": "Απαιτείται έως", "Contact": "Στοιχεία επικοινωνίας",
   "From {station}, {time}": "Από {station}, {time}", "To {station}, {time}": "Προς {station}, {time}", "time not known": "άγνωστη ώρα",
-  "New": "Νέο", "Form {code}, which this release does not know": "Έντυπο {code}, μη αναγνωρίσιμο από αυτή την έκδοση",
+  "New": "Νέο", "Form {code}, which this release does not know": "Φόρμα {code}, μη αναγνωρίσιμη από αυτή την έκδοση",
   "It waits.": "Σε αναμονή.", "It is on its way.": "Αποστέλλεται.", "It is on its way: {held} of {parts} parts are there.": "Αποστέλλεται: παραδόθηκαν {held} από τα {parts} τμήματα.",
   "It arrived.": "Παραδόθηκε.", "It was not sent.": "Δεν απεστάλη.", "The other station refused it.": "Ο απομακρυσμένος σταθμός δεν το αποδέχτηκε.",
   "It is not known whether it arrived.": "Δεν είναι γνωστό αν παραδόθηκε.", "You cancelled it.": "Ακυρώσατε την αποστολή.",
   "Type a callsign.": "Πληκτρολογήστε ένα διακριτικό κλήσης.", "Not connected with {station}.": "Δεν υπάρχει σύνδεση με τον σταθμό {station}.",
   "About {n} s on the air, if nothing is repeated.": "Περίπου {n} δευτερόλεπτα εκπομπής, χωρίς επαναμεταδόσεις.",
   "About {n} s on the air. The app has less time left, so it will wait.": "Περίπου {n} δευτερόλεπτα εκπομπής. Ο διαθέσιμος χρόνος εκπομπής της εφαρμογής δεν επαρκεί. Η αποστολή θα περιμένει.",
-  "This is too long: {n} of at most 4,000 bytes. Shorten the text.": "Το έντυπο υπερβαίνει το όριο μεγέθους: {n} byte, με όριο τα 4.000. Συντομεύστε το κείμενο.",
+  "This is too long: {n} of at most 4,000 bytes. Shorten the text.": "Η φόρμα υπερβαίνει το όριο μεγέθους: {n} byte, με όριο τα 4.000. Συντομεύστε το κείμενο.",
   "Consider a QSY first: press {station} above.": "Σκεφτείτε να κάνετε πρώτα QSY: πατήστε το {station} στην επάνω γραμμή.",
   "Turn the app on first.": "Ενεργοποιήστε πρώτα την εφαρμογή.",
-  "There is no room for more forms. Delete some that you do not need.": "Δεν υπάρχει διαθέσιμος χώρος για άλλα έντυπα. Διαγράψτε όσα δεν χρειάζεστε.",
-  "The gateway did not keep this. Try again.": "Το Gateway δεν αποθήκευσε το έντυπο. Δοκιμάστε ξανά.",
+  "There is no room for more forms. Delete some that you do not need.": "Δεν υπάρχει διαθέσιμος χώρος για άλλες φόρμες. Διαγράψτε όσες δεν χρειάζεστε.",
+  "The gateway did not keep this. Try again.": "Το Gateway δεν αποθήκευσε τη φόρμα. Δοκιμάστε ξανά.",
 } };
 let texts = {};
 const t = (english, more = {}) => (texts[english] || english).replace(/\{(\w+)\}/g, (_, key) => more[key]);

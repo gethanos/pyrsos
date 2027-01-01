@@ -181,6 +181,8 @@ def test_the_demo_has_a_weather_report(demo: Any) -> None:
         app, greek = (page.frame_locator("#appframe iframe") for page in (a, b))
         app.get_by_text("No session is open.").wait_for(timeout=10_000)
         greek.get_by_text("Αποστολή αναφοράς").wait_for(timeout=10_000)
+        for name in ("Χάρτης σταθμών", "Φόρμες EmComm", "Μεταφορά αρχείων"):
+            b.locator("#applist li", has_text=name).wait_for(state="attached")
         # The operator connects without leaving the app.
         assert a.inner_text("#applink") == "Connect" and a.is_hidden("#applinks")
         a.click("#applink")
@@ -351,6 +353,10 @@ def test_four_in_a_row_is_played_between_two_stations(demo: Any) -> None:
     assert errors == []
 
 
+def frame_of(page: Any) -> Any:
+    return next(f for f in page.frames if "/apps/" in f.url)
+
+
 @pytest.mark.timeout(300)
 def test_the_map_shows_who_was_heard_and_where(demo: Any) -> None:
     # Decision 0171: DEMO2 says its locator in its beacon, and the app needs no session.
@@ -367,8 +373,11 @@ def test_the_map_shows_who_was_heard_and_where(demo: Any) -> None:
         row = app.locator("#stations li", has_text="DEMO2")
         row.get_by_text("1535 km, 334°").wait_for(timeout=60_000)
         assert "JO62" in row.inner_text() and app.locator("#ask").is_hidden()
-        frame = next(f for f in a.frames if "/apps/" in f.url)
+        frame = frame_of(a)
         assert frame.evaluate("world.length") > 1_000  # the coastlines are read
+        # No line goes from one side of the world to the other through the empty Pacific.
+        empty = "([lon, lat]) => lat > 5 && lat < 15 && lon > -150 && lon < -100"
+        assert not frame.evaluate(f"world.some((l) => l.points.some({empty}))")
         way = "from({ lon: -0.128, lat: 51.507 }, -74.006, 40.713)"  # New York from London
         assert abs(frame.evaluate(f"{way}.km") - 5_570) < 5
         assert abs(frame.evaluate(f"{way}.bearing / RAD") + 360 - 288) < 1
@@ -387,15 +396,46 @@ def test_the_map_shows_who_was_heard_and_where(demo: Any) -> None:
         name.click()
         app.locator("#all").click()
         assert frame.evaluate("middle") is None and frame.evaluate("range") == 0
+        # The locator of any place: of a town by its name, and of what is pressed.
+        found = app.locator("#found")
+        for text, locator in (("kozani", "KN00VH"), ("Κοζάνη", "KN00VH"), ("sao paulo", "GG66QK")):
+            app.locator("#where").fill(text)
+            app.locator("#where").press("Enter")
+            sync_api.expect(found.locator("b")).to_have_text(locator)
+        app.locator("#where").fill("Tripoli")  # the nearer one first
+        app.locator("#go").click()
+        sync_api.expect(found).to_contain_text("KM17")
+        app.locator("#go").click()
+        sync_api.expect(found).to_contain_text("JM62")
+        app.locator("#where").fill("kn10lp")
+        app.locator("#go").click()
+        sync_api.expect(found).to_contain_text("near Kalamariá")
+        for _ in range(8):
+            app.locator("#closer").click()
+        assert frame.evaluate("edge()") == 20
+        size = frame.evaluate("({ w: $('map').clientWidth, h: $('map').clientHeight })")
+        north = {"x": size["w"] / 2, "y": size["h"] / 4}  # about 10 km
+        app.locator("#map").click(position=north)
+        sync_api.expect(found.locator("b")).to_have_text("KN10LR")
+        for lat, lon, whole in ((41.714775, -72.727260, "FN31PR"), (-33.86, 151.21, "QF56OD")):
+            assert frame.evaluate(f"locatorOf({lon}, {lat}, 6)") == whole
+        there = "toward({ lon: -0.128, lat: 51.507 }, 5570, -72 * RAD)"  # New York again
+        assert abs(frame.evaluate(f"{there}.lat") - 40.7) < 0.5
+        assert abs(frame.evaluate(f"{there}.lon") + 74) < 0.5
+        app.locator("#all").click()
+        assert frame.evaluate("spot === null && origin === me") and found.inner_text() == ""
         # The operator takes his locator away: the app asks for one, which it keeps to itself.
         a.click("#appclose")
         a.evaluate("api('POST', '/api/v1/beacon/place', { locator: null })")
         a.locator("#applist li", has_text="Station map").get_by_role("button", name="Open").click()
-        app.locator("#mine").fill("kn1")
+        app.locator("#ask").wait_for(timeout=10_000)
+        assert frame_of(a).evaluate("edge()") > 20_000  # the whole world
+        app.locator("#where").fill("kn1")
+        app.locator("#go").click()
+        app.get_by_text("Not found").wait_for(timeout=10_000)
+        app.locator("#where").fill("kn10")
+        app.locator("#where").press("Enter")
         app.locator("#use").click()
-        app.get_by_text("This is not a locator").wait_for(timeout=10_000)
-        app.locator("#mine").fill("kn10")
-        app.locator("#mine").press("Enter")
         row.get_by_text("1535 km, 334°").wait_for(timeout=10_000)
         a.evaluate("api('POST', '/api/v1/beacon/place', { locator: 'KN10' })")
         browser.close()

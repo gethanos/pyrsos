@@ -166,7 +166,8 @@ textarea{resize:vertical}
 .start ol{margin:0 0 10px;padding-left:20px;display:grid;gap:6px}
 .help{max-width:560px;width:calc(100% - 32px);color:var(--text);background:var(--deep);border:1px solid var(--line);border-radius:14px;padding:18px 22px}
 .help::backdrop{background:rgba(5,10,25,.55)}
-.help header{display:flex;align-items:center;justify-content:space-between}
+/* the title and Close stay in sight while the rest is scrolled */
+.help header{position:sticky;top:-18px;z-index:1;margin:-18px -22px 8px;padding:14px 22px;background:var(--deep);border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between}
 .help header h2{margin:0;font-size:20px}
 .help header .link{margin-left:0}
 .help h3{margin:16px 0 4px;font-size:15px;color:var(--ember)}
@@ -176,7 +177,7 @@ textarea{resize:vertical}
 /* its topics (decision 0174): the menu beside the text, or before it on a narrow screen */
 #help{max-width:860px;height:min(640px,calc(100dvh - 32px));padding:0}
 #help[open]{display:grid;grid-template:auto minmax(0,1fr)/210px minmax(0,1fr)}
-#help header{grid-column:1/-1;gap:14px;padding:14px 22px;border-bottom:1px solid var(--line)}
+#help header{grid-column:1/-1;gap:14px;margin:0}
 #help header h2{flex:1}
 #help:not(.has-radio) .radio,#helpback{display:none}
 #helpmenu{display:flex;flex-direction:column;gap:2px;padding:12px;overflow-y:auto;border-right:1px solid var(--line)}

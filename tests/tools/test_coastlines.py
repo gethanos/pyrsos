@@ -55,6 +55,6 @@ def test_the_app_has_the_world() -> None:
     world = lines(text)
     everywhere = [point for _, points in world for point in points]
     assert min(x for x, _ in everywhere) < -179 and max(x for x, _ in everywhere) > 179
-    assert max(y for _, y in everywhere) > 80 and len(everywhere) > 20_000
+    assert max(y for _, y in everywhere) > 80 and len(everywhere) > 60_000
     assert {border for border, _ in world} == {True, False}
     assert any(abs(x - 23.1) < 0.6 and abs(y - 36.5) < 0.3 for x, y in everywhere)  # a cape

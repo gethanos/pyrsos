@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 r"""The coastlines and borders in the app with the map (decision 0171).
 
-    python tools/apps/coastlines.py countries-50m.json \
+    python tools/apps/coastlines.py countries-10m.json \
         src/pyrsos/gateway/stationapps/station-map.html
 
-reads the countries of Natural Earth at 1:50 million, which are in the public domain, as
+reads the countries of Natural Earth at 1:10 million, which are in the public domain, as
 TopoJSON (the npm package ``world-atlas`` has them), and writes them into the line of the app
 that begins with ``const WORLD =``. A line keeps the points that move it by more than
 ``KEEP_DEG``, and islands smaller than ``SMALL_DEG`` are left out.
@@ -24,7 +24,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-KEEP_DEG, SMALL_DEG, UNIT_DEG = 0.05, 0.3, 0.05
+KEEP_DEG, SMALL_DEG, UNIT_DEG = 0.02, 0.05, 0.02
 DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 Point = tuple[float, float]
 

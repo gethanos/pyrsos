@@ -975,11 +975,11 @@ function findPlace(input, text, filled) {
   }, (error) => {
     text.textContent = error.code === error.PERMISSION_DENIED
       ? t("The browser may not give your position. Type your locator.")
-      : t("The browser did not find your position, which may need the internet. Type your locator.");
+      : t("This browser did not find your position, which is common on Linux. Type your locator. The Station map, under Apps, shows it for any place.");
   }, { timeout: 20000 });
 }
 
-const PLACE_USE = t("Optional. Your beacons say it, so that others see you on their map.");
+const PLACE_USE = t("Optional. Your beacons say it, so that others see you on their map. The Station map, under Apps, shows the locator of any place.");
 
 // The station's own settings, whatever the operator uses it for: under Status.
 async function loadStation() {

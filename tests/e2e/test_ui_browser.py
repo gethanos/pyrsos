@@ -1210,6 +1210,16 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
         place.fill("KN10")
         place.press("Enter")
 
+        # Close stays in sight at the end of a long window.
+        before = a.viewport_size
+        a.set_viewport_size({**before, "height": 420})
+        end = "(d) => { d.scrollTop = d.scrollHeight; return d.scrollTop; }"
+        assert a.locator("#status").evaluate(end) > 100
+        sync_api.expect(a.locator("#statusclose")).to_be_in_viewport(ratio=1)
+        above = "(h) => h.getBoundingClientRect().top - h.parentElement.getBoundingClientRect().top"
+        assert a.locator("#status header").evaluate(above) < 2  # and nothing shows over it
+        a.set_viewport_size(before)
+
         a.click("#levelstab")
         a.fill("#receive", "70")
         a.locator("#receiveauto:not(:checked)").wait_for(timeout=10_000)
