@@ -476,6 +476,10 @@ def test_two_stations_keep_a_map_of_points(demo: Any) -> None:
         here.locator("#radius").fill("500")
         here.locator("#done").click()
         here.locator("#points li", has_text="Pine wood").wait_for(timeout=10_000)
+        here.locator("#points li", has_text="Not sent yet").wait_for()
+        here.locator("#stations", has_text="No session is open.").get_by_text(
+            "Not sent yet: 1."
+        ).wait_for(timeout=10_000)
         a.click("#applink")
         a.fill("#appconnectpeer", "demo2")
         a.click("#appconnectform button")
@@ -485,6 +489,7 @@ def test_two_stations_keep_a_map_of_points(demo: Any) -> None:
         here.locator("#points li", has_text="On the way to DEMO2").wait_for(timeout=10_000)
         here.locator("#stations", has_text="DEMO2 has every point.").wait_for(timeout=60_000)
         here.locator("#points li", has_text="✓ Delivered to DEMO2").wait_for()
+        assert here.get_by_text("Not sent yet").count() == 0
         assert there.locator("#points .arrived").count() == 0  # it came from there
 
         # The closed group says what waits in it, also after the page was loaded anew.

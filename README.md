@@ -1,37 +1,50 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
 # Pyrsos 🔥
 
-**An open protocol for data over amateur HF radio: one shared layer between independent modems and the applications that use them.**
+**An open protocol for data over amateur HF radio: messages, maps, forms and files, without the internet.**
 
-Project homepage: [pyrsos.sv1teu.me](https://pyrsos.sv1teu.me) · By SV1TEU
+[Website](https://pyrsos.sv1teu.me) · [The film](https://pyrsos.sv1teu.me/film/), ten minutes, in six languages · [Try it](#try-it) ·
+[Build on it](#build-on-it) · [Where it stands](#where-it-stands)
 
-Pyrsos in ten minutes: [watch the film](https://pyrsos.sv1teu.me/film/), with narration and
-captions in six languages.
+In the play of Aeschylus, the news that Troy has fallen reaches Argos in one night, from one fire on a mountain to the next. A
+*pyrsós* (πυρσός) was such a fire. HF radio still works that way: a signal goes from one station to another, over a sea or a continent,
+with nothing in between that somebody else has to keep running.
 
-Today an HF data application is usually built together with one specific modem, and the hard
-parts (finding stations, sessions, reliable delivery) are written again for each one. Pyrsos
-provides them once, as an open transport any application can use and any openly described
-modem can carry. Open specification, golden test vectors for independent implementations, and
-a reference implementation under the AGPL.
+Pyrsos brings data to it. It runs on your own computer, beside your radio, and you use it in the browser.
 
-## How it fits together
+![The gateway's page: the band, a conversation with another station, and the stations heard](docs/images/gateway.png)
 
-Pyrsos sits in the middle of three layers:
+*Pyrsos-IM, the messaging. The stations and the radio in the pictures of this page are simulated.*
 
-- **Applications** own meaning: what a message or a file is. Pyrsos-IM, the messaging in the
-  demo, is the first; anyone can build others.
-- **The Pyrsos transport** owns delivery: finding stations, sessions, channels, reliable
-  records, datagrams, flow control and recovery.
-- **Link profiles and adapters** own the air: any modem whose waveform is openly described can
-  carry Pyrsos.
+## What you can do with it
 
-The [specification](docs/spec/pyrsos-spec-v1.0.md) defines the middle layer and its contracts
-with the other two; the [homepage](https://pyrsos.sv1teu.me) explains the ideas behind it.
+**Talk.** Write to a station, and see when it has your message. What you write before it can be reached waits, and goes out when the two of
+you connect. A beacon now and then lets others see that you are there.
 
-![The gateway's page with Pyrsos-IM: the band, Tune, Pause and Stop, a conversation with another station, and QSY](docs/images/gateway.png)
+**Share one map.** Fires, closed roads, teams, shelters, water: every station marks what it knows, and all end with the same map. Only the
+points go over the air, in a few seconds each. The map itself is on your computer, with its roads once you have got your
+region.
 
-*The gateway's page with Pyrsos-IM, the first application built on Pyrsos, as it looks beside a radio. The two
-stations and the radio in this picture are simulated.*
+![EmComm Map: a city with its roads, and points for a fire, a medical incident, a closed road, a team, supplies and a shelter](docs/images/emcomm-map.jpg)
+
+*EmComm Map. © OpenStreetMap contributors*
+
+<table>
+<tr><th width="50%">Fill in a form</th><th width="50%">See who you hear</th></tr>
+<tr>
+<td><img src="docs/images/emcomm-forms.png" alt="EmComm Forms: a situation report with its place, time and description"></td>
+<td><img src="docs/images/station-map.png" alt="The station map: Europe around our own station, with circles of distance, and a station heard in Germany"></td>
+</tr>
+<tr>
+<td>Check-ins, situation reports, requests and answers, for emergency nets and exercises. Each station reads them in its own language.</td>
+<td>How far, and in which direction. Find the locator of a town too.</td>
+</tr>
+</table>
+
+**Send a file,** in pieces. What is lost goes again, and after an interruption it goes on from where it was. The other operator accepts it
+first.
+
+**All of it works without the internet,** and comes with Pyrsos in English, Greek and Spanish.
 
 ## Try it
 
@@ -85,27 +98,47 @@ uv run python -m pyrsos.demo                              # the demo
 uv run python -m pyrsos.gateway ~/pyrsos-station.toml     # a station with a real radio
 ```
 
+## Build on it
+
+Usually an HF data application is made for one modem, and everything between the two is written anew each time. Pyrsos is that part in the
+middle, written once and open to everybody.
+
+![Applications on top, such as Pyrsos-IM, EmComm Map and yours. Pyrsos in the middle finds the stations, opens the session, brings the data across and repeats what was lost. Below it the modems, Pyrsos-DATAC or yours, and then the HF radio](docs/images/layers.svg)
+
+**Make an app.** It is one HTML file. You hand over some bytes, and they arrive at the other station: you need to know nothing of modems or
+of keying a radio. Start from [an example of about fifty lines](docs/apps.md) and try it in the demo, without a radio.
+
+**Bring a modem.** If its waveform is openly described, it can carry Pyrsos, and every app then works over it. This is what a [link
+profile](docs/profiles/pyrsos-datac.md) looks like.
+
+**Write it in another programming language.** The [specification](docs/spec/pyrsos-spec-v1.0.md) is open, and the [golden
+vectors](vectors/pyrsos-v1-vectors.json) check every byte. A codec in Python and one in Rust already agree on all of them.
+
+**Or bring only the idea:** bulletins, mail, a logbook, relaying over several stations, sensors far from any network. The
+[discussions](https://github.com/gethanos/pyrsos/discussions) are the place for it.
+
 ## Where it stands
 
-The latest release is [0.5.0](docs/releases/v0.5.0.md), experimental: a station beside a real radio, on Windows and on Linux, with apps on its page. For the
-newest changes there is a [nightly build](TESTING.md#the-nightly-build).
+The latest release is [0.6.0](docs/releases/v0.6.0.md), experimental. The newest changes are in the [nightly
+build](TESTING.md#the-nightly-build).
 
-| | |
-| --- | --- |
-| **Protocol** | Sessions, reliable records, datagrams, flow control and recovery work, tested over thousands of simulated runs. Two independent codecs, in Python and Rust, agree on every golden vector |
-| **Pyrsos-IM** | Messaging between two gateways, with a web interface in English, Greek and Spanish and an API. The operator answers calls, or lets the station do it, and can let it send a beacon now and then, so that others see it is there. Each message is stored once, across lost links and restarts |
-| **Apps** | An app is one HTML file, in a frame of the gateway's page, that exchanges data with the same app at another station. A map of the stations heard comes with the gateway, and from the release after 0.5.0 also File Transfer and, for emergency nets and exercises, EmComm Forms and EmComm Map, a map that stations keep together, with roads once the gateway has got a map of the region. [Write your own](docs/apps.md) |
-| **Station setup** | In the browser or a terminal, on Linux and on Windows: choose the radio, enter the callsign, press **Set up**. 23 radio profiles, and any other radio Hamlib supports by hand. Verified on hardware so far: the [Xiegu G90](docs/radios/xiegu-g90.md) |
-| **First modem** | [Pyrsos-DATAC](docs/profiles/pyrsos-datac.md), an open modem built on the codec2 data waveforms, with short bursts for calls and acknowledgements and a narrow signal of 300 Hz for bands such as 30 m. Its definition is registered as the first Pyrsos link profile. Two gateways exchange messages through it in simulation, and calls from a real radio were decoded by a receiver near its antenna. Its field tests are under way |
-| **At the radio** | The gateway controls PTT and checks its release, pauses while the dial is elsewhere, and has Tune, Pause, Stop and Recover on its page. On the G90 with PTT by RTS, the radio returned to receive after a lost sound card, a pulled USB cable and a killed gateway. With PTT by CAT, a killed gateway left it transmitting until it was switched off: use RTS or DTR where the cable can |
-| **Many stations** | Twelve busy stations on one calling frequency, each pair moving to a frequency of its own: 99.8% of the records are accepted on steady paths and 99.4% on fading ones, in simulation; without a move, 91.2% and 83.7% ([report](docs/reports/m7-many-stations.md)) |
+> ⚠️ **Field tests are under way.** Until they are complete, use on the air is for testing, and no message should depend on it.
+> Operators use it at their own responsibility.
 
-**Next:** contacts between real stations, over real paths. The [task
-plan](docs/guide/pyrsos-guide-v1.0.md#8-task-plan) has the details, and the [decision
-notes](docs/decisions/) the reasons.
+- **The protocol:** sessions, reliable records, datagrams, flow control and recovery work, tested over thousands of simulated runs.
+- **The modem,** [Pyrsos-DATAC](docs/profiles/pyrsos-datac.md), is open and built on the codec2 data waveforms, with a narrow signal of
+  300 Hz for bands such as 30 m. Two gateways exchange messages through it in simulation, and calls from a real radio were decoded by a
+  receiver near its antenna.
+- **Your radio:** 23 profiles to choose from, and any other radio that [Hamlib](https://hamlib.github.io/) supports, set by hand. Verified
+  on hardware so far: the [Xiegu G90](docs/radios/xiegu-g90.md).
+- **Keying:** the gateway controls PTT and checks that it was released. On the G90 with PTT by RTS, the radio returned to receive after a
+  lost sound card, a pulled USB cable and a killed gateway. With PTT by CAT, a killed gateway left it transmitting until it was switched
+  off: use RTS or DTR where the cable can.
+- **A busy frequency:** with twelve busy stations, each pair moving to a frequency of its own, 99.8% of the records are accepted on steady
+  paths and 99.4% on fading ones, in simulation ([report](docs/reports/m7-many-stations.md)).
 
-> ⚠️ **Field tests are under way.** Until they are complete, use on the air is for testing, and no
-> message should depend on it. Operators use it at their own responsibility.
+**Next:** contacts between real stations, over real paths. The [task plan](docs/guide/pyrsos-guide-v1.0.md#8-task-plan) has the details,
+and the [decision notes](docs/decisions/) the reasons.
 
 ## Documents
 
@@ -114,7 +147,7 @@ notes](docs/decisions/) the reasons.
 | [Protocol specification](docs/spec/pyrsos-spec-v1.0.md) | The normative description: frames, procedures, registries, the Pyrsos-IM profile |
 | [Implementation guide](docs/guide/pyrsos-guide-v1.0.md) | How the reference implementation is built and tested, and the task plan |
 | [Link profile Pyrsos-DATAC](docs/profiles/pyrsos-datac.md) | How frames travel over the first modem, registered as `0x0001` |
-| [Write an app](docs/apps.md) | An application for the gateway in one HTML file, experimental. With an example to start from, and [apps to try](apps/README.md) |
+| [Write an app](docs/apps.md) | An application for the gateway in one HTML file, experimental. With an example to start from, and [more apps to try](apps/README.md) |
 | [Golden vectors](vectors/pyrsos-v1-vectors.json) | Valid and invalid frames, to check any implementation byte for byte |
 | [Decision notes](docs/decisions/) | Every decision taken while building, with its reasons |
 | [Release notes](docs/releases/) | What each release contains, what was verified, and its known limits |

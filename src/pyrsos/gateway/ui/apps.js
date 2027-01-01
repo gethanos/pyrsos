@@ -20,7 +20,7 @@ const IN_SESSION = ["connected", "link_recovery", "qsy"];
 const APP_REFUSED = {
   comes_with_the_gateway: t("This app comes with Pyrsos and is updated with it."),
   number_in_use: t("Another app has the same number. Remove that one first."),
-  not_registered: t("The number of this app is registered for no app that this version of Pyrsos knows. For an app that is registered, get the newest version."),
+  not_registered: t("This version of Pyrsos knows no registered app with this number. If the app is registered, get the newest version."),
   records_waiting: t("The app has new messages that this release may not understand. Open the app first, or discard them."),
   no_such_app: t("The app is not here any more."),
 };

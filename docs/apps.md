@@ -119,7 +119,7 @@ What you `keep` stays in the gateway, for every browser that opens the app, also
 `file`, `transfer` and `connect` are answered when the operator has pressed a button, in the line above your app. Meanwhile you can go on asking other things. To take a
 file **from** the computer you need nothing from the gateway: `<input type="file">` works in an app.
 
-`estimate`, `cancel`, `keep`, `item`, `items`, `forget`, `file`, `transfer`, `end_transfer`, `connect`, `tile` and `get_map` came after release 0.5.0, whose page answers `not_understood` to them.
+`estimate`, `cancel`, `keep`, `item`, `items`, `forget`, `file`, `transfer`, `end_transfer`, `connect`, `tile` and `get_map` came with release 0.6.0. The page of 0.5.0 answers `not_understood` to them.
 
 ## What an app is told
 
