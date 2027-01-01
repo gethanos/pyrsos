@@ -77,8 +77,8 @@ const TEXTS = { el: {
   "Against": "Με αντίπαλο", "New game": "Νέο παιχνίδι", "Send the move again": "Ξαναστείλτε την κίνηση",
   "You": "Εσείς", "Column {n}": "Στήλη {n}",
   "No session is open. Press Connect above and choose a station.": "Δεν υπάρχει ανοιχτή σύνδεση. Πατήστε Σύνδεση πιο πάνω και επιλέξτε σταθμό.",
-  "A game is not played on a calling frequency. Press {station} above, choose another frequency and press QSY.": "Το παιχνίδι δεν παίζεται σε συχνότητα κλήσης. Πατήστε {station} πάνω, επιλέξτε άλλη συχνότητα και πατήστε QSY.",
-  "If this is a calling frequency, press {station} above and QSY first.": "Αν αυτή είναι συχνότητα κλήσης, πατήστε πρώτα {station} πάνω και μετά QSY.",
+  "A game is not played on a calling frequency. Press {station} above, choose another frequency and press QSY.": "Το παιχνίδι δεν παίζεται σε συχνότητα κλήσης. Πατήστε το {station} στην επάνω γραμμή, επιλέξτε άλλη συχνότητα και πατήστε QSY.",
+  "If this is a calling frequency, first press {station} above, choose another frequency and press QSY.": "Αν αυτή είναι συχνότητα κλήσης, πατήστε πρώτα το {station} στην επάνω γραμμή, επιλέξτε άλλη συχνότητα και πατήστε QSY.",
   "Press a column to begin.": "Πατήστε μια στήλη για να ξεκινήσετε.",
   "Your turn.": "Παίζετε εσείς.", "{station} plays.": "Παίζει ο {station}.",
   "You won!": "Κερδίσατε!", "{station} won.": "Κέρδισε ο {station}.", "A draw.": "Ισοπαλία.",
@@ -177,7 +177,7 @@ function show() {
   $("state").textContent = state ? t(STATES[state] || state)
     : peer && !linked && !game.over ? t("Not connected with {station}: connect above to go on.", { station: peer }) : told;
   if (linked && !game.over && calling) $("state").textContent = t("A game is not played on a calling frequency. Press {station} above, choose another frequency and press QSY.", { station: peer });
-  else if (linked && calling === null && !g.moves) $("state").textContent = t("If this is a calling frequency, press {station} above and QSY first.", { station: peer });
+  else if (linked && calling === null && !g.moves) $("state").textContent = t("If this is a calling frequency, first press {station} above, choose another frequency and press QSY.", { station: peer });
   $("state").className = failed || (linked && calling) ? "bad" : "";
   $("again").hidden = !failed;
   $("again").disabled = $("new").disabled = !linked || calling === true;

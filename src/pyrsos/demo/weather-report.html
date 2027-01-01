@@ -110,8 +110,8 @@ const TEXTS = { el: {
   "There is no session with this station any more.": "Δεν υπάρχει πια σύνδεση με αυτόν τον σταθμό.",
   "Eight reports wait already. Try again later.": "Περιμένουν ήδη οκτώ αναφορές. Δοκιμάστε αργότερα.",
   "No session is open. Press Connect above and choose a station.": "Δεν υπάρχει ανοιχτή σύνδεση. Πατήστε Σύνδεση πιο πάνω και επιλέξτε σταθμό.",
-  "Not on a calling frequency. Press {station} above, choose another frequency and press QSY.": "Όχι σε συχνότητα κλήσης. Πατήστε {station} πάνω, επιλέξτε άλλη συχνότητα και πατήστε QSY.",
-  "If this is a calling frequency, press {station} above and QSY first.": "Αν αυτή είναι συχνότητα κλήσης, πατήστε πρώτα {station} πάνω και μετά QSY.",
+  "Not on a calling frequency. Press {station} above, choose another frequency and press QSY.": "Όχι σε συχνότητα κλήσης. Πατήστε το {station} στην επάνω γραμμή, επιλέξτε άλλη συχνότητα και πατήστε QSY.",
+  "If this is a calling frequency, first press {station} above, choose another frequency and press QSY.": "Αν αυτή είναι συχνότητα κλήσης, πατήστε πρώτα το {station} στην επάνω γραμμή, επιλέξτε άλλη συχνότητα και πατήστε QSY.",
   "The gateway refused it.": "Το Gateway δεν το δέχτηκε.",
 } };
 let texts = {};
@@ -185,7 +185,7 @@ async function look() {
   calling = (await ask("estimate", { to: station, bytes: 100 })).calling ?? null;
   if (!$("to").value) return; // the session ended meanwhile
   const say = calling ? "Not on a calling frequency. Press {station} above, choose another frequency and press QSY."
-    : calling === null ? "If this is a calling frequency, press {station} above and QSY first." : "";
+    : calling === null ? "If this is a calling frequency, first press {station} above, choose another frequency and press QSY." : "";
   $("note").textContent = t(say).replace("{station}", station);
   $("send").disabled = calling === true;
 }

@@ -556,7 +556,7 @@ const OPERATOR = {
     const what = { app: open.name, station: to, time: lasting(now.data.seconds) };
     const text = [
       t("{app} asks to transmit for about {time} to {station}. Repeats take longer.", what),
-      now.data.seconds > 300 && t("The radio rests for a minute after every 5."),
+      now.data.seconds > 300 && t("The radio rests for a minute after every 5 minutes on the air."),
       now.data.calling === null && t("Pyrsos does not know the frequency: agree only if this is no calling frequency."),
     ].filter(Boolean).join(" ");
     const agreed = await askOperator(open, "transfer", text, t("Transmit"), now.data.seconds > 300 ? t("Transmit without resting") : "");
