@@ -459,3 +459,173 @@ def test_an_app_does_not_get_out_of_its_box(demo: Any, outside: Any) -> None:
         a.wait_for_timeout(3_000)
         assert {"webrtc", "fetch", "image", "script", "websocket", "handler"} <= reached
         browser.close()
+
+
+@pytest.mark.timeout(400)
+def test_forms_go_between_two_stations(demo: Any) -> None:
+    """The app asks for what decision 0176 gives: a call, an estimate, a place for what it
+    keeps, a file for the computer."""
+    port, _ = demo
+    errors: list[str] = []
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a, b = browser.new_page(), browser.new_page()
+        for page, at in ((a, port), (b, port + 1)):
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            sign_in(page, at)
+            add_app(page, Path(__file__).parents[2] / "apps/forms.html")
+            row = page.locator("#applist li", has_text="Forms")
+            row.wait_for(timeout=10_000)
+            row.locator("input").check()
+            row.locator("input:checked").wait_for(timeout=10_000)
+            row.get_by_role("button", name="Open").click()
+        here, there = (page.frame_locator("#appframe iframe") for page in (a, b))
+        here.locator("#none", has_text="No forms yet.").wait_for(timeout=10_000)
+        here.get_by_role("button", name="Check-in").click()
+        fields = here.locator("#fields")
+        for name, text in (("Name", "Μαρία"), ("Place", "Village school"), ("Operators", "2")):
+            fields.get_by_label(name).fill(text)
+        fields.get_by_label("Power from").select_option("Battery")
+        fields.get_by_label("Remarks").fill("one\ntwo")
+        here.get_by_label("This is an exercise").check()
+
+        # The operator is asked for the call. After a No it is not asked again at once.
+        here.locator("#to").fill("demo2")
+        here.locator("#call").click()
+        a.locator("#appasktext", has_text="Forms asks you to call DEMO2.").wait_for()
+        assert a.locator("#appaskyes").is_disabled()  # not by a press meant for the app
+        a.click("#appaskno")
+        a.locator("#appask").wait_for(state="hidden")
+        here.locator("#call").click()
+        a.wait_for_timeout(500)
+        assert a.locator("#appask").is_hidden() and a.locator("#applink.up").count() == 0
+        a.evaluate("apps.open.refused = {}")
+        here.locator("#call").click()
+        a.click("#appaskyes")
+        a.locator("#applink.up", has_text="DEMO2").wait_for(timeout=90_000)
+
+        here.locator("#cost", has_text="s on the air").wait_for(timeout=10_000)
+        here.locator("#send").click()
+        here.locator("#state", has_text="It arrived.").wait_for(timeout=90_000)
+        there.locator("#forms button", has_text="Check-in: Village school").click(timeout=20_000)
+        shown = there.locator("#values").inner_text()
+        assert there.locator("#isexercise").is_visible()
+        assert "Number DEMO1 1" in there.locator("#who").inner_text()
+        assert "Μαρία" in shown and "Battery" in shown and "one\ntwo" in shown
+
+        # The other operator answers, and the answer is shown with the form.
+        there.locator("#answer").click()
+        assert there.locator("#aboutwhat").inner_text() == "About: Check-in: Village school"
+        assert there.locator("#to").input_value() == "DEMO1"
+        assert there.locator("#exercise").is_checked() and there.locator("#exercise").is_disabled()
+        there.locator("#fields").get_by_label("Status").select_option("Agreed")
+        there.locator("#send:enabled").click()
+        there.locator("#state", has_text="It arrived.").wait_for(timeout=90_000)
+        here.locator("#values", has_text="Agreed (DEMO2").wait_for(timeout=20_000)
+        there.locator("#back").click()
+        there.locator("#forms button", has_text="Check-in: Village school").click()
+
+        # A longer one says how far it is, and is withdrawn.
+        here.locator("#back").click()
+        here.get_by_role("button", name="Message").click()
+        here.locator("#fields").get_by_label("Text").fill("x" * 3_900)
+        here.locator("#send:enabled").click()
+        here.locator("#state", has_text="parts are there").wait_for(timeout=120_000)
+        here.locator("#cancel").click()
+        here.locator("#state", has_text="You cancelled it.").wait_for(timeout=120_000)
+        here.locator("#again").wait_for()
+
+        # A form that is passed on stays as it is, and is not kept twice.
+        there.locator("#pass").click()
+        assert there.locator("#fields input").first.is_disabled()
+        there.locator("#to").fill("demo1")
+        there.locator("#send:enabled").click()
+        there.locator("#state", has_text="It arrived.").wait_for(timeout=90_000)
+        here.locator("#back").click()
+        a.wait_for_timeout(500)
+        assert here.locator("#forms button", has_text="Check-in: Village school").count() == 1
+        there.locator("#back").click()
+        there.locator("#forms button", has_text="From DEMO1").first.click()
+
+        # A form that came by another station is answered there. That station passes the answer
+        # on, and it is shown with the form. Nothing sends it further by itself.
+        frame = next(f for f in a.frames if "/apps/" in f.url)
+        assert frame.evaluate("""async () => {
+          const mine = forms.find((f) => f.code === "C" && f.to);
+          const answer = { code: "A", origin: "Q3CC", count: 4, written: 9, exercise: false,
+            values: ["d", "by way of Q2BB"] };
+          const come = (id, about) => receive({ id: 999, from: "Q2BB", arrived: 10,
+            data: pack({ ...answer, id, about }) });
+          const shown = () => around(mine).flat().join().includes("Done, by way of Q2BB (Q3CC");
+          await come("00000001", mine.id + ":Q9ZZ"); // another station's form, the same identity
+          const other = shown();
+          await come("00000002", mine.id + ":" + mine.origin);
+          const came = forms.find((f) => f.id === "00000002");
+          return !other && shown() && details(came).includes("Passed on by Q2BB");
+        }""")
+        # Its number is not given again when the form is deleted.
+        assert (
+            frame.evaluate("""async () => {
+          const mine = forms.filter((f) => f.origin === me);
+          for (const f of mine) await ask("forget", { name: f.item });
+          return last;
+        }""")
+            == 2
+        )
+        a.click("#appclose")
+        a.locator("#applist li", has_text="Forms").get_by_role("button", name="Open").click()
+        here.get_by_role("button", name="Message").wait_for(timeout=10_000)
+        frame = next(f for f in a.frames if "/apps/" in f.url)
+        kept = "ready.then(() => [last, forms.filter((f) => f.origin === me).length])"
+        assert frame.evaluate(kept) == [2, 0]
+
+        # A file goes to the computer once the operator agrees.
+        there.locator("#file").click()
+        b.locator("#appasktext", has_text="Check-in DEMO1 1.txt").wait_for()
+        with b.expect_download() as download:
+            b.click("#appaskyes")
+        saved = Path(download.value.path()).read_text(encoding="utf-8-sig")
+        assert "Village school" in saved and "Battery" in saved
+
+        # What the app kept is there when it is opened again.
+        b.click("#appclose")
+        b.locator("#applist li", has_text="Forms").get_by_role("button", name="Open").click()
+        there.locator("#forms button", has_text="Check-in: Village school").first.wait_for(
+            timeout=10_000
+        )
+        assert there.locator("#forms li").count() == 3 and there.locator("#forms .new").count() == 0
+
+        # What comes is checked.
+        frame = next(f for f in b.frames if "/apps/" in f.url)
+        assert frame.evaluate("""() => {
+          const bytes = (text) => new TextEncoder().encode(text.replaceAll("|", BETWEEN));
+          const read = (text) => unpack(bytes(text), "Q1AA"), good = "0a1b2c3d|M|||7|1798799400|";
+          const odd = read("0a1b2c3d|Z9|x|Q2BB|7|99999999999||a\\u202eb\\u0007|<b>x");
+          const passed = new TextDecoder().decode(pack(odd)).replaceAll(BETWEEN, "|");
+          return ["", "0a1b2c3d", "0a1b2c3|M|||7|1|", "0a1b2c3d|m|||7|1|", "0a1b2c3d|M|y||7|1|",
+              "0a1b2c3d|M||q1|7|1|", "0a1b2c3d|M|||-7|1|", "0a1b2c3d|M|||7|now|",
+              "0a1b2c3d|M|||7|1|zz", "0a1b2c3d|M|||7|1|5be1070a",
+              good + "|".repeat(41)].every((x) => read(x) === null)
+            && unpack(new Uint8Array([255]), "Q1AA") === null
+            && odd.exercise && odd.origin === "Q2BB" && odd.values[0] === "ab"
+            && shown(odd)[1].join() === "2,<b>x" && timeText(odd.written)
+            && passed === "0a1b2c3d|Z9|x|Q2BB|7|99999999999||ab|<b>x"
+            && read(good + "|constructor").origin === "Q1AA"
+            && shown(read(good + "|constructor"))[0][1] === "constructor";
+        }""")
+        # The browser lets an app take a file from the computer by its own field.
+        chosen = frame.evaluate_handle("""() => {
+          const input = document.createElement("input");
+          input.type = "file";
+          document.body.prepend(input);
+          return input;
+        }""")
+        with b.expect_file_chooser() as chooser:
+            chosen.as_element().click()
+        chooser.value.set_files(
+            {"name": "x.txt", "mimeType": "text/plain", "buffer": b"from the computer"}
+        )
+        read = "async (input) => await input.files[0].text()"
+        assert chosen.evaluate(read) == "from the computer"
+        browser.close()
+    assert errors == []

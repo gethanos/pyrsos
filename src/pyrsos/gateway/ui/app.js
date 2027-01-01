@@ -687,6 +687,7 @@ function renderBand(r) {
   $("stepband").hidden = r.works_on_hz !== null;
   state.place = r.session_hz === null || r.session_hz === undefined ? r.works_on_hz : r.session_hz;
   state.tuneW = r.tune_w;
+  appRadio();
   state.away = r.session_hz !== null && r.session_hz !== undefined && r.session_hz !== r.works_on_hz;
   $("tunebutton").hidden = state.role !== "operator" || r.tuner !== "builtin";
   $("tunebutton").disabled = r.paused || state.tuning || state.settingRadio;
@@ -1797,17 +1798,19 @@ function renderThread() {
 
 // ------------------------------------------------------------------ actions
 
+// Whether the station calls now.
 async function connect(peer) {
   state.ended.delete(peer);
   const result = await api("POST", "/api/v1/sessions", { peer });
   if (result.status >= 300) {
     alert(detail(result));
-    return;
+    return false;
   }
   // Connecting to a station is the start of talking to it (decision 0062).
   state.called = peer;
   if (state.role !== "viewer") openPeer(peer);
   await loadSessions();
+  return true;
 }
 
 async function closeSession(id, b) {

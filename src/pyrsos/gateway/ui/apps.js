@@ -5,11 +5,17 @@
 //
 // The app asks {ask, id, ...} and gets {answer: id, ...} or {answer: id, error}. This page
 // tells it {tell: "stations" | "record" | "result", ...}. Nothing of an app is shown as HTML.
+// What reaches out of the frame, a file for the computer or a call to a station, is a question
+// to the operator first (decision 0176).
 "use strict";
 
 const ASKS_WAITING = 50; // of one app; what it asks beyond them is refused
 const ASK_MS = 50; // between two answers, and between two savings of its settings:
 const SAVE_MS = 1000; // an app cannot keep the gateway busy
+const ITEM_MS = 200; // the same for what it keeps under names
+const FILE_MAX = 2_000_000; // bytes of a file that an app gives the operator
+const READ_MS = 700; // a press meant for what was there before the question does not answer it
+const AGAIN_MS = 30_000; // after a No, before the same question is put again
 const IN_SESSION = ["connected", "link_recovery", "qsy"];
 const APP_REFUSED = {
   comes_with_the_gateway: t("This app comes with Pyrsos and is updated with it."),
@@ -251,7 +257,7 @@ async function openApp(a) {
   frame.setAttribute("sandbox", "allow-scripts"); // before it has an address
   frame.title = a.name;
   frame.src = result.data.path;
-  apps.open = { id: a.id, release: a.release, frame, asks: [], busy: false, started: false, last: 0, bringing: false, saved: 0, stations: "", heard: "", said: "", short: false, left: null };
+  apps.open = { id: a.id, name: a.name, release: a.release, frame, asks: [], busy: false, started: false, last: 0, bringing: false, saved: 0, stations: "", heard: "", radio: state.place, said: "", short: false, left: null, question: null, refused: {} };
   $("appname").textContent = a.name;
   renderOpen(a);
   $("appchoice").hidden = true;
@@ -262,6 +268,7 @@ async function openApp(a) {
 }
 
 function closeApp() {
+  if (apps.open) answerQuestion(apps.open, false);
   apps.open = null;
   $("appframe").replaceChildren();
   $("appopen").hidden = true;
@@ -292,7 +299,10 @@ function appStations() {
 function heardNow() {
   return state.stations.filter((s) => s.heard_age_s !== null)
     .sort((a, b) => a.heard_age_s - b.heard_age_s)
-    .map((s) => ({ callsign: s.callsign, locator: s.locator, recent: s.presence === "recent", heard_at: s.heard_utc }));
+    .map((s) => ({
+      callsign: s.callsign, locator: s.locator, recent: s.presence === "recent", heard_at: s.heard_utc,
+      snr_db: s.link && !s.link.stale ? s.link.snr_db : null,
+    }));
 }
 
 function appHeard() {
@@ -304,7 +314,21 @@ function appHeard() {
   tellApp(open, { tell: "heard", heard });
 }
 
+// The frequency the station works on, to be read only.
+function appRadio() {
+  const open = apps.open;
+  if (!open || !open.started || open.radio === state.place) return;
+  open.radio = state.place;
+  tellApp(open, { tell: "radio", frequency_hz: open.radio || null });
+}
+
 function appEvent(kind, data) {
+  if (kind === "progress") {
+    if (apps.open && apps.open.id === data.app) {
+      tellApp(apps.open, { tell: "progress", key: data.key, held: data.held, parts: data.parts });
+    }
+    return;
+  }
   const open = apps.open;
   if (kind === "record") newsIn("apps");
   if (kind === "result" && open && open.id === data.app) {
@@ -329,8 +353,7 @@ async function bringRecords(open) {
       more = result.data.more;
       for (const r of result.data.records) {
         open.last = r.id;
-        const data = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0));
-        tellApp(open, { tell: "record", id: r.id, from: r.from, arrived: r.arrived, data });
+        tellApp(open, { tell: "record", id: r.id, from: r.from, arrived: r.arrived, data: bytes(r.data) });
       }
     }
   } catch {
@@ -338,6 +361,60 @@ async function bringRecords(open) {
   } finally {
     open.bringing = false;
   }
+}
+
+// A question of the open app to the operator, above its frame. Nothing happens before he presses
+// a button there, and after a No the same question waits for a while.
+function askOperator(open, kind, text, yes) {
+  if (open.question) throw new Error("question_open");
+  if (Date.now() < (open.refused[kind] || 0)) throw new Error("declined");
+  $("appasktext").textContent = text;
+  $("appaskyes").textContent = yes;
+  $("appask").hidden = false;
+  const buttons = [$("appaskyes"), $("appaskno")];
+  for (const b of buttons) b.disabled = true;
+  setTimeout(() => { for (const b of buttons) b.disabled = false; }, READ_MS);
+  return new Promise((resolve) => { open.question = { kind, resolve }; });
+}
+
+function answerQuestion(open, yes) {
+  const question = open.question;
+  if (!question) return;
+  open.question = null;
+  $("appask").hidden = true;
+  if (!yes) open.refused[question.kind] = Date.now() + AGAIN_MS;
+  question.resolve(yes);
+}
+
+// A name of a file and nothing else: no folder, no character that is not seen.
+function fileName(name) {
+  const clean = typeof name === "string" ? name.replace(/[\p{C}\p{Zl}\p{Zp}\\/:*?"<>|]/gu, "_").replace(/^[. ]+|[. ]+$/g, "") : "";
+  if (!clean || clean.length > 100) throw new Error("not_understood");
+  return clean;
+}
+
+// Writing waits until ``ms`` after what was written before.
+async function pace(open, ms) {
+  const wait = open.saved + ms - Date.now();
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, Math.min(wait, ms)));
+  open.saved = Date.now();
+}
+
+function itemPath(open, asked) {
+  if (typeof asked.name !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(asked.name)) throw new Error("not_understood");
+  return "/api/v1/apps/" + open.id + "/items/" + asked.name;
+}
+
+function base64(data) {
+  let text = "";
+  for (let at = 0; at < data.length; at += 8192) text += String.fromCharCode(...data.subarray(at, at + 8192));
+  return btoa(text);
+}
+
+const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+function sizeOf(n) {
+  return n < 1000 ? t("{n} bytes", { n }) : t("{n} kB", { n: Math.ceil(n / 1000) });
 }
 
 // What an app may ask. Each gives what goes into the answer, or throws an error's name.
@@ -352,12 +429,13 @@ const ASKED = {
     const heard = heardNow();
     open.heard = JSON.stringify(heard);
     open.left = (apps.list.find((a) => a.id === open.id) || { air_left_s: 0 }).air_left_s;
+    open.radio = state.place;
     open.started = true;
     open.last = 0;
     setTimeout(() => bringRecords(open)); // behind the answer
     return {
       callsign: state.callsign, locator: beacon.status === 200 ? beacon.data.locator : null, stations, heard, language: LANGUAGE, settings: settings.data.settings,
-      air_left_s: open.left,
+      air_left_s: open.left, frequency_hz: open.radio || null,
       sent: sent.data.map((s) => ({ key: s.key, to: s.to, state: s.state, reason: s.reason })),
     };
   },
@@ -366,7 +444,7 @@ const ASKED = {
     if (typeof to !== "string" || typeof key !== "string" || !/^[\x21-\x7e]{1,128}$/.test(key)
       || !(data instanceof Uint8Array)) throw new Error("not_understood");
     if (data.length < 1 || data.length > 4000) throw new Error("record_size");
-    const body = { to, data: btoa(String.fromCharCode(...data)) };
+    const body = { to, data: base64(data) };
     const result = await api("POST", "/api/v1/apps/" + open.id + "/records", body, { "Idempotency-Key": key });
     if (result.status >= 300) throw new Error(appError(result));
     return { state: result.data.state, reason: result.data.reason };
@@ -381,11 +459,76 @@ const ASKED = {
   },
   async save(open, asked) {
     if (typeof asked.settings !== "string") throw new Error("not_understood");
-    const wait = open.saved + SAVE_MS - Date.now();
-    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, Math.min(wait, SAVE_MS)));
-    open.saved = Date.now();
+    await pace(open, SAVE_MS);
     const result = await api("PUT", "/api/v1/apps/" + open.id + "/settings", { settings: asked.settings });
     if (result.status >= 300) throw new Error(result.status === 503 ? appError(result) : "too_large");
+    return {};
+  },
+  async estimate(open, asked) {
+    if (typeof asked.to !== "string" || !Number.isSafeInteger(asked.bytes)) throw new Error("not_understood");
+    const query = "?to=" + encodeURIComponent(asked.to) + "&size=" + asked.bytes;
+    const result = await api("GET", "/api/v1/apps/" + open.id + "/estimate" + query);
+    if (result.status >= 300) throw new Error(appError(result));
+    return result.data;
+  },
+  async cancel(open, asked) {
+    if (typeof asked.key !== "string" || !/^[\x21-\x7e]{1,128}$/.test(asked.key)) throw new Error("not_understood");
+    const result = await api("DELETE", "/api/v1/apps/" + open.id + "/sent", undefined, { "Idempotency-Key": asked.key });
+    if (result.status >= 300) throw new Error(appError(result));
+    return { state: result.data.state, reason: result.data.reason };
+  },
+  async items(open) {
+    const result = await api("GET", "/api/v1/apps/" + open.id + "/items");
+    if (result.status >= 300) throw new Error(appError(result));
+    return { items: result.data };
+  },
+  async item(open, asked) {
+    const result = await api("GET", itemPath(open, asked));
+    if (result.status === 404) return { data: null };
+    if (result.status >= 300) throw new Error(appError(result));
+    return { data: bytes(result.data.data) };
+  },
+  async keep(open, asked) {
+    const path = itemPath(open, asked);
+    if (!(asked.data instanceof Uint8Array)) throw new Error("not_understood");
+    if (asked.data.length > 48_000) throw new Error("too_large");
+    await pace(open, ITEM_MS);
+    const result = await api("PUT", path, { data: base64(asked.data) });
+    if (result.status >= 300) throw new Error(appError(result));
+    return {};
+  },
+  async forget(open, asked) {
+    const path = itemPath(open, asked);
+    await pace(open, ITEM_MS);
+    const result = await api("DELETE", path);
+    if (result.status >= 300) throw new Error(appError(result));
+    return {};
+  },
+};
+
+// These are answered by the operator, and hold up nothing else that the app asks.
+const OPERATOR = {
+  async file(open, asked) {
+    const name = fileName(asked.name);
+    if (!(asked.data instanceof Uint8Array)) throw new Error("not_understood");
+    if (asked.data.length > FILE_MAX) throw new Error("too_large");
+    const text = t("{app} has a file for this computer: {file}, {size}.", { app: open.name, file: name, size: sizeOf(asked.data.length) });
+    if (!await askOperator(open, "file", text, t("Save the file"))) throw new Error("declined");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([asked.data], { type: "application/octet-stream" }));
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+    return {};
+  },
+  async connect(open, asked) {
+    const to = asked.to;
+    if (typeof to !== "string" || !/^[A-Z0-9/]{1,12}$/.test(to)) throw new Error("not_understood");
+    if (stationsNow().includes(to)) return {};
+    if (state.role !== "operator") throw new Error("not_operator");
+    const text = t("{app} asks you to call {station}.", { app: open.name, station: to });
+    if (!await askOperator(open, "connect", text, t("Call"))) throw new Error("declined");
+    if (!await connect(to)) throw new Error("refused");
     return {};
   },
 };
@@ -410,20 +553,26 @@ function heardFromApp(event) {
   answerApp(open);
 }
 
+async function answerOne(open, asked) {
+  let answer;
+  try {
+    const known = [ASKED, OPERATOR].find((kind) => Object.hasOwn(kind, String(asked.ask)));
+    if (typeof asked.ask !== "string" || !known) throw new Error("not_understood");
+    if (asked.ask !== "start" && !open.started) throw new Error("not_started");
+    answer = await known[asked.ask](open, asked);
+  } catch (e) {
+    answer = { error: /^[a-z_]+$/.test(e.message) ? e.message : "no_answer" };
+  }
+  tellApp(open, { answer: asked.id, ...answer });
+}
+
 async function answerApp(open) {
   if (open.busy) return;
   open.busy = true;
   while (open.asks.length && apps.open === open) {
     const asked = open.asks.shift();
-    let answer;
-    try {
-      if (typeof asked.ask !== "string" || !Object.hasOwn(ASKED, asked.ask)) throw new Error("not_understood");
-      if (asked.ask !== "start" && !open.started) throw new Error("not_started");
-      answer = await ASKED[asked.ask](open, asked);
-    } catch (e) {
-      answer = { error: /^[a-z_]+$/.test(e.message) ? e.message : "no_answer" };
-    }
-    tellApp(open, { answer: asked.id, ...answer });
+    const answered = answerOne(open, asked);
+    if (!Object.hasOwn(OPERATOR, asked.ask)) await answered;
     await new Promise((resolve) => setTimeout(resolve, ASK_MS));
   }
   open.busy = false;
@@ -443,6 +592,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("appyes").addEventListener("click", () => answerFirst(true));
   $("appno").addEventListener("click", () => answerFirst(false));
   $("appclose").addEventListener("click", closeApp);
+  $("appaskyes").addEventListener("click", () => apps.open && answerQuestion(apps.open, true));
+  $("appaskno").addEventListener("click", () => apps.open && answerQuestion(apps.open, false));
   $("applink").addEventListener("click", () => {
     showAppLinks($("applinks").hidden);
     // Ready to type, but no keyboard over the list on a phone.

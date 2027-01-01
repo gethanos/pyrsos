@@ -17,7 +17,7 @@ from pyrsos.codec.callsign import is_canonical
 from pyrsos.gateway.api.auth import Client
 from pyrsos.gateway.appbox import boxed
 from pyrsos.gateway.appfile import NotAnApp, read_app
-from pyrsos.gateway.apps import RECORD_MAX, SETTINGS_MAX, AppRefused, Apps
+from pyrsos.gateway.apps import ITEM_MAX, RECORD_MAX, SETTINGS_MAX, AppRefused, Apps
 from pyrsos.gateway.logs import LOGGER
 from pyrsos.gateway.registered import is_registered
 from pyrsos.gateway.store import APP_BYTES, APP_RECORDS, SentRecord, StoredApp
@@ -44,6 +44,13 @@ class AppRecordIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     to: str = Field(min_length=1, max_length=12)
     data: str = Field(min_length=1, max_length=4 * (RECORD_MAX // 3 + 1))
+
+
+class AppItemIn(BaseModel):
+    """``data`` is in base64."""
+
+    model_config = ConfigDict(extra="forbid")
+    data: str = Field(max_length=4 * (ITEM_MAX // 3 + 1))
 
 
 class AppSettingsIn(BaseModel):
@@ -73,6 +80,13 @@ def _app(a: StoredApp, apps: Apps) -> dict[str, Any]:
     }
 
 
+def _bytes(data: str) -> bytes:
+    try:
+        return base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(422, "the data is not base64") from None
+
+
 def _sent(s: SentRecord) -> dict[str, Any]:
     return {"id": s.id, "key": s.key, "to": s.peer, "state": s.state, "reason": s.reason}
 
@@ -92,7 +106,14 @@ def add_app_routes(
 
     @app.exception_handler(AppRefused)
     async def refused(request: Request, exc: AppRefused) -> Response:
-        status = {"no_such_app": 404, "record_size": 422, "too_many_waiting": 429}
+        status = {
+            "no_such_app": 404,
+            "no_such_record": 404,
+            "record_size": 422,
+            "item_name": 422,
+            "too_large": 422,
+            "too_many_waiting": 429,
+        }
         code = status.get(exc.code, 409)
         body = f'{{"detail":"{exc.code}"}}'
         return Response(body, code, media_type="application/json")
@@ -219,10 +240,7 @@ def add_app_routes(
             raise HTTPException(400, "an Idempotency-Key header of 1 to 128 characters is required")
         if not is_canonical(body.to):
             raise HTTPException(422, "not a valid callsign")
-        try:
-            data = base64.b64decode(body.data, validate=True)
-        except (binascii.Error, ValueError):
-            raise HTTPException(422, "the data is not base64") from None
+        data = _bytes(body.data)
         if known.store.app_sent_by_key(number, idempotency_key) is None:
             rate_limit(c)
         sent, new = known.send(number, idempotency_key, body.to, data)
@@ -236,6 +254,48 @@ def add_app_routes(
         known = served()
         known.get(number)
         return [_sent(s) for s in known.store.app_sent(number, PAGE)]
+
+    @app.delete("/api/v1/apps/{number}/sent")
+    async def cancel(
+        number: Number,
+        c: User,
+        idempotency_key: Annotated[str, Header(alias="Idempotency-Key", max_length=128)],
+    ) -> dict[str, Any]:
+        """The app withdraws the record that it sent with this key. What becomes of one that is
+        under way follows in the events."""
+        return _sent(served().cancel(number, idempotency_key))
+
+    @app.get("/api/v1/apps/{number}/estimate")
+    async def estimate(number: Number, c: User, to: str, size: int) -> dict[str, Any]:
+        """For how long a record of ``size`` bytes would be on the air now, without repeats, and
+        whether it fits in the time that the app has left."""
+        ms, fits = served().estimate(number, to, size)
+        return {"seconds": -(-ms // 1_000), "fits": fits}
+
+    @app.get("/api/v1/apps/{number}/items")
+    async def items(number: Number, c: User) -> list[dict[str, Any]]:
+        """The names under which the app keeps something."""
+        known = served()
+        known.get(number)
+        return [{"name": name, "bytes": size} for name, size in known.store.app_items(number)]
+
+    @app.get("/api/v1/apps/{number}/items/{name}")
+    async def item(number: Number, name: str, c: User) -> dict[str, str]:
+        found = served().item(number, name)
+        if found is None:
+            raise HTTPException(404, "no_such_item")
+        return {"data": base64.b64encode(found).decode()}
+
+    @app.put("/api/v1/apps/{number}/items/{name}", status_code=204)
+    async def keep_item(number: Number, name: str, body: AppItemIn, c: User) -> None:
+        served().keep_item(number, name, _bytes(body.data))
+
+    @app.delete("/api/v1/apps/{number}/items/{name}", status_code=204)
+    async def forget_item(number: Number, name: str, c: User) -> None:
+        """Said twice, it is no fault."""
+        known = served()
+        known.get(number)
+        known.store.forget_app_item(number, name)
 
     @app.get("/api/v1/apps/{number}/settings")
     async def settings(number: Number, c: User) -> dict[str, str]:

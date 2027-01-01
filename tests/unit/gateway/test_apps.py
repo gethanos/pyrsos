@@ -445,6 +445,12 @@ ENDPOINTS = [
     ("DELETE", "/1/records/1", "user"),
     ("POST", "/1/records", "user"),
     ("GET", "/1/sent", "user"),
+    ("DELETE", "/1/sent", "user"),
+    ("GET", "/1/estimate", "user"),
+    ("GET", "/1/items", "user"),
+    ("GET", "/1/items/a", "user"),
+    ("PUT", "/1/items/a", "user"),
+    ("DELETE", "/1/items/a", "user"),
     ("GET", "/1/settings", "user"),
     ("PUT", "/1/settings", "user"),
 ]
@@ -592,13 +598,22 @@ def test_the_store_of_an_earlier_release_gets_the_tables(tmp_path: Path) -> None
     path = tmp_path / "old.sqlite3"
     Store(path).close()
     db = sqlite3.connect(path)
-    for table in ("callsign_parts", "place", "moves", "app_air", "app_sent", "app_record", "app"):
+    for table in (
+        "app_item",
+        "callsign_parts",
+        "place",
+        "moves",
+        "app_air",
+        "app_sent",
+        "app_record",
+        "app",
+    ):
         db.execute(f"DROP TABLE {table}")
     db.execute("PRAGMA user_version = 16")
     db.commit()
     db.close()
     with Store(path) as store:
-        assert store.apps() == [] == store.app_air() and store.version == 22
+        assert store.apps() == [] == store.app_air() and store.version == 23
 
 
 # -------------------------------------------------------------------- the box
@@ -683,3 +698,135 @@ def test_an_operator_allows_an_app_more_time(api: Api) -> None:
     assert more["air_left_s"] >= 308 and more["goes_on_in_s"] is None
     api.run(60)
     assert api.ask("GET", "/1/sent").json()[0]["state"] == "accepted"
+
+
+# ---------------------------------------------------- what an app may ask besides (0176)
+
+
+def on_the_air(pair: Pair) -> None:
+    for _ in range(240):
+        pair.run(0.5)
+        if 0x31 in sent_types(pair.sim, A):  # the first part of a longer record
+            return
+    raise AssertionError("nothing was sent")
+
+
+def test_a_record_is_withdrawn_by_its_app(pair: Pair) -> None:
+    a, b = pair.a, pair.b
+    app = a.add()
+    b.add()
+    pair.connect()
+    a.apps.send(app, "first", B, b"opens the channel")
+    pair.run(60)
+    a.runtime.channel_busy(True, a.runtime.now())
+    a.apps.send(app, "waits", B, bytes(RECORD_MAX))
+    a.runtime.channel_busy(False, a.runtime.now())
+    on_the_air(pair)
+    a.apps.airtime.add(app, 250_000)
+    a.apps.send(app, "behind", B, bytes(RECORD_MAX))  # no time on the air for it
+    a.apps.send(app, "last", B, b"goes")
+    assert a.apps.cancel(app, "behind")[4:] == ("not_sent", "cancelled")
+    assert a.apps.cancel(app, "waits").state == "sending"  # its outcome follows
+    a.apps.cancel(app, "waits")  # said twice
+    pair.run(120)
+    assert a.outcomes()[1:] == [
+        ("waits", "rejected", "cancelled"),
+        ("behind", "not_sent", "cancelled"),
+        ("last", "accepted", None),
+    ]
+    assert [d for _, d in b.got()] == [b"opens the channel", b"goes"]
+    assert a.apps.cancel(app, "last").state == "accepted"  # it is over
+    with pytest.raises(AppRefused, match="no_such_record"):
+        a.apps.cancel(app, "never")
+
+
+def test_the_estimate_is_what_a_record_takes(pair: Pair) -> None:
+    a = pair.a
+    app = a.add()
+    pair.b.add()
+    with pytest.raises(AppRefused, match="no_session"):
+        a.apps.estimate(app, B, 100)
+    pair.connect()
+    for size in (0, RECORD_MAX + 1):
+        with pytest.raises(AppRefused, match="record_size"):
+            a.apps.estimate(app, B, size)
+    a.apps.send(app, "first", B, b"opens the channel")
+    pair.run(60)
+    ms, fits = a.apps.estimate(app, B, 2_000)
+    before = a.apps.airtime.left_ms(app)
+    a.apps.send(app, "k", B, bytes(2_000))
+    pair.run(120)
+    assert a.outcomes()[-1] == ("k", "accepted", None)
+    assert fits and abs(before - a.apps.airtime.left_ms(app) - ms) <= 1
+    a.apps.airtime.add(app, a.apps.airtime.left_ms(app) - ms - 5)
+    assert a.apps.estimate(app, B, 2_000) == (ms, True)
+    a.runtime.channel_busy(True, a.runtime.now())
+    a.apps.send(app, "one more", B, b"x")
+    assert a.apps.estimate(app, B, 2_000) == (ms, False)  # what goes before it counts
+    a.apps.turn(app, False)
+    with pytest.raises(AppRefused, match="app_off"):
+        a.apps.estimate(app, B, 100)
+
+
+def test_an_app_is_told_how_far_a_record_is(pair: Pair) -> None:
+    a = pair.a
+    app = a.add()
+    pair.b.add()
+    pair.connect()
+    a.apps.send(app, "short", B, b"x")
+    a.apps.send(app, "long", B, bytes(RECORD_MAX))
+    pair.run(180)
+    assert [s for _, s, _ in a.outcomes()] == ["accepted"] * 2
+    told = [d for k, d in a.told if k == "progress"]
+    assert told and all((d["app"], d["key"]) == (app, "long") for d in told)
+    held = [d["held"] for d in told]
+    assert held == sorted(set(held)) and held[0] > 0 and held[-1] <= told[0]["parts"]
+
+
+def test_an_app_keeps_things_under_names(api: Api, monkeypatch: pytest.MonkeyPatch) -> None:
+    app = api.a.add()
+
+    def keep(name: str, data: bytes) -> Any:
+        body = {"data": base64.b64encode(data).decode()}
+        r = api.ask("PUT", f"/{app}/items/{name}", json=body)
+        return r.status_code if r.status_code == 204 else r.json()["detail"]
+
+    assert api.ask("GET", f"/{app}/items/form.1").status_code == 404
+    assert keep("form.1", b"\x00\xff") == 204 == keep("b", b"")
+    assert keep("form.1", bytes(48_000)) == 204
+    assert keep("form.1", bytes(48_001)) == "too_large"
+    assert keep("-x", b"") == keep("x%20y", b"") == keep("x" * 101, b"") == "item_name"
+    assert api.ask("PUT", f"/{app}/items/x", json={"data": "?"}).status_code == 422
+    assert api.ask("GET", f"/{app}/items").json() == [
+        {"name": "b", "bytes": 0},
+        {"name": "form.1", "bytes": 48_000},
+    ]
+    got = api.ask("GET", f"/{app}/items/form.1").json()["data"]
+    assert base64.b64decode(got) == bytes(48_000)
+    monkeypatch.setattr(store_module, "APP_ITEMS_BYTES", 48_010)
+    assert keep("c", bytes(11)) == "no_room" and keep("c", bytes(10)) == 204
+    assert keep("form.1", bytes(48_000)) == 204  # it takes its own place
+    monkeypatch.setattr(store_module, "APP_ITEMS", 3)
+    assert keep("d", b"") == "no_room"
+    for _ in range(2):
+        assert api.ask("DELETE", f"/{app}/items/c").status_code == 204
+    # An update keeps them, and they go with the app.
+    api.a.apps.add(read_app(page(release="1.1")), update=True)
+    assert len(api.ask("GET", f"/{app}/items").json()) == 2
+    api.a.apps.remove(app)
+    assert api.a.store.app_items(app) == []
+
+
+def test_estimate_and_withdrawal_over_the_endpoints(api: Api) -> None:
+    app = api.a.add()
+    api.b.add()
+    api.connect()
+    r = api.ask("GET", f"/{app}/estimate?to={B}&size=1000")
+    assert r.json()["fits"] is True and 5 < r.json()["seconds"] < 60
+    assert api.ask("GET", f"/{app}/estimate?to=Q9ZZ&size=1000").json()["detail"] == "no_session"
+    api.a.runtime.channel_busy(True, api.a.runtime.now())
+    api.a.apps.send(app, "k", B, b"x")
+    r = api.ask("DELETE", f"/{app}/sent", headers={"Idempotency-Key": "k"})
+    assert (r.json()["state"], r.json()["reason"]) == ("not_sent", "cancelled")
+    r = api.ask("DELETE", f"/{app}/sent", headers={"Idempotency-Key": "other"})
+    assert (r.status_code, r.json()["detail"]) == (404, "no_such_record")

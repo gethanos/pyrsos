@@ -30,3 +30,12 @@ range = "registered"
 identity = "8bdb11425ec8e73f"
 definition = "docs/profiles/four-in-a-row.md"
 implementation = "apps/four-in-a-row.html"
+
+[[profile]]
+id = 0x0102
+version = 1
+name = "Forms"
+range = "registered"
+identity = "a0cdd1799bc83bd0"
+definition = "docs/profiles/forms.md"
+implementation = "apps/forms.html"

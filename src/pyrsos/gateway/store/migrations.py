@@ -230,4 +230,13 @@ MIGRATIONS: dict[int, str] = {
         suffix      TEXT    NOT NULL
     )
     """,
+    23: """
+    -- What an app keeps under names of its own (decision 0176)
+    CREATE TABLE app_item (
+        app         INTEGER NOT NULL REFERENCES app (id) ON DELETE CASCADE,
+        name        TEXT    NOT NULL,
+        data        BLOB    NOT NULL,
+        PRIMARY KEY (app, name)
+    )
+    """,
 }
