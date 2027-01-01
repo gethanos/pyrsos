@@ -18,7 +18,7 @@ frequency that is not for calling, does neither of the two things.
 2. **Not on a calling frequency.** The gateway refuses a transfer on one, and within 3 kHz of it, where a signal reaches into it. The two stations go elsewhere first, by QSY. If the gateway
    does not know the frequency, its page says so and the operator answers for it.
 3. **The 5 minutes do not hold for it, and do not count it.** It has the time that was shown, half as much again for repeats and at least a minute more. When that is used up, no further record starts, and the
-   app asks again.
+   app asks again. *Added since: what the app sends to another station meanwhile is no part of it, and counts for the 5 minutes.*
 4. **It ends with its session,** and when the station is on a calling frequency again, when the app is turned off, and when the app or the operator ends it. What waits in it then is not
    sent, with the reason `transfer_over`.
 5. **The radio rests.** After 5 minutes of transmitting no record starts for 1 minute. The operator may choose to transmit without resting. A record that is under way is not interrupted for it.
