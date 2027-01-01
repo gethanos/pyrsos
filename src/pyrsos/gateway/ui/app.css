@@ -136,6 +136,9 @@ textarea{resize:vertical}
 .applist .list .group{flex:1;display:block;text-align:left;font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer}
 .applist .list .group .who::after{content:"";display:inline-block;width:7px;height:7px;margin-left:10px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(-45deg)}
 .applist .list .group[aria-expanded=true] .who::after{transform:translateY(-3px) rotate(45deg)}
+.applist .list .handle{flex:none;width:24px;height:32px;padding:4px;border:0;cursor:grab;touch-action:none;background:radial-gradient(circle,var(--muted) 1.5px,transparent 2px) 0 0/8px 8px content-box}
+.applist .list li.moving{border-color:var(--ember);background:color-mix(in srgb,var(--ember) 14%,var(--panel))}
+.applist .list li.moving .handle{cursor:grabbing}
 .applist .statusactions{margin:14px 0 0}
 .appopen .statusactions{margin:0;padding:10px 18px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .appopen{flex:1;min-height:0;display:flex;flex-direction:column}

@@ -157,7 +157,16 @@ def test_no_text_of_the_script_is_left_out() -> None:
         "Four in a row",
         "Weather report",
     }  # as the app itself says it
-    machine = {"Bearer ", "Content-Type", "Escape", "Idempotency-Key", "Enter", "DOMContentLoaded"}
+    machine = {
+        "ArrowDown",
+        "ArrowUp",
+        "Bearer ",
+        "Content-Type",
+        "Escape",
+        "Idempotency-Key",
+        "Enter",
+        "DOMContentLoaded",
+    }
     assert set(bare) <= names | machine
 
 

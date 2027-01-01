@@ -533,6 +533,58 @@ def test_two_stations_keep_a_map_of_points(demo: Any) -> None:
     assert errors == []
 
 
+def test_the_list_of_apps_is_put_in_order(demo: Any) -> None:
+    port, _ = demo
+    errors: list[str] = []
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        page = browser.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        sign_in(page, port)
+        page.click("#appstab")
+        rows = page.locator("#applist li")
+        rows.nth(5).wait_for()
+
+        def order() -> str:
+            names = rows.locator(".who").all_inner_texts()
+            return " ".join("".join(w[0] for w in n.split()) for n in names)
+
+        def drag(row: int, to: int, part: float, steps: int = 12) -> None:
+            start = rows.nth(row).locator(".handle").bounding_box()
+            end = rows.nth(to).bounding_box()
+            page.mouse.move(start["x"] + 9, start["y"] + 9)
+            page.mouse.down()
+            page.mouse.move(start["x"] + 9, end["y"] + end["height"] * part, steps=steps)
+            page.evaluate("loadApps()")  # the list is not made anew under the pointer
+            page.wait_for_timeout(300)
+            assert page.locator("#applist .moving").count() > 0
+            page.mouse.up()
+            assert page.locator("#applist .moving").count() == 0
+
+        assert order() == "Wr E EM EF FT Sm"  # the weather report first, then the gateway's own
+        drag(5, 0, 0.2)
+        assert order() == "Sm Wr E EM EF FT"
+        drag(4, 0, 0.1)  # an app of the group stays in it
+        assert order() == "Sm Wr E EF EM FT"
+        drag(2, 0, 0.2, steps=1)  # the group goes as one, and so does a closed one
+        assert order() == "E EF EM Sm Wr FT"
+        page.locator("#applist .group").click()
+        drag(0, 5, 0.9)
+        assert order() == "Sm Wr FT E EF EM"
+
+        # By the keyboard too, which stays on the row. The browser remembers it all.
+        rows.nth(2).locator(".handle").focus()
+        for key in ("ArrowUp", "ArrowUp", "ArrowUp", "ArrowDown"):
+            page.keyboard.press(key)
+        assert order() == "Sm FT Wr E EF EM"
+        page.reload()
+        page.click("#appstab")
+        rows.nth(5).wait_for(state="attached")
+        assert order() == "Sm FT Wr E EF EM"
+        browser.close()
+    assert errors == []
+
+
 @pytest.fixture
 def outside() -> Iterator[tuple[int, str, set[str]]]:
     """The rest of the world: an HTTP server and a UDP port, and what reached them. ``/open``
