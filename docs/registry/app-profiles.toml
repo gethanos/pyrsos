@@ -34,8 +34,17 @@ implementation = "apps/four-in-a-row.html"
 [[profile]]
 id = 0x0102
 version = 1
-name = "Forms"
+name = "EmComm Forms"
 range = "registered"
 identity = "a0cdd1799bc83bd0"
 definition = "docs/profiles/forms.md"
-implementation = "apps/forms.html"
+implementation = "src/pyrsos/gateway/stationapps/forms.html"
+
+[[profile]]
+id = 0x0103
+version = 1
+name = "File Transfer"
+range = "registered"
+identity = "61cd4a4154c05db8"
+definition = "docs/profiles/files.md"
+implementation = "src/pyrsos/gateway/stationapps/files.html"

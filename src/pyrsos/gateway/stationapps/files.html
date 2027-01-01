@@ -1,0 +1,735 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+<!-- An app for the Pyrsos gateway: files between two stations, in pieces. A transfer that was
+     interrupted goes on from the pieces that are there. What a record has in it is in
+     docs/profiles/files.md. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File Transfer</title>
+<script type="application/json" id="pyrsos-app">
+{
+  "name": "File Transfer",
+  "release": "0.1",
+  "author": "SV1TEU",
+  "licence": "AGPL-3.0-or-later",
+  "profile": "0x0103",
+  "version": 1,
+  "identity": "61cd4a4154c05db8"
+}
+</script>
+<style>
+  /* The colours of the gateway's page, dark and light. */
+  :root {
+    --back: #0f1b38; --field: #0a1330; --accent: #f2a33a; --on-accent: #1a1205; --good: #66d4e3;
+    --bad: #e8662f; --text: #ece5d3; --muted: #a8b0c4; --line: rgba(236,229,211,.14);
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --back: #e7ecf4; --field: #f4f6fa; --accent: #b9620b; --on-accent: #fff; --good: #0f7d8c;
+      --bad: #b8431a; --text: #16203d; --muted: #4b5672; --line: rgba(22,32,61,.16);
+      color-scheme: light;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { font: 16px/1.5 "IBM Plex Sans", system-ui, sans-serif; max-width: 640px; margin: 0 auto; padding: 20px; background: var(--back); color: var(--text); }
+  h1 { font: 400 26px/1.25 "Source Serif 4", Georgia, serif; margin: 0 0 14px; overflow-wrap: anywhere; }
+  p { margin: 0 0 12px; }
+  .small { font-size: 14px; color: var(--muted); }
+  .bad { color: var(--bad); }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px 0; }
+  button { font: 500 15px "IBM Plex Sans", system-ui, sans-serif; color: var(--text); background: none; border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; cursor: pointer; }
+  button.strong { color: var(--on-accent); background: var(--accent); border-color: transparent; }
+  button:disabled { opacity: .5; cursor: default; }
+  label { display: block; margin: 0 0 12px; font-size: 14px; color: var(--muted); }
+  input, select, textarea { display: block; width: 100%; margin-top: 4px; font: inherit; font-size: 16px; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+  .check { display: flex; align-items: center; gap: 10px; }
+  .check input { width: 20px; height: 20px; margin: 0; }
+  textarea { min-height: 110px; resize: vertical; }
+  #to { text-transform: uppercase; }
+  ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+  li button { display: block; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; padding: 11px 2px; font-weight: 400; overflow-wrap: anywhere; }
+  li button:hover, li button:focus-visible { background: var(--field); outline: none; }
+  li .small { display: block; }
+  .exercise { color: var(--good); font-weight: 600; }
+  li .urgent { color: var(--bad); font-weight: 600; }
+  li .new { color: var(--accent); font-weight: 600; }
+  dl { margin: 0; }
+  dt { font-size: 14px; color: var(--muted); }
+  dd { margin: 0 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  progress { width: 100%; accent-color: var(--accent); }
+</style>
+</head>
+<body>
+<section id="list">
+  <h1 data-t>File Transfer</h1>
+  <div class="row"><button class="strong" id="choose" type="button" data-t>Choose a file</button><input id="file" type="file" aria-label="File" hidden></div>
+  <p class="small bad" id="trouble" role="alert"></p>
+  <ul id="files"></ul>
+  <p class="small" id="none">Open this file in the Apps area of a Pyrsos gateway.</p>
+</section>
+<section id="show" hidden>
+  <h1 id="name"></h1>
+  <p class="small" id="what"></p>
+  <label class="check" id="smaller" hidden><input id="reduce" type="checkbox"> <span data-t>Make the picture smaller</span></label>
+  <label id="towhom" hidden><span data-t>To the station</span><select id="to"></select></label>
+  <p class="small" id="cost" role="status"></p>
+  <progress id="far" max="1" value="0" hidden></progress>
+  <p id="state" role="status"></p>
+  <div class="row">
+    <button class="strong" id="send" type="button" data-t>Send</button>
+    <button class="strong" id="accept" type="button" data-t>Accept</button>
+    <button id="refuse" type="button" data-t>Refuse</button>
+    <button class="strong" id="save" type="button" data-t>Save on this computer</button>
+    <button id="stop" type="button" data-t>Stop sending</button>
+    <button id="delete" type="button" data-t>Delete</button>
+    <button id="back" type="button" data-t>Back</button>
+  </div>
+</section>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+const TEXTS = { el: {
+  "File Transfer": "Μεταφορά αρχείων", "Choose a file": "Επιλογή αρχείου", "To the station": "Προς τον σταθμό", "Send": "Αποστολή", "Accept": "Αποδοχή", "Refuse": "Απόρριψη",
+  "Save on this computer": "Αποθήκευση στον υπολογιστή", "Stop sending": "Διακοπή αποστολής", "Delete": "Διαγραφή", "Really delete": "Οριστική διαγραφή", "Back": "Πίσω",
+  "Make the picture smaller": "Σμίκρυνση της εικόνας",
+  "No files yet.": "Δεν υπάρχουν ακόμη αρχεία.", "New": "Νέο",
+  "{size}, sent as {less}": "{size}, αποστέλλεται ως {less}",
+  "From {station}": "Από {station}", "To {station}": "Προς {station}",
+  "{n} bytes": "{n} byte", "{n} KB": "{n} KB",
+  "This file is too large: at most {n} KB can be sent, after it is made smaller.": "Το αρχείο είναι πολύ μεγάλο: μετά τη συμπίεση μπορεί να σταλεί αρχείο έως {n} KB.",
+  "This file is empty or cannot be read.": "Το αρχείο είναι κενό ή δεν διαβάζεται.",
+  "There is no room for this file. Delete others first.": "Δεν υπάρχει χώρος για αυτό το αρχείο. Διαγράψτε πρώτα άλλα.",
+  "1. Connect with the station, in the bar above.": "1. Συνδεθείτε με τον σταθμό από την επάνω γραμμή.",
+  "2. Press {station} above, choose another frequency and press QSY. Files are not sent on a calling frequency.": "2. Πατήστε το {station} στην επάνω γραμμή, επιλέξτε άλλη συχνότητα και πατήστε QSY. Τα αρχεία δεν στέλνονται σε συχνότητα κλήσης.",
+  "About {n} min on the air, without repeats.": "Περίπου {n} λεπτά εκπομπής, χωρίς επαναμεταδόσεις.",
+  "About {n} s on the air, without repeats.": "Περίπου {n} δευτερόλεπτα εκπομπής, χωρίς επαναμεταδόσεις.",
+  "The radio rests for 1 min after every 5 min on the air.": "Ο ασύρματος κάνει παύση ενός λεπτού μετά από κάθε 5 λεπτά εκπομπής.",
+  "This browser is too old to unpack this file. Open the app in a newer one.": "Το πρόγραμμα περιήγησης είναι πολύ παλιό για να αποσυμπιέσει αυτό το αρχείο. Ανοίξτε την εφαρμογή σε νεότερο.",
+  "about {n} KB a minute": "περίπου {n} KB το λεπτό",
+  "About {n} min left, until {time}.": "Απομένουν περίπου {n} λεπτά, έως τις {time}.",
+  "Turn the app on first.": "Ενεργοποιήστε πρώτα την εφαρμογή.",
+  "Waiting for the other operator to accept it.": "Αναμονή για την αποδοχή από τον άλλο χειριστή.",
+  "Agree in the line above to start.": "Εγκρίνετε την αποστολή από την επάνω γραμμή για να ξεκινήσει.",
+  "The other operator refused it.": "Ο άλλος χειριστής το απέρριψε.",
+  "Sending: {there} of {all} pieces are there.": "Αποστέλλεται: έχουν παραδοθεί {there} από τα {all} τμήματα.",
+  "Stopped: {there} of {all} pieces are there. Send goes on from here.": "Σταμάτησε: έχουν παραδοθεί {there} από τα {all} τμήματα. Η αποστολή θα συνεχιστεί από εδώ.",
+  "Not sent.": "Δεν στάλθηκε.", "It arrived whole.": "Παραδόθηκε ολόκληρο.",
+  "{station} wants to send you this file.": "Ο σταθμός {station} θέλει να σας στείλει αυτό το αρχείο.",
+  "Receiving: {there} of {all} pieces are here.": "Λήψη: ελήφθησαν {there} από τα {all} τμήματα.",
+  "Received whole. Open it only if you trust who sent it.": "Παραλήφθηκε ολόκληρο. Ανοίξτε το μόνο αν εμπιστεύεστε τον αποστολέα.",
+  "What came is not the file that was sent. Ask for it again.": "Το αρχείο που παραλήφθηκε δεν είναι αυτό που στάλθηκε. Ζητήστε το ξανά.",
+  "You refused it.": "Το απορρίψατε.",
+} };
+let texts = {};
+const t = (english, more = {}) => (texts[english] || english).replace(/\{(\w+)\}/g, (_, key) => more[key]);
+
+const KEEP = 200000; // bytes that go on the air at most
+const ITEM = 48000; // bytes that the gateway keeps under one name
+const REAL = 2000000; // bytes of a file as the operator has it
+const PIECES = [3994, 994]; // bytes of the file in a record: the short one where the long one takes too long
+const AHEAD = 2; // pieces given to the gateway at once
+const HEAD = 6; // of a piece: its letter, the file's number and its own
+const BETWEEN = "\x1f";
+
+// ---- Speaking with the gateway's page: a question gets an answer with its number.
+let number = 0;
+const waiting = new Map();
+function ask(what, more) {
+  return new Promise((resolve) => {
+    waiting.set(++number, resolve);
+    parent.postMessage({ ask: what, id: number, ...more }, "*");
+  });
+}
+addEventListener("message", (event) => {
+  if (event.source !== parent) return;
+  const m = event.data;
+  if (m.answer !== undefined) {
+    const resolve = waiting.get(m.answer);
+    waiting.delete(m.answer);
+    if (resolve) resolve(m);
+  }
+  if (m.tell === "stations") { stations = m.stations; for (const f of files) if (f.busy && !stations.includes(f.peer)) halt(f); reckon(); render(); }
+  if (m.tell === "heard") { heard = m.heard; render(); }
+  if (m.tell === "radio") reckon();
+  if (m.tell === "record") records = records.then(() => receive(m));
+  if (m.tell === "progress") foresee(files.find((f) => f.keys?.has(m.key)), m.held / m.parts);
+  if (m.tell === "result") became(m.key, m.state);
+});
+
+// ---- The files, each with its own names in the gateway: "file-ID" says what it is, "data-ID-N" have
+// what is sent, "part-ID-N" the pieces that came. { id, out, peer, name, size, sent, piece, crc,
+// packed, there: [numbers of the pieces that are there], state, time, read }.
+let files = [], stations = [], heard = [], open = null, records = Promise.resolve();
+const random = () => Array.from(crypto.getRandomValues(new Uint8Array(4)), (b) => b.toString(16).padStart(2, "0")).join("");
+const count = (f) => Math.ceil(f.sent / f.piece);
+const text = (value) => new TextEncoder().encode(value);
+const clean = (name) => name.replace(/[\p{C}\p{Zl}\p{Zp}\\/]/gu, "_").slice(0, 80);
+const itemOf = (f) => "file-" + (f.out ? "o" : "i") + "-" + f.id;
+
+function keep(f) {
+  const { busy, asked, keys, since, slower, until, speed, ...what } = f; // these are of this moment
+  return ask("keep", { name: itemOf(f), data: text(JSON.stringify(what)) });
+}
+
+async function load() {
+  const { items = [] } = await ask("items");
+  for (const { name } of items) {
+    if (!name.startsWith("file-")) continue;
+    const { data } = await ask("item", { name });
+    try {
+      const f = JSON.parse(new TextDecoder().decode(data));
+      if (["offered", "agree", "sending"].includes(f.state)) f.state = "stopped"; // the app was closed
+      files.push(f);
+    } catch {
+      continue; // not one of this app's
+    }
+  }
+  await ask("end_transfer");
+  files.sort((a, b) => b.time - a.time);
+  render();
+}
+
+// What is sent, in as many items as it needs. False: there is no room.
+async function keepData(f, data) {
+  for (let at = 0; at < data.length; at += ITEM) {
+    const name = "data-" + f.id + "-" + at / ITEM;
+    if ((await ask("keep", { name, data: data.slice(at, at + ITEM) })).error) {
+      await forgetData(f);
+      return false;
+    }
+  }
+  return true;
+}
+
+async function readData(f) {
+  const parts = [];
+  for (let n = 0; n * ITEM < f.sent; n++) parts.push((await ask("item", { name: "data-" + f.id + "-" + n })).data || new Uint8Array());
+  const data = join(parts);
+  return data.length === f.sent ? data : null;
+}
+
+async function forgetData(f) {
+  for (let n = 0; n * ITEM < f.sent; n++) await ask("forget", { name: "data-" + f.id + "-" + n });
+}
+
+async function remove(f) {
+  if (f.out) await forgetData(f);
+  if (!f.out) for (const n of f.there) await ask("forget", { name: "part-" + f.id + "-" + n });
+  await ask("forget", { name: itemOf(f) });
+  files = files.filter((one) => one !== f);
+}
+
+// ---- Making it smaller, and whole again.
+function crc32(data) {
+  let crc = ~0;
+  for (const byte of data) {
+    crc ^= byte;
+    for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+  }
+  return ((~crc) >>> 0).toString(16).padStart(8, "0");
+}
+
+// At most ``most`` bytes come out: what came may be made to grow without end.
+async function through(stream, data, most) {
+  const parts = [], reader = new Blob([data]).stream().pipeThrough(stream).getReader();
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > most) {
+      reader.cancel();
+      throw new Error("too large");
+    }
+    parts.push(value);
+  }
+  return join(parts);
+}
+
+function join(parts) {
+  const all = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    all.set(part, at);
+    at += part.length;
+  }
+  return all;
+}
+
+async function packed(data) {
+  if (typeof CompressionStream === "undefined") return { data, packed: false };
+  const less = await through(new CompressionStream("deflate"), data, Infinity);
+  return less.length < data.length ? { data: less, packed: true } : { data, packed: false };
+}
+
+const PICTURE = /^image\/(jpeg|png|webp|gif|bmp)$/;
+
+// A picture of at most ``PICTURE_BYTES``, as large and as good as that allows.
+const PICTURE_BYTES = 20000;
+async function smaller(file) {
+  const picture = await createImageBitmap(file);
+  for (const [side, quality] of [[1024, 0.5], [800, 0.45], [640, 0.4], [480, 0.35], [320, 0.3]]) {
+    const scale = Math.min(1, side / Math.max(picture.width, picture.height)), canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(picture.width * scale));
+    canvas.height = Math.max(1, Math.round(picture.height * scale));
+    const paint = canvas.getContext("2d");
+    paint.fillStyle = "#fff";
+    paint.fillRect(0, 0, canvas.width, canvas.height);
+    paint.drawImage(picture, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+    if (blob && (blob.size <= PICTURE_BYTES || side === 320)) return new Uint8Array(await blob.arrayBuffer());
+  }
+  return null;
+}
+
+// ---- Sending. ``draft`` is a file that was chosen and has not been offered yet.
+let draft = null;
+
+async function prepare() {
+  const { file, f } = draft;
+  $("send").disabled = true;
+  try {
+    let data = new Uint8Array(await file.arrayBuffer()), name = file.name;
+    if ($("reduce").checked && !$("smaller").hidden) {
+      const less = await smaller(file);
+      if (less && less.length < data.length) {
+        data = less;
+        name = name.replace(/\.[^.]*$/, "") + ".jpg";
+      }
+    }
+    if (!data.length || data.length > REAL) throw new Error(data.length ? "large" : "empty");
+    const less = await packed(data);
+    if (!draft || draft.f !== f) return;
+    Object.assign(f, { name: clean(name), size: data.length, sent: less.data.length, packed: less.packed, crc: crc32(data) });
+    draft.data = less.data;
+    draft.wrong = f.sent > KEEP ? t("This file is too large: at most {n} KB can be sent, after it is made smaller.", { n: KEEP / 1000 }) : "";
+  } catch (e) {
+    draft.data = null;
+    draft.wrong = e.message === "large" ? t("This file is too large: at most {n} KB can be sent, after it is made smaller.", { n: KEEP / 1000 })
+      : t("This file is empty or cannot be read.");
+  }
+  render();
+  reckon();
+}
+
+// What it takes from here on: the pieces that are not there yet. Asked for again whenever the
+// stations or the frequency change.
+let asking = 0, cost = null;
+async function reckon() {
+  const f = open, mine = ++asking;
+  cost = null;
+  if (f && !f.out && f.state === "asks" && stations.includes(f.peer)) {
+    const answer = await ask("estimate", { to: f.peer, bytes: leftOf(f), piece: f.piece + HEAD });
+    if (mine !== asking) return;
+    cost = answer.error ? null : { say: lasting(answer.seconds) };
+    return render();
+  }
+  if (!f || !f.out || f.busy || f.state === "done" || (draft && (draft.wrong || !draft.data))) return render();
+  const before = $("to").value;
+  if (draft) $("to").replaceChildren(...stations.map((one) => new Option(one, one, false, one === before)));
+  const to = draft ? $("to").value : f.peer;
+  if (!stations.includes(to)) {
+    cost = { say: t("1. Connect with the station, in the bar above.") };
+    return render();
+  }
+  if (draft) { // the piece is chosen once, for the mode of now
+    for (const piece of PIECES) {
+      f.piece = piece;
+      const one = await ask("estimate", { to, bytes: piece + HEAD });
+      if (mine !== asking) return;
+      if (one.error || one.seconds <= 180) break;
+    }
+  }
+  const left = leftOf(f), answer = await ask("estimate", { to, bytes: left, piece: f.piece + HEAD });
+  if (mine !== asking) return;
+  if (answer.error) cost = { say: answer.error === "app_off" ? t("Turn the app on first.") : "" };
+  else {
+    cost = { ready: !answer.calling, say: answer.calling
+      ? lasting(answer.seconds) + " " + t("2. Press {station} above, choose another frequency and press QSY. Files are not sent on a calling frequency.", { station: to }) : lasting(answer.seconds) };
+  }
+  render();
+}
+
+const lasting = (n) => (n < 90 ? t("About {n} s on the air, without repeats.", { n }) : t("About {n} min on the air, without repeats.", { n: Math.round(n / 60) })
+  + (n > 300 ? " " + t("The radio rests for 1 min after every 5 min on the air.") : ""));
+
+// Bytes on the air for what is not there: each piece has its head.
+function leftOf(f) {
+  let left = 0;
+  for (let n = 0; n < count(f); n++) if (!f.there.includes(n)) left += Math.min(f.piece, f.sent - n * f.piece) + HEAD;
+  return Math.max(1, left);
+}
+
+// When it will be done, for a file that is under way. The sender asks what is left would take in
+// the mode of now, and corrects it by how much longer than that the last piece really took,
+// with repeats and answers; the receiver goes by the pieces alone. Nothing is foreseen before
+// the first piece. ``under``: the part of the next one that is there.
+async function foresee(f, under = 0) {
+  if (!f || !f.slower) return;
+  const left = Math.max(0, leftOf(f) - under * (f.piece + HEAD));
+  const answer = f.out ? await ask("estimate", { to: f.peer, bytes: Math.max(1, Math.round(left)), piece: f.piece + HEAD }) : { seconds: left };
+  f.until = answer.error ? 0 : Date.now() + answer.seconds * f.slower * 1000;
+  f.speed = answer.error ? 0 : Math.max(1, left) / (answer.seconds * f.slower) * 60; // bytes a minute, as it really goes
+  render();
+}
+
+// A piece came: how long it took against what it takes on the air, or against its bytes.
+async function paced(f, n) {
+  const took = (Date.now() - f.since) / 1000, bytes = Math.min(f.piece, f.sent - n * f.piece) + HEAD, known = f.since;
+  f.since = Date.now();
+  if (!known) return;
+  const answer = f.out ? await ask("estimate", { to: f.peer, bytes }) : { seconds: bytes };
+  if (!answer.error) f.slower = took / answer.seconds;
+  await foresee(f);
+}
+
+const ID = (id) => id.match(/../g).map((x) => parseInt(x, 16));
+
+async function say(f, letter, parts) {
+  const key = letter + "-" + f.id + "-" + random();
+  const answer = await ask("send", { to: f.peer, key, data: text([letter, f.id, ...parts].join(BETWEEN)) });
+  return answer.error ? null : key;
+}
+
+async function offer(f) {
+  f.busy = true;
+  f.state = "offered";
+  render();
+  f.asked = await say(f, "O", [f.name, f.size, f.sent, f.piece, f.crc, f.packed ? "z" : ""]);
+  if (!f.asked) return halt(f);
+  await keep(f);
+}
+
+// The other operator has accepted it, and says which pieces are there already.
+async function begin(f, there) {
+  f.there = there;
+  if (there.length === count(f)) return render(); // its check follows
+  f.state = "agree";
+  open = f;
+  view("show");
+  const answer = await ask("transfer", { to: f.peer, bytes: leftOf(f), piece: f.piece + HEAD });
+  if (!f.busy) return answer.error ? undefined : ask("end_transfer"); // it was stopped meanwhile
+  if (answer.error) return halt(f);
+  const data = await readData(f);
+  if (!data) return halt(f);
+  f.state = "sending";
+  f.since = Date.now();
+  f.keys = new Map();
+  f.data = data;
+  await more(f);
+}
+
+async function more(f) {
+  if (!f.busy || !f.keys) return;
+  const under = new Set(f.keys.values());
+  for (let n = 0; n < count(f) && f.keys.size < AHEAD; n++) {
+    if (f.there.includes(n) || under.has(n)) continue;
+    const key = "P-" + f.id + "-" + n + "-" + random();
+    f.keys.set(key, n);
+    under.add(n);
+    const piece = f.data.subarray(n * f.piece, (n + 1) * f.piece);
+    const answer = await ask("send", { to: f.peer, key, data: join([new Uint8Array([80, ...ID(f.id), n]), piece]) });
+    if (answer.error) return halt(f);
+  }
+  render();
+}
+
+async function became(key, state) {
+  const f = files.find((one) => one.busy && (one.asked === key || one.keys?.has(key)));
+  if (!f || ["queued", "sending"].includes(state)) return;
+  if (f.asked === key) {
+    if (state !== "accepted") halt(f);
+    return;
+  }
+  const n = f.keys.get(key);
+  f.keys.delete(key);
+  if (state === "accepted") { f.there.push(n); paced(f, n); }
+  if (state !== "accepted") return halt(f);
+  await keep(f);
+  if (f.there.length === count(f)) await ask("end_transfer");
+  else await more(f);
+  render();
+}
+
+// It stops here and may go on later. What is under way is withdrawn.
+async function halt(f) {
+  if (!f.busy) return;
+  const keys = [...(f.keys?.keys() || [])];
+  f.busy = false;
+  f.keys = f.asked = f.data = f.since = f.slower = f.until = f.speed = undefined;
+  if (f.state !== "done" && f.state !== "refused") f.state = "stopped";
+  for (const key of keys) await ask("cancel", { key });
+  if (keys.length) await ask("end_transfer");
+  await keep(f);
+  reckon();
+}
+
+// ---- Receiving. What came is checked like any input.
+function ranges(numbers) {
+  return [...numbers].sort((a, b) => a - b).join(",");
+}
+
+function numbers(value, all) {
+  const list = value ? value.split(",").map(Number) : [];
+  return list.every((n) => Number.isInteger(n) && n >= 0 && n < all) ? [...new Set(list)] : null;
+}
+
+function readOffer([id, name, size, sent, piece, crc, how, ...rest]) {
+  const number = (value, most) => (/^[0-9]{1,7}$/.test(value) && Number(value) >= 1 && Number(value) <= most ? Number(value) : null);
+  const f = { id, name: clean(name || ""), size: number(size, REAL), sent: number(sent, KEEP), piece: number(piece, PIECES[0]), crc, packed: how === "z" };
+  const good = /^[0-9a-f]{8}$/.test(id) && f.name && f.size && f.sent && f.piece && /^[0-9a-f]{8}$/.test(crc) && /^z?$/.test(how) && !rest.length
+    && count(f) <= 256 && (f.packed || f.size === f.sent);
+  return good ? f : null;
+}
+
+async function receive(m) {
+  try {
+    if (await take(m)) await ask("finished", { record: m.id });
+  } catch {
+    await ask("finished", { record: m.id }); // nothing that this app can read
+  }
+}
+
+// False: it could not be kept, and comes again when the app is opened next.
+async function take(m) {
+  if (m.data[0] === 80) return takePiece(m);
+  const [letter, ...parts] = new TextDecoder("utf-8", { fatal: true }).decode(m.data).split(BETWEEN);
+  if (letter === "O") {
+    const f = readOffer(parts), known = f && files.find((one) => !one.out && one.id === f.id && one.peer === m.from);
+    if (!f) return true;
+    if (!known) {
+      Object.assign(f, { out: false, peer: m.from, there: [], state: "asks", time: m.arrived || Math.floor(Date.now() / 1000), read: false });
+      if ((await keep(f)).error) return false;
+      files.unshift(f);
+    } else if (["sent", "piece", "crc"].some((key) => known[key] !== f[key])) {
+      return true; // another file with the same number
+    } else if (known.state !== "asks") {
+      if (known.state === "wrong") known.state = "coming"; // once more, from the beginning
+      await keep(known);
+      await reply(known); // it goes on, or it is here already
+    }
+    render();
+  } else if (letter === "A") {
+    const [id, answer, which] = parts, f = files.find((one) => one.out && one.id === id && one.peer === m.from);
+    if (!f) return true;
+    const there = numbers(which, count(f));
+    if (answer === "y" && there && f.busy && f.state === "offered") begin(f, there);
+    if (answer === "n") { f.state = "refused"; await halt(f); await keep(f); }
+    if (answer === "w") { f.there = []; await halt(f); await keep(f); } // it came wrong: from the beginning
+    if (answer === "d") { f.state = "done"; f.there = [...Array(count(f)).keys()]; await halt(f); await keep(f); await forgetData(f); }
+    render();
+  }
+  return true;
+}
+
+async function takePiece(m) {
+  const id = Array.from(m.data.subarray(1, 5), (b) => b.toString(16).padStart(2, "0")).join(""), n = m.data[5], data = m.data.slice(HEAD);
+  const f = files.find((one) => !one.out && one.id === id && one.peer === m.from);
+  if (!f || f.state !== "coming" || n >= count(f) || f.there.includes(n)) return true;
+  if (data.length !== Math.min(f.piece, f.sent - n * f.piece)) return true;
+  if ((await ask("keep", { name: "part-" + id + "-" + n, data })).error) {
+    $("trouble").textContent = t("There is no room for this file. Delete others first.");
+    return false;
+  }
+  f.there.push(n);
+  paced(f, n);
+  if (f.there.length === count(f)) await finish(f);
+  await keep(f);
+  render();
+  return true;
+}
+
+async function whole(f) {
+  const parts = [];
+  for (let n = 0; n < count(f); n++) {
+    const { data } = await ask("item", { name: "part-" + f.id + "-" + n });
+    if (!data) return null;
+    parts.push(data);
+  }
+  try {
+    const all = f.packed ? await through(new DecompressionStream("deflate"), join(parts), f.size) : join(parts);
+    return all.length === f.size && crc32(all) === f.crc ? all : null;
+  } catch {
+    return null;
+  }
+}
+
+async function finish(f) {
+  f.state = (await whole(f)) ? "here" : "wrong";
+  f.read = false;
+  if (f.state === "wrong") { // from the beginning, if it is offered again
+    for (const n of f.there) await ask("forget", { name: "part-" + f.id + "-" + n });
+    f.there = [];
+  }
+  await reply(f);
+}
+
+// What the other station is told: n, refused; d, it is here whole; w, it is not what was sent;
+// y and the pieces that are here.
+async function reply(f) {
+  if (f.state === "refused") await say(f, "A", ["n", ""]);
+  else if (f.state === "here") await say(f, "A", ["d", ""]);
+  else if (f.state === "wrong") await say(f, "A", ["w", ""]);
+  else await say(f, "A", ["y", ranges(f.there)]);
+}
+
+// ---- What is seen.
+const sizeText = (n) => (n < 1000 ? t("{n} bytes", { n }) : t("{n} KB", { n: n < 10000 ? (n / 1000).toFixed(1) : Math.round(n / 1000) }));
+
+function stateText(f) {
+  const far = { there: f.there.length, all: count(f), station: f.peer };
+  if (!f.out) {
+    return t({ asks: "{station} wants to send you this file.", coming: "Receiving: {there} of {all} pieces are here.",
+      here: "Received whole. Open it only if you trust who sent it.", wrong: "What came is not the file that was sent. Ask for it again.", refused: "You refused it." }[f.state], far);
+  }
+  if (f.state === "stopped" && !f.there.length) return t("Not sent.");
+  return t({ offered: "Waiting for the other operator to accept it.", agree: "Agree in the line above to start.", sending: "Sending: {there} of {all} pieces are there.",
+    stopped: "Stopped: {there} of {all} pieces are there. Send goes on from here.", refused: "The other operator refused it.", done: "It arrived whole." }[f.state] || "", far);
+}
+
+// How it goes: how well the other station is heard, and the real speed, repeats and answers in it.
+function conditions(f) {
+  const snr = heard.find((s) => s.callsign === f.peer)?.snr_db;
+  const kilobytes = f.speed / 1000;
+  return [Number.isFinite(snr) && "SNR " + Math.round(snr) + " dB", f.speed && t("about {n} KB a minute", { n: kilobytes < 10 ? kilobytes.toFixed(1) : Math.round(kilobytes) })]
+    .filter(Boolean).join(", ") + ".";
+}
+
+function view(name) {
+  for (const id of ["list", "show"]) $(id).hidden = id !== name;
+  if (name === "list") open = draft = null;
+  render();
+  scrollTo(0, 0);
+}
+
+const line = (tag, value, className) => Object.assign(document.createElement(tag), { textContent: value, className: className || "" });
+
+function render() {
+  $("none").hidden = files.length > 0;
+  $("files").replaceChildren(...files.map((f) => {
+    const button = document.createElement("button"), row = document.createElement("li");
+    button.type = "button";
+    button.append(line("span", f.name));
+    if (!f.out && !f.read) button.append(" ", line("span", t("New"), "new"));
+    button.append(line("span", t(f.out ? "To {station}" : "From {station}", { station: f.peer }) + ", " + sizeText(f.size) + ". " + stateText(f), "small"));
+    button.addEventListener("click", () => show(f));
+    row.append(button);
+    return row;
+  }));
+  if (!open) return;
+  const f = open, linked = stations.includes(f.peer);
+  $("name").textContent = f.name;
+  $("what").textContent = [!draft && t(f.out ? "To {station}" : "From {station}", { station: f.peer }), f.size
+    && (f.sent < f.size ? t("{size}, sent as {less}", { size: sizeText(f.size), less: sizeText(f.sent) }) : sizeText(f.size))].filter(Boolean).join(", ");
+  $("smaller").hidden = !draft || !PICTURE.test(draft.file.type);
+  $("towhom").hidden = !draft;
+  $("cost").textContent = draft && draft.wrong ? draft.wrong : cost ? cost.say : "";
+  if (f.until && ["sending", "coming"].includes(f.state) && linked) {
+    const until = Math.max(f.until, Date.now());
+    $("cost").textContent = t("About {n} min left, until {time}.", { n: Math.max(1, Math.round((until - Date.now()) / 60000)), time: new Date(until).toTimeString().slice(0, 5) })
+      + " " + conditions(f);
+  }
+  $("cost").className = draft && draft.wrong ? "small bad" : "small";
+  $("state").textContent = draft ? "" : stateText(f);
+  $("far").hidden = draft || !["sending", "stopped", "coming"].includes(f.state);
+  $("far").value = f.there.length / (count(f) || 1);
+  $("send").hidden = !f.out || f.busy || f.state === "done";
+  $("send").disabled = !cost || !cost.ready || (draft && (!draft.data || !!draft.wrong));
+  $("stop").hidden = !f.busy;
+  $("accept").hidden = $("refuse").hidden = f.out || f.state !== "asks";
+  const old = f.packed && !f.out && typeof DecompressionStream === "undefined";
+  if (old) $("cost").textContent = t("This browser is too old to unpack this file. Open the app in a newer one.");
+  $("refuse").disabled = !linked;
+  $("accept").disabled = !linked || old;
+  $("save").hidden = f.out || f.state !== "here";
+  $("delete").hidden = !!draft || !!f.busy;
+}
+
+function show(f) {
+  open = f;
+  draft = null;
+  $("delete").textContent = t("Delete");
+  view("show");
+  reckon();
+  if (!f.out && !f.read && f.state !== "asks") {
+    f.read = true;
+    keep(f);
+  }
+}
+
+// ---- The buttons.
+$("choose").addEventListener("click", () => $("file").click());
+$("file").addEventListener("change", () => {
+  const [file] = $("file").files;
+  $("file").value = ""; // the same file can be chosen again
+  if (!file) return;
+  open = { id: random(), out: true, name: clean(file.name), size: 0, sent: 0, there: [], piece: PIECES[0] };
+  draft = { file, f: open, data: null, wrong: "" };
+  $("reduce").checked = PICTURE.test(file.type) && file.size > PICTURE_BYTES;
+  $("to").replaceChildren();
+  view("show");
+  prepare();
+});
+$("reduce").addEventListener("change", prepare);
+$("to").addEventListener("change", reckon);
+$("send").addEventListener("click", async () => {
+  $("send").disabled = true;
+  const f = open;
+  if (draft) {
+    Object.assign(f, { peer: $("to").value, time: Math.floor(Date.now() / 1000), state: "stopped", read: true });
+    if (!await keepData(f, draft.data) || (await keep(f)).error) {
+      draft.wrong = t("There is no room for this file. Delete others first.");
+      return render();
+    }
+    files.unshift(f);
+    draft = null;
+  }
+  offer(f);
+});
+$("stop").addEventListener("click", () => halt(open));
+$("accept").addEventListener("click", async () => {
+  open.state = "coming";
+  open.read = true;
+  render();
+  await keep(open);
+  await reply(open);
+});
+$("refuse").addEventListener("click", async () => {
+  open.state = "refused";
+  open.read = true;
+  render();
+  await keep(open);
+  await reply(open);
+});
+$("save").addEventListener("click", async () => {
+  const f = open, data = await whole(f);
+  if (data) ask("file", { name: f.name, data });
+});
+$("delete").addEventListener("click", async () => {
+  if ($("delete").textContent !== t("Really delete")) {
+    $("delete").textContent = t("Really delete");
+    return;
+  }
+  await remove(open);
+  view("list");
+});
+$("back").addEventListener("click", () => view("list"));
+
+records = ask("start").then(async (s) => {
+  texts = TEXTS[s.language] || {};
+  document.documentElement.lang = TEXTS[s.language] ? s.language : "en";
+  for (const one of document.querySelectorAll("[data-t]")) one.textContent = t(one.textContent);
+  $("none").textContent = t("No files yet.");
+  stations = s.stations;
+  heard = s.heard;
+  await load();
+});
+</script>
+</body>
+</html>

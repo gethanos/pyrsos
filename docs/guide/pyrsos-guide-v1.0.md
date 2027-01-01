@@ -930,6 +930,7 @@ Rules for every task:
 | T7.29 | The help of the gateway's page by topics (decision 0174) | Every name that the help gives to a button, a switch or a list is on the page, in each language, in CI; in a browser it opens at the area in use, and works on a narrow screen |
 | T7.30 | A prefix and a suffix for the callsign, on the page (decision 0175) | The gateway starts anew with the chosen callsign in the same program, on the same emulated radio and sound card, in CI |
 | T7.31 | More that an app may ask for, and an app that uses it (decision 0176) | In a browser, between two stations: an app saves a file and calls a station only after the operator agrees |
+| T7.32 | File Transfer, and the transfer that an operator approves (decision 0177) | In a browser, between two stations: a file that was stopped goes on from the pieces that are there and arrives whole. In simulation: no transfer on a calling frequency |
 
 T7.12 and T7.17 to T7.21 need no radio and do not wait for T7.10 or T7.11. T7.13 to T7.16 come before T7.11, in
 their order: the registered profile has every mode a station has to listen for.

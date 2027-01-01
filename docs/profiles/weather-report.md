@@ -25,4 +25,6 @@ Example:
 {"mark":"9f1c2ab04d7e","temperature":21.5,"pressure":1013,"wind":null,"remark":"Clear sky"}
 ```
 
+**Where.** Not on a calling frequency: the implementation does not let its operator send there, if the gateway knows the frequency.
+
 **Implementation:** [`weather-report.html`](../../src/pyrsos/demo/weather-report.html), MIT licence.

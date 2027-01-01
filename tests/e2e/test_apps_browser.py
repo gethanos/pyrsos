@@ -3,6 +3,7 @@
 sends and receives, and one that tries to get out of its box."""
 
 import json
+import random
 import re
 import socket
 import threading
@@ -156,7 +157,7 @@ def test_two_stations_use_an_app(demo: Any) -> None:
         b.locator("#applist li", has_text="1.1 · QK1A").wait_for(timeout=10_000)
         b.click("#applist button:has-text('Remove')")
         b.click("#appno")
-        assert b.locator("#applist li").count() == 2
+        assert b.locator("#applist li").count() == 4  # Notes, and the three of the gateway
         b.click("#applist button:has-text('Remove')")
         b.click("#appyes")
         b.locator("#applist li", has_text="Notes").wait_for(state="detached")
@@ -204,6 +205,19 @@ def test_the_demo_has_a_weather_report(demo: Any) -> None:
         a.locator("#applink.up", has_text="DEMO2").wait_for(timeout=60_000)
         app.locator("#to option").wait_for(state="attached", timeout=10_000)
         assert app.locator("#to").is_hidden()  # one station: nothing to choose
+        # Nothing is sent on a calling frequency. The gateway of the demo knows none.
+        app.locator("#note", has_text="If this is a calling frequency").wait_for(timeout=10_000)
+        frame = next(f for f in a.frames if "/apps/" in f.url)
+        frame.evaluate("""async () => {
+          const real = ask;
+          ask = async (what, more) => (what === "estimate" ? { calling: true } : real(what, more));
+          await look();
+          ask = real;
+        }""")
+        assert app.locator("#send").is_disabled()
+        assert "Press DEMO2 above" in app.locator("#note").inner_text()
+        frame.evaluate("look()")
+        app.locator("#send:enabled").wait_for(timeout=10_000)
         app.locator("#send").click()
         assert app.locator("#reports li").count() == 0  # it asks for the temperature
         app.locator("#temperature").fill("21.5")
@@ -304,6 +318,16 @@ def test_four_in_a_row_is_played_between_two_stations(demo: Any) -> None:
         there.locator("#turn", has_text="DEMO1 won.").wait_for(timeout=60_000)
         assert here.locator("#turn").inner_text() == "You won!"
         assert there.locator("#board .four").count() == 4
+
+        # It is not played on a calling frequency.
+        frame = next(f for f in a.frames if "/apps/" in f.url)
+        here.locator("#new:enabled").click()
+        here.locator("#state", has_text="If this is a calling frequency").wait_for(timeout=10_000)
+        frame.evaluate("calling = true; show()")
+        here.locator("#state", has_text="not played on a calling frequency").wait_for()
+        assert here.locator(".column:enabled").count() == 0
+        frame.evaluate("look()")
+        here.locator(".column:enabled").first.wait_for()
 
         # What comes is checked, and a record that comes twice or late changes nothing.
         frame = next(f for f in b.frames if "/apps/" in f.url)
@@ -473,10 +497,8 @@ def test_forms_go_between_two_stations(demo: Any) -> None:
         for page, at in ((a, port), (b, port + 1)):
             page.on("pageerror", lambda e: errors.append(str(e)))
             sign_in(page, at)
-            add_app(page, Path(__file__).parents[2] / "apps/forms.html")
-            row = page.locator("#applist li", has_text="Forms")
-            row.wait_for(timeout=10_000)
-            row.locator("input").check()
+            page.click("#appstab")
+            row = page.locator("#applist li", has_text="Forms")  # it comes with the gateway
             row.locator("input:checked").wait_for(timeout=10_000)
             row.get_by_role("button", name="Open").click()
         here, there = (page.frame_locator("#appframe iframe") for page in (a, b))
@@ -627,5 +649,91 @@ def test_forms_go_between_two_stations(demo: Any) -> None:
         )
         read = "async (input) => await input.files[0].text()"
         assert chosen.evaluate(read) == "from the computer"
+        browser.close()
+    assert errors == []
+
+
+@pytest.mark.timeout(700)
+def test_a_file_goes_between_two_stations(demo: Any) -> None:
+    """In pieces, in a transfer that the operator approves (decision 0177); stopped, it goes on
+    from the pieces that are there."""
+    port, _ = demo
+    errors: list[str] = []
+    sent = random.Random(7).randbytes(2_400)
+    checks = (APPS / "files.js").read_text(encoding="utf-8")
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a, b = browser.new_page(), browser.new_page()
+        for page, at in ((a, port), (b, port + 1)):
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            sign_in(page, at)
+            page.click("#appstab")
+            row = page.locator("#applist li", has_text="File Transfer")  # it comes with the gateway
+            row.locator("input:checked").wait_for(timeout=10_000)
+            row.get_by_role("button", name="Open").click()
+        here, there = (page.frame_locator("#appframe iframe") for page in (a, b))
+        here.locator("#none", has_text="No files yet.").wait_for(timeout=10_000)
+        frame = next(f for f in a.frames if "/apps/" in f.url)
+        frame.evaluate("PIECES.splice(0, 2, 494)")  # short ones: the demo is as slow as HF
+        file = {"name": "a\u202eb.bin", "mimeType": "application/octet-stream", "buffer": sent}
+        here.locator("#file").set_input_files(file)
+        here.locator("#cost", has_text="1. Connect with the station").wait_for(timeout=10_000)
+        assert here.locator("#name").inner_text() == "a_b.bin"
+        a.click("#applink")
+        a.fill("#appconnectpeer", "demo2")
+        a.click("#appconnectform button")
+        a.locator("#applink.up", has_text="DEMO2").wait_for(timeout=90_000)
+
+        # On a calling frequency there is no Send. The demo has no radio, so the gateway is asked.
+        frame = next(f for f in a.frames if "/apps/" in f.url)
+        here.locator("#send:enabled").wait_for(timeout=10_000)
+        frame.evaluate(checks)
+        frame.evaluate("onACallingFrequency()")
+        assert "2. Press DEMO2 above" in here.locator("#cost").inner_text()
+        assert here.locator("#send").is_disabled()
+        frame.evaluate("reckon()")
+        here.locator("#cost", has_text="on the air, without repeats").wait_for()
+        here.locator("#send:enabled").click()
+
+        there.locator("#files button", has_text="a_b.bin").click(timeout=90_000)
+        assert "DEMO1 wants to send you this file." in there.locator("#state").inner_text()
+        there.locator("#accept:enabled").click()
+        asked = a.locator("#appasktext", has_text="File Transfer asks to transmit for about")
+        asked.wait_for(timeout=90_000)
+        assert "does not know the frequency" in asked.inner_text()
+        a.click("#appaskyes")
+        here.locator("#state", has_text="1 of 5 pieces are there").wait_for(timeout=180_000)
+        left = re.compile(r"About \d+ min left, until \d\d:\d\d\. SNR -?\d+ dB, about \d")
+        here.locator("#cost", has_text=left).wait_for(timeout=30_000)
+        here.locator("#stop").click()
+        here.locator("#state", has_text="Send goes on from here").wait_for(timeout=10_000)
+
+        # Both apps were closed: it goes on from there, and nobody accepts it again.
+        for page in (a, b):
+            page.click("#appclose")
+            row = page.locator("#applist li", has_text="File Transfer")
+            row.get_by_role("button", name="Open").click()
+        here.locator("#files button", has_text="a_b.bin").click(timeout=10_000)
+        here.locator("#send:enabled").click(timeout=10_000)
+        a.click("#appaskyes", timeout=90_000)
+        there.locator("#files button", has_text="Receiving").click(timeout=90_000)
+        there.locator("#cost", has_text=left).wait_for(timeout=180_000)
+        here.locator("#state", has_text="It arrived whole.").wait_for(timeout=240_000)
+        there.locator("#back").click()
+        there.locator("#files button", has_text="Received whole.").click(timeout=10_000)
+        there.locator("#save").click()
+        with b.expect_download() as download:
+            b.click("#appaskyes")
+        assert download.value.suggested_filename == "a_b.bin"
+        assert Path(download.value.path()).read_bytes() == sent
+        there.locator("#delete").click()
+        there.locator("#delete", has_text="Really delete").click()
+        there.locator("#none").wait_for()
+        frame = next(f for f in b.frames if "/apps/" in f.url)
+        assert frame.evaluate("ask('items').then((m) => m.items.length)") == 0
+
+        # What comes is checked; text and pictures are made smaller.
+        frame.evaluate(checks)
+        assert frame.evaluate("checkWhatComes()") == []
         browser.close()
     assert errors == []

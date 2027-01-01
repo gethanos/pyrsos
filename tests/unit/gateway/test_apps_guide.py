@@ -45,10 +45,11 @@ def test_every_error_is_named() -> None:
     page |= set(re.findall(r'Error\("([a-z]+)"\)', PAGE))
     source = Path(apps.__file__).read_text(encoding="utf-8")
     of_sending = set[str]()
-    for method in ("send", "cancel", "estimate", "keep_item"):
+    for method in ("send", "cancel", "estimate", "keep_item", "approve"):
         service = source.split(f"def {method}(", 1)[1].split("\n    def ", 1)[0]
         of_sending |= set(re.findall(r'AppRefused\("([a-z_]+)"\)', service))
-    of_sending.discard("item_name")  # the page answers not_understood before it asks
+    # The page answers not_understood before it asks, or asks the operator for the frequency.
+    of_sending -= {"item_name", "frequency_not_known"}
     errors = named("## Errors")
     assert of_sending <= errors
     assert {e for e in page if e in errors} >= {"not_started", "not_understood", "record_size"}
@@ -58,6 +59,8 @@ def test_every_error_is_named() -> None:
 def test_every_reason_is_named() -> None:
     source = Path(apps.__file__).read_text(encoding="utf-8")
     reasons = set(re.findall(r'"not_sent", "([a-z_]+)"', source))
+    reasons |= set(re.findall(r'"([a-z_]+)" if waiting.transfer else "airtime"', source))
+    reasons.add("airtime")
     reasons |= {"status_1", "status_2", "status_3", "no_answer"}
     assert reasons == named("has a `reason`")
 
@@ -70,6 +73,9 @@ def test_the_limits_are_the_ones_of_the_code() -> None:
     assert "1,000 items and 2,000,000 bytes" in GUIDE
     assert (APP_ITEMS, APP_ITEMS_BYTES) == (1_000, 2_000_000)
     assert "for 30 seconds" in GUIDE and "AGAIN_MS = 30_000" in PAGE
+    assert "at most 250,000 bytes" in GUIDE and apps.TRANSFER_MAX == 250_000
+    assert "After 5 minutes of transmitting the radio rests for 1" in GUIDE
+    assert (apps.WORK_MS, apps.REST_MS, apps.MARGIN) == (5 * 60_000, 60_000, 1.5)
     assert "at most 1 MB" in GUIDE and FILE_MAX == 1024 * 1024
     assert "at most 60 characters each" in GUIDE and NAME_MAX == 60
     assert "for 5 minutes in any 60" in GUIDE

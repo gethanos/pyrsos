@@ -12,8 +12,8 @@ from fastapi.testclient import TestClient
 from pyrsos.demo.__main__ import CALLS, WARM_UP_MS, build, main
 from pyrsos.gateway.api.app import create_app
 from pyrsos.gateway.appfile import read_app
+from pyrsos.gateway.stationapps import station_apps
 
-MAP = Path(str(resources.files("pyrsos.gateway.stationapps").joinpath("station-map.html")))
 EXAMPLE = Path(str(resources.files("pyrsos.demo").joinpath("weather-report.html")))
 
 
@@ -191,7 +191,7 @@ def test_the_example_app_is_there_from_the_start_until_it_is_removed(
         return found
 
     release = read_app(EXAMPLE.read_bytes()).release
-    others = [("Station map", read_app(MAP.read_bytes()).release, True)]
+    others = [(a.name, a.release, True) for a in station_apps()]
     here = [("Weather report", release, True), *others]
     assert apps() == [here, here]
     _, (a, b) = build(tmp_path, seed=1, loss=0.0)

@@ -31,4 +31,12 @@ CALLING = (
     Calling("10 m", 28_303_000),
 )
 
-__all__ = ["CALLING", "Calling"]
+APART_HZ = 3_000  # of dials: closer than this, one signal reaches into the other
+
+
+def on_calling(dial_hz: int) -> bool:
+    """Whether a signal at ``dial_hz`` is on a calling frequency, or reaches into it."""
+    return any(abs(dial_hz - c.frequency_hz) < APART_HZ for c in CALLING)
+
+
+__all__ = ["APART_HZ", "CALLING", "Calling", "on_calling"]

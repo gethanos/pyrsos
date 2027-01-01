@@ -7,11 +7,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Forms</title>
+<title>EmComm Forms</title>
 <script type="application/json" id="pyrsos-app">
 {
-  "name": "Forms",
-  "release": "0.1",
+  "name": "EmComm Forms",
+  "release": "0.2",
   "author": "SV1TEU",
   "licence": "AGPL-3.0-or-later",
   "profile": "0x0102",
@@ -64,7 +64,7 @@
 </head>
 <body>
 <section id="list">
-  <h1 data-t>Forms</h1>
+  <h1 data-t>EmComm Forms</h1>
   <div class="row" id="kinds"></div>
   <p class="small bad" id="trouble" role="alert"></p>
   <ul id="forms"></ul>
@@ -106,7 +106,7 @@
 const $ = (id) => document.getElementById(id);
 
 const TEXTS = { el: {
-  "Forms": "Έντυπα", "To the station": "Προς τον σταθμό", "Send": "Αποστολή", "Connect": "Σύνδεση", "Back": "Πίσω",
+  "EmComm Forms": "EmComm Forms", "To the station": "Προς τον σταθμό", "Send": "Αποστολή", "Connect": "Σύνδεση", "Back": "Πίσω",
   "Send again": "Επαναποστολή", "Cancel sending": "Ακύρωση αποστολής", "Use as a new form": "Χρήση ως νέο έντυπο",
   "Save as a file": "Αποθήκευση σε αρχείο", "Delete": "Διαγραφή", "Really delete": "Οριστική διαγραφή",
   "No forms yet. Choose one above and fill it in.": "Δεν υπάρχουν ακόμη έντυπα. Επιλέξτε ένα από τα παραπάνω και συμπληρώστε το.",
@@ -132,6 +132,7 @@ const TEXTS = { el: {
   "About {n} s on the air, if nothing is repeated.": "Περίπου {n} δευτερόλεπτα εκπομπής, χωρίς επαναμεταδόσεις.",
   "About {n} s on the air. The app has less time left, so it will wait.": "Περίπου {n} δευτερόλεπτα εκπομπής. Ο διαθέσιμος χρόνος εκπομπής της εφαρμογής δεν επαρκεί. Η αποστολή θα περιμένει.",
   "This is too long: {n} of at most 4,000 bytes. Shorten the text.": "Το έντυπο υπερβαίνει το όριο μεγέθους: {n} byte, με όριο τα 4.000. Συντομεύστε το κείμενο.",
+  "Consider a QSY first: press {station} above.": "Σκεφτείτε να κάνετε πρώτα QSY: πατήστε το {station} στην επάνω γραμμή.",
   "Turn the app on first.": "Ενεργοποιήστε πρώτα την εφαρμογή.",
   "There is no room for more forms. Delete some that you do not need.": "Δεν υπάρχει διαθέσιμος χώρος για άλλα έντυπα. Διαγράψτε όσα δεν χρειάζεστε.",
   "The gateway did not keep this. Try again.": "Το Gateway δεν αποθήκευσε το έντυπο. Δοκιμάστε ξανά.",
@@ -207,6 +208,7 @@ addEventListener("message", (event) => {
     if (resolve) resolve(m);
   }
   if (m.tell === "stations") { stations = m.stations; reckon(); renderShow(); }
+  if (m.tell === "radio") reckon();
   if (m.tell === "heard") { heard = m.heard; renderKnown(); }
   if (m.tell === "record") receive(m);
   if (m.tell === "result") became(m.key, m.state, m.reason);
@@ -454,7 +456,8 @@ function reckon() {
     const mine = asking, answer = await ask("estimate", { to, bytes: size });
     if (mine !== asking) return;
     $("cost").textContent = answer.error === "app_off" ? t("Turn the app on first.") : answer.error ? ""
-      : t(answer.fits ? "About {n} s on the air, if nothing is repeated." : "About {n} s on the air. The app has less time left, so it will wait.", { n: answer.seconds });
+      : t(answer.fits ? "About {n} s on the air, if nothing is repeated." : "About {n} s on the air. The app has less time left, so it will wait.", { n: answer.seconds })
+        + (answer.calling && answer.seconds > 60 ? " " + t("Consider a QSY first: press {station} above.", { station: to }) : "");
   }, 300);
 }
 

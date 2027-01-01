@@ -246,6 +246,7 @@ def _assembled(
             raise StartupError(f"cannot start the modem: {e}") from e
         im = ImService(modem.runtime, started.store, started.config.im_max_text)
         apps = Apps(modem.runtime, started.store)
+        apps.place_hz = lambda: station.place_hz
         apps.bring(station_apps())
         modem.port.on_link = events.link_metrics
         modem.port.on_metrics = events.adapter_metrics

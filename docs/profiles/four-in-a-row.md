@@ -26,4 +26,6 @@ the receiver did. A receiver accepts each record and ignores what is in it, unle
 3. **Another number:** it is a new game, which takes the place of the one under way. If both stations began at once, so that each has one move of its own and gets
    one of the other, the game with the smaller number counts, compared as text.
 
+**Where.** Not on a calling frequency, since a game goes on for long: the implementation does not let its operator play there, if the gateway knows the frequency.
+
 **Implementation:** [`four-in-a-row.html`](../../apps/four-in-a-row.html), AGPL-3.0-or-later.

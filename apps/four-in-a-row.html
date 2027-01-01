@@ -10,7 +10,7 @@
 <script type="application/json" id="pyrsos-app">
 {
   "name": "Four in a row",
-  "release": "0.2",
+  "release": "0.3",
   "author": "SV1TEU",
   "licence": "AGPL-3.0-or-later",
   "profile": "0x0101",
@@ -77,6 +77,8 @@ const TEXTS = { el: {
   "Against": "Με αντίπαλο", "New game": "Νέο παιχνίδι", "Send the move again": "Ξαναστείλτε την κίνηση",
   "You": "Εσείς", "Column {n}": "Στήλη {n}",
   "No session is open. Press Connect above and choose a station.": "Δεν υπάρχει ανοιχτή σύνδεση. Πατήστε Σύνδεση πιο πάνω και επιλέξτε σταθμό.",
+  "A game is not played on a calling frequency. Press {station} above, choose another frequency and press QSY.": "Το παιχνίδι δεν παίζεται σε συχνότητα κλήσης. Πατήστε το {station} στην επάνω γραμμή, επιλέξτε άλλη συχνότητα και πατήστε QSY.",
+  "If this is a calling frequency, first press {station} above, choose another frequency and press QSY.": "Αν αυτή είναι συχνότητα κλήσης, πατήστε πρώτα το {station} στην επάνω γραμμή, επιλέξτε άλλη συχνότητα και πατήστε QSY.",
   "Press a column to begin.": "Πατήστε μια στήλη για να ξεκινήσετε.",
   "Your turn.": "Παίζετε εσείς.", "{station} plays.": "Παίζει ο {station}.",
   "You won!": "Κερδίσατε!", "{station} won.": "Κέρδισε ο {station}.", "A draw.": "Ισοπαλία.",
@@ -107,7 +109,8 @@ addEventListener("message", (event) => {
     waiting.delete(m.answer);
     if (resolve) resolve(m);
   }
-  if (m.tell === "stations") { stations = m.stations; show(); }
+  if (m.tell === "stations") { stations = m.stations; show(); look(); }
+  if (m.tell === "radio") look();
   if (m.tell === "record") receive(m);
   if (m.tell === "result") { states.set(m.key, m.state); show(); }
 });
@@ -133,6 +136,15 @@ function play(moves) {
 
 // ---- The games, one with each station: { id, moves, first: did I begin, key, before }.
 let games = {}, stations = [], peer = "", me = "", told = "";
+// Whether the station is on a calling frequency: the gateway knows, or null. One of release 0.5.0
+// does not say.
+let calling = null;
+async function look() {
+  if (!stations.length) return;
+  const answer = await ask("estimate", { to: stations.includes(peer) ? peer : stations[0], bytes: 50 });
+  calling = answer.calling ?? null;
+  show();
+}
 const states = new Map(); // the key of a move that was sent -> what became of it
 const save = () => ask("save", { settings: JSON.stringify(games) });
 const myTurn = (g) => (g.moves.length % 2 === 0) === g.first && !play(g.moves).over;
@@ -164,14 +176,16 @@ function show() {
   const failed = FAILED.includes(state);
   $("state").textContent = state ? t(STATES[state] || state)
     : peer && !linked && !game.over ? t("Not connected with {station}: connect above to go on.", { station: peer }) : told;
-  $("state").className = failed ? "bad" : "";
+  if (linked && !game.over && calling) $("state").textContent = t("A game is not played on a calling frequency. Press {station} above, choose another frequency and press QSY.", { station: peer });
+  else if (linked && calling === null && !g.moves) $("state").textContent = t("If this is a calling frequency, first press {station} above, choose another frequency and press QSY.", { station: peer });
+  $("state").className = failed || (linked && calling) ? "bad" : "";
   $("again").hidden = !failed;
-  $("again").disabled = $("new").disabled = !linked;
+  $("again").disabled = $("new").disabled = !linked || calling === true;
   const four = new Set((game.four || []).map((c) => c.join(",")));
   const lastColumn = g.moves.at(-1), last = lastColumn && lastColumn + "," + (game.heights[lastColumn] - 1);
   $("board").className = four.size ? "won" : "";
   $("board").querySelectorAll(".column").forEach((button, column) => {
-    button.disabled = !linked || !mine || game.heights[column] >= ROWS;
+    button.disabled = !linked || calling || !mine || game.heights[column] >= ROWS;
     [...button.children].forEach((cell, i) => {
       const at = column + "," + (ROWS - 1 - i), who = game.cells.get(at);
       cell.className = ["cell", who !== undefined && ((who === 0) === g.first ? "mine" : "theirs"),
@@ -250,6 +264,7 @@ ask("start").then((s) => {
   for (const one of s.sent) states.set(one.key, one.state);
   peer = stations.find((one) => games[one]?.moves && myTurn(games[one])) || stations[0] || "";
   show();
+  look();
 });
 </script>
 </body>
