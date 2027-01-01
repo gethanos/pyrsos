@@ -421,6 +421,51 @@
       "frame_hex": "0131003A7C51E200070100010002000BCE9ACEB1CEBBCEB7CF83CF80CEADCF81CEB120CEB1CF80CF8C20CE91CEB8CEAECEBDCEB18C0C8264"
     },
     {
+      "id": "V-RECORD-PACKED-SINGLE-001",
+      "description": "Channel 1 record 2, packed: 'QTH ATHENS QTH ATHENS QTH ATHENS 73 73 73'",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "initiator_to_responder",
+      "fields": {
+        "type": "RECORD_SINGLE",
+        "flags": {
+          "dir": 0,
+          "poll": 1,
+          "packed": 1
+        },
+        "sequence": 9,
+        "channel": 1,
+        "record_id": 2,
+        "record_hex": "0B0CF150700CF170F50B5608C4CA3437862000",
+        "unpacked_hex": "51544820415448454E532051544820415448454E532051544820415448454E53203733203733203733"
+      },
+      "payload_hex": "0100020B0CF150700CF170F50B5608C4CA3437862000",
+      "frame_hex": "0130063A7C51E200090100020B0CF150700CF170F50B5608C4CA343786200011ECAE76"
+    },
+    {
+      "id": "V-RECORD-PACKED-FRAGMENT-001",
+      "description": "Channel 1 record 3 fragment 1 of 2 of a packed record",
+      "envelope": "session",
+      "session_id": "3A7C51E2",
+      "direction": "initiator_to_responder",
+      "fields": {
+        "type": "RECORD_FRAGMENT",
+        "flags": {
+          "dir": 0,
+          "poll": 0,
+          "packed": 1
+        },
+        "sequence": 10,
+        "channel": 1,
+        "record_id": 3,
+        "index": 1,
+        "count": 2,
+        "fragment_hex": "0B5608C4CA3437862000"
+      },
+      "payload_hex": "010003000100020B5608C4CA3437862000",
+      "frame_hex": "0131043A7C51E2000A010003000100020B5608C4CA3437862000A827EEA3"
+    },
+    {
       "id": "V-RECORD-ACK-ACCEPTED-001",
       "description": "Credit 64; channel 1 record 0 ACCEPTED",
       "envelope": "session",
@@ -736,8 +781,15 @@
     },
     {
       "id": "X-FLAG-001",
-      "description": "Probe with reserved flag bit 2 set",
+      "description": "Probe with flag bit 2 set, which is for record data only",
       "frame_hex": "0120063A7C51E20001000500000000000030B5837A",
+      "expected": "discard",
+      "spec_rule": "5.3, 5.4 step 5"
+    },
+    {
+      "id": "X-FLAG-002",
+      "description": "Record with reserved flag bit 3 set",
+      "frame_hex": "0130083A7C51E2000101000078CEDCEE84",
       "expected": "discard",
       "spec_rule": "5.3, 5.4 step 5"
     },

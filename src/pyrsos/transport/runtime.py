@@ -552,7 +552,7 @@ class StationRuntime:
         self._channel_listeners: list[Callable[[ChannelChange], None]] = []
         self._station_listeners: list[Callable[[str, str, bool], None]] = []
         self._beacon_listeners: list[Callable[[], None]] = []
-        self._air_listeners: list[Callable[[ProfileRef, int], None]] = []
+        self._air_listeners: list[Callable[[int | None, ProfileRef, int], None]] = []
         self._progress_listeners: list[Callable[[RecordProgress], None]] = []
         self._held: set[ProfileRef] = set()  # applications whose data does not go out now
         self._rx_measure: tuple[float | None, int | None, int | None] | None = None
@@ -583,7 +583,8 @@ class StationRuntime:
         self._first: int | None = None  # the call the operator sends himself, by its session
         self._transmitting = False
         self._in_flight: tuple[Frame, ...] = ()  # handed to the radio, not yet completed
-        self._shares: dict[ProfileRef, float] = {}  # of that burst, by application
+        # Of that burst, by session and application.
+        self._shares: dict[tuple[int | None, ProfileRef], float] = {}
         self._retry_scheduled = False
         self._floor_until = 0  # station clock: the peer has the floor until then
         self._access = ChannelAccess(sensing=port.channel_sensing)
@@ -957,6 +958,9 @@ class StationRuntime:
             return  # step 6: unknown Session ID (A05)
         if h.dir_responder is session.responder:
             return  # step 6: our own direction
+        taken = session.records_machine is not None and session.records_machine.config.packs
+        if h.packed and not taken:
+            return  # step 5: a flag that is reserved in this session (spec 5.6)
         verdict = session.window.check(h.sequence)
         if verdict is Verdict.STALE:
             return
@@ -1546,6 +1550,7 @@ class StationRuntime:
                 frames_per_burst=self.cfg.frames_per_burst,
                 ack_initial_ms=self.cfg.ack_initial_ms,
                 fragment_max=self.cfg.fragment_max,
+                packs=bool(state.accept.capabilities & Capability.PACKED_RECORDS),
             )
         )
         session.records_machine, session.records = sender, sender.initial()
@@ -1952,9 +1957,9 @@ class StationRuntime:
                 self._not_sent(frame, None)
                 self._drain()
         # Before the next burst, and after the machines know what was on the air.
-        for app, share in self._shares.items():
+        for (key, app), share in self._shares.items():
             for listener in self._air_listeners:
-                listener(app, round(share * air_ms))
+                listener(key, app, round(share * air_ms))
         self._burst_over()
 
     def not_keyed(self, reason: str, retry_at: int | None = None) -> None:
@@ -2201,10 +2206,10 @@ class StationRuntime:
 
     def _shared_by(
         self, frames: tuple[Frame, ...], data: tuple[bytes, ...]
-    ) -> dict[ProfileRef, float]:
-        """What part of a burst each application has, by its bytes: its data, and what
-        withdraws it."""
-        shares: dict[ProfileRef, float] = {}
+    ) -> dict[tuple[int | None, ProfileRef], float]:
+        """What part of a burst each application has in each session, by its bytes: its data,
+        and what withdraws it."""
+        shares: dict[tuple[int | None, ProfileRef], float] = {}
         whole = sum(map(len, data))
         for frame, raw in zip(frames, data, strict=True):
             if not isinstance(frame.header, SessionHeader):
@@ -2215,12 +2220,12 @@ class StationRuntime:
             if isinstance(frame.body, RecordCancel):
                 app = self._application(key, frame.body.channel)
             if app is not None:
-                shares[app] = shares.get(app, 0.0) + len(raw) / whole
+                shares[key, app] = shares.get((key, app), 0.0) + len(raw) / whole
         return shares
 
-    def on_air(self, listener: Callable[[ProfileRef, int], None]) -> None:
-        """``listener`` hears for how many milliseconds of each burst an application had
-        the radio, repeats included, also when the burst failed."""
+    def on_air(self, listener: Callable[[int | None, ProfileRef, int], None]) -> None:
+        """``listener`` hears in which session an application had the radio, and for how many
+        milliseconds of each burst, repeats included, also when the burst failed."""
         self._air_listeners.append(listener)
 
     def on_progress(self, listener: Callable[[RecordProgress], None]) -> None:

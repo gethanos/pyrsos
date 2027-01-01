@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Record sender: spec 7.2, 7.4, 7.6, A.4 and decision 0033 (T4.1)."""
 
+import random
 from dataclasses import replace
 
 import pytest
@@ -15,6 +16,7 @@ from pyrsos.codec.frames import (
     RecordAck,
     RecordSingle,
 )
+from pyrsos.codec.packing import unpacked
 from pyrsos.codec.registry import FrameType
 from pyrsos.state import (
     CancelTimer,
@@ -684,3 +686,43 @@ def test_the_answer_to_a_cancel_is_no_round_trip_sample() -> None:
     cancelled = TX.step(state, CancelRecord(1, 0), 50_000).state  # no ACK yet
     answered = TX.step(cancelled, ack(AckAccepted(1, 0)), 52_000).state
     assert answered.rtt.srtt is None  # 51 s from the data to the cancel's answer is not an RTT
+
+
+# ------------------------------------------------------------ packed records
+
+
+def test_a_record_goes_packed_only_where_that_helps_and_is_taken() -> None:
+    packs = RecordSender(replace(CFG, packs=True))
+    long, short = b"power out, water on. " * 40, b"73"
+
+    def sent(machine: RecordSender, data: bytes) -> list[Frame]:
+        return frames(machine.step(machine.initial(), SendRecord(1, data), 0))
+
+    (one,) = sent(packs, long)  # the whole record fits in one frame now
+    assert isinstance(one.header, SessionHeader) and one.header.packed
+    assert isinstance(one.body, RecordSingle) and unpacked(one.body.record, 4_096) == long
+    (plain,) = sent(packs, short)
+    assert isinstance(plain.header, SessionHeader) and not plain.header.packed
+    assert isinstance(plain.body, RecordSingle) and plain.body.record == short
+    assert len(sent(TX, long)) == 4  # a station that does not take them
+    assert all(isinstance(f.header, SessionHeader) and not f.header.packed for f in sent(TX, long))
+
+
+def test_what_is_sent_again_says_that_it_is_packed_too() -> None:
+    packs = RecordSender(replace(CFG, packs=True))
+    data = random.Random(3).randbytes(700) + bytes(400)
+    step = packs.step(packs.initial(), SendRecord(1, data), 0)
+    first = frames(step)
+    assert len(first) > 1
+    state = step.state
+    for f in first:
+        state = packs.step(state, FrameSent(f), 0).state
+    again = frames(packs.step(state, TimerFired("ack:1:0", 60_000), 60_000))
+    assert len(again) == len(first)
+    assert all(isinstance(f.header, SessionHeader) and f.header.packed for f in again)
+
+
+def test_the_longest_record_is_measured_before_it_is_packed() -> None:
+    packs = RecordSender(replace(CFG, packs=True))
+    step = packs.step(packs.initial(), SendRecord(1, bytes(4_097)), 0)
+    assert step.actions == (RecordRefused(1, "size"),)

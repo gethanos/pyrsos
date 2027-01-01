@@ -210,7 +210,12 @@ def session_expectation(vector: dict[str, Any]) -> tuple["SessionHeader", object
     ftype = FrameType[f["type"]]
     flags = f["flags"]
     header = SessionHeader(
-        ftype, int(vector["session_id"], 16), f["sequence"], bool(flags["dir"]), bool(flags["poll"])
+        ftype,
+        int(vector["session_id"], 16),
+        f["sequence"],
+        bool(flags["dir"]),
+        bool(flags["poll"]),
+        bool(flags.get("packed", 0)),
     )
     simple: dict[FrameType, tuple[type, tuple[str, ...]]] = {
         FrameType.LINK_PROBE: (LinkProbe, ("probe_id", "transition_id", "utc")),

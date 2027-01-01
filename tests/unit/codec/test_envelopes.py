@@ -30,6 +30,7 @@ ENVELOPE_REJECTS = {
     "X-TYPE-001": "5.4/4",
     "X-TYPE-ENVELOPE-001": "5.4/4",
     "X-FLAG-001": "5.4/5",
+    "X-FLAG-002": "5.4/5",
     "X-FLAG-DISC-001": "5.4/5",
     "X-SHORT-001": "5.4/1",
     "X-CALLSIGN-LOWER-001": "4.1",
@@ -67,6 +68,7 @@ def expected_header(v: dict[str, Any]) -> Header:
         f["sequence"],
         dir_responder=bool(f["flags"]["dir"]),
         poll=bool(f["flags"]["poll"]),
+        packed=bool(f["flags"].get("packed", 0)),
     )
 
 
@@ -171,6 +173,18 @@ def test_every_reserved_flag_bit_is_rejected() -> None:
         assert rule_of(resealed(beacon, at2=1 << bit)) == "5.4/5"
     for bit in range(2, 8):
         assert rule_of(resealed(probe, at2=1 << bit)) == "5.4/5"
+    record = frame(by_id("V-RECORD-SINGLE-IM-001"))
+    for bit in range(3, 8):
+        assert rule_of(resealed(record, at2=1 << bit)) == "5.4/5"
+
+
+def test_only_record_data_may_be_packed() -> None:
+    for name in ("V-RECORD-SINGLE-IM-001", "V-RECORD-FRAGMENT-001"):
+        raw = decode_envelope(resealed(frame(by_id(name)), at2=0x04), CTX)
+        assert isinstance(raw.header, SessionHeader) and raw.header.packed
+        assert encode_envelope(raw.header, bytes(raw.payload))[2] == 0x04
+    with pytest.raises(ValueError, match="carries no record"):
+        encode_envelope(SessionHeader(FrameType.RECORD_ACK, 1, 0, False, False, True), b"")
 
 
 @pytest.mark.parametrize(

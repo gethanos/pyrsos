@@ -48,6 +48,7 @@ from pyrsos.codec.frames import (
     RecordFragment,
     RecordSingle,
 )
+from pyrsos.codec.packing import packed
 from pyrsos.codec.registry import FrameType
 from pyrsos.state.channels import SessionEnding
 from pyrsos.state.interface import (
@@ -101,6 +102,7 @@ class SenderConfig:
     local_failures: int = LOCAL_FAILURES
     ack_initial_ms: int = ACK_INITIAL_MS  # before a round trip was measured: the link profile's
     fragment_max: int | None = None  # the longest fragment frame, if shorter than the MTU
+    packs: bool = False  # both stations take packed records (spec 5.6 bit 3)
 
     @property
     def poll_every(self) -> int:
@@ -153,6 +155,7 @@ class OutRecord:
     expires_at_ms: int | None = None  # the application's deadline, if any
     awaiting: bool = False  # its delivery ACK timer runs and no entry has answered the round
     round_ms: int | None = None  # when its current delivery ACK wait started
+    packed: bool = False  # ``parts`` are of the packed record (spec 7.2)
 
     @property
     def single(self) -> bool:
@@ -392,7 +395,7 @@ class RecordSender:
             body = RecordFragment(
                 record.channel, record.record_id, index, count, record.parts[index]
             )
-        header = SessionHeader(ftype, cfg.session_id, 0, cfg.responder, poll)
+        header = SessionHeader(ftype, cfg.session_id, 0, cfg.responder, poll, record.packed)
         # Data goes in the link's data mode, and never after the record's expiry.
         return SendFrame(Frame(header, body), robust=False, not_after_ms=record.expires_at_ms)
 
@@ -449,7 +452,8 @@ class RecordSender:
             # no frame of it can reach the radio (decision 0072).
             return Step(state, (RecordRefused(event.channel, "expired"),))
         record_id = state.next_id.get(event.channel, 0)
-        parts = self.split(event.data)
+        shorter = packed(event.data) if self.config.packs else None
+        parts = self.split(event.data if shorter is None else shorter)
         zeros = (0,) * len(parts)
         record = OutRecord(
             event.channel,
@@ -458,6 +462,7 @@ class RecordSender:
             tries=zeros,
             failures=zeros,
             expires_at_ms=event.expires_at_ms,
+            packed=shorter is not None,
         )
         next_ids = MappingProxyType({**state.next_id, event.channel: (record_id + 1) & 0xFFFF})
         step = self._send_new(replace(self._with(state, record), next_id=next_ids), now_ms)

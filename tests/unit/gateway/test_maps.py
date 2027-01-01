@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from pyrsos.gateway import mapfile, maps
 from pyrsos.gateway.api.app import create_app
 from pyrsos.gateway.mapfile import HEADER, Area, BadMap, Entry, MapFile, on_disk, tile_number
-from pyrsos.gateway.maps import Maps, MapsRefused
+from pyrsos.gateway.maps import Maps, MapsRefused, Work
 from tests.unit.gateway.test_apps import Api
 
 CLOSEST = 7
@@ -124,6 +124,18 @@ def test_a_region_is_a_map_of_its_own(tmp_path: Path) -> None:
             for y in range(1 << z):
                 there = x in across and y in down
                 assert region.tile(z, x, y) == (tiles_of(z, x, y) if there else None)
+
+
+@pytest.mark.parametrize(("lat", "lon"), [(-17.8, 178.4), (-16.8, -179.9)])
+def test_a_region_over_the_180th_meridian_is_whole(tmp_path: Path, lat: float, lon: float) -> None:
+    area, path = Area.around(lat, lon, 300), tmp_path / "region.pmtiles"
+    wanted = mapfile.plan(MapFile(read_world), area, 6, 10_000)
+    mapfile.cut(MapFile(read_world), read_world, wanted, path, lambda done: None)
+    region = on_disk(path)
+    assert (region.header.west, region.header.east) == (-180, 180)
+    for x, there in ((0, True), (63, True), (1, False), (32, False)):
+        assert (region.tile(6, x, 35) is not None) == there
+    assert area.tiles(0)[0] == [0] and area.tiles(6)[0] == [0, 63]
 
 
 def test_a_region_of_many_tiles_has_leaves(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -275,6 +287,42 @@ def test_one_that_is_ended_leaves_nothing(server: Server, tmp_path: Path) -> Non
     assert known.work is None and list(tmp_path.iterdir()) == []
     (tmp_path / "KM18 200 km.part").write_bytes(b"left")  # by a computer that was turned off
     assert Maps(tmp_path).view()["maps"] == [] and list(tmp_path.iterdir()) == []
+
+
+def test_one_that_was_ended_does_not_touch_the_same_map_got_again(
+    server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    known = Maps(tmp_path)
+
+    def agreed() -> Work:
+        work = known.begin("KM18", 100)
+        known.look(work)
+        return known.agree()
+
+    first = agreed()
+    known.end()
+    second, really = agreed(), mapfile.cut
+
+    def while_the_first_still_runs(*about: Any) -> None:
+        really(*about)
+        monkeypatch.setattr(maps, "cut", really)
+        known.get(first)
+
+    monkeypatch.setattr(maps, "cut", while_the_first_still_runs)
+    known.get(second)
+    assert second.state == "getting" and known.work is None
+    assert [p.name for p in tmp_path.iterdir()] == ["KM18 100 km.pmtiles"]
+    # Ended after its last byte, it is not there either.
+    known.remove("KM18 100 km")
+    third = agreed()
+
+    def then_ended(*about: Any) -> None:
+        really(*about)
+        known.end()
+
+    monkeypatch.setattr(maps, "cut", then_ended)
+    known.get(third)
+    assert known.work is None and list(tmp_path.iterdir()) == []
 
 
 def test_there_must_be_room(

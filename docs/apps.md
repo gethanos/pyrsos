@@ -153,7 +153,8 @@ The states of a record you sent:
    `delivery_unknown`, give it the same mark and a new `key`. The same `key` with the same data is the same record and is not sent twice.
 3. **Do not trust what comes.** It was sent by a radio station you do not know. Check it like any input, and show it with `textContent`, never with
    `innerHTML`.
-4. **Be short.** HF is slow: 1,000 bytes take about half a minute in the mode a session starts with. Send what is needed, and pack it well.
+4. **Be short.** HF is slow: 1,000 bytes take about half a minute in the mode a session starts with. Send what is needed. Between two stations that
+   can, the gateway packs a record by itself (raw DEFLATE), which saves most with text.
 5. **Keep off the calling frequencies.** They are where stations find each other. An app is used on another frequency, after a QSY, unless what it sends is short and cannot wait,
    such as emergency traffic. On one the gateway sends nothing for an app (`calling_frequency`), except for the few that it has in a list for this reason. `estimate` tells you with
    `calling` whether the station is on one: then say that the operator should press QSY. If it

@@ -931,6 +931,7 @@ Rules for every task:
 | T7.30 | A prefix and a suffix for the callsign, on the page (decision 0175) | The gateway starts anew with the chosen callsign in the same program, on the same emulated radio and sound card, in CI |
 | T7.31 | More that an app may ask for, and an app that uses it (decision 0176) | In a browser, between two stations: an app saves a file and calls a station only after the operator agrees |
 | T7.32 | File Transfer, and the transfer that an operator approves (decision 0177) | In a browser, between two stations: a file that was stopped goes on from the pieces that are there and arrives whole. In simulation: no transfer on a calling frequency |
+| T7.33 | Packed records (decision 0178) | In simulation: a record arrives whether both stations take packed ones, one of them, or none; the vectors in both codecs |
 | T7.34 | EmComm Map, which comes with the gateway: points on a map that stations keep together (`docs/profiles/emcomm-map.md`) | In a browser, between two stations: a point arrives, the other station marks it as resolved, the first one has that, and a point that is removed goes at both |
 | T7.35 | Maps with roads on the gateway, for its apps (decision 0179) | A region is cut out of a larger map on a server in the test, and has the same tiles. In a browser: EmComm Map shows its roads. On a station with internet: a map of its region is got from Protomaps |
 

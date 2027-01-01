@@ -32,6 +32,8 @@ from tests.conformance.test_conformance_im import config
 from tests.sim.test_runtime_in_simulation import A, B, sent_types
 from tests.sim_runtime import runtime_station
 
+C = "QC3CC"
+
 WEATHER: dict[str, Any] = {
     "name": "Weather report",
     "release": "1.0",
@@ -138,13 +140,13 @@ class Pair:
     def run(self, seconds: float) -> None:
         self.sim.run(until_ms=self.sim.now_ms + round(seconds * 1_000))
 
-    def connect(self) -> int:
+    def connect(self, call: str = B, station: Station | None = None) -> int:
         from pyrsos.gateway.im import PYRSOS_IM
 
-        key = self.a.runtime.connect(B, (PYRSOS_IM,))
+        key = self.a.runtime.connect(call, (PYRSOS_IM,))
         for _ in range(180):
             self.run(1)
-            peers = [s for s in self.b.runtime.sessions.values() if s.up]
+            peers = [s for s in (station or self.b).runtime.sessions.values() if s.up]
             if self.a.runtime.sessions[key].up and peers:
                 return key
         raise AssertionError("no session")
@@ -878,6 +880,38 @@ def test_the_operator_approves_more_than_an_app_may_use(pair: Pair) -> None:
     a.apps.send(app, "after", B, b"x")
     pair.run(60)
     assert a.outcomes()[-1] == ("after", "queued", None)  # the 5 minutes hold again
+
+
+def test_a_transfer_does_not_pay_for_what_goes_to_another_station(pair: Pair) -> None:
+    a = pair.a
+    c = Station(pair.sim, C, pair.a.path.with_name("c.sqlite3"))
+    app = a.add()
+    pair.b.add()
+    c.add()
+    pair.connect()
+    pair.run(130)
+    other = pair.connect(C, c)
+    a.apps.place_hz = lambda: 14_116_000
+    a.apps.approve(app, B, 20_000, RECORD_MAX, False)
+    transfer = a.apps.transfer(app)
+    assert transfer is not None and transfer.session != other
+    before, own = transfer.left_ms, a.apps.airtime.left_ms(app)
+    a.apps.send(app, "c0", C, bytes(1_000))
+    pair.run(300)
+    assert a.outcomes() == [("c0", "accepted", None)]
+    assert transfer.left_ms == before and a.apps.airtime.left_ms(app) < own - 5_000
+    own = a.apps.airtime.left_ms(app)
+    a.apps.send(app, "b0", B, bytes(1_000))
+    pair.run(300)
+    assert a.outcomes()[-1] == ("b0", "accepted", None)
+    assert transfer.left_ms < before - 5_000 and a.apps.airtime.left_ms(app) == own
+    # Its own 5 minutes still end for the other station, and the transfer goes on.
+    a.apps.airtime.add(app, own)
+    a.apps.send(app, "c1", C, b"x")
+    a.apps.send(app, "b1", B, b"x")
+    pair.run(120)
+    assert a.outcomes()[-2:] == [("c1", "queued", None), ("b1", "accepted", None)]
+    c.store.close()
 
 
 def test_a_transfer_ends_on_a_calling_frequency_and_with_its_time(pair: Pair) -> None:

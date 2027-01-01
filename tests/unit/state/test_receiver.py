@@ -15,6 +15,7 @@ from pyrsos.codec.frames import (
     RecordFragment,
     RecordSingle,
 )
+from pyrsos.codec.packing import packed
 from pyrsos.codec.registry import FrameType
 from pyrsos.state import (
     Acknowledge,
@@ -51,14 +52,21 @@ def opened(*channels: int, machine: RecordReceiver = RX) -> ReceiverState:
 
 
 def single(
-    rid: int, data: bytes, channel: int = 1, responder: bool = False, sid: int = SID
+    rid: int,
+    data: bytes,
+    channel: int = 1,
+    responder: bool = False,
+    sid: int = SID,
+    packed: bool = False,
 ) -> FrameReceived:
-    header = SessionHeader(FrameType.RECORD_SINGLE, sid, 1, responder, False)
+    header = SessionHeader(FrameType.RECORD_SINGLE, sid, 1, responder, False, packed)
     return FrameReceived(Frame(header, RecordSingle(channel, rid, data)))
 
 
-def frag(rid: int, index: int, count: int, data: bytes, channel: int = 1) -> FrameReceived:
-    header = SessionHeader(FrameType.RECORD_FRAGMENT, SID, 1, False, False)
+def frag(
+    rid: int, index: int, count: int, data: bytes, channel: int = 1, packed: bool = False
+) -> FrameReceived:
+    header = SessionHeader(FrameType.RECORD_FRAGMENT, SID, 1, False, False, packed)
     return FrameReceived(Frame(header, RecordFragment(channel, rid, index, count, data)))
 
 
@@ -546,3 +554,45 @@ def test_a_duplicate_cancel_gets_the_current_final_status() -> None:
     step = RX.step(state, DuplicateReceived(cancel), 1)
     (ack,) = acks(step)
     assert AckRejected(1, 0, 0x05) in ack.entries
+
+
+# ------------------------------------------------------------ packed records
+
+
+def test_a_packed_record_is_unpacked_for_the_application() -> None:
+    record = b"power out, water on. " * 40
+    data = packed(record)
+    assert data is not None
+    step = feed(opened(), single(0, data, packed=True))
+    assert complete(step) == [RecordComplete(1, 0, record)]
+    assert step.state.held_bytes == len(record)  # what the application holds
+    parts = [data[:10], data[10:20], data[20:]]
+    step = feed(opened(), *(frag(0, i, 3, parts[i], packed=True) for i in (2, 0, 1)))
+    assert complete(step) == [RecordComplete(1, 0, record)]
+    assert step.state.held_bytes == len(record) and step.state.incomplete() == 0
+    assert CancelTimer("reassembly:1:0") in step.actions
+    done = feed(step.state, AppAnswer(1, 0, True))
+    assert done.state.held_bytes == 0
+
+
+def test_the_limits_are_those_of_the_record_itself() -> None:
+    long = packed(bytes(4_097))
+    assert long is not None
+    step = feed(opened(), single(0, long, packed=True))
+    assert step.state.status(1, 0) == rejected(0x01) and complete(step) == []
+    step = feed(
+        opened(), frag(0, 0, 2, long[:5], packed=True), frag(0, 1, 2, long[5:], packed=True)
+    )
+    assert step.state.status(1, 0) == rejected(0x01) and step.state.held_bytes == 0
+    small = RecordReceiver(replace(CFG, reassembly_bytes=1_000))
+    data = packed(bytes(2_000))
+    assert data is not None
+    step = feed(opened(machine=small), single(0, data, packed=True), machine=small)
+    assert step.state.status(1, 0) == rejected(0x84) and step.state.held_bytes == 0
+
+
+def test_a_packed_record_that_is_damaged_or_mixed_is_rejected() -> None:
+    step = feed(opened(), single(0, b"no stream at all", packed=True))
+    assert step.state.status(1, 0) == rejected(0x02) and complete(step) == []
+    mixed = feed(opened(), frag(0, 0, 2, b"x", packed=True), frag(0, 1, 2, b"y"))
+    assert mixed.state.status(1, 0) == rejected(0x02) and mixed.state.held_bytes == 0

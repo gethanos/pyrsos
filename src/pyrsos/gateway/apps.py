@@ -122,7 +122,8 @@ class Apps:
         self._waiting: dict[_Sent, _Waiting] = {}  # in order
         self._under_way: dict[tuple[int, int, int], _Sent] = {}  # session, channel, record
         self._cancelled: set[_Sent] = set()  # under way, and withdrawn by their app
-        self._planned: dict[int, int] = {}  # ms that an app's records under way still need
+        # What an app's records under way in a session still need, in ms.
+        self._planned: dict[tuple[int, int | None], int] = {}
         self._spent: dict[int, ProfileRef] = {}  # apps whose time is used up
         self._goes_on: dict[int, int] = {}  # when a waiting record fits, by the station's clock
         store.app_sent_recover()
@@ -252,15 +253,16 @@ class Apps:
         at = self._goes_on.get(app)
         return None if at is None else max(0, at - self.runtime.clock.monotonic_ms())
 
-    def _on_air(self, used_by: ProfileRef, ms: int) -> None:
-        """Between two bursts: ``ms`` of the last one were an app's, or another application's."""
+    def _on_air(self, session: int | None, used_by: ProfileRef, ms: int) -> None:
+        """Between two bursts: ``ms`` of the last one were an app's in ``session``, or another
+        application's. A transfer pays for its own session only."""
         found = next((a for a in self.all() if a.profile == used_by), None)
         if found is None:
             return
         app = found.id
-        self._planned[app] = max(0, self._planned.get(app, 0) - ms)
+        self._planned[app, session] = max(0, self._planned.get((app, session), 0) - ms)
         transfer = self._transfers.get(app)
-        if transfer is not None:
+        if transfer is not None and transfer.session == session:
             transfer.left_ms -= ms
             transfer.work_ms -= ms
             if transfer.rest and transfer.work_ms <= 0:
@@ -269,12 +271,22 @@ class Apps:
             self._tell("changed", {"app": app})
             return
         self.airtime.add(app, ms)
-        if not self.airtime.left_ms(app) and app not in self._spent:
+        if not self.airtime.left_ms(app) and app not in self._spent and transfer is None:
             log.info("app %r has used its time on the air", found.name)
             self._spent[app] = used_by
             self.runtime.hold(used_by, True)
             self._wake(app, 1)
         self._tell("changed", {"app": app})
+
+    def _needed(self, app: int, in_transfer: bool) -> int:
+        """What the records of ``app`` under way still need, in its transfer or beside it."""
+        transfer = self._transfers.get(app)
+        paid = None if transfer is None else (app, transfer.session)
+        return sum(
+            ms
+            for key, ms in self._planned.items()
+            if key[0] == app and (key == paid) == in_transfer
+        )
 
     def _wake(self, app: int, need_ms: int) -> int | None:
         """Looks again when ``app`` may use ``need_ms``, and says when that is."""
@@ -288,7 +300,7 @@ class Apps:
     def _fits(self, app: int, need_ms: int) -> bool | None:
         """Whether a record that takes ``need_ms`` may start; None: never. The records under
         way still need theirs."""
-        need_ms += self._planned.get(app, 0)
+        need_ms += self._needed(app, False)
         if self.airtime.left_ms(app) >= need_ms:
             if self._goes_on.pop(app, None) is not None:
                 self._tell("changed", {"app": app})
@@ -364,8 +376,8 @@ class Apps:
         transfer = self.transfer(app)
         if transfer is None:
             return None
-        if transfer.left_ms - self._planned.get(app, 0) < need_ms:
-            if any(s.app == app for s in self._under_way.values()):
+        if transfer.left_ms - self._needed(app, True) < need_ms:
+            if any(s.app == app and w[0] == transfer.session for w, s in self._under_way.items()):
                 return False  # it may take less than was planned for it
             self._transfers.pop(app)
             return None
@@ -474,7 +486,7 @@ class Apps:
         )
         full, rest = divmod(size, piece)
         need = (full * takes(piece) if full else 0) + (takes(rest) if rest else 0)
-        left = self.airtime.left_ms(app) - self._planned.get(app, 0) - ahead
+        left = self.airtime.left_ms(app) - self._needed(app, False) - ahead
         return Estimate(need, need <= left, self.on_calling())
 
     # ---------------------------------------------------- what an app keeps
@@ -550,7 +562,8 @@ class Apps:
                 self._over(sent, "not_sent", "record_size")
             else:
                 self._under_way[(link.session, link.channel, record)] = sent
-                self._planned[sent.app] = self._planned.get(sent.app, 0) + need_ms
+                planned = (sent.app, link.session)
+                self._planned[planned] = self._planned.get(planned, 0) + need_ms
                 del self._waiting[sent]
             held.discard(where)
 
@@ -585,8 +598,10 @@ class Apps:
                 elif sent.app in self._spent:
                     reason = "airtime"
             self._cancelled.discard(sent)
-            if not any(s.app == sent.app for s in self._under_way.values()):
-                self._planned.pop(sent.app, None)
+            if not any(
+                s.app == sent.app and w[0] == result.session for w, s in self._under_way.items()
+            ):
+                self._planned.pop((sent.app, result.session), None)
             self._over(sent, result.outcome, reason)
             self._soon()  # it may have taken less than was planned for it
 

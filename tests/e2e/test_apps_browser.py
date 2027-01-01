@@ -2,6 +2,7 @@
 """Apps on the page, in a real browser against the running demo (decision 0168): an app that
 sends and receives, and one that tries to get out of its box."""
 
+import base64
 import json
 import random
 import re
@@ -867,7 +868,9 @@ def test_forms_go_between_two_stations(demo: Any) -> None:
         # A longer one says how far it is, and is withdrawn.
         here.locator("#back").click()
         here.get_by_role("button", name="Message").click()
-        here.locator("#fields").get_by_label("Text").fill("x" * 3_900)
+        # Packing does not make this short enough to be there before it is cancelled.
+        long = base64.b64encode(random.Random(1).randbytes(2_900)).decode()
+        here.locator("#fields").get_by_label("Text").fill(long)
         here.locator("#send:enabled").click()
         here.locator("#state", has_text="parts are there").wait_for(timeout=120_000)
         here.locator("#cancel").click()

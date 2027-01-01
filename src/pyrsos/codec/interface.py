@@ -26,6 +26,7 @@ class SessionHeader:
     sequence: int
     dir_responder: bool  # flags bit 0
     poll: bool  # flags bit 1
+    packed: bool = False  # flags bit 2, on record data only
 
 
 Header: TypeAlias = DiscoveryHeader | SessionHeader

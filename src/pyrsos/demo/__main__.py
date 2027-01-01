@@ -59,10 +59,13 @@ class DemoStation:
     token: str
 
 
+CAPABILITIES = Capability.DATAGRAM | Capability.PACKED_RECORDS
+
+
 def station_config(call: str) -> RuntimeConfig:
-    station = StationConfig(call, (SIM_PROFILE,), Capability.DATAGRAM, 20_000, 64)
+    station = StationConfig(call, (SIM_PROFILE,), CAPABILITIES, 20_000, 64)
     # Beacons on, so each station appears in the other's list of stations heard.
-    beacon = BeaconConfig(call, Capability.DATAGRAM, 1, (LinkProfiles((SIM_PROFILE,)),))
+    beacon = BeaconConfig(call, CAPABILITIES, 1, (LinkProfiles((SIM_PROFILE,)),))
     return RuntimeConfig(
         station,
         (AppSupport(PYRSOS_IM),),
