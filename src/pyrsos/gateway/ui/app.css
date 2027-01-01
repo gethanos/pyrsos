@@ -281,8 +281,8 @@ summary{cursor:pointer;color:var(--muted)}
 .newer pre{margin-top:6px}
 .newer a{color:var(--ember)}
 button.pill{background:none;font-family:inherit;cursor:pointer}
-.deviceform{display:grid;grid-template-columns:auto 1fr;gap:8px 12px;align-items:center;font-size:14px}
-.deviceform>.btn{grid-column:2;justify-self:start}
+.deviceform{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;align-items:center;font-size:14px}
+.deviceform>.btn{grid-column:2;justify-self:start;white-space:normal}
 #callparts{flex-wrap:wrap;align-items:center}
 #callparts input{flex:0 1 5.5em;padding:6px 8px}
 #calltext{grid-column:1/-1;margin:0}

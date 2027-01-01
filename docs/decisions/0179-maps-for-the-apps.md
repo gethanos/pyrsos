@@ -34,3 +34,5 @@ map of a region with its roads has some tens of MB, and has to be there when the
 - Protomaps may move its files or end its service. A file made in another way then goes into the folder.
 - The station map, which has its own station in the middle and every direction true, shows no roads.
 - A map is as old as the day it was got. The gateway does not renew it by itself.
+
+*Added since: a map of 25 km around KM17UX was got from Protomaps, and EmComm Map shows its roads.*

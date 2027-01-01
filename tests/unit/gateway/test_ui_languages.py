@@ -98,8 +98,8 @@ def values_in(text: str) -> set[str]:
     return set(re.findall(r"\{(\w+)[|}]", text))
 
 
-def test_greek_is_there() -> None:
-    assert CODES == ["el"]
+def test_the_languages_are_there() -> None:
+    assert CODES == ["el", "es"]
 
 
 @pytest.mark.parametrize("code", CODES)

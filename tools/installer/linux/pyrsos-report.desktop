@@ -2,8 +2,10 @@
 Type=Application
 Name=Pyrsos, report after a test
 Name[el]=Pyrsos, αναφορά μετά από δοκιμή
+Name[es]=Pyrsos, informe tras una prueba
 Comment=Packs the record of the station into a file, without the text of messages
 Comment[el]=Κάνει το αρχείο με τα σήματα του σταθμού, χωρίς το κείμενο των μηνυμάτων
+Comment[es]=Reúne el registro de la estación en un archivo, sin el texto de los mensajes
 Exec=/opt/pyrsos/python/bin/python3 -I -m pyrsos.start_menu report
 Icon=pyrsos
 Terminal=false

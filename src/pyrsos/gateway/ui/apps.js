@@ -704,7 +704,7 @@ const OPERATOR = {
     const now = await api("GET", estimatePath(open, asked));
     if (now.status >= 300) throw new Error(appError(now));
     if (now.data.calling) {
-      open.said = t("Not on a calling frequency: press {station}, choose another one and press QSY.", { station: to });
+      open.said = t("This is a calling frequency: press {station}, choose another one and press QSY.", { station: to });
       loadApps();
       throw new Error("calling_frequency");
     }

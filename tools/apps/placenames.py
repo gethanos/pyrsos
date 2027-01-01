@@ -10,7 +10,8 @@ repository ``natural-earth-vector``), and one of GeoNames (CC BY 4.0, geonames.o
 them into the lines of the app that begin with ``const COUNTRIES =``, ``const CITIES =`` and
 ``const TOWNS =``. A country is named if it has a code in ISO 3166.
 
-A country or city is ``rank,longitude,latitude,English,Greek``, in hundredths of a degree, and
+A country or city is ``rank,longitude,latitude,English,Greek,Spanish``, in hundredths of a degree
+and without the Spanish if it is the English, and
 a town ``longitude,latitude,name,Greek``, without the Greek if there is none.
 Between two places is a ``;``, and the most important is first.
 
@@ -46,6 +47,18 @@ SHORT = {
     "Taiwan": "Ταϊβάν",
     "United States of America": "ΗΠΑ",
 }
+# And in Spanish.
+SHORT_SPANISH = {
+    "China": "China",
+    "Congo": "Congo",
+    "Dem. Rep. Congo": "R. D. del Congo",
+    "Micronesia": "Micronesia",
+    "Minneapolis": "Minneapolis",
+    "St. Louis": "St. Louis",
+    "Taiwan": "Taiwán",
+    "United States of America": "EE. UU.",
+    "eSwatini": "Esuatini",
+}
 
 
 def short(name: str) -> str:
@@ -53,10 +66,12 @@ def short(name: str) -> str:
     return " ".join(re.sub(r"[,;(].*", "", name).split())
 
 
-def place(rank: int, lon: float, lat: float, english: str, greek: str) -> str:
+def place(rank: int, lon: float, lat: float, english: str, greek: str, spanish: str) -> str:
     english = short(english)
     greek = SHORT.get(english, short(greek))
-    return f"{rank},{round(lon * 100)},{round(lat * 100)},{english},{greek}"
+    spanish = SHORT_SPANISH.get(english, short(spanish))
+    named = f"{rank},{round(lon * 100)},{round(lat * 100)},{english},{greek}"
+    return named if spanish == english else f"{named},{spanish}"
 
 
 def countries(collection: dict[str, Any]) -> str:
@@ -64,7 +79,8 @@ def countries(collection: dict[str, Any]) -> str:
     named = [p for p in named if re.fullmatch("[A-Z]{2}", p["ISO_A2_EH"])]
     named.sort(key=lambda p: (p["LABELRANK"], p["NAME"]))
     return ";".join(
-        place(p["LABELRANK"], p["LABEL_X"], p["LABEL_Y"], p["NAME"], p["NAME_EL"]) for p in named
+        place(p["LABELRANK"], p["LABEL_X"], p["LABEL_Y"], p["NAME"], p["NAME_EL"], p["NAME_ES"])
+        for p in named
     )
 
 
@@ -72,7 +88,8 @@ def cities(collection: dict[str, Any]) -> str:
     named = [f["properties"] for f in collection["features"]]
     named.sort(key=lambda p: (p["SCALERANK"], -p["POP_MAX"], p["NAME"]))
     return ";".join(
-        place(p["SCALERANK"], p["LONGITUDE"], p["LATITUDE"], p["NAME"], p["NAME_EL"]) for p in named
+        place(p["SCALERANK"], p["LONGITUDE"], p["LATITUDE"], p["NAME"], p["NAME_EL"], p["NAME_ES"])
+        for p in named
     )
 
 

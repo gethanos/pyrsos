@@ -2,8 +2,10 @@
 Type=Application
 Name=Pyrsos demo
 Name[el]=Επίδειξη του Pyrsos
+Name[es]=Demo de Pyrsos
 Comment=Two stations on this computer, without a radio
 Comment[el]=Δύο σταθμοί σε αυτόν τον υπολογιστή, χωρίς ασύρματο
+Comment[es]=Dos estaciones en este ordenador, sin radio
 Exec=/opt/pyrsos/python/bin/python3 -I -m pyrsos.start_menu demo
 Icon=pyrsos
 Terminal=false

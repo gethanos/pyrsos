@@ -38,6 +38,7 @@ def test_the_interface_is_served_with_a_strict_policy(api: Api) -> None:
         ("apps.js", "text/javascript"),
         ("language.js", "text/javascript"),
         ("text-el.js", "text/javascript"),
+        ("text-es.js", "text/javascript"),
         ("app.css", "text/css"),
         ("plex-sans-greek-400.woff2", "font/woff2"),
     ):
@@ -66,7 +67,15 @@ def test_the_page_brings_its_fonts(api: Api) -> None:
 
 def test_the_interface_loads_nothing_from_elsewhere() -> None:
     ui = resources.files("pyrsos.gateway.ui")
-    for name in ("index.html", "app.css", "app.js", "apps.js", "language.js", "text-el.js"):
+    for name in (
+        "index.html",
+        "app.css",
+        "app.js",
+        "apps.js",
+        "language.js",
+        "text-el.js",
+        "text-es.js",
+    ):
         text = ui.joinpath(name).read_text(encoding="utf-8")
         assert not re.search(r"https?://", text), name  # no CDN, no fonts, no trackers
     script = ui.joinpath("app.js").read_text(encoding="utf-8")
@@ -83,7 +92,7 @@ def test_the_interface_loads_nothing_from_elsewhere() -> None:
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
-@pytest.mark.parametrize("name", ["app.js", "apps.js", "language.js", "text-el.js"])
+@pytest.mark.parametrize("name", ["app.js", "apps.js", "language.js", "text-el.js", "text-es.js"])
 def test_the_script_parses(name: str) -> None:
     path = Path(str(resources.files("pyrsos.gateway.ui").joinpath(name)))
     done = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True)

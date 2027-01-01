@@ -10,7 +10,7 @@
 <script type="application/json" id="pyrsos-app">
 {
   "name": "Four in a row",
-  "release": "0.3",
+  "release": "0.4",
   "author": "SV1TEU",
   "licence": "AGPL-3.0-or-later",
   "profile": "0x0101",
@@ -88,6 +88,18 @@ const TEXTS = { el: {
   "The other station refused your move.": "Ο άλλος σταθμός δεν δέχτηκε την κίνησή σας.",
   "It is not known whether your move arrived.": "Δεν είναι γνωστό αν έφτασε η κίνησή σας.",
   "{station} began a new game.": "Ο {station} ξεκίνησε νέο παιχνίδι.",
+}, es: {
+  "Against": "Contra", "New game": "Partida nueva", "Send the move again": "Enviar la jugada de nuevo", "You": "Usted", "Column {n}": "Columna {n}",
+  "No session is open. Press Connect above and choose a station.": "No hay ninguna sesión abierta. Pulse Conectar arriba y elija una estación.",
+  "A game is not played on a calling frequency. Press {station} above, choose another frequency and press QSY.": "No se juega en una frecuencia de llamada. Pulse {station} arriba, elija otra frecuencia y pulse QSY.",
+  "If this is a calling frequency, first press {station} above, choose another frequency and press QSY.": "Si es una frecuencia de llamada, pulse primero {station} arriba, elija otra frecuencia y pulse QSY.",
+  "Press a column to begin.": "Pulse una columna para empezar.", "Your turn.": "Es su turno.", "{station} plays.": "Juega {station}.",
+  "You won!": "¡Ha ganado!", "{station} won.": "Ha ganado {station}.", "A draw.": "Empate.",
+  "Not connected with {station}: connect above to go on.": "Sin conexión con {station}: conecte arriba para continuar.",
+  "Your move waits.": "Su jugada espera.", "Your move is on its way.": "Su jugada está en camino.", "Your move arrived.": "Su jugada llegó.",
+  "Your move was not sent.": "Su jugada no se envió.", "The other station refused your move.": "La otra estación rechazó su jugada.",
+  "It is not known whether your move arrived.": "No se sabe si su jugada llegó.",
+  "{station} began a new game.": "{station} empezó una partida nueva.",
 } };
 let texts = {};
 const t = (english, more = {}) => (texts[english] || english).replace(/\{(\w+)\}/g, (_, key) => more[key]);

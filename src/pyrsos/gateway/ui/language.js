@@ -5,7 +5,7 @@
 // on the page, or else the first of the browser's that is here.
 "use strict";
 
-const LANGUAGES = { en: "English", el: "Ελληνικά" };
+const LANGUAGES = { en: "English", el: "Ελληνικά", es: "Español" };
 const LANGUAGE_KEY = "pyrsos.language"; // the one thing that outlives the tab: no secret
 const TEXTS = {}; // by language: {of the page: {English: text}, of the gateway: the same}
 

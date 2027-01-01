@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """The apps in the folder ``apps``, for operators to download."""
 
+import json
+import re
+import shutil
+import subprocess
 import tomllib
 from importlib import resources
 from pathlib import Path
@@ -31,6 +35,25 @@ def test_each_can_be_added_and_is_in_the_list() -> None:
         assert boxed(app.page)
         assert f"[{app.name}]({file.name})" in listed
         assert f"SPDX-License-Identifier: {app.licence}" in app.page
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_an_app_has_every_text_in_each_language(tmp_path: Path) -> None:
+    weather = resources.files("pyrsos.demo").joinpath("weather-report.html").read_text("utf-8")
+    shown = [a.page for a in station_apps()] + [weather]
+    shown += [f.read_text(encoding="utf-8") for f in sorted(FOLDER.glob("*.html"))]
+    for one in shown:
+        [texts] = re.findall(r"^const TEXTS = (\{.*?^\} *\});$", one, flags=re.M | re.S)
+        path = tmp_path / "texts.js"
+        path.write_text(f"console.log(JSON.stringify({texts}))", encoding="utf-8")
+        run = subprocess.run(["node", str(path)], capture_output=True, encoding="utf-8", check=True)
+        known = json.loads(run.stdout)
+        assert known.keys() == {"el", "es"} and known["el"].keys() == known["es"].keys()
+        for texts_of in known.values():
+            for english, text in texts_of.items():
+                assert set(re.findall(r"\{\w+\}", text)) == set(re.findall(r"\{\w+\}", english)), (
+                    text
+                )
 
 
 def test_no_two_apps_of_the_repository_have_the_same_number() -> None:

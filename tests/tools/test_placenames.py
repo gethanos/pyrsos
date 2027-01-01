@@ -8,11 +8,12 @@ from tests.tools.test_coastlines import APP
 from tools.apps.placenames import cities, countries, greek_name, towns
 
 
-def country(name: str, greek: str, code: str, rank: int) -> dict[str, object]:
+def country(name: str, greek: str, spanish: str, code: str, rank: int) -> dict[str, object]:
     return {
         "properties": {
             "NAME": name,
             "NAME_EL": greek,
+            "NAME_ES": spanish,
             "ISO_A2_EH": code,
             "LABELRANK": rank,
             "LABEL_X": 21.726,
@@ -21,11 +22,12 @@ def country(name: str, greek: str, code: str, rank: int) -> dict[str, object]:
     }
 
 
-def city(name: str, greek: str, rank: int, people: int) -> dict[str, object]:
+def city(name: str, greek: str, spanish: str, rank: int, people: int) -> dict[str, object]:
     return {
         "properties": {
             "NAME": name,
             "NAME_EL": greek,
+            "NAME_ES": spanish,
             "SCALERANK": rank,
             "POP_MAX": people,
             "LONGITUDE": -77.01,
@@ -36,23 +38,24 @@ def city(name: str, greek: str, rank: int, people: int) -> dict[str, object]:
 
 def test_countries_with_a_code_the_most_important_first() -> None:
     features = [
-        country("Greece", "Ελλάδα", "GR", 3),
-        country("Nowhere", "Πουθενά", "-99", 1),
-        country("China", "Λαϊκή Δημοκρατία της Κίνας", "CN", 2),
+        country("Greece", "Ελλάδα", "Grecia", "GR", 3),
+        country("Nowhere", "Πουθενά", "Nada", "-99", 1),
+        country("China", "Λαϊκή Δημοκρατία της Κίνας", "República Popular China", "CN", 2),
     ]
     assert countries({"features": features}) == (
-        "2,2173,-3949,China,Κίνα;3,2173,-3949,Greece,Ελλάδα"
+        "2,2173,-3949,China,Κίνα;3,2173,-3949,Greece,Ελλάδα,Grecia"
     )
 
 
 def test_cities_by_rank_and_people_with_short_names() -> None:
     features = [
-        city("Small", "Μικρή", 1, 10),
-        city("Washington,  D.C.", "Ουάσινγκτον (πόλη)", 1, 20),
-        city("Big", "Μεγάλη", 0, 1),
+        city("Small", "Μικρή", "Small", 1, 10),
+        city("Washington,  D.C.", "Ουάσινγκτον (πόλη)", "Washington D. C.", 1, 20),
+        city("Big", "Μεγάλη", "Grande", 0, 1),
     ]
     assert cities({"features": features}) == (
-        "0,-7701,3890,Big,Μεγάλη;1,-7701,3890,Washington,Ουάσινγκτον;1,-7701,3890,Small,Μικρή"
+        "0,-7701,3890,Big,Μεγάλη,Grande;1,-7701,3890,Washington,Ουάσινγκτον,Washington D. C.;"
+        "1,-7701,3890,Small,Μικρή"
     )
 
 
@@ -64,7 +67,7 @@ def town(name: str, lon: float, people: int, kind: str = "PPL", others: str = ""
 
 
 def test_towns_the_largest_first_and_some_everywhere() -> None:
-    capital = city("Capital", "Πρωτεύουσα", 0, 1)
+    capital = city("Capital", "Πρωτεύουσα", "Capital", 0, 1)
     capital["properties"] |= {"LONGITUDE": 10.0, "LATITUDE": 0.0}  # type: ignore[operator]
     rows = [
         town("Village", 30.0, 1_999),
@@ -95,14 +98,14 @@ def test_the_greek_name_in_use() -> None:
 
 def test_the_app_has_the_names() -> None:
     page = APP.read_text(encoding="utf-8")
-    for line, english, greek, at_least in (
-        ("COUNTRIES", "Greece", "Ελλάδα", 230),
-        ("CITIES", "Athens", "Αθήνα", 1_200),
+    for line, english, greek, spanish, at_least in (
+        ("COUNTRIES", "Greece", "Ελλάδα", "Grecia", 230),
+        ("CITIES", "Athens", "Αθήνα", "Atenas", 1_200),
     ):
         [text] = re.findall(rf"^const {line} = (\".*\");$", page, re.M)
         places = [place.split(",") for place in json.loads(text).split(";")]
-        assert len(places) >= at_least and {len(p) for p in places} == {5}
-        assert [english, greek] in [p[3:] for p in places]
+        assert len(places) >= at_least and {len(p) for p in places} == {5, 6}
+        assert [english, greek, spanish] in [p[3:] for p in places]
         assert all(abs(int(lon)) <= 18000 and abs(int(lat)) <= 9000 for _, lon, lat, *_ in places)
     [text] = re.findall(r"^const TOWNS = (\".*\");$", page, re.M)
     places = [place.split(",") for place in json.loads(text).split(";")]
