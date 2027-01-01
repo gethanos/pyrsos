@@ -328,6 +328,7 @@
     <p class="tabs">
       <button class="btn ghost small" id="stationstab" type="button">Station</button>
       <button class="btn ghost small" id="levelstab" type="button">Levels</button>
+      <button class="btn ghost small" id="mapstab" type="button">Maps</button>
       <button class="btn ghost small" id="devicestab" type="button">Other devices</button>
     </p>
     <div id="stationadvanced">
@@ -360,6 +361,23 @@
     <label class="switch" id="autorow"><span>The gateway sets the receive level</span> <input type="checkbox" role="switch" id="receiveauto"></label>
     <p class="level"><label for="transmitlevel">Transmit</label> <input id="transmitlevel" type="range" min="0" max="100"> <output id="transmittext" for="transmitlevel"></output></p>
     <p class="small" id="levelresult" role="status"></p>
+    </div>
+    <div id="mapsadvanced">
+    <p class="muted small">Maps with roads and paths, for the apps that show one. Get a map of your region while there is internet: then it is on this computer and needs none.</p>
+    <ul class="devices small" id="maps"></ul>
+    <div class="deviceform" id="mapform">
+      <label for="mapplace">Around the locator</label>
+      <input id="mapplace" maxlength="10" placeholder="KN10" spellcheck="false" autocomplete="off">
+      <label for="mapsize">To each side</label>
+      <select id="mapsize"><option value="25">25 km</option><option value="50" selected>50 km</option><option value="100">100 km</option><option value="200">200 km</option></select>
+      <button class="btn ghost small" id="maplook" type="button">Check download size</button>
+    </div>
+    <p class="small" id="maptext" role="status"></p>
+    <p class="statusactions">
+      <button class="btn primary small" id="mapget" type="button" hidden>Get the map</button>
+      <button class="btn ghost small" id="mapend" type="button" hidden>Cancel</button>
+    </p>
+    <p class="muted small">© OpenStreetMap contributors. The maps come from Protomaps, which receives this computer's public IP address and the selected region.</p>
     </div>
     <div id="deviceadvanced">
     <p class="muted small">This computer needs no token. A phone or another computer signs in with a token of its own.</p>
@@ -454,6 +472,8 @@
       <p>An app exchanges data with a station that has the same app, turned on, while a session with it is open. Press <i>Open</i> next to an app, and connect with the button at the top of it.</p>
       <h4>The station map</h4>
       <p>It comes with Pyrsos and is on from the start. It shows the stations whose beacons say where they are, and needs no internet. Press a callsign to put that station in the middle. For the locator of a place, find a town near it by name, or press the place on the map.</p>
+      <h4>The map with roads</h4>
+      <p>Under <i>Status</i>, <i>Settings</i>, <i>Maps</i>, you get a map of your region, for the apps that show one. Do it while there is internet; then it is on the gateway's computer. A map of 50 km to each side has some tens of MB.</p>
       <h4>EmComm Forms</h4>
       <p>It comes with Pyrsos too. Messages, check-ins, situation reports and requests, for emergency nets and exercises. Each station reads them in its own language, and can answer them or pass them on. A form of an exercise is marked as one. A form is sent like a message: nobody is listening for it unless a station is there.</p>
       <h4>EmComm Map</h4>

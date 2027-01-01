@@ -24,6 +24,7 @@
     --back: #0f1b38; --field: #0a1330; --accent: #f2a33a; --on-accent: #1a1205; --good: #66d4e3;
     --bad: #e8662f; --text: #ece5d3; --muted: #a8b0c4; --line: rgba(236,229,211,.14);
     --coast: #8494bb; --border: rgba(132,148,187,.35);
+    --water: #12305c; --green: #10303a; --built: #141f42; --house: #26335e; --stream: #2a5a9c; --path: #55628c; --minor: #4a5780; --major: #8d8a78; --motorway: #c78f45; --rail: #6b7394;
     color-scheme: dark;
   }
   @media (prefers-color-scheme: light) {
@@ -31,6 +32,7 @@
       --back: #e7ecf4; --field: #f4f6fa; --accent: #b9620b; --on-accent: #fff; --good: #0f7d8c;
       --bad: #b8431a; --text: #16203d; --muted: #4b5672; --line: rgba(22,32,61,.16);
       --coast: #62708f; --border: rgba(98,112,143,.35);
+      --water: #b5d3ee; --green: #d5e8d0; --built: #e9e6e1; --house: #d2ccc4; --stream: #86b4de; --path: #b39b86; --minor: #b9bcc8; --major: #d9a94e; --motorway: #d0762c; --rail: #8d8f9c;
       color-scheme: light;
     }
   }
@@ -49,9 +51,10 @@
   #zoom { top: 10px; right: 10px; }
   #find { top: 10px; left: 10px; display: flex; gap: 6px; max-width: calc(100% - 76px); }
   #find input { width: 15em; min-width: 0; margin: 0; }
+  #noroads { top: 58px; left: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; max-width: calc(100% - 76px); padding: 7px 7px 7px 12px; background: var(--back); border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
   #here { left: 10px; right: 10px; bottom: 30px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px; background: var(--back); border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
   #here b { font: 500 14px "IBM Plex Mono", ui-monospace, monospace; user-select: all; }
-  #from { position: absolute; right: 6px; bottom: 4px; margin: 0; font-size: 11px; color: var(--muted); pointer-events: none; }
+  #from { position: absolute; right: 6px; bottom: 4px; margin: 0; padding: 0 6px; font-size: 11px; color: var(--muted); background: color-mix(in srgb, var(--back) 75%, transparent); border-radius: 4px; pointer-events: none; }
   h1 { font: 400 24px/1.25 "Source Serif 4", Georgia, serif; margin: 0 0 12px; overflow-wrap: anywhere; }
   p { margin: 0 0 10px; }
   .small { font-size: 14px; color: var(--muted); }
@@ -92,6 +95,7 @@
     <input id="where" maxlength="60" placeholder="Town, locator or coordinates" aria-label="Town, locator or coordinates" spellcheck="false" autocomplete="off">
     <button id="go" type="button" data-t>Find</button>
   </div>
+  <div class="over" id="noroads" hidden><span id="noroadstext" data-t>This map has no roads yet.</span><button id="getmap" type="button" data-t>Get a map of your region</button></div>
   <div class="over" id="zoom">
     <button id="closer" type="button" aria-label="Closer">+</button>
     <button id="farther" type="button" aria-label="Farther">&minus;</button>
@@ -156,6 +160,8 @@ const $ = (id) => document.getElementById(id);
 
 const TEXTS = { el: {
   "EmComm Map": "Χάρτης EmComm",
+  "This map has no roads yet.": "Ο χάρτης δεν έχει ακόμη δρόμους.", "Get a map of your region": "Λήψη χάρτη της περιοχής σας",
+  "An operator can download it in Status, Settings, Maps.": "Ο χειριστής μπορεί να τον κατεβάσει από το Status, Ρυθμίσεις, Χάρτες.",
   "Find": "Αναζήτηση", "All": "Όλα", "Show": "Εμφάνιση", "Name": "Όνομα", "Save": "Αποθήκευση", "Back": "Πίσω", "Change": "Επεξεργασία",
   "Town, locator or coordinates": "Πόλη, locator ή συντεταγμένες", "Add a point here": "Προσθήκη σημείου εδώ",
   "Coasts: Natural Earth. Towns: GeoNames, CC BY 4.0.": "Ακτές: Natural Earth. Πόλεις: GeoNames, CC BY 4.0.",
@@ -269,6 +275,7 @@ addEventListener("message", (event) => {
   }
   if (m.tell === "stations") { stations = m.stations; failed.clear(); renderStations(); }
   if (m.tell === "radio") renderStations();
+  if (m.tell === "map") setRoads(m.map);
   if (m.tell === "heard") { heard = m.heard; draw(); }
   if (m.tell === "record") receive(m);
   if (m.tell === "result") became(m.key, m.state, m.reason);
@@ -479,6 +486,7 @@ function paint() {
   c.setTransform(sharp, 0, 0, sharp, 0, 0);
   c.clearRect(0, 0, wide, tall);
   paintWorld(wide, tall);
+  const paved = paintRoads(wide, tall);
   const taken = []; // where something is written already
   const shown = visible();
   for (const p of shown.filter((one) => one.radius)) paintArea(p);
@@ -489,7 +497,8 @@ function paint() {
   if (home) paintHome(taken);
   paintHeard(taken);
   for (const p of shown) paintName(p, taken);
-  paintPlaces(wide, tall, taken);
+  if (paved.length) paintRoadNames(paved, wide, tall, taken);
+  else paintPlaces(wide, tall, taken);
   for (const p of [...shown].reverse()) paintPoint(p);
   if (mark) paintMark();
   paintScale(tall);
@@ -641,6 +650,234 @@ function paintScale(tall) {
   c.font = "11px system-ui, sans-serif";
   c.textAlign = "left";
   c.fillText(distance(metres / 1000), 16, tall - 14);
+}
+
+// ---- The map with roads that the gateway has, if any (its maps come from OpenStreetMap). It is cut
+// in square tiles, each half as wide at the next level. A tile is read once, into one shape for
+// each class of things, in its own measure.
+const TILES_FROM = 6, TILES_KEPT = 160, AT_ONCE = 6;
+let roads = null; // the closest level of the tiles, and whose data they are
+const tiles = new Map(); // by "z/x/y": null while it is asked for, false if there is none
+let asked = 0;
+
+function setRoads(map) {
+  roads = map || null;
+  tiles.clear();
+  $("noroads").hidden = !!roads;
+  $("from").textContent = t("Coasts: Natural Earth. Towns: GeoNames, CC BY 4.0.") + (roads ? " " + roads.text : "");
+  draw();
+}
+
+const FILLS = ["green", "built", "water", "house"], LINES = ["stream", "border", "path", "rail", "minor", "major", "motorway"];
+const WIDTHS = { stream: [0.8, 1.6], border: [1.2, 1.5], path: [0.7, 1.4], rail: [0.8, 1.5], minor: [0.6, 5], major: [1.2, 8], motorway: [1.8, 10] }; // at the levels 8 and 17
+const GREEN = ["forest", "wood", "park", "nature_reserve", "national_park", "grass", "meadow", "scrub", "grassland", "orchard", "garden", "recreation_ground", "golf_course"];
+const BUILT = ["residential", "industrial", "commercial", "urban_area", "aerodrome", "military", "hospital", "school", "university"];
+const USEFUL = { hospital: "+", clinic: "+", doctors: "+", pharmacy: "+", fire_station: "F", police: "P", fuel: "G", school: "S", townhall: "T", helipad: "H", drinking_water: "W", shelter: "⌂", alpine_hut: "⌂", wilderness_hut: "⌂", peak: "▲" };
+
+function classOf(layer, kind, line) {
+  if (layer === "roads") return { highway: "motorway", major_road: "major", medium_road: "major", minor_road: "minor", path: "path", rail: "rail" }[kind];
+  if (layer === "water" || layer === "physical_line") return line ? "stream" : "water";
+  if (layer === "transit") return kind === "rail" ? "rail" : undefined;
+  if (layer === "boundaries") return "border";
+  if (layer === "buildings") return "house";
+  return GREEN.includes(kind) ? "green" : BUILT.includes(kind) ? "built" : undefined;
+}
+
+// A vector tile is numbers of any length, each part with its kind and, for a longer one, its size.
+function reader(bytes, at = 0, end = bytes.length) {
+  const number = () => {
+    let value = 0, size = 1, byte;
+    do {
+      if (at >= end) throw new Error("a damaged tile");
+      byte = bytes[at++];
+      value += (byte & 127) * size;
+      size *= 128;
+    } while (byte > 127);
+    return value;
+  };
+  return {
+    number,
+    * parts() { // [its number, a number or a reader of it]
+      while (at < end) {
+        const key = number(), kind = key & 7;
+        if (kind === 0) yield [key >> 3, number()];
+        else {
+          const size = kind === 2 ? number() : kind === 1 ? 8 : 4, start = at;
+          at += size;
+          if (at > end) throw new Error("a damaged tile");
+          yield [key >> 3, reader(bytes, start, start + size), kind];
+        }
+      }
+    },
+    * numbers() { while (at < end) yield number(); },
+    text: () => new TextDecoder().decode(bytes.subarray(at, end)),
+  };
+}
+
+const valueOf = (one) => {
+  for (const [what, part] of one.parts()) return what === 1 ? part.text() : typeof part === "number" ? part : undefined;
+  return undefined;
+};
+
+function readTile(bytes) {
+  const shapes = {}, labels = [];
+  for (const [what, layer] of reader(bytes).parts()) {
+    if (what !== 3) continue;
+    let name = "", extent = 4096;
+    const keys = [], values = [], features = [];
+    for (const [w, part] of layer.parts()) {
+      if (w === 1) name = part.text();
+      else if (w === 2) features.push(part);
+      else if (w === 3) keys.push(part.text());
+      else if (w === 4) values.push(valueOf(part));
+      else if (w === 5) extent = part;
+    }
+    if (!["roads", "water", "physical_line", "transit", "boundaries", "buildings", "landuse", "natural", "landcover", "places", "pois"].includes(name)) continue;
+    for (const feature of features) {
+      let type = 0, geometry = null;
+      const about = {};
+      for (const [w, part] of feature.parts()) {
+        if (w === 2) { const tags = [...part.numbers()]; for (let i = 0; i < tags.length; i += 2) about[keys[tags[i]]] = values[tags[i + 1]]; }
+        if (w === 3) type = part;
+        if (w === 4) geometry = part;
+      }
+      if (!geometry) continue;
+      const kind = about.kind || about["pmap:kind"], local = about["name:" + tongue()] || about.name;
+      if (type === 1) {
+        const useful = name === "pois" && Object.hasOwn(USEFUL, kind);
+        if (!local || (name !== "places" && !useful)) continue;
+        const [, x, y] = geometry.numbers();
+        labels.push({ x: zigzag(x) / extent, y: zigzag(y) / extent, text: local, mark: useful ? USEFUL[kind] : "", from: Number(about.min_zoom ?? about["pmap:min_zoom"] ?? 0),
+          weight: useful ? -1 : Number(about.population_rank ?? about["pmap:population_rank"] ?? 0), small: kind !== "locality" });
+        continue;
+      }
+      const shape = classOf(name, kind, type === 2);
+      if (!shape) continue;
+      const path = shapes[shape] ||= new Path2D(), middle = trace(geometry, path, extent);
+      const road = name === "roads" && (about.ref || about.shield_text);
+      if (middle && road && shape !== "minor" && shape !== "path") labels.push({ ...middle, text: String(road), road: true, from: shape === "motorway" ? 8 : 11, weight: -2 });
+      else if (middle && name === "roads" && local && shape !== "rail") labels.push({ ...middle, text: local, road: true, from: 15, weight: -3 });
+    }
+  }
+  labels.sort((a, b) => b.weight - a.weight);
+  return { shapes, labels };
+}
+
+const zigzag = (n) => (n % 2 ? -(n + 1) / 2 : n / 2);
+
+// Draws what a feature consists of into ``path``, a tile being 1 wide; returns a point amid it.
+function trace(geometry, path, extent) {
+  let x = 0, y = 0, left = 0, what = 0;
+  const points = [], numbers = geometry.numbers();
+  for (;;) {
+    const { value, done } = numbers.next();
+    if (done) break;
+    if (!left) {
+      what = value & 7;
+      left = value >> 3;
+      if (what === 7) { path.closePath(); left = 0; }
+      continue;
+    }
+    x += zigzag(value);
+    y += zigzag(numbers.next().value);
+    left--;
+    if (what === 1) path.moveTo(x / extent, y / extent);
+    else path.lineTo(x / extent, y / extent);
+    points.push([x / extent, y / extent]);
+  }
+  const middle = points[points.length >> 1];
+  return middle && { x: middle[0], y: middle[1] };
+}
+
+async function getTile(key) {
+  const [z, x, y] = key.split("/").map(Number);
+  tiles.set(key, null);
+  asked++;
+  const { data, error } = await ask("tile", { z, x, y });
+  asked--;
+  if (error) tiles.delete(key); // it is asked for again when the map moves
+  else {
+    try {
+      tiles.set(key, data ? readTile(data) : false);
+    } catch {
+      tiles.set(key, false); // a damaged one is as none
+    }
+  }
+  draw();
+}
+
+// The tiles in the picture, from the middle outwards: [key, z, x, y]. Returns those that are there
+// or, for one that is not yet, a wider one.
+function paintRoads(wide, tall) {
+  if (!roads || level < TILES_FROM + 0.5) return [];
+  const z = Math.min(roads.zoom, Math.floor(level - 0.5)), side = 2 ** z, start = atPixel(0, 0), end = atPixel(wide, tall), wanted = [];
+  for (let x = Math.floor(start.x * side); x <= Math.floor(end.x * side); x++) {
+    for (let y = Math.max(0, Math.floor(start.y * side)); y <= Math.min(side - 1, Math.floor(end.y * side)); y++) wanted.push([z, x, y]);
+  }
+  const far = ([, x, y]) => Math.hypot((x + 0.5) / side - centre.x, (y + 0.5) / side - centre.y);
+  wanted.sort((a, b) => far(a) - far(b));
+  const found = new Map();
+  for (const [, x, y] of wanted) {
+    let none = false; // the map has nothing so close there: a wider tile is all there is
+    for (let up = 0; z - up >= TILES_FROM; up++) { // the tile, or the closest wider one that is there
+      const at = [z - up, x >> up, y >> up], key = [at[0], ((at[1] % 2 ** at[0]) + 2 ** at[0]) % 2 ** at[0], at[2]].join("/"), tile = tiles.get(key);
+      if (tile === undefined && asked < AT_ONCE && (!up || none)) getTile(key);
+      if (tile) {
+        tiles.delete(key); // the last used one is the last to go
+        tiles.set(key, tile);
+        found.set(at.join("/"), { at, tile, whole: !up || none });
+        break;
+      }
+      none ||= tile === false;
+    }
+  }
+  for (const key of tiles.keys()) {
+    if (tiles.size <= TILES_KEPT) break;
+    if (tiles.get(key) !== null) tiles.delete(key);
+  }
+  const all = [...found.values()].sort((a, b) => a.at[0] - b.at[0]), inks = Object.fromEntries([...FILLS, ...LINES, "field"].map((name) => [name, colour(name)]));
+  for (const { at: [tz, x, y], tile } of all) {
+    const size = scale() / 2 ** tz, left = wide / 2 + (x / 2 ** tz - centre.x) * scale(), top = tall / 2 + (y / 2 ** tz - centre.y) * scale();
+    c.save();
+    c.beginPath();
+    c.rect(left, top, size, size);
+    c.clip();
+    c.fillStyle = inks.field;
+    c.fillRect(left, top, size, size);
+    c.translate(left, top);
+    c.scale(size, size);
+    c.lineJoin = c.lineCap = "round";
+    for (const name of FILLS) {
+      if (!tile.shapes[name]) continue;
+      c.fillStyle = inks[name];
+      c.fill(tile.shapes[name], "evenodd");
+    }
+    for (const name of LINES) {
+      if (!tile.shapes[name] || (name === "path" && level < 13)) continue;
+      const [thin, thick] = WIDTHS[name];
+      c.lineWidth = (thin + (thick - thin) * Math.max(0, Math.min(1, (level - 8) / 9)) ** 1.6) / size;
+      c.strokeStyle = inks[name];
+      c.setLineDash(name === "path" || name === "border" ? [4 / size, 3 / size] : []);
+      c.stroke(tile.shapes[name]);
+    }
+    c.restore();
+  }
+  return all;
+}
+
+function paintRoadNames(all, wide, tall, taken) {
+  const ink = colour("text"), pale = colour("muted"), once = new Set();
+  let room = 120;
+  const labels = all.filter((one) => one.whole).flatMap(({ at: [z, x, y], tile }) => tile.labels.map((l) => ({ ...l, at: { x: (x + l.x) / 2 ** z, y: (y + l.y) / 2 ** z } })))
+    .filter((l) => l.x >= 0 && l.x < 1 && l.y >= 0 && l.y < 1 && l.from <= level && (!l.mark || level >= 13)).sort((a, b) => b.weight - a.weight);
+  for (const l of labels) {
+    const [x, y] = onScreen(l.at);
+    if (x < 0 || y < 12 || x > wide || y > tall || (l.road && once.has(l.text))) continue;
+    const font = l.road ? "11px system-ui, sans-serif" : l.mark ? "11px system-ui, sans-serif" : l.weight > 7 ? "600 14px system-ui, sans-serif" : l.small ? "11px system-ui, sans-serif" : "600 12px system-ui, sans-serif";
+    if (!write(l.mark ? l.mark + " " + l.text : l.text, x, y + 4, font, l.road || l.mark ? pale : ink, taken)) continue;
+    if (l.road) once.add(l.text);
+    if (!--room) break;
+  }
 }
 
 // ---- Places as they are written: coordinates in degrees, or in degrees, minutes and seconds,
@@ -1033,6 +1270,10 @@ async function readFile(text) {
 
 // ---- The buttons.
 $("go").addEventListener("click", find);
+$("getmap").addEventListener("click", async () => { // the gateway's page shows where
+  const { error } = await ask("get_map");
+  if (error) $("noroadstext").textContent = t("An operator can download it in Status, Settings, Maps.");
+});
 $("where").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); find(); } });
 $("closer").addEventListener("click", () => zoomBy(1));
 $("farther").addEventListener("click", () => zoomBy(-1));
@@ -1092,6 +1333,7 @@ ask("start").then((s) => {
   $("which").replaceChildren(new Option(t("What is open"), "open"), new Option(t("Everything"), "all"), ...Object.entries(KINDS).map(([kind, [name]]) => new Option(t(name), kind)));
   me = s.callsign;
   home = placeOf(s.locator);
+  setRoads(s.map);
   stations = s.stations;
   heard = s.heard || [];
   try {

@@ -932,6 +932,7 @@ Rules for every task:
 | T7.31 | More that an app may ask for, and an app that uses it (decision 0176) | In a browser, between two stations: an app saves a file and calls a station only after the operator agrees |
 | T7.32 | File Transfer, and the transfer that an operator approves (decision 0177) | In a browser, between two stations: a file that was stopped goes on from the pieces that are there and arrives whole. In simulation: no transfer on a calling frequency |
 | T7.34 | EmComm Map, which comes with the gateway: points on a map that stations keep together (`docs/profiles/emcomm-map.md`) | In a browser, between two stations: a point arrives, the other station marks it as resolved, the first one has that, and a point that is removed goes at both |
+| T7.35 | Maps with roads on the gateway, for its apps (decision 0179) | A region is cut out of a larger map on a server in the test, and has the same tiles. In a browser: EmComm Map shows its roads. On a station with internet: a map of its region is got from Protomaps |
 
 T7.12 and T7.17 to T7.21 need no radio and do not wait for T7.10 or T7.11. T7.13 to T7.16 come before T7.11, in
 their order: the registered profile has every mode a station has to listen for.

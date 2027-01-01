@@ -442,6 +442,18 @@ function appHeard() {
   tellApp(open, { tell: "heard", heard });
 }
 
+// The map with roads that the gateway has (decision 0179), or null.
+async function mapNow() {
+  const maps = await api("GET", "/api/v1/maps/about").catch(() => null);
+  return maps && maps.status === 200 && maps.data.zoom ? maps.data : null;
+}
+
+// Said when a map has come or gone, so that an open app shows it at once.
+async function appMap() {
+  const open = apps.open;
+  if (open && open.started) tellApp(open, { tell: "map", map: await mapNow() });
+}
+
 // The frequency the station works on, to be read only.
 function appRadio() {
   const open = apps.open;
@@ -564,6 +576,7 @@ const ASKED = {
     const path = "/api/v1/apps/" + open.id;
     const [settings, sent] = [await api("GET", path + "/settings"), await api("GET", path + "/sent")];
     const beacon = await api("GET", "/api/v1/beacon"); // it says where this station is
+    const map = await mapNow();
     if (settings.status !== 200 || sent.status !== 200) throw new Error("no_answer");
     const stations = stationsNow();
     open.stations = String(stations);
@@ -577,6 +590,7 @@ const ASKED = {
     return {
       callsign: state.callsign, locator: beacon.status === 200 ? beacon.data.locator : null, stations, heard, language: LANGUAGE, settings: settings.data.settings,
       air_left_s: open.left, frequency_hz: open.radio || null,
+      map,
       sent: sent.data.map((s) => ({ key: s.key, to: s.to, state: s.state, reason: s.reason })),
     };
   },
@@ -610,6 +624,22 @@ const ASKED = {
     const result = await api("GET", estimatePath(open, asked));
     if (result.status >= 300) throw new Error(appError(result));
     return result.data;
+  },
+  async tile(open, asked) {
+    const at = [asked.z, asked.x, asked.y];
+    if (!at.every((n) => Number.isSafeInteger(n) && n >= 0 && n < 2 ** 20)) throw new Error("not_understood");
+    const result = await api("GET", "/api/v1/maps/" + at.join("/"));
+    if (result.status >= 300) throw new Error(appError(result));
+    return { data: result.data.data === null ? null : bytes(result.data.data) };
+  },
+  // Opens the place where the operator gets a map, and only after he has pressed something.
+  async get_map(open) {
+    if (state.role !== "operator") throw new Error("not_operator");
+    if (navigator.userActivation && !navigator.userActivation.isActive) throw new Error("declined");
+    $("statusadvanced").open = true;
+    chooseMaps();
+    await showStatus();
+    return {};
   },
   async end_transfer(open) {
     const result = await api("DELETE", "/api/v1/apps/" + open.id + "/transfer");

@@ -33,6 +33,7 @@ from pyrsos.gateway.config import GatewayConfig, RadioConfig
 from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.im import PYRSOS_IM, ImService
 from pyrsos.gateway.logs import build_info
+from pyrsos.gateway.maps import Maps
 from pyrsos.gateway.stationapps import station_apps
 from pyrsos.gateway.store import Store
 from pyrsos.sim import Simulation
@@ -110,7 +111,7 @@ def build(
         seed, PathModel(loss=loss, snr_spread_db=3.0)
     )  # the modem measures SNR per burst
     version, commit = build_info()
-    stations = []
+    stations, maps = [], Maps(data / "maps")  # one folder for both
     for call in CALLS:
         new = not store_files(data, call)[0].is_file()
         store = Store(data / f"{call.lower()}.sqlite3")
@@ -137,7 +138,9 @@ def build(
         config = GatewayConfig(
             call, RadioConfig("sim", "Pyrsos-SIM"), data / f"{call.lower()}.sqlite3"
         )
-        gateway = Gateway(config, runtime, store, im, version, commit, events=events, apps=apps)
+        gateway = Gateway(
+            config, runtime, store, im, version, commit, events=events, apps=apps, maps=maps
+        )
         store.client_revoke_prefix("demo operator")  # a new token every run
         token = new_token()
         store.client_add(
