@@ -317,9 +317,16 @@ def test_a_session_moves_both_radios_and_they_return_when_it_closes(
             await until(lambda: _has(b, "two"), 240, "a message on the new frequency")
             await a.http.delete(f"/api/v1/sessions/{key}")
             await until(lambda: dials(radio_a, radio_b) == [HOME, HOME], 120, "both radios back")
-            await until(lambda: a.running.radio.session_hz is None, 5, "calling again")
+
+            def calling() -> bool:  # each gateway reads its dial back before it says so
+                return all(
+                    s.running.radio.session_hz is None and not s.modem.adapter.narrow
+                    for s in (a, b)
+                )
+
+            await until(calling, 10, "calling again")
             for station in (a, b):
-                assert station.controller.inhibited is None and not station.modem.adapter.narrow
+                assert station.controller.inhibited is None
                 assert not station.modem.port.violations
 
     with KenwoodRadio() as radio_a, KenwoodRadio() as radio_b:
