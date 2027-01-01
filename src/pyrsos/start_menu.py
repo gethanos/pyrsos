@@ -67,7 +67,7 @@ TEXTS["el"] = {
     " στη φλόγα δίπλα στο ρολόι και επιλέξτε Έξοδος.",
     "It goes on when you close the browser. To end it, open its page, then Status, End"
     " Pyrsos.": "Συνεχίζει και όταν κλείσετε τον browser. Για να σταματήσει, ανοίξτε τη σελίδα"
-    " του και στο Status πατήστε «Τερματισμός του Pyrsos».",
+    " του και στην Κατάσταση πατήστε «Τερματισμός του Pyrsos».",
     "Pyrsos has stopped.": "Το Pyrsos σταμάτησε.",
     "The report is ready. Send this file yourself, if you wish. It says which signals the station"
     " sent and heard, with callsigns. No text of a message is in it.": "Η αναφορά είναι έτοιμη."
@@ -88,7 +88,7 @@ TEXTS["es"] = {
     " botón derecho en la llama junto al reloj y elija Salir.",
     "It goes on when you close the browser. To end it, open its page, then Status, End"
     " Pyrsos.": "Sigue en marcha cuando cierra el navegador. Para terminar, abra su página y pulse"
-    " Cerrar Pyrsos en Status.",
+    " Cerrar Pyrsos en Estado.",
     "Pyrsos has stopped.": "Pyrsos se ha detenido.",
     "The report is ready. Send this file yourself, if you wish. It says which signals the station"
     " sent and heard, with callsigns. No text of a message is in it.": "El informe está listo."

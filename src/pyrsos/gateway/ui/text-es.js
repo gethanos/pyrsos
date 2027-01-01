@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Spanish (decision 0143). The controls of the transmitter keep their names, as on a radio:
-// Pause, Continue, Stop, Recover, Tune, QSY, Set up, Status.
+// Pause, Continue, Stop, Recover, Tune, QSY, Set up.
 "use strict";
 
 TEXTS.es = {
@@ -14,9 +14,9 @@ TEXTS.es = {
     "Transmit ready": "Listo para transmitir",
     "Paused": "En pausa",
     "Pausing...": "Entrando en pausa...",
-    "Stopped: see Status": "Detenido: vea Status",
+    "Stopped: see Status": "Detenido: vea Estado",
     "Modem unavailable": "Módem no disponible",
-    "Transmitting blocked: see Status": "Transmisión bloqueada: vea Status",
+    "Transmitting blocked: see Status": "Transmisión bloqueada: vea Estado",
     "Stop refused: {why}": "Stop rechazado: {why}",
     "Pause refused: {why}": "Pausa rechazada: {why}",
     "Continue refused: {why}": "No se pudo continuar: {why}",
@@ -30,7 +30,7 @@ TEXTS.es = {
 
     // ------------------------------------------------------------------- sign in
     "Sign in to this gateway": "Iniciar sesión en este gateway",
-    "On the computer where the gateway runs, this page opens without a token. Another device needs one: the station's operator makes it on that computer's page, under <i>Status</i>, <i>Settings</i>.": "En el ordenador donde funciona el gateway, esta página se abre sin token. Otro dispositivo necesita uno: el operador de la estación lo crea en la página de ese ordenador, en <i>Status</i>, <i>Ajustes</i>.",
+    "On the computer where the gateway runs, this page opens without a token. Another device needs one: the station's operator makes it on that computer's page, under <i>Status</i>, <i>Settings</i>.": "En el ordenador donde funciona el gateway, esta página se abre sin token. Otro dispositivo necesita uno: el operador de la estación lo crea en la página de ese ordenador, en <i>Estado</i>, <i>Ajustes</i>.",
     "Stay signed in on this device": "Mantener la sesión iniciada en este dispositivo",
     "Access token": "Token de acceso",
     "Sign in": "Iniciar sesión",
@@ -142,7 +142,7 @@ TEXTS.es = {
     "Modem not ready": "El módem no está listo",
     "Modem not ready: {why}": "El módem no está listo: {why}",
     "The receive level is set once you choose a band": "El nivel de recepción se ajusta cuando elija una banda",
-    "The transmit level starts low: check it under Status": "El nivel de transmisión empieza bajo: compruébelo en Status",
+    "The transmit level starts low: check it under Status": "El nivel de transmisión empieza bajo: compruébelo en Estado",
 
     // ------------------------------------------------------- the band and the tune
     "Band": "Banda",
@@ -178,9 +178,9 @@ TEXTS.es = {
     "The frequency has just changed. Press Tune again.": "La frecuencia acaba de cambiar. Pulse Tune de nuevo.",
     "The radio is busy. Try again.": "La radio está ocupada. Inténtelo de nuevo.",
     "The radio has transmitted for long enough. Wait a minute, then tune.": "La radio ya ha transmitido bastante. Espere un minuto y pulse Tune.",
-    "Transmitting is stopped: see Status.": "La transmisión está detenida: vea Status.",
-    "The modem is unavailable: see Status.": "El módem no está disponible: vea Status.",
-    "The radio does not answer: see Status.": "La radio no responde: vea Status.",
+    "Transmitting is stopped: see Status.": "La transmisión está detenida: vea Estado.",
+    "The modem is unavailable: see Status.": "El módem no está disponible: vea Estado.",
+    "The radio does not answer: see Status.": "La radio no responde: vea Estado.",
 
     // ------------------------------------------------------------------ stations
     "Stations": "Estaciones",
@@ -316,7 +316,8 @@ TEXTS.es = {
     "Messages written before a session opens wait for it, for up to a day.": "Los mensajes escritos antes de que se abra una sesión la esperan, hasta un día.",
 
     // -------------------------------------------------------------------- status
-    "Gateway status": "Status del gateway",
+    "Status": "Estado",
+    "Gateway status": "Estado del gateway",
     "Simulated: nothing is transmitted": "Simulado: no se transmite nada",
     "verified by {who}": "verificado por {who}",
     "unverified profile": "perfil sin verificar",
@@ -358,7 +359,7 @@ TEXTS.es = {
     "An operator can choose it.": "Un operador puede elegirla.",
     "Opening the sound card...": "Abriendo la tarjeta de sonido...",
     "The station uses it from now on. The modem starts in a moment.": "La estación la usa desde ahora. El módem se inicia en un momento.",
-    "It is no longer there. Look at Status again.": "Ya no está ahí. Mire Status de nuevo.",
+    "It is no longer there. Look at Status again.": "Ya no está ahí. Mire Estado de nuevo.",
     "The modem is ready.": "El módem está listo.",
     "Check the radio first. Transmitting is allowed again once PTT reads back released.": "Compruebe primero la radio. Se vuelve a permitir la transmisión cuando la lectura del PTT indique que se ha soltado.",
     "Reading PTT back from the radio...": "Leyendo el estado del PTT en la radio...",
@@ -390,7 +391,7 @@ TEXTS.es = {
     "Too loud: lower the level of the radio's data output": "Demasiado alto: baje el nivel de la salida de datos de la radio",
     "Too quiet: check the audio cable and raise the level of the radio's data output": "Demasiado bajo: revise el cable de audio y suba el nivel de la salida de datos de la radio",
     "No sound card open": "No hay ninguna tarjeta de sonido abierta",
-    "The sound card is not open: see the modem under Status.": "La tarjeta de sonido no está abierta: vea el módem en Status.",
+    "The sound card is not open: see the modem under Status.": "La tarjeta de sonido no está abierta: vea el módem en Estado.",
     "Paused: choose a band first.": "En pausa: elija primero una banda.",
     "The modem has not heard the channel yet. Try again in a moment.": "El módem aún no ha escuchado el canal. Inténtelo en un momento.",
     "The radio has transmitted for long enough. Wait a minute, then send it again.": "La radio ya ha transmitido bastante. Espere un minuto y envíela de nuevo.",
@@ -464,10 +465,10 @@ TEXTS.es = {
     // ---------------------------------------------------------------------- help
     "How this works": "Cómo funciona",
     "The line under the header has <i>Pyrsos-IM</i>, for messages, and <i>Apps</i>, for other data. A light on one of them says that something new is there. HF is slow: a short message takes seconds, a long one minutes.": "La línea bajo la cabecera tiene <i>Pyrsos-IM</i>, para mensajes, y <i>Aplicaciones</i>, para otros datos. Una luz en una de ellas indica que hay algo nuevo. La HF es lenta: un mensaje corto tarda segundos, uno largo minutos.",
-    "Your <i>Locator</i>, under <i>Status</i>, <i>Settings</i>, <i>Station</i>, says where your station is. It goes out in your beacons, so the others see you on their map. It is optional. Four characters name an area of about 100 by 200 km, six one of about 5 by 10 km. The Station map, under <i>Apps</i>, shows the locator of any place, without the internet. Where the browser can find your position, a button with a pin fills it in.": "Su <i>Locator</i>, en <i>Status</i>, <i>Ajustes</i>, <i>Estación</i>, indica dónde está su estación. Va en sus balizas, para que los demás le vean en su mapa. Es opcional. Cuatro caracteres indican una zona de unos 100 por 200 km; seis, una de unos 5 por 10 km. El Mapa de estaciones, en <i>Aplicaciones</i>, muestra el locator de cualquier lugar, sin internet. Si el navegador puede encontrar su posición, un botón con una chincheta lo rellena.",
+    "Your <i>Locator</i>, under <i>Status</i>, <i>Settings</i>, <i>Station</i>, says where your station is. It goes out in your beacons, so the others see you on their map. It is optional. Four characters name an area of about 100 by 200 km, six one of about 5 by 10 km. The Station map, under <i>Apps</i>, shows the locator of any place, without the internet. Where the browser can find your position, a button with a pin fills it in.": "Su <i>Locator</i>, en <i>Estado</i>, <i>Ajustes</i>, <i>Estación</i>, indica dónde está su estación. Va en sus balizas, para que los demás le vean en su mapa. Es opcional. Cuatro caracteres indican una zona de unos 100 por 200 km; seis, una de unos 5 por 10 km. El Mapa de estaciones, en <i>Aplicaciones</i>, muestra el locator de cualquier lugar, sin internet. Si el navegador puede encontrar su posición, un botón con una chincheta lo rellena.",
     "An app exchanges data with a station that has the same app, turned on, while a session with it is open. Press <i>Open</i> next to an app, and connect with the button at the top of it.": "Una aplicación intercambia datos con una estación que tiene la misma aplicación, activada, mientras hay una sesión abierta con ella. Pulse <i>Abrir</i> junto a una aplicación y conecte con el botón de su parte superior.",
     "The map with roads": "El mapa con carreteras",
-    "Under <i>Status</i>, <i>Settings</i>, <i>Maps</i>, you get a map of your region, for the apps that show one. Do it while there is internet; then it is on the gateway's computer. A map of 50 km to each side has some tens of MB.": "En <i>Status</i>, <i>Ajustes</i>, <i>Mapas</i>, puede descargar un mapa de su región para las aplicaciones que muestran uno. Hágalo mientras haya internet; después queda en el ordenador del gateway. Un mapa de 50 km hacia cada lado ocupa algunas decenas de MB.",
+    "Under <i>Status</i>, <i>Settings</i>, <i>Maps</i>, you get a map of your region, for the apps that show one. Do it while there is internet; then it is on the gateway's computer. A map of 50 km to each side has some tens of MB.": "En <i>Estado</i>, <i>Ajustes</i>, <i>Mapas</i>, puede descargar un mapa de su región para las aplicaciones que muestran uno. Hágalo mientras haya internet; después queda en el ordenador del gateway. Un mapa de 50 km hacia cada lado ocupa algunas decenas de MB.",
     "The station map": "El mapa de estaciones",
     "It comes with Pyrsos and is on from the start. It shows the stations whose beacons say where they are, and needs no internet. Press a callsign to put that station in the middle. For the locator of a place, find a town near it by name, or press the place on the map.": "Viene con Pyrsos y está activado desde el principio. Muestra las estaciones cuyas balizas indican dónde están, y no necesita internet. Pulse un indicativo para poner esa estación en el centro. Para saber el locator de un lugar, busque por su nombre una población cercana o pulse el lugar en el mapa.",
     "Adding an app": "Añadir una aplicación",
@@ -497,15 +498,15 @@ TEXTS.es = {
     "Each app may transmit for 5 minutes in any hour, so that the frequency stays free for others. What does not fit waits. <i>Allow more</i> gives it 5 minutes more.": "Cada aplicación puede transmitir 5 minutos en cualquier hora, para que la frecuencia quede libre para otros. Lo que no cabe espera. <i>Permitir más</i> le da 5 minutos más.",
     "A message you write before a session opens waits for it, for up to a day.": "Un mensaje que escriba antes de que se abra una sesión la espera, hasta un día.",
     "The gateway stays beside the radio. You can use its page from a phone or another computer on the same network.": "El gateway se queda junto a la radio. Puede usar su página desde un teléfono u otro ordenador de la misma red.",
-    "On the gateway's computer open <i>Status</i>, <i>Settings</i>, <i>Other devices</i>, and turn on <i>Open to the local network</i>. The address to open on the other device is shown there.": "En el ordenador del gateway abra <i>Status</i>, <i>Ajustes</i>, <i>Otros dispositivos</i>, y active <i>Abrir a la red local</i>. Allí se muestra la dirección que debe abrir en el otro dispositivo.",
+    "On the gateway's computer open <i>Status</i>, <i>Settings</i>, <i>Other devices</i>, and turn on <i>Open to the local network</i>. The address to open on the other device is shown there.": "En el ordenador del gateway abra <i>Estado</i>, <i>Ajustes</i>, <i>Otros dispositivos</i>, y active <i>Abrir a la red local</i>. Allí se muestra la dirección que debe abrir en el otro dispositivo.",
     "Write a name for the device, choose what it may do, and press <i>Make a token</i>. The token is shown once: copy it to the device.": "Escriba un nombre para el dispositivo, elija qué puede hacer y pulse <i>Crear un token</i>. El token se muestra una sola vez: cópielo en el dispositivo.",
     "Open the address on the device and sign in with the token. With <i>Stay signed in on this device</i> it is asked only once.": "Abra la dirección en el dispositivo e inicie sesión con el token. Con <i>Mantener la sesión iniciada en este dispositivo</i> se pide una sola vez.",
     "<i>Revoke</i>, next to a device, signs it out for good, for example when you have lost it.": "<i>Revocar</i>, junto a un dispositivo, cierra su sesión para siempre, por ejemplo cuando lo ha perdido.",
     "Without a certificate the token and your messages can be read by others on the same network. Do it at home, not on a network you share with strangers.": "Sin certificado, otras personas de la misma red pueden leer el token y sus mensajes. Hágalo en casa, no en una red que comparta con desconocidos.",
     "Ending Pyrsos": "Cerrar Pyrsos del todo",
-    "Closing the page does not end the station: it goes on receiving, and sending what waits. To turn it off press <i>End Pyrsos</i>, in <i>Status</i> on the gateway's computer. If you started it in a terminal, press Ctrl+C there. Your settings and messages stay.": "Cerrar la página no apaga la estación: sigue recibiendo y enviando lo que espera. Para apagarla pulse <i>Cerrar Pyrsos</i>, en <i>Status</i>, en el ordenador del gateway. Si la inició en un terminal, pulse allí Ctrl+C. Sus ajustes y mensajes se conservan.",
+    "Closing the page does not end the station: it goes on receiving, and sending what waits. To turn it off press <i>End Pyrsos</i>, in <i>Status</i> on the gateway's computer. If you started it in a terminal, press Ctrl+C there. Your settings and messages stay.": "Cerrar la página no apaga la estación: sigue recibiendo y enviando lo que espera. Para apagarla pulse <i>Cerrar Pyrsos</i>, en <i>Estado</i>, en el ordenador del gateway. Si la inició en un terminal, pulse allí Ctrl+C. Sus ajustes y mensajes se conservan.",
     "A newer version": "Una versión más reciente",
-    "<i>Check for a newer version</i>, in <i>Status</i>, looks for one on the internet and says how to update. With <i>Check once a day</i> the gateway checks automatically. Pyrsos works without the internet.": "<i>Buscar una versión más reciente</i>, en <i>Status</i>, comprueba en internet si la hay e indica cómo actualizar. Con <i>Comprobar una vez al día</i>, el gateway lo comprueba automáticamente. Pyrsos funciona sin internet.",
+    "<i>Check for a newer version</i>, in <i>Status</i>, looks for one on the internet and says how to update. With <i>Check once a day</i> the gateway checks automatically. Pyrsos works without the internet.": "<i>Buscar una versión más reciente</i>, en <i>Estado</i>, comprueba en internet si la hay e indica cómo actualizar. Con <i>Comprobar una vez al día</i>, el gateway lo comprueba automáticamente. Pyrsos funciona sin internet.",
     "When something goes wrong": "Cuando algo va mal",
     "The station keeps a record of the signals it sent and heard, with times, strength and callsigns. The text of messages is never in it. <b>Report after a test</b>, in the menu of the Pyrsos icon, makes one file of it. Nothing is sent by itself: you decide whether to give it to the developers.": "La estación guarda un registro de las señales que envió y oyó, con horas, intensidad e indicativos. El texto de los mensajes nunca está en él. <b>Informe tras una prueba</b>, en el menú del icono de Pyrsos, hace con él un archivo. No se envía nada automáticamente: usted decide si lo entrega a los desarrolladores.",
     "Start here": "Empiece aquí",
@@ -517,7 +518,7 @@ TEXTS.es = {
     "Help topics": "Temas de ayuda",
     "Being seen": "Hacerse ver",
     "Away from home": "Fuera de casa",
-    "Put a <i>Prefix</i> or a <i>Suffix</i> to your callsign under <i>Status</i>, <i>Settings</i>, <i>Station</i>: DL/SV1TEU abroad, SV1TEU/P portable. On the air it is another station, so the others see a new one, and your conversations with them begin anew.": "Añada un <i>Prefijo</i> o un <i>Sufijo</i> a su indicativo en <i>Status</i>, <i>Ajustes</i>, <i>Estación</i>: DL/SV1TEU en el extranjero, SV1TEU/P en portable. En el aire es otra estación, así que los demás ven una nueva y sus conversaciones con ellos empiezan de nuevo.",
+    "Put a <i>Prefix</i> or a <i>Suffix</i> to your callsign under <i>Status</i>, <i>Settings</i>, <i>Station</i>: DL/SV1TEU abroad, SV1TEU/P portable. On the air it is another station, so the others see a new one, and your conversations with them begin anew.": "Añada un <i>Prefijo</i> o un <i>Sufijo</i> a su indicativo en <i>Estado</i>, <i>Ajustes</i>, <i>Estación</i>: DL/SV1TEU en el extranjero, SV1TEU/P en portable. En el aire es otra estación, así que los demás ven una nueva y sus conversaciones con ellos empiezan de nuevo.",
     "Change": "Cambiar",
     "Prefix": "Prefijo",
     "Suffix": "Sufijo",
@@ -542,14 +543,14 @@ TEXTS.es = {
     "The other station refused it, it was longer than that station accepts, or it waited longer than a day. The reason is shown with it.": "La otra estación lo rechazó, era más largo de lo que esa estación acepta, o esperó más de un día. Se muestra el motivo.",
     "Each band has a calling frequency where Pyrsos-IM stations meet. Choosing one sets the radio's dial and its mode for data. To work elsewhere, turn the dial there and press <i>Use the dial's frequency</i>. If the dial is moved, the station pauses, an open session with it. <i>Back to</i> the frequency sets the radio again.": "Cada banda tiene una frecuencia de llamada donde se encuentran las estaciones de Pyrsos-IM. Al elegir una se ajustan el dial de la radio y su modo de datos. Para trabajar en otro lugar, gire el dial hasta allí y pulse <i>Usar la frecuencia del dial</i>. Si se mueve el dial, la estación queda en pausa, y con ella una sesión abierta. <i>Volver a</i> la frecuencia ajusta de nuevo la radio.",
     "<i>Tune</i>, for a radio whose antenna tuner Pyrsos can start, tunes on this frequency. The radio transmits a carrier for some seconds, with its own tuning power. A session waits and goes on after it. Pyrsos never tunes by itself.": "<i>Tune</i>, para una radio cuyo acoplador de antena pueda activar Pyrsos, sintoniza la antena en esta frecuencia. La radio transmite una portadora durante unos segundos, con su propia potencia de sintonía. Una sesión espera y continúa después. Pyrsos nunca lo hace por sí solo.",
-    "<i>QSY</i>, in an open conversation, asks the other station to go to another frequency with you, so that the calling frequency stays free. It takes a minute or two. If the two stations don't find each other there, both come back by themselves. When the session ends, your radio returns to the calling frequency. The station that opened the session can ask, and the operator of the other one answers, anywhere he likes. With <i>Go along with a QSY inside the band</i>, under <i>Status</i>, <i>Settings</i>, your station goes by itself, but only inside the band it is on: anything else is still asked.": "<i>QSY</i>, en una conversación abierta, pide a la otra estación pasar con usted a otra frecuencia, para dejar libre la de llamada. Tarda uno o dos minutos. Si las dos estaciones no se encuentran allí, ambas vuelven por sí solas. Cuando termina la sesión, su radio vuelve a la frecuencia de llamada. Puede pedirlo la estación que abrió la sesión, a cualquier frecuencia, y responde el operador de la otra. Con <i>Aceptar un QSY dentro de la banda</i>, en <i>Status</i>, <i>Ajustes</i>, su estación va por sí sola, pero solo dentro de la banda en la que está: para cualquier otra cosa se sigue preguntando.",
+    "<i>QSY</i>, in an open conversation, asks the other station to go to another frequency with you, so that the calling frequency stays free. It takes a minute or two. If the two stations don't find each other there, both come back by themselves. When the session ends, your radio returns to the calling frequency. The station that opened the session can ask, and the operator of the other one answers, anywhere he likes. With <i>Go along with a QSY inside the band</i>, under <i>Status</i>, <i>Settings</i>, your station goes by itself, but only inside the band it is on: anything else is still asked.": "<i>QSY</i>, en una conversación abierta, pide a la otra estación pasar con usted a otra frecuencia, para dejar libre la de llamada. Tarda uno o dos minutos. Si las dos estaciones no se encuentran allí, ambas vuelven por sí solas. Cuando termina la sesión, su radio vuelve a la frecuencia de llamada. Puede pedirlo la estación que abrió la sesión, a cualquier frecuencia, y responde el operador de la otra. Con <i>Aceptar un QSY dentro de la banda</i>, en <i>Estado</i>, <i>Ajustes</i>, su estación va por sí sola, pero solo dentro de la banda en la que está: para cualquier otra cosa se sigue preguntando.",
     "This is not a locator, such as KN10 or KN10AB.": "Esto no es un locator, como KN10 o KN10AB.",
     "Beacons": "Balizas",
     "With <i>Let other stations see this one</i>, under the stations, your station sends a short beacon by itself, and it appears under <i>Stations</i> at everyone who hears it. The first one goes out within a few minutes. After it at least ten minutes pass between two, and more when many stations are heard. A beacon waits for a clear channel, and none is sent while the station is paused or stopped. The choice stays on until you turn it off, also when the gateway starts again.": "Con <i>Que otras estaciones vean esta</i>, debajo de las estaciones, su estación envía por sí sola una baliza corta y aparece en <i>Estaciones</i> a todos los que la oyen. La primera sale en pocos minutos. Después pasan al menos diez minutos entre dos, y más cuando se oyen muchas estaciones. Una baliza espera a que el canal esté libre, y no se envía ninguna mientras la estación está en pausa o detenida. La opción sigue activada hasta que usted la desactive, también cuando el gateway se inicia de nuevo.",
     "Levels": "Niveles",
-    "The gateway sets how loud it hears the radio. What it sends to the radio starts low. <i>Check the transmit level</i>, under <i>Status</i>, finds the right level for the power your radio is set to.": "El gateway ajusta el volumen con que oye la radio. Lo que envía a la radio empieza bajo. <i>Comprobar el nivel de transmisión</i>, en <i>Status</i>, encuentra el nivel adecuado para la potencia que tiene puesta su radio.",
+    "The gateway sets how loud it hears the radio. What it sends to the radio starts low. <i>Check the transmit level</i>, under <i>Status</i>, finds the right level for the power your radio is set to.": "El gateway ajusta el volumen con que oye la radio. Lo que envía a la radio empieza bajo. <i>Comprobar el nivel de transmisión</i>, en <i>Estado</i>, encuentra el nivel adecuado para la potencia que tiene puesta su radio.",
     "Pause and Stop": "Pause y Stop",
-    "<i>Pause</i> lets the transmission under way finish and then sends nothing until you press <i>Continue</i>, for example while you change the antenna. Sessions and messages wait. <i>Stop</i> ends a transmission at once, and nothing is sent until an operator presses <i>Recover</i> in <i>Status</i>, which opens by itself for the operator who pressed Stop.": "<i>Pause</i> deja terminar la transmisión en curso y después no envía nada hasta que pulse <i>Continue</i>, por ejemplo mientras cambia la antena. Las sesiones y los mensajes esperan. <i>Stop</i> corta una transmisión de inmediato, y no se envía nada hasta que un operador pulse <i>Recover</i> en <i>Status</i>, que se abre automáticamente al operador que pulsó Stop.",
+    "<i>Pause</i> lets the transmission under way finish and then sends nothing until you press <i>Continue</i>, for example while you change the antenna. Sessions and messages wait. <i>Stop</i> ends a transmission at once, and nothing is sent until an operator presses <i>Recover</i> in <i>Status</i>, which opens by itself for the operator who pressed Stop.": "<i>Pause</i> deja terminar la transmisión en curso y después no envía nada hasta que pulse <i>Continue</i>, por ejemplo mientras cambia la antena. Las sesiones y los mensajes esperan. <i>Stop</i> corta una transmisión de inmediato, y no se envía nada hasta que un operador pulse <i>Recover</i> en <i>Estado</i>, que se abre automáticamente al operador que pulsó Stop.",
     "A busy channel": "Un canal ocupado",
     "A station sends only when it hears nothing. If your call waits on a busy channel and you can tell that nobody is using it, for example because it is a steady noise, <i>Send anyway</i> sends the call once.": "Una estación solo envía cuando no oye nada. Si su llamada espera por un canal ocupado y usted sabe que nadie lo usa, por ejemplo porque es un ruido constante, <i>Enviar de todos modos</i> envía la llamada una vez.",
     "Signing out": "Cerrar la sesión de la página",

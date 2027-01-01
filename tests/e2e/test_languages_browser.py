@@ -87,6 +87,7 @@ def test_no_words_are_in_the_font_of_callsigns(demo) -> None:  # type: ignore[no
         browser = launch(p)
         page = browser.new_context(locale="el").new_page()
         sign_in(page, port)
+        sync_api.expect(page.locator("#statusbutton")).to_have_text("Κατάσταση")
         page.click("#appstab")
         page.locator("#applist li", has_text="Χάρτης").first.wait_for(timeout=10_000)
         wrong = page.evaluate("""() => {

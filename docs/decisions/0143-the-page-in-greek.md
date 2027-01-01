@@ -35,3 +35,5 @@ asks whether a dummy load is connected.
 *Changed in 0168: the language is chosen at the foot of the page.*
 
 *Added since in T7.36: Spanish, as a second language beside English.*
+
+*Changed since in T7.36: Status has its name in each language.*

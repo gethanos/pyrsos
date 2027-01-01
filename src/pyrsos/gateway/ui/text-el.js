@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Greek (decision 0143). The controls of the transmitter keep their names, as on a radio:
-// Pause, Continue, Stop, Recover, Tune, QSY, Set up, Status.
+// Pause, Continue, Stop, Recover, Tune, QSY, Set up.
 "use strict";
 
 TEXTS.el = {
@@ -14,9 +14,9 @@ TEXTS.el = {
     "Transmit ready": "Έτοιμο για εκπομπή",
     "Paused": "Σε παύση",
     "Pausing...": "Γίνεται παύση...",
-    "Stopped: see Status": "Διακόπηκε: δείτε το Status",
+    "Stopped: see Status": "Διακόπηκε: δείτε την Κατάσταση",
     "Modem unavailable": "Το modem δεν είναι διαθέσιμο",
-    "Transmitting blocked: see Status": "Η εκπομπή έχει μπλοκαριστεί: δείτε το Status",
+    "Transmitting blocked: see Status": "Η εκπομπή έχει μπλοκαριστεί: δείτε την Κατάσταση",
     "Stop refused: {why}": "Το Stop δεν έγινε δεκτό: {why}",
     "Pause refused: {why}": "Το Pause δεν έγινε δεκτό: {why}",
     "Continue refused: {why}": "Το Continue δεν έγινε δεκτό: {why}",
@@ -30,7 +30,7 @@ TEXTS.el = {
 
     // ------------------------------------------------------------------- sign in
     "Sign in to this gateway": "Σύνδεση σε αυτό το Gateway",
-    "On the computer where the gateway runs, this page opens without a token. Another device needs one: the station's operator makes it on that computer's page, under <i>Status</i>, <i>Settings</i>.": "Στον υπολογιστή όπου τρέχει το Gateway, η σελίδα ανοίγει χωρίς token. Κάθε άλλη συσκευή χρειάζεται ένα: το δημιουργεί ο χειριστής του σταθμού από τη σελίδα εκείνου του υπολογιστή, στο <i>Status</i>, <i>Ρυθμίσεις</i>.",
+    "On the computer where the gateway runs, this page opens without a token. Another device needs one: the station's operator makes it on that computer's page, under <i>Status</i>, <i>Settings</i>.": "Στον υπολογιστή όπου τρέχει το Gateway, η σελίδα ανοίγει χωρίς token. Κάθε άλλη συσκευή χρειάζεται ένα: το δημιουργεί ο χειριστής του σταθμού από τη σελίδα εκείνου του υπολογιστή, στην <i>Κατάσταση</i>, <i>Ρυθμίσεις</i>.",
     "Stay signed in on this device": "Να παραμείνω συνδεδεμένος σε αυτή τη συσκευή",
     "Access token": "Token",
     "Sign in": "Σύνδεση",
@@ -142,7 +142,7 @@ TEXTS.el = {
     "Modem not ready": "Το modem δεν είναι έτοιμο",
     "Modem not ready: {why}": "Το modem δεν είναι έτοιμο: {why}",
     "The receive level is set once you choose a band": "Η στάθμη λήψης θα ρυθμιστεί μόλις επιλέξετε μπάντα",
-    "The transmit level starts low: check it under Status": "Η στάθμη εκπομπής ξεκινά χαμηλά: ελέγξτε την από το Status",
+    "The transmit level starts low: check it under Status": "Η στάθμη εκπομπής ξεκινά χαμηλά: ελέγξτε την από την Κατάσταση",
 
     // ------------------------------------------------------- the band and the tune
     "Band": "Μπάντα",
@@ -178,9 +178,9 @@ TEXTS.el = {
     "The frequency has just changed. Press Tune again.": "Η συχνότητα μόλις άλλαξε. Πατήστε ξανά Tune.",
     "The radio is busy. Try again.": "Ο ασύρματος είναι απασχολημένος. Δοκιμάστε ξανά.",
     "The radio has transmitted for long enough. Wait a minute, then tune.": "Ο ασύρματος έχει ήδη εκπέμψει αρκετή ώρα. Περιμένετε ένα λεπτό και μετά πατήστε Tune.",
-    "Transmitting is stopped: see Status.": "Η εκπομπή έχει διακοπεί: δείτε το Status.",
-    "The modem is unavailable: see Status.": "Το modem δεν είναι διαθέσιμο: δείτε το Status.",
-    "The radio does not answer: see Status.": "Ο ασύρματος δεν απαντά: δείτε το Status.",
+    "Transmitting is stopped: see Status.": "Η εκπομπή έχει διακοπεί: δείτε την Κατάσταση.",
+    "The modem is unavailable: see Status.": "Το modem δεν είναι διαθέσιμο: δείτε την Κατάσταση.",
+    "The radio does not answer: see Status.": "Ο ασύρματος δεν απαντά: δείτε την Κατάσταση.",
 
     // ------------------------------------------------------------------ stations
     "Stations": "Σταθμοί",
@@ -316,6 +316,7 @@ TEXTS.el = {
     "Messages written before a session opens wait for it, for up to a day.": "Όσα μηνύματα γράψετε πριν ανοίξει σύνοδος την περιμένουν, έως και μία ημέρα.",
 
     // -------------------------------------------------------------------- status
+    "Status": "Κατάσταση",
     "Gateway status": "Κατάσταση του Gateway",
     "Simulated: nothing is transmitted": "Προσομοίωση: δεν εκπέμπεται τίποτα",
     "verified by {who}": "επαληθευμένο από {who}",
@@ -354,7 +355,7 @@ TEXTS.el = {
     "An operator can choose it.": "Μπορεί να την επιλέξει ένας χειριστής.",
     "Opening the sound card...": "Άνοιγμα της κάρτας ήχου...",
     "The station uses it from now on. The modem starts in a moment.": "Ο σταθμός τη χρησιμοποιεί από εδώ και πέρα. Το modem ξεκινά σε λίγο.",
-    "It is no longer there. Look at Status again.": "Δεν βρίσκεται πλέον εκεί. Ανοίξτε ξανά το Status.",
+    "It is no longer there. Look at Status again.": "Δεν βρίσκεται πλέον εκεί. Ανοίξτε ξανά την Κατάσταση.",
     "The modem is ready.": "Το modem είναι έτοιμο.",
     "Check the radio first. Transmitting is allowed again once PTT reads back released.": "Ελέγξτε πρώτα τον ασύρματο. Η εκπομπή επιτρέπεται ξανά μόλις επιβεβαιωθεί ότι το PTT έχει απενεργοποιηθεί.",
     "Reading PTT back from the radio...": "Ανάγνωση της κατάστασης του PTT από τον ασύρματο...",
@@ -386,7 +387,7 @@ TEXTS.el = {
     "Too loud: lower the level of the radio's data output": "Πολύ δυνατή: χαμηλώστε τη στάθμη της εξόδου δεδομένων του ασυρμάτου",
     "Too quiet: check the audio cable and raise the level of the radio's data output": "Πολύ χαμηλή: ελέγξτε το καλώδιο ήχου και ανεβάστε τη στάθμη της εξόδου δεδομένων του ασυρμάτου",
     "No sound card open": "Δεν υπάρχει ανοιχτή κάρτα ήχου",
-    "The sound card is not open: see the modem under Status.": "Η κάρτα ήχου δεν είναι ανοιχτή: δείτε το modem στο Status.",
+    "The sound card is not open: see the modem under Status.": "Η κάρτα ήχου δεν είναι ανοιχτή: δείτε το modem στην Κατάσταση.",
     "Paused: choose a band first.": "Σε παύση: επιλέξτε πρώτα μπάντα.",
     "The modem has not heard the channel yet. Try again in a moment.": "Το modem δεν έχει ακούσει ακόμη τη συχνότητα. Δοκιμάστε ξανά σε λίγο.",
     "The radio has transmitted for long enough. Wait a minute, then send it again.": "Ο ασύρματος έχει ήδη εκπέμψει αρκετή ώρα. Περιμένετε ένα λεπτό και μετά στείλτε την ξανά.",
@@ -460,10 +461,10 @@ TEXTS.el = {
     // ---------------------------------------------------------------------- help
     "How this works": "Πώς λειτουργεί",
     "The line under the header has <i>Pyrsos-IM</i>, for messages, and <i>Apps</i>, for other data. A light on one of them says that something new is there. HF is slow: a short message takes seconds, a long one minutes.": "Κάτω από την κεφαλίδα υπάρχουν το <i>Pyrsos-IM</i>, για μηνύματα, και οι <i>Εφαρμογές</i>, για άλλα δεδομένα. Ένα φωτάκι σε ένα από τα δύο δείχνει ότι υπάρχει κάτι νέο. Τα HF είναι αργά: ένα σύντομο μήνυμα χρειάζεται δευτερόλεπτα, ένα μεγάλο λεπτά.",
-    "Your <i>Locator</i>, under <i>Status</i>, <i>Settings</i>, <i>Station</i>, says where your station is. It goes out in your beacons, so the others see you on their map. It is optional. Four characters name an area of about 100 by 200 km, six one of about 5 by 10 km. The Station map, under <i>Apps</i>, shows the locator of any place, without the internet. Where the browser can find your position, a button with a pin fills it in.": "Το <i>Locator</i>, στην ενότητα <i>Status</i>, <i>Ρυθμίσεις</i>, <i>Σταθμός</i>, δηλώνει τη θέση του σταθμού σας. Περιλαμβάνεται στα beacons σας, ώστε οι άλλοι σταθμοί να σας βλέπουν στον χάρτη τους. Είναι προαιρετικό. Τέσσερις χαρακτήρες ορίζουν μια περιοχή περίπου 100 επί 200 km και έξι χαρακτήρες μια περιοχή περίπου 5 επί 10 km. Η εφαρμογή Χάρτης σταθμών, στην ενότητα <i>Εφαρμογές</i>, εμφανίζει το locator οποιουδήποτε σημείου, χωρίς σύνδεση στο διαδίκτυο. Αν το πρόγραμμα περιήγησης μπορεί να εντοπίσει τη θέση σας, μπορείτε να συμπληρώσετε αυτόματα το locator πατώντας το κουμπί με την πινέζα.",
+    "Your <i>Locator</i>, under <i>Status</i>, <i>Settings</i>, <i>Station</i>, says where your station is. It goes out in your beacons, so the others see you on their map. It is optional. Four characters name an area of about 100 by 200 km, six one of about 5 by 10 km. The Station map, under <i>Apps</i>, shows the locator of any place, without the internet. Where the browser can find your position, a button with a pin fills it in.": "Το <i>Locator</i>, στην ενότητα <i>Κατάσταση</i>, <i>Ρυθμίσεις</i>, <i>Σταθμός</i>, δηλώνει τη θέση του σταθμού σας. Περιλαμβάνεται στα beacons σας, ώστε οι άλλοι σταθμοί να σας βλέπουν στον χάρτη τους. Είναι προαιρετικό. Τέσσερις χαρακτήρες ορίζουν μια περιοχή περίπου 100 επί 200 km και έξι χαρακτήρες μια περιοχή περίπου 5 επί 10 km. Η εφαρμογή Χάρτης σταθμών, στην ενότητα <i>Εφαρμογές</i>, εμφανίζει το locator οποιουδήποτε σημείου, χωρίς σύνδεση στο διαδίκτυο. Αν το πρόγραμμα περιήγησης μπορεί να εντοπίσει τη θέση σας, μπορείτε να συμπληρώσετε αυτόματα το locator πατώντας το κουμπί με την πινέζα.",
     "An app exchanges data with a station that has the same app, turned on, while a session with it is open. Press <i>Open</i> next to an app, and connect with the button at the top of it.": "Μια εφαρμογή ανταλλάσσει δεδομένα με έναν σταθμό που έχει την ίδια εφαρμογή, ενεργή, όσο υπάρχει ανοιχτή σύνοδος μαζί του. Πατήστε <i>Άνοιγμα</i> δίπλα στην εφαρμογή και συνδεθείτε με το κουμπί στο επάνω μέρος της.",
     "The map with roads": "Χάρτης δρόμων",
-    "Under <i>Status</i>, <i>Settings</i>, <i>Maps</i>, you get a map of your region, for the apps that show one. Do it while there is internet; then it is on the gateway's computer. A map of 50 km to each side has some tens of MB.": "Στην ενότητα <i>Status</i>, <i>Ρυθμίσεις</i>, <i>Χάρτες</i>, μπορείτε να κατεβάσετε έναν χάρτη της περιοχής σας για τις εφαρμογές που χρησιμοποιούν χάρτη. Κάντε το όσο υπάρχει σύνδεση στο διαδίκτυο. Στη συνέχεια, ο χάρτης παραμένει αποθηκευμένος στον υπολογιστή του Gateway. Ένας χάρτης που καλύπτει 50 km προς κάθε κατεύθυνση έχει μέγεθος μερικές δεκάδες MB.",
+    "Under <i>Status</i>, <i>Settings</i>, <i>Maps</i>, you get a map of your region, for the apps that show one. Do it while there is internet; then it is on the gateway's computer. A map of 50 km to each side has some tens of MB.": "Στην ενότητα <i>Κατάσταση</i>, <i>Ρυθμίσεις</i>, <i>Χάρτες</i>, μπορείτε να κατεβάσετε έναν χάρτη της περιοχής σας για τις εφαρμογές που χρησιμοποιούν χάρτη. Κάντε το όσο υπάρχει σύνδεση στο διαδίκτυο. Στη συνέχεια, ο χάρτης παραμένει αποθηκευμένος στον υπολογιστή του Gateway. Ένας χάρτης που καλύπτει 50 km προς κάθε κατεύθυνση έχει μέγεθος μερικές δεκάδες MB.",
     "The station map": "Ο χάρτης σταθμών",
     "It comes with Pyrsos and is on from the start. It shows the stations whose beacons say where they are, and needs no internet. Press a callsign to put that station in the middle. For the locator of a place, find a town near it by name, or press the place on the map.": "Η εφαρμογή περιλαμβάνεται στο Pyrsos και είναι ενεργή από την αρχή. Εμφανίζει τους σταθμούς που αναφέρουν τη θέση τους στα beacons τους και λειτουργεί χωρίς σύνδεση στο διαδίκτυο. Πατήστε σε ένα διακριτικό για να κεντράρετε τον χάρτη στον αντίστοιχο σταθμό. Για να βρείτε το locator ενός σημείου, αναζητήστε μια κοντινή πόλη με το όνομά της ή πατήστε απευθείας στο σημείο του χάρτη.",
     "Adding an app": "Προσθήκη εφαρμογής",
@@ -493,15 +494,15 @@ TEXTS.el = {
     "Each app may transmit for 5 minutes in any hour, so that the frequency stays free for others. What does not fit waits. <i>Allow more</i> gives it 5 minutes more.": "Κάθε εφαρμογή μπορεί να εκπέμπει 5 λεπτά μέσα σε μία ώρα, ώστε η συχνότητα να μένει ελεύθερη και για τους άλλους. Ό,τι δεν χωράει περιμένει. Το <i>Περισσότερος χρόνος</i> τής δίνει άλλα 5 λεπτά.",
     "A message you write before a session opens waits for it, for up to a day.": "Ένα μήνυμα που γράφετε πριν ανοίξει η σύνοδος την περιμένει, για έως μία ημέρα.",
     "The gateway stays beside the radio. You can use its page from a phone or another computer on the same network.": "Το Gateway μένει δίπλα στον ασύρματο. Μπορείτε να χρησιμοποιείτε τη σελίδα του από κινητό ή από άλλον υπολογιστή στο ίδιο δίκτυο.",
-    "On the gateway's computer open <i>Status</i>, <i>Settings</i>, <i>Other devices</i>, and turn on <i>Open to the local network</i>. The address to open on the other device is shown there.": "Στον υπολογιστή του Gateway ανοίξτε <i>Status</i>, <i>Ρυθμίσεις</i>, <i>Άλλες συσκευές</i> και ενεργοποιήστε το <i>Άνοιγμα στο τοπικό δίκτυο</i>. Εκεί εμφανίζεται η διεύθυνση που θα ανοίξετε στην άλλη συσκευή.",
+    "On the gateway's computer open <i>Status</i>, <i>Settings</i>, <i>Other devices</i>, and turn on <i>Open to the local network</i>. The address to open on the other device is shown there.": "Στον υπολογιστή του Gateway ανοίξτε <i>Κατάσταση</i>, <i>Ρυθμίσεις</i>, <i>Άλλες συσκευές</i> και ενεργοποιήστε το <i>Άνοιγμα στο τοπικό δίκτυο</i>. Εκεί εμφανίζεται η διεύθυνση που θα ανοίξετε στην άλλη συσκευή.",
     "Write a name for the device, choose what it may do, and press <i>Make a token</i>. The token is shown once: copy it to the device.": "Γράψτε ένα όνομα για τη συσκευή, επιλέξτε τι μπορεί να κάνει και πατήστε <i>Δημιουργία token</i>. Το token εμφανίζεται μία φορά: αντιγράψτε το στη συσκευή.",
     "Open the address on the device and sign in with the token. With <i>Stay signed in on this device</i> it is asked only once.": "Ανοίξτε τη διεύθυνση στη συσκευή και συνδεθείτε με το token. Με το <i>Να παραμείνω συνδεδεμένος σε αυτή τη συσκευή</i> ζητείται μόνο μία φορά.",
     "<i>Revoke</i>, next to a device, signs it out for good, for example when you have lost it.": "Η <i>Ακύρωση</i>, δίπλα σε μια συσκευή, την αποσυνδέει οριστικά, για παράδειγμα όταν τη χάσετε.",
     "Without a certificate the token and your messages can be read by others on the same network. Do it at home, not on a network you share with strangers.": "Χωρίς πιστοποιητικό, άλλοι στο ίδιο δίκτυο μπορούν να διαβάσουν το token και τα μηνύματά σας. Κάντε το στο σπίτι, όχι σε δίκτυο που μοιράζεστε με αγνώστους.",
     "Ending Pyrsos": "Τερματισμός του Pyrsos",
-    "Closing the page does not end the station: it goes on receiving, and sending what waits. To turn it off press <i>End Pyrsos</i>, in <i>Status</i> on the gateway's computer. If you started it in a terminal, press Ctrl+C there. Your settings and messages stay.": "Το κλείσιμο της σελίδας δεν τερματίζει τον σταθμό: συνεχίζει να λαμβάνει και να στέλνει ό,τι περιμένει. Για να τον κλείσετε, πατήστε <i>Τερματισμός του Pyrsos</i>, στο <i>Status</i>, στον υπολογιστή του Gateway. Αν τον ξεκινήσατε από τερματικό, πατήστε εκεί Ctrl+C. Οι ρυθμίσεις και τα μηνύματά σας μένουν.",
+    "Closing the page does not end the station: it goes on receiving, and sending what waits. To turn it off press <i>End Pyrsos</i>, in <i>Status</i> on the gateway's computer. If you started it in a terminal, press Ctrl+C there. Your settings and messages stay.": "Το κλείσιμο της σελίδας δεν τερματίζει τον σταθμό: συνεχίζει να λαμβάνει και να στέλνει ό,τι περιμένει. Για να τον κλείσετε, πατήστε <i>Τερματισμός του Pyrsos</i>, στην <i>Κατάσταση</i>, στον υπολογιστή του Gateway. Αν τον ξεκινήσατε από τερματικό, πατήστε εκεί Ctrl+C. Οι ρυθμίσεις και τα μηνύματά σας μένουν.",
     "A newer version": "Νεότερη έκδοση",
-    "<i>Check for a newer version</i>, in <i>Status</i>, looks for one on the internet and says how to update. With <i>Check once a day</i> the gateway checks automatically. Pyrsos works without the internet.": "Το <i>Έλεγχος για νεότερη έκδοση</i>, στο <i>Status</i>, ελέγχει μέσω διαδικτύου αν υπάρχει νεότερη έκδοση και σας δείχνει πώς να ενημερωθείτε. Με το <i>Έλεγχος μία φορά την ημέρα</i> το Gateway ελέγχει αυτόματα. Το Pyrsos λειτουργεί και χωρίς σύνδεση στο διαδίκτυο.",
+    "<i>Check for a newer version</i>, in <i>Status</i>, looks for one on the internet and says how to update. With <i>Check once a day</i> the gateway checks automatically. Pyrsos works without the internet.": "Το <i>Έλεγχος για νεότερη έκδοση</i>, στην <i>Κατάσταση</i>, ελέγχει μέσω διαδικτύου αν υπάρχει νεότερη έκδοση και σας δείχνει πώς να ενημερωθείτε. Με το <i>Έλεγχος μία φορά την ημέρα</i> το Gateway ελέγχει αυτόματα. Το Pyrsos λειτουργεί και χωρίς σύνδεση στο διαδίκτυο.",
     "When something goes wrong": "Όταν κάτι δεν πάει καλά",
     "The station keeps a record of the signals it sent and heard, with times, strength and callsigns. The text of messages is never in it. <b>Report after a test</b>, in the menu of the Pyrsos icon, makes one file of it. Nothing is sent by itself: you decide whether to give it to the developers.": "Ο σταθμός κρατά ένα αρχείο με τα σήματα που έστειλε και άκουσε, με ώρες, ισχύ σήματος και διακριτικά. Το κείμενο των μηνυμάτων δεν υπάρχει ποτέ μέσα. Η <b>Αναφορά μετά από δοκιμή</b>, στο μενού του εικονιδίου του Pyrsos, το κάνει ένα αρχείο. Τίποτα δεν στέλνεται μόνο του: εσείς αποφασίζετε αν θα το δώσετε στους προγραμματιστές.",
     "Start here": "Ξεκινήστε εδώ",
@@ -513,7 +514,7 @@ TEXTS.el = {
     "Help topics": "Θέματα βοήθειας",
     "Being seen": "Πώς σας βλέπουν οι άλλοι",
     "Away from home": "Μακριά από το σπίτι",
-    "Put a <i>Prefix</i> or a <i>Suffix</i> to your callsign under <i>Status</i>, <i>Settings</i>, <i>Station</i>: DL/SV1TEU abroad, SV1TEU/P portable. On the air it is another station, so the others see a new one, and your conversations with them begin anew.": "Βάλτε <i>Πρόθεμα</i> ή <i>Επίθεμα</i> στο διακριτικό σας στο <i>Status</i>, <i>Ρυθμίσεις</i>, <i>Σταθμός</i>: DL/SV1TEU στο εξωτερικό, SV1TEU/P σε φορητή λειτουργία. Στον αέρα είναι άλλος σταθμός, οπότε οι άλλοι βλέπουν έναν νέο και οι συνομιλίες σας μαζί τους ξεκινούν από την αρχή.",
+    "Put a <i>Prefix</i> or a <i>Suffix</i> to your callsign under <i>Status</i>, <i>Settings</i>, <i>Station</i>: DL/SV1TEU abroad, SV1TEU/P portable. On the air it is another station, so the others see a new one, and your conversations with them begin anew.": "Βάλτε <i>Πρόθεμα</i> ή <i>Επίθεμα</i> στο διακριτικό σας στην <i>Κατάσταση</i>, <i>Ρυθμίσεις</i>, <i>Σταθμός</i>: DL/SV1TEU στο εξωτερικό, SV1TEU/P σε φορητή λειτουργία. Στον αέρα είναι άλλος σταθμός, οπότε οι άλλοι βλέπουν έναν νέο και οι συνομιλίες σας μαζί τους ξεκινούν από την αρχή.",
     "Change": "Αλλαγή",
     "Prefix": "Πρόθεμα",
     "Suffix": "Επίθεμα",
@@ -538,14 +539,14 @@ TEXTS.el = {
     "The other station refused it, it was longer than that station accepts, or it waited longer than a day. The reason is shown with it.": "Ο άλλος σταθμός δεν το δέχτηκε, ήταν μεγαλύτερο από όσο δέχεται ή περίμενε περισσότερο από μία ημέρα. Ο λόγος εμφανίζεται δίπλα του.",
     "Each band has a calling frequency where Pyrsos-IM stations meet. Choosing one sets the radio's dial and its mode for data. To work elsewhere, turn the dial there and press <i>Use the dial's frequency</i>. If the dial is moved, the station pauses, an open session with it. <i>Back to</i> the frequency sets the radio again.": "Κάθε μπάντα έχει μια συχνότητα κλήσης, όπου συναντιούνται οι σταθμοί του Pyrsos-IM. Όταν επιλέγετε μπάντα, ρυθμίζονται η συχνότητα του ασυρμάτου και το mode για δεδομένα. Για να εργαστείτε αλλού, γυρίστε εκεί τον ασύρματο και πατήστε <i>Χρήση της συχνότητας του ασυρμάτου</i>. Αν αλλάξει η συχνότητα του ασυρμάτου, ο σταθμός μπαίνει σε παύση, μαζί με την ανοιχτή σύνδεση. Η <i>Επιστροφή στους</i> ρυθμίζει ξανά τον ασύρματο στη συχνότητα.",
     "<i>Tune</i>, for a radio whose antenna tuner Pyrsos can start, tunes on this frequency. The radio transmits a carrier for some seconds, with its own tuning power. A session waits and goes on after it. Pyrsos never tunes by itself.": "Το <i>Tune</i> συντονίζει την κεραία σε αυτή τη συχνότητα, αν το Pyrsos μπορεί να ξεκινήσει το antenna tuner του ασυρμάτου. Ο ασύρματος εκπέμπει φέρον για μερικά δευτερόλεπτα, με τη δική του ισχύ συντονισμού. Αν υπάρχει σύνοδος, περιμένει και συνεχίζεται αμέσως μετά. Το Pyrsos δεν ξεκινά ποτέ συντονισμό από μόνο του.",
-    "<i>QSY</i>, in an open conversation, asks the other station to go to another frequency with you, so that the calling frequency stays free. It takes a minute or two. If the two stations don't find each other there, both come back by themselves. When the session ends, your radio returns to the calling frequency. The station that opened the session can ask, and the operator of the other one answers, anywhere he likes. With <i>Go along with a QSY inside the band</i>, under <i>Status</i>, <i>Settings</i>, your station goes by itself, but only inside the band it is on: anything else is still asked.": "Το <i>QSY</i>, σε μια ανοιχτή συνομιλία, ζητά από τον άλλο σταθμό να πάει μαζί σας σε άλλη συχνότητα, ώστε να μένει ελεύθερη η συχνότητα κλήσης. Διαρκεί ένα με δύο λεπτά. Αν οι δύο σταθμοί δεν βρεθούν εκεί, επιστρέφουν και οι δύο αυτόματα. Όταν τελειώσει η σύνοδος, ο ασύρματός σας επιστρέφει στη συχνότητα κλήσης. Μπορεί να το ζητήσει ο σταθμός που άνοιξε τη σύνοδο, και ο χειριστής του άλλου σταθμού απαντά αν θα πάει, σε όποια συχνότητα θέλει. Με το <i>Αυτόματη αποδοχή QSY μέσα στην μπάντα</i>, στο <i>Status</i>, <i>Ρυθμίσεις</i>, ο σταθμός σας πηγαίνει μόνος του, αλλά μόνο μέσα στην μπάντα όπου βρίσκεται: για οτιδήποτε άλλο σας ρωτά.",
+    "<i>QSY</i>, in an open conversation, asks the other station to go to another frequency with you, so that the calling frequency stays free. It takes a minute or two. If the two stations don't find each other there, both come back by themselves. When the session ends, your radio returns to the calling frequency. The station that opened the session can ask, and the operator of the other one answers, anywhere he likes. With <i>Go along with a QSY inside the band</i>, under <i>Status</i>, <i>Settings</i>, your station goes by itself, but only inside the band it is on: anything else is still asked.": "Το <i>QSY</i>, σε μια ανοιχτή συνομιλία, ζητά από τον άλλο σταθμό να πάει μαζί σας σε άλλη συχνότητα, ώστε να μένει ελεύθερη η συχνότητα κλήσης. Διαρκεί ένα με δύο λεπτά. Αν οι δύο σταθμοί δεν βρεθούν εκεί, επιστρέφουν και οι δύο αυτόματα. Όταν τελειώσει η σύνοδος, ο ασύρματός σας επιστρέφει στη συχνότητα κλήσης. Μπορεί να το ζητήσει ο σταθμός που άνοιξε τη σύνοδο, και ο χειριστής του άλλου σταθμού απαντά αν θα πάει, σε όποια συχνότητα θέλει. Με το <i>Αυτόματη αποδοχή QSY μέσα στην μπάντα</i>, στην <i>Κατάσταση</i>, <i>Ρυθμίσεις</i>, ο σταθμός σας πηγαίνει μόνος του, αλλά μόνο μέσα στην μπάντα όπου βρίσκεται: για οτιδήποτε άλλο σας ρωτά.",
     "This is not a locator, such as KN10 or KN10AB.": "Δεν είναι locator, όπως KN10 ή KN10AB.",
     "Beacons": "Beacons",
     "With <i>Let other stations see this one</i>, under the stations, your station sends a short beacon by itself, and it appears under <i>Stations</i> at everyone who hears it. The first one goes out within a few minutes. After it at least ten minutes pass between two, and more when many stations are heard. A beacon waits for a clear channel, and none is sent while the station is paused or stopped. The choice stays on until you turn it off, also when the gateway starts again.": "Με την επιλογή <i>Να με βλέπουν οι άλλοι σταθμοί</i>, κάτω από τους σταθμούς, ο σταθμός σας εκπέμπει μόνος του ένα σύντομο beacon και εμφανίζεται στη λίστα <i>Σταθμοί</i> όποιου τον ακούει. Το πρώτο εκπέμπεται μέσα σε λίγα λεπτά. Μετά περνούν τουλάχιστον δέκα λεπτά από το ένα στο επόμενο, και περισσότερα όταν ακούγονται πολλοί σταθμοί. Το beacon περιμένει να είναι ελεύθερη η συχνότητα και δεν εκπέμπεται όσο ο σταθμός είναι σε παύση ή έχει διακοπεί. Η επιλογή ισχύει μέχρι να την απενεργοποιήσετε, ακόμη και μετά από επανεκκίνηση του Gateway.",
     "Levels": "Στάθμες",
-    "The gateway sets how loud it hears the radio. What it sends to the radio starts low. <i>Check the transmit level</i>, under <i>Status</i>, finds the right level for the power your radio is set to.": "Το Gateway ρυθμίζει μόνο του πόσο δυνατά ακούει τον ασύρματο. Η στάθμη που στέλνει προς τον ασύρματο ξεκινά χαμηλά. Ο <i>Έλεγχος της στάθμης εκπομπής</i>, στο <i>Status</i>, βρίσκει τη σωστή στάθμη για την ισχύ που έχει ρυθμισμένη ο ασύρματός σας.",
+    "The gateway sets how loud it hears the radio. What it sends to the radio starts low. <i>Check the transmit level</i>, under <i>Status</i>, finds the right level for the power your radio is set to.": "Το Gateway ρυθμίζει μόνο του πόσο δυνατά ακούει τον ασύρματο. Η στάθμη που στέλνει προς τον ασύρματο ξεκινά χαμηλά. Ο <i>Έλεγχος της στάθμης εκπομπής</i>, στην <i>Κατάσταση</i>, βρίσκει τη σωστή στάθμη για την ισχύ που έχει ρυθμισμένη ο ασύρματός σας.",
     "Pause and Stop": "Pause και Stop",
-    "<i>Pause</i> lets the transmission under way finish and then sends nothing until you press <i>Continue</i>, for example while you change the antenna. Sessions and messages wait. <i>Stop</i> ends a transmission at once, and nothing is sent until an operator presses <i>Recover</i> in <i>Status</i>, which opens by itself for the operator who pressed Stop.": "Το <i>Pause</i> αφήνει να ολοκληρωθεί η εκπομπή που βρίσκεται σε εξέλιξη και μετά δεν στέλνεται τίποτα μέχρι να πατήσετε <i>Continue</i>, για παράδειγμα όσο αλλάζετε κεραία. Οι σύνοδοι και τα μηνύματα περιμένουν. Το <i>Stop</i> διακόπτει αμέσως την εκπομπή και δεν στέλνεται τίποτα μέχρι ένας χειριστής να πατήσει <i>Recover</i> στο <i>Status</i>, το οποίο ανοίγει μόνο του για τον χειριστή που πάτησε Stop.",
+    "<i>Pause</i> lets the transmission under way finish and then sends nothing until you press <i>Continue</i>, for example while you change the antenna. Sessions and messages wait. <i>Stop</i> ends a transmission at once, and nothing is sent until an operator presses <i>Recover</i> in <i>Status</i>, which opens by itself for the operator who pressed Stop.": "Το <i>Pause</i> αφήνει να ολοκληρωθεί η εκπομπή που βρίσκεται σε εξέλιξη και μετά δεν στέλνεται τίποτα μέχρι να πατήσετε <i>Continue</i>, για παράδειγμα όσο αλλάζετε κεραία. Οι σύνοδοι και τα μηνύματα περιμένουν. Το <i>Stop</i> διακόπτει αμέσως την εκπομπή και δεν στέλνεται τίποτα μέχρι ένας χειριστής να πατήσει <i>Recover</i> στην <i>Κατάσταση</i>, η οποία ανοίγει μόνο του για τον χειριστή που πάτησε Stop.",
     "A busy channel": "Κατειλημμένη συχνότητα",
     "A station sends only when it hears nothing. If your call waits on a busy channel and you can tell that nobody is using it, for example because it is a steady noise, <i>Send anyway</i> sends the call once.": "Ένας σταθμός εκπέμπει μόνο όταν δεν ακούει τίποτα. Αν η κλήση σας περιμένει σε κατειλημμένη συχνότητα και καταλαβαίνετε ότι δεν τη χρησιμοποιεί κανείς, για παράδειγμα επειδή ακούγεται ένας σταθερός θόρυβος, η <i>Αποστολή παρ' όλα αυτά</i> στέλνει την κλήση μία φορά.",
     "Signing out": "Αποσύνδεση",
