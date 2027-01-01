@@ -30,8 +30,9 @@ number, although the specification has room for them (5.8, 15.3).
    off as it was. One that a later release no longer has stays as the operator's own, who may then remove it.
 8. **The box is the same for both.** A station app gets no more than any other: no internet, token, message, frequency or PTT, and the same time on the air.
 9. **The page says which is which:** "Comes with Pyrsos", or the release, the author and "experimental".
-   *Added since in 0173: or "registered".*
-10. **The station map (0171) is the first station app.** *Added since in 0177: File Transfer and EmComm Forms.* The weather report stays an example, in the demo only.
+   *Added since in 0173: or "registered".* *Added since: EmComm Forms and EmComm Map are one group in the list, EmComm. The operator can close it, and it then says how many
+   new messages wait in it.*
+10. **The station map (0171) is the first station app.** *Added since in 0177: File Transfer and EmComm Forms. And EmComm Map (T7.34), for the same reason as the forms.* The weather report stays an example, in the demo only.
     *Added since: apps to download and try, which do not come with the gateway, are in the folder `apps` of the repository.*
 
 ## Limits

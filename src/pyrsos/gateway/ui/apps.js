@@ -89,7 +89,7 @@ async function loadApps() {
   $("appadding").hidden = !operator;
   if (!apps.list) return;
   $("noapps").hidden = apps.list.length > 0;
-  $("applist").replaceChildren(...apps.list.map((a) => appRow(a, operator)));
+  renderList(operator);
   renderNews();
   const open = apps.open;
   const here = open && apps.list.find((a) => a.id === open.id && a.release === open.release);
@@ -115,21 +115,54 @@ function renderOpen(a) {
 const APP_NAMES = {
   "Station map": t("Station map"),
   "EmComm Forms": t("EmComm Forms"),
+  "EmComm Map": t("EmComm Map"),
   "File Transfer": t("File Transfer"),
+  "Weather report": t("Weather report"),
+  "Four in a row": t("Four in a row"),
 };
 const appName = (a) => ((a.ours || a.registered) && Object.hasOwn(APP_NAMES, a.name) ? APP_NAMES[a.name] : a.name);
+
+// The apps for emergency nets are one group in the list, open until the operator closes it.
+const EMCOMM = ["EmComm Forms", "EmComm Map"];
+const EMCOMM_CLOSED = "pyrsos-emcomm-closed";
+const inEmComm = (a) => (a.ours || a.registered) && EMCOMM.includes(a.name);
+
+function renderList(operator) {
+  const group = apps.list.filter(inEmComm);
+  $("applist").replaceChildren(...apps.list.flatMap((a) => (!inEmComm(a) ? appRow(a, operator)
+    : a === group[0] ? emcommRows(group, operator) : [])));
+}
+
+// The rows stay in the list when the group is closed, so its first one says what they wait for.
+function emcommRows(group, operator) {
+  const rows = group.map((a) => appRow(a, operator));
+  const closed = !!onDevice((kept) => kept.getItem(EMCOMM_CLOSED));
+  for (const row of rows) row.classList.add("ingroup");
+  const head = button("", () => fold(!rows[0].hidden));
+  head.className = "group";
+  const news = group.reduce((sum, a) => sum + a.records, 0);
+  const wait = span("", "what wait");
+  head.append(span("EmComm", "who"), span(t("For emergency nets and exercises"), "what"), wait);
+  const fold = (shut) => {
+    for (const row of rows) row.hidden = shut;
+    wait.textContent = shut && news ? newsText(news, group.some((a) => a.nearly_full)) : "";
+    head.setAttribute("aria-expanded", String(!shut));
+    onDevice((kept) => (shut ? kept.setItem(EMCOMM_CLOSED, "1") : kept.removeItem(EMCOMM_CLOSED)));
+  };
+  fold(closed);
+  return [item([head]), ...rows];
+}
+
+const newsText = (n, nearlyFull) => (nearlyFull
+  ? t("{n} new {n|message|messages}. Its space is nearly full: open the app, or discard them.", { n })
+  : t("{n} new {n|message|messages}", { n }));
 
 function appRow(a, operator) {
   const text = document.createElement("div");
   text.className = "grow";
   text.append(span(appName(a), "who"), span(a.ours ? t("Comes with Pyrsos")
     : [a.release, a.author, a.registered ? t("registered") : t("experimental")].join(" · "), "what"));
-  if (a.records) {
-    const news = a.nearly_full
-      ? t("{n} new {n|message|messages}. Its space is nearly full: open the app, or discard them.", { n: a.records })
-      : t("{n} new {n|message|messages}", { n: a.records });
-    text.append(span(news, "what wait"));
-  }
+  if (a.records) text.append(span(newsText(a.records, a.nearly_full), "what wait"));
   const waits = waitsForAir(a);
   if (waits) text.append(span(waits, "what wait"));
   const parts = [text];

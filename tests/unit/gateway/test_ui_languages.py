@@ -148,7 +148,15 @@ def test_no_text_of_the_script_is_left_out() -> None:
     code = re.sub(r"^\s*//.*$|\s//\s.*$", "", SCRIPT, flags=re.M)
     bare = re.findall(r'(?<!\bt\()"([A-Z][^"]*[a-z][^"]*)"', code)
     names = {"Pyrsos-IM", "Pyrsos gateway", "Pyrsos gateway setup", "Pause", "Continue"}
-    names |= {"Station map", "EmComm Forms", "File Transfer"}  # as the app itself says it
+    names |= {
+        "Station map",
+        "EmComm",
+        "EmComm Forms",
+        "EmComm Map",
+        "File Transfer",
+        "Four in a row",
+        "Weather report",
+    }  # as the app itself says it
     machine = {"Bearer ", "Content-Type", "Escape", "Idempotency-Key", "Enter", "DOMContentLoaded"}
     assert set(bare) <= names | machine
 

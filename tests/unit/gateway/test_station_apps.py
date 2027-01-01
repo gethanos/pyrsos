@@ -39,7 +39,12 @@ def ours(**changes: object) -> AppFile:
 
 def test_the_apps_of_this_release() -> None:
     apps = station_apps()
-    assert [a.name for a in apps] == ["File Transfer", "EmComm Forms", "Station map"]
+    assert [a.name for a in apps] == [
+        "EmComm Map",
+        "File Transfer",
+        "EmComm Forms",
+        "Station map",
+    ]
     assert {a.licence for a in apps} <= FITS_THE_AGPL
     assert len({a.identity for a in apps}) == len({a.profile.profile_id for a in apps}) == len(apps)
 

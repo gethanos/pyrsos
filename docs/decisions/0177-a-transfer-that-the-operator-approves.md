@@ -30,7 +30,7 @@ frequency that is not for calling, does neither of the two things.
 
 9. **Apps keep off the calling frequencies,** unless what they send is short and cannot wait, such as emergency traffic. An app is told whether the station is on one (`calling`, with an
    estimate). The gateway holds the rule: on a calling frequency it sends nothing for an app, except for
-   those in a list of its own (`gateway/registered.py`), which the maintainer decides. It has EmComm Forms only. Four in a row is not played and weather reports are not sent there. EmComm Forms may be sent
+   those in a list of its own (`gateway/registered.py`), which the maintainer decides. It has EmComm Forms only. *Added since: and EmComm Map, 0x0104, whose points are short and may be as urgent.* Four in a row is not played and weather reports are not sent there. EmComm Forms may be sent
    there, since they are short and may be urgent; for one of more than a minute the app suggests a QSY.
 10. **EmComm Forms, 0x0102, comes with the gateway too:** messages, check-ins, situation reports, requests and answers, for emergency nets and exercises. In an emergency nobody has to
     find an app first, and there may be no internet to find it on.
