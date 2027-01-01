@@ -3,6 +3,7 @@ Type=Application
 Name=Pyrsos
 Comment=Data over amateur HF radio, with messages
 Comment[el]=Δεδομένα και μηνύματα μέσω ραδιοερασιτεχνικών HF
+Comment[es]=Datos y mensajes por radio HF de aficionados
 Exec=/opt/pyrsos/python/bin/python3 -I -m pyrsos.start_menu station
 Icon=pyrsos
 Terminal=false

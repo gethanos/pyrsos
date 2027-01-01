@@ -78,3 +78,25 @@ def test_the_language_is_chosen_and_kept(demo) -> None:  # type: ignore[no-untyp
         page.select_option("#language", "en")
         page.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
         browser.close()
+
+
+def test_no_words_are_in_the_font_of_callsigns(demo) -> None:  # type: ignore[no-untyped-def]
+    """That font has no Greek letters: the browser would take them from another one."""
+    port, _ = demo
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        page = browser.new_context(locale="el").new_page()
+        sign_in(page, port)
+        sync_api.expect(page.locator("#statusbutton")).to_have_text("Κατάσταση")
+        page.click("#appstab")
+        page.locator("#applist li", has_text="Χάρτης").first.wait_for(timeout=10_000)
+        wrong = page.evaluate("""() => {
+          const greek = /[\\u0370-\\u03ff]/, mono = (e, part) =>
+            getComputedStyle(e, part).fontFamily.includes("Mono");
+          return [...document.querySelectorAll("body *")].filter((e) =>
+            (mono(e) && [...e.childNodes].some((n) => n.nodeType === 3 && greek.test(n.data))) ||
+            (greek.test(e.placeholder || "") && mono(e, "::placeholder"))
+          ).map((e) => e.textContent || e.placeholder);
+        }""")
+        assert wrong == []
+        browser.close()

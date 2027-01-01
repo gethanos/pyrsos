@@ -81,7 +81,7 @@ class Flame:
 def flame(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Flame]:
     it = Flame()
     monkeypatch.setattr(start_menu.desk, "Tray", it)
-    monkeypatch.setattr(start_menu.desk, "in_greek", lambda: False)
+    monkeypatch.setattr(start_menu.desk, "language", lambda: "en")
     monkeypatch.setattr(
         start_menu.desk, "say", lambda text, error=False: it.said.append((text, error))
     )
@@ -266,9 +266,11 @@ def test_windows_ends_the_program_from_beside_the_clock(how: str) -> None:
     assert not user.IsWindow(window)
 
 
-def test_every_text_is_there_in_greek(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("language", ["el", "es"])
+def test_every_text_is_there_in(language: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert start_menu.TEXTS["el"].keys() == start_menu.TEXTS["es"].keys()
     source = Path(start_menu.__file__).read_text(encoding="utf-8")
-    monkeypatch.setattr(start_menu.desk, "in_greek", lambda: True)
+    monkeypatch.setattr(start_menu.desk, "language", lambda: language)
     for text in (
         start_menu.HOW_IT_ENDS,
         "Open the page",

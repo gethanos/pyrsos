@@ -1703,7 +1703,7 @@ async function answerMove(session, hz, b) {
     b.disabled = false;
     const why = !result ? t("The gateway did not answer.") : result.data.detail === "paused"
       ? t("The station is paused. Let it go on first, then answer.")
-      : result.data.detail === "not_asked" ? t("The other station no longer asks.") : detail(result);
+      : result.data.detail === "not_asked" ? t("The other station no longer asks for the QSY.") : detail(result);
     alert(why);
   }
   await loadSessions();

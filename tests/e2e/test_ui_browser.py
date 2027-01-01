@@ -1437,6 +1437,33 @@ def test_the_operator_adds_a_prefix_and_a_suffix(demo) -> None:  # type: ignore[
     assert errors == []
 
 
+def test_the_page_in_spanish_fits_a_phone(demo) -> None:  # type: ignore[no-untyped-def]
+    """Its texts are longer: no button and no field stands outside the settings it is in."""
+    port, _ = demo
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        context = browser.new_context(locale="es", viewport={"width": 390, "height": 800})
+        page = context.new_page()
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        sign_in(page, port)
+        assert page.input_value("#language") == "es"
+        sync_api.expect(page.locator("#appstab")).to_have_text("Aplicaciones")
+        page.click("#statusbutton")
+        page.locator("#statusadvanced summary").click()
+        page.click("#mapstab")
+        sync_api.expect(page.locator("#statusadvanced")).to_contain_text("Hacia cada lado")
+        outside = page.evaluate("""() => {
+          const box = document.getElementById("statusadvanced"), edge = box.getBoundingClientRect();
+          return [...box.querySelectorAll("button, input, select")]
+            .filter((e) => e.offsetParent && e.getBoundingClientRect().right > edge.right)
+            .map((e) => e.id || e.textContent);
+        }""")
+        assert outside == []
+        browser.close()
+    assert errors == []
+
+
 def test_the_daily_look_is_shown_as_it_is_now(demo) -> None:  # type: ignore[no-untyped-def]
     """Another device changed it meanwhile; and the page asks each hour, in Apps too."""
     port, _ = demo

@@ -452,6 +452,7 @@ UI_FILES = {
     "apps.js": "text/javascript; charset=utf-8",
     "language.js": "text/javascript; charset=utf-8",
     "text-el.js": "text/javascript; charset=utf-8",
+    "text-es.js": "text/javascript; charset=utf-8",
     **{
         f"{font}.woff2": "font/woff2"
         for font in (

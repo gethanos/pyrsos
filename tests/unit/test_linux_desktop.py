@@ -12,11 +12,11 @@ from pyrsos import linux_desktop
 def test_the_language_is_the_first_that_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in linux_desktop.LANGUAGE:
         monkeypatch.delenv(name, raising=False)
-    assert not linux_desktop.in_greek()
-    monkeypatch.setenv("LANG", "el_GR.UTF-8")
-    assert linux_desktop.in_greek()
-    monkeypatch.setenv("LC_ALL", "C.UTF-8")
-    assert not linux_desktop.in_greek()
+    assert linux_desktop.language() == ""
+    monkeypatch.setenv("LANG", "es_ES.UTF-8")
+    assert linux_desktop.language() == "es"
+    monkeypatch.setenv("LC_ALL", "el_GR.UTF-8")
+    assert linux_desktop.language() == "el"
 
 
 def test_it_notifies_and_a_desktop_without_that_stops_nothing(

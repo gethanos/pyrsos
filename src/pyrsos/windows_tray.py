@@ -29,7 +29,7 @@ TPM_RIGHTBUTTON = 2
 NIIF_USER, NIIF_LARGE = 4, 0x20
 SM_CXICON, SM_CXSMICON = 11, 49
 MB_ERROR, MB_INFORMATION, MB_FOREGROUND = 0x10, 0x40, 0x10000
-GREEK = 0x08
+LANGUAGES = {0x08: "el", 0x0A: "es"}  # as Windows numbers them
 FIRST_ITEM = 100
 
 Handler = Any
@@ -127,9 +127,11 @@ def _kernel32() -> Any:
     )
 
 
-def in_greek() -> bool:
-    """Whether Windows speaks Greek to this user."""
-    return sys.platform == "win32" and _kernel32().GetUserDefaultUILanguage() & 0xFF == GREEK
+def language() -> str:
+    """In which language Windows speaks to this user; empty for one that has no texts here."""
+    if sys.platform != "win32":
+        return ""
+    return LANGUAGES.get(_kernel32().GetUserDefaultUILanguage() & 0xFF, "")
 
 
 def say(text: str, error: bool = False) -> None:

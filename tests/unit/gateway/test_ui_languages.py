@@ -29,7 +29,7 @@ VOID = ("meta", "link", "input", "br")
 # other text it has to have.
 MAY_STAY = {
     "PTT", "SNR", "QSY", "W", "kHz", "Pyrsos-IM", "/dev/serial/by-id/...", "Pause", "Stop",
-    "Recover", "Tune", "Status", "Set up", "Gateway", "Modem", "Tuner", "USB data mode",
+    "Recover", "Tune", "Set up", "Gateway", "Modem", "Tuner", "USB data mode",
     "mode {mode}", "Beacons", "KN10", "DL", "P", "25 km", "50 km", "100 km", "200 km",
 }  # fmt: skip
 
@@ -98,8 +98,8 @@ def values_in(text: str) -> set[str]:
     return set(re.findall(r"\{(\w+)[|}]", text))
 
 
-def test_greek_is_there() -> None:
-    assert CODES == ["el"]
+def test_the_languages_are_there() -> None:
+    assert CODES == ["el", "es"]
 
 
 @pytest.mark.parametrize("code", CODES)

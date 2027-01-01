@@ -235,8 +235,8 @@ arrives is kept while the app is closed. These are not possible today:
 ## Fit in
 
 The gateway's page is dark or light, as the user's device is: `prefers-color-scheme` tells you. `language` tells you which language the page is in, such
-as `"el"`. Show your app in it, and in English what you have no text for. The gateway translates nothing of an app; what it asks the operator for your app, it asks in
-the language of the page. The example has the colours and shows both languages.
+as `"el"` or `"es"`. Show your app in it, and in English what you have no text for. The gateway translates nothing of an app; what it asks the operator for your app, it asks in
+the language of the page. The example has the colours, and its texts in all of them.
 
 ## Give it to others
 

@@ -13,8 +13,9 @@ Item = tuple[str, Callable[[], None]]
 LANGUAGE = ("LC_ALL", "LC_MESSAGES", "LANG")  # the first that is set counts
 
 
-def in_greek() -> bool:
-    return next((os.environ[k] for k in LANGUAGE if os.environ.get(k)), "").startswith("el")
+def language() -> str:
+    """Of this desktop, in two letters."""
+    return next((os.environ[k] for k in LANGUAGE if os.environ.get(k)), "")[:2]
 
 
 def say(text: str, error: bool = False) -> None:

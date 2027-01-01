@@ -54,7 +54,8 @@ HOW_IT_ENDS = (
     else "It goes on when you close the browser. To end it, open its page, then Status, End Pyrsos."
 )
 
-GREEK = {
+TEXTS: dict[str, dict[str, str]] = {}
+TEXTS["el"] = {
     "Open the page": "Άνοιγμα της σελίδας",
     "Report after a test": "Αναφορά μετά από δοκιμή",
     "Show the log": "Εμφάνιση του αρχείου καταγραφής",
@@ -66,7 +67,7 @@ GREEK = {
     " στη φλόγα δίπλα στο ρολόι και επιλέξτε Έξοδος.",
     "It goes on when you close the browser. To end it, open its page, then Status, End"
     " Pyrsos.": "Συνεχίζει και όταν κλείσετε τον browser. Για να σταματήσει, ανοίξτε τη σελίδα"
-    " του και στο Status πατήστε «Τερματισμός του Pyrsos».",
+    " του και στην Κατάσταση πατήστε «Τερματισμός του Pyrsos».",
     "Pyrsos has stopped.": "Το Pyrsos σταμάτησε.",
     "The report is ready. Send this file yourself, if you wish. It says which signals the station"
     " sent and heard, with callsigns. No text of a message is in it.": "Η αναφορά είναι έτοιμη."
@@ -75,8 +76,29 @@ GREEK = {
 }
 
 
+TEXTS["es"] = {
+    "Open the page": "Abrir la página",
+    "Report after a test": "Informe tras una prueba",
+    "Show the log": "Mostrar el registro",
+    "Exit": "Salir",
+    "The station is running": "La estación está en marcha",
+    "The demo is running": "La demo está en marcha",
+    "It goes on when you close the browser. To end it, right-click the flame beside the clock and"
+    " choose Exit.": "Sigue en marcha cuando cierra el navegador. Para terminar, haga clic con el"
+    " botón derecho en la llama junto al reloj y elija Salir.",
+    "It goes on when you close the browser. To end it, open its page, then Status, End"
+    " Pyrsos.": "Sigue en marcha cuando cierra el navegador. Para terminar, abra su página y pulse"
+    " Cerrar Pyrsos en Estado.",
+    "Pyrsos has stopped.": "Pyrsos se ha detenido.",
+    "The report is ready. Send this file yourself, if you wish. It says which signals the station"
+    " sent and heard, with callsigns. No text of a message is in it.": "El informe está listo."
+    " Envíe usted este archivo, si lo desea. Indica qué señales envió y oyó la estación, con"
+    " indicativos. No contiene el texto de ningún mensaje.",
+}
+
+
 def t(text: str) -> str:
-    return GREEK[text] if desk.in_greek() else text
+    return TEXTS.get(desk.language(), {}).get(text, text)
 
 
 def answers(url: str) -> bool:
