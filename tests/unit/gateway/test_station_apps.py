@@ -63,6 +63,17 @@ def test_an_app_of_the_gateway_is_on_from_the_start_and_stays_as_it_was_left(
     assert station.store.app_settings(app.id) == "kept"
 
 
+def test_one_that_was_corrected_is_brought_without_another_release(station: Station) -> None:
+    station.apps.bring([ours()])
+    corrected = read_app(page() + b"<p>corrected</p>")
+    station.apps.bring([corrected])
+    assert station.apps.get(1).release == ours().release
+    assert station.store.app_page(1) == corrected.page
+    told = len(station.told)
+    station.apps.bring([corrected])
+    assert len(station.told) == told  # nothing is written again
+
+
 def test_an_operator_neither_removes_nor_replaces_it(station: Station) -> None:
     station.apps.bring([ours()])
     with pytest.raises(AppRefused, match="comes_with_the_gateway"):

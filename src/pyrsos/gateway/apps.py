@@ -170,7 +170,7 @@ class Apps:
             try:
                 if app is None:
                     app = self.turn(self.add(file).id, True)
-                elif app.release != file.release:
+                elif self.store.app_page(app.id) != file.page:  # its release may be the same
                     self._check_number(file)
                     self._update(app, file)
             except AppRefused as e:  # it is tried again at the next start
