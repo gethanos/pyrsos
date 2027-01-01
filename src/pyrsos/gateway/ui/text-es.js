@@ -385,7 +385,7 @@ TEXTS.es = {
     "too quiet": "demasiado bajo",
     "The gateway is setting it": "El gateway lo está ajustando",
     "Set by the gateway once the radio is on the band you choose": "Lo ajusta el gateway cuando la radio está en la banda que elija",
-    "Set": "Ajustar",
+    "Set": "Ajustado",
     "Set by the operator": "Ajustado por el operador",
     "Good, as the radio gives it": "Bien, tal como lo entrega la radio",
     "Too loud: lower the level of the radio's data output": "Demasiado alto: baje el nivel de la salida de datos de la radio",
