@@ -966,7 +966,7 @@ function findPlace(input, text, filled) {
   navigator.geolocation.getCurrentPosition(({ coords }) => {
     const km = Math.ceil(coords.accuracy / 1000);
     if (km > 100) {
-      text.textContent = t("The position found is too rough. Type your locator.");
+      text.textContent = t("The position found is not accurate enough. Type your locator.");
       return;
     }
     input.value = locatorOf(coords.latitude, coords.longitude, km > 5 ? 4 : 6);
@@ -974,7 +974,7 @@ function findPlace(input, text, filled) {
     filled();
   }, (error) => {
     text.textContent = error.code === error.PERMISSION_DENIED
-      ? t("The browser may not give your position. Type your locator.")
+      ? t("The browser is not allowed to give your position. Type your locator.")
       : t("This browser did not find your position, which is common on Linux. Type your locator. The Station map, under Apps, shows it for any place.");
   }, { timeout: 20000 });
 }

@@ -166,17 +166,17 @@ const TEXTS = { el: {
   "This is an exercise": "Πρόκειται για άσκηση", "EXERCISE": "ΑΣΚΗΣΗ", "New point": "Νέο σημείο", "Change the point": "Επεξεργασία σημείου",
   "Fire": "Πυρκαγιά", "Medical incident": "Ιατρικό περιστατικό", "Danger": "Κίνδυνος", "Flood": "Πλημμύρα", "Road closed": "Κλειστός δρόμος",
   "Team": "Ομάδα", "Supplies": "Εφόδια", "Shelter": "Καταφύγιο", "Command post": "Κέντρο επιχειρήσεων", "Meeting point": "Σημείο συγκέντρωσης",
-  "Radio station": "Σταθμός ασυρμάτου", "Landing site": "Χώρος προσγείωσης", "Power supply": "Παροχή ρεύματος", "Internet access": "Κόμβος Ίντερνετ", "Water supply": "Παροχή νερού", "Fire hydrant": "Πυροσβεστικός κρουνός", "Other": "Άλλο",
-  "What is open": "Ανοιχτά σημεία", "Everything": "Όλα", "Resolved": "Επιλυμένο", "Open": "Ανοιχτό", "Open again": "Επαναφορά σε ανοιχτό", "Mark as resolved": "Σήμανση ως επιλυμένο",
+  "Radio station": "Σταθμός ασυρμάτου", "Landing site": "Χώρος προσγείωσης", "Power supply": "Παροχή ρεύματος", "Internet access": "Πρόσβαση στο διαδίκτυο", "Water supply": "Παροχή νερού", "Fire hydrant": "Πυροσβεστικός κρουνός", "Other": "Άλλο",
+  "What is open": "Ανοιχτά σημεία", "Everything": "Όλα", "Resolved": "Επιλυμένο", "Open": "Ανοιχτό", "Reopen": "Επαναφορά σε ανοιχτό", "Mark as resolved": "Σήμανση ως επιλυμένο",
   "Remove": "Αφαίρεση", "Really remove, at every station": "Οριστική αφαίρεση από όλους τους σταθμούς",
-  "No points yet. Press a place on the map to add one.": "Δεν υπάρχουν ακόμη σημεία. Πατήστε σε ένα μέρος στον χάρτη για να προσθέσετε ένα.",
+  "No points yet. Press a place on the map to add one.": "Δεν υπάρχουν ακόμη σημεία. Πατήστε στον χάρτη για να προσθέσετε ένα.",
   "No session is open. Connect with the button above to exchange points.": "Δεν υπάρχει ενεργή σύνδεση. Χρησιμοποιήστε το κουμπί επάνω για να συνδεθείτε και να ανταλλάξετε σημεία.",
   "Connected with {station}.": "Συνδεθήκατε με τον {station}.", "{station} has every point.": "Ο {station} έχει όλα τα σημεία.", "{n} to send to {station}.": "Προς αποστολή στον {station}: {n}.",
   "{n} to send to {station}, about {s} s on the air.": "Προς αποστολή στον {station}: {n}, περίπου {s} δευτερόλεπτα εκπομπής.",
   "On the way to {station}: {n}.": "Αποστολή στον {station}: {n}.", "Send": "Αποστολή", "Cancel": "Ακύρωση",
   "Consider a QSY first.": "Ίσως χρειάζεται πρώτα QSY.", "The app has insufficient airtime remaining. Transmission will wait.": "Ο διαθέσιμος χρόνος εκπομπής της εφαρμογής δεν επαρκεί. Η αποστολή θα γίνει αργότερα.",
   "It is not known whether it arrived.": "Δεν είναι γνωστό αν παραδόθηκε.", "Sending failed.": "Η αποστολή απέτυχε.", "{station} does not have this app, or it is off.": "Ο {station} δεν έχει αυτή την εφαρμογή ή δεν την έχει ενεργοποιημένη.",
-  "Not found.": "Δεν βρέθηκε.", "near {town}": "κοντά σε: {town}", "Enter coordinates, such as 38.1234, 23.5678, or a locator, such as KM18SC.": "Μη έγκυρη τοποθεσία. Δώστε συντεταγμένες, π.χ. 38.1234, 23.5678, ή locator, π.χ. KM18SC.",
+  "Not found.": "Δεν βρέθηκε.", "near {town}": "κοντά σε: {town}", "Enter coordinates, such as 38.1234, 23.5678, or a locator, such as KM18SC.": "Δώστε συντεταγμένες, π.χ. 38.1234, 23.5678, ή locator, π.χ. KM18SC.",
   "State": "Κατάσταση", "Description": "Περιγραφή", "Coordinates": "Συντεταγμένες", "From here": "Από εδώ", "Area": "Περιοχή", "radius {m} m": "ακτίνα {m} m",
   "Marked by": "Καταχωρίστηκε από", "Last change": "Τελευταία αλλαγή", "Known by": "Το γνωρίζουν οι σταθμοί", "new": "νέο", "time not known": "άγνωστη ώρα",
   "There is no room for more points. Empty the map, after saving it.": "Δεν υπάρχει χώρος για άλλα σημεία. Αποθηκεύστε πρώτα τον χάρτη και μετά καθαρίστε τον.",
@@ -945,7 +945,7 @@ function renderShow() {
     [t("Last change"), p.by + ", " + timeText(p.time)], [t("Known by"), known.join(", ")],
   ];
   $("values").replaceChildren(...values.filter(([, value]) => value).flatMap(([name, value]) => [line("dt", name), line("dd", value)]));
-  $("resolve").textContent = t(p.state === "r" ? "Open again" : "Mark as resolved");
+  $("resolve").textContent = t(p.state === "r" ? "Reopen" : "Mark as resolved");
 }
 
 function edit(p) {
