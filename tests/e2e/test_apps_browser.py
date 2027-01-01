@@ -607,9 +607,10 @@ def vector_tile(z: int, x: int, y: int) -> bytes:
         return size(number << 3 | 2) + size(len(body)) + body
 
     def layer(name: bytes, kind: bytes, shape: int, geometry: list[int], called: bytes) -> bytes:
-        feature = part(2, bytes([0, 0, 1, 1])) + part(3, shape) + part(4, bytes(geometry))
-        keys = part(3, b"kind") + part(3, b"name")
+        feature = part(2, bytes([0, 0, 1, 1, 2, 2])) + part(3, shape) + part(4, bytes(geometry))
+        keys = part(3, b"kind") + part(3, b"name") + part(3, b"min_zoom")
         values = part(4, part(1, kind)) + part(4, part(1, called))
+        values += part(4, part(6, 7 * 2))  # 7, as a number with its sign is written
         return part(3, part(1, name) + part(2, feature) + keys + values + part(5, 64))
 
     road = layer(b"roads", b"highway", 2, [9, 0, 64, 10, 128, 1, 0], b"A1")
@@ -680,6 +681,7 @@ def test_a_map_with_roads_is_shown(demo: Any, tmp_path: Path) -> None:
         frame = frame_of(a)
         frame.evaluate("centre = { x: 72.5 / 128, y: 49.5 / 128 }, level = 8; draw()")
         until(frame, "tiles.get('7/72/49')?.labels.length === 2")
+        assert frame.evaluate("tiles.get('7/72/49').labels.find((l) => !l.road).from") == 7
         until(frame, "[...tiles.values()].every(Boolean) && asked === 0")
         ink = """() => { paint(); const at = (x, y) => c.getImageData(x, y, 1, 1).data.join();
           const wide = canvas.width / 2 + 100 * devicePixelRatio, tall = canvas.height / 2;

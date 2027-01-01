@@ -672,6 +672,7 @@ const FILLS = ["green", "built", "water", "house"], LINES = ["stream", "border",
 const WIDTHS = { stream: [0.8, 1.6], border: [1.2, 1.5], path: [0.7, 1.4], rail: [0.8, 1.5], minor: [0.6, 5], major: [1.2, 8], motorway: [1.8, 10] }; // at the levels 8 and 17
 const GREEN = ["forest", "wood", "park", "nature_reserve", "national_park", "grass", "meadow", "scrub", "grassland", "orchard", "garden", "recreation_ground", "golf_course"];
 const BUILT = ["residential", "industrial", "commercial", "urban_area", "aerodrome", "military", "hospital", "school", "university"];
+const LIVED_IN = ["city", "town", "village", "suburb"]; // the rest are quarters, fields and the like
 const USEFUL = { hospital: "+", clinic: "+", doctors: "+", pharmacy: "+", fire_station: "F", police: "P", fuel: "G", school: "S", townhall: "T", helipad: "H", drinking_water: "W", shelter: "⌂", alpine_hut: "⌂", wilderness_hut: "⌂", peak: "▲" };
 
 function classOf(layer, kind, line) {
@@ -715,7 +716,10 @@ function reader(bytes, at = 0, end = bytes.length) {
 }
 
 const valueOf = (one) => {
-  for (const [what, part] of one.parts()) return what === 1 ? part.text() : typeof part === "number" ? part : undefined;
+  for (const [what, part] of one.parts()) {
+    if (what === 1) return part.text();
+    return typeof part !== "number" ? undefined : what === 6 ? zigzag(part) : part; // 6: a number with its sign
+  }
   return undefined;
 };
 
@@ -746,9 +750,10 @@ function readTile(bytes) {
       if (type === 1) {
         const useful = name === "pois" && Object.hasOwn(USEFUL, kind);
         if (!local || (name !== "places" && !useful)) continue;
-        const [, x, y] = geometry.numbers();
+        const [, x, y] = geometry.numbers(), detail = about.kind_detail ?? about["pmap:kind_detail"];
         labels.push({ x: zigzag(x) / extent, y: zigzag(y) / extent, text: local, mark: useful ? USEFUL[kind] : "", from: Number(about.min_zoom ?? about["pmap:min_zoom"] ?? 0),
-          weight: useful ? -1 : Number(about.population_rank ?? about["pmap:population_rank"] ?? 0), small: kind !== "locality" });
+          weight: useful ? -1 : detail === "locality" ? 0 : Number(about.population_rank ?? about["pmap:population_rank"] ?? 0),
+          small: detail ? !LIVED_IN.includes(detail) : kind !== "locality" });
         continue;
       }
       const shape = classOf(name, kind, type === 2);
