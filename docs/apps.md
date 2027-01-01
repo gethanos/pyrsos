@@ -250,7 +250,7 @@ keeps the notice at its top.
 An experimental number is anybody's, so two apps may have the same. An app that is ready for others may get a registered one, from `0x0100` to `0x7FFF`, which no other app
 can use. It needs a published definition of everything it sends, such that somebody else could write it again, and an implementation under an OSI-approved
 licence, and it keeps off the calling frequencies (rule 5). To ask for one, open an issue in the repository. The definitions of [Four in a row](profiles/four-in-a-row.md),
-[EmComm Forms](profiles/forms.md), [File Transfer](profiles/files.md) and the [weather report](profiles/weather-report.md) show how one looks.
+[EmComm Forms](profiles/forms.md), [EmComm Map](profiles/emcomm-map.md), [File Transfer](profiles/files.md) and the [weather report](profiles/weather-report.md) show how one looks.
 
 The app keeps its `identity` and is offered as an update. Gateways take the number from the release of Pyrsos that has it in its list, so go on with the
 experimental one until then. See [decision 0173](decisions/0173-registered-apps.md).

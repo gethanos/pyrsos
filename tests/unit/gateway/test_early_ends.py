@@ -125,7 +125,9 @@ def test_a_late_key_is_released_and_read_back(still_reading: bool, fails: bool) 
                 entered = True  # where the sound would be played
 
         sending = asyncio.ensure_future(transmit())
-        await asyncio.sleep(0.3)  # the watchdog has ended the grant
+        async with asyncio.timeout(10):
+            while not radio.reads:  # until the watchdog has ended the grant
+                await asyncio.sleep(0.01)
         assert radio.reads == 1 and ctl.inhibited is None
         radio.key_gate.set()
         with pytest.raises(TxDenied):

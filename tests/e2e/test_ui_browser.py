@@ -1199,7 +1199,7 @@ def test_a_band_is_the_one_choice_before_the_first_call(demo) -> None:  # type: 
             sync_api.expect(place).to_have_value(locator)
         a.context.set_geolocation({**here, "accuracy": 300_000})
         a.click("#findplace")
-        a.locator("#placetext", has_text="too rough").wait_for(timeout=10_000)
+        a.locator("#placetext", has_text="not accurate enough").wait_for(timeout=10_000)
         sync_api.expect(place).to_have_value("KN10")
         a.context.clear_permissions()
         a.click("#findplace")

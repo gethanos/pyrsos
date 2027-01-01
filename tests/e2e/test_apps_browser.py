@@ -157,7 +157,8 @@ def test_two_stations_use_an_app(demo: Any) -> None:
         b.locator("#applist li", has_text="1.1 · QK1A").wait_for(timeout=10_000)
         b.click("#applist button:has-text('Remove')")
         b.click("#appno")
-        assert b.locator("#applist li").count() == 4  # Notes, and the three of the gateway
+        # Notes, the four of the gateway, and EmComm above its two.
+        assert b.locator("#applist li").count() == 6
         b.click("#applist button:has-text('Remove')")
         b.click("#appyes")
         b.locator("#applist li", has_text="Notes").wait_for(state="detached")
@@ -181,7 +182,7 @@ def test_the_demo_has_a_weather_report(demo: Any) -> None:
         app, greek = (page.frame_locator("#appframe iframe") for page in (a, b))
         app.get_by_text("No session is open.").wait_for(timeout=10_000)
         greek.get_by_text("Αποστολή αναφοράς").wait_for(timeout=10_000)
-        for name in ("Χάρτης σταθμών", "Φόρμες EmComm", "Μεταφορά αρχείων"):
+        for name in ("Αναφορά καιρού", "Χάρτης σταθμών", "Φόρμες EmComm", "Χάρτης EmComm"):
             b.locator("#applist li", has_text=name).wait_for(state="attached")
         # The operator connects without leaving the app.
         assert a.inner_text("#applink") == "Connect" and a.is_hidden("#applinks")
@@ -438,6 +439,148 @@ def test_the_map_shows_who_was_heard_and_where(demo: Any) -> None:
         app.locator("#use").click()
         row.get_by_text("1535 km, 334°").wait_for(timeout=10_000)
         a.evaluate("api('POST', '/api/v1/beacon/place', { locator: 'KN10' })")
+        browser.close()
+    assert errors == []
+
+
+@pytest.mark.timeout(300)
+def test_two_stations_keep_a_map_of_points(demo: Any) -> None:
+    port, _ = demo
+    errors: list[str] = []
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a, b = browser.new_page(), browser.new_page()
+        for page, at in ((a, port), (b, port + 1)):
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            sign_in(page, at)
+            page.click("#appstab")
+            row = page.locator("#applist li", has_text="EmComm Map")  # it comes with the gateway
+            row.locator("input:checked").wait_for(timeout=10_000)
+            row.get_by_role("button", name="Open").click()
+        here, there = (page.frame_locator("#appframe iframe") for page in (a, b))
+        here.get_by_text("No session is open.").wait_for(timeout=10_000)
+
+        # A point at coordinates that were typed, before there is a session.
+        here.locator("#where").fill("nowhere at all")
+        here.locator("#go").click()
+        here.locator("#heretext", has_text="Not found").wait_for()
+        here.locator("#where").fill("38\u00b007'24\"N 23\u00b034'04\"E")
+        here.locator("#go").click()
+        here.locator("#heretext", has_text="38.12333, 23.56778").wait_for()
+        here.locator("#add").click()
+        here.get_by_role("button", name="Fire", exact=True).click()
+        here.locator("#name").fill("Pine wood")
+        here.locator("#note").fill("Access from the south")
+        here.locator("#radius").fill("500")
+        here.locator("#done").click()
+        here.locator("#points li", has_text="Pine wood").wait_for(timeout=10_000)
+        a.click("#applink")
+        a.fill("#appconnectpeer", "demo2")
+        a.click("#appconnectform button")
+        a.locator("#applink.up", has_text="DEMO2").wait_for(timeout=90_000)
+        here.locator("#stations", has_text="1 to send to DEMO2, about").wait_for(timeout=10_000)
+        here.locator("#stations button").click()
+        here.locator("#stations", has_text="DEMO2 has every point.").wait_for(timeout=60_000)
+
+        # The closed group says what waits in it, also after the page was loaded anew.
+        b.click("#appclose")
+        group = b.locator("#applist .group")
+        inside = b.locator("#applist li.ingroup")
+        assert group.get_attribute("aria-expanded") == "true" and inside.count() == 2
+        group.click()
+        b.reload()
+        b.click("#appstab")
+        group.wait_for()
+        assert group.get_attribute("aria-expanded") == "false" and inside.first.is_hidden()
+        here.locator("#points button").click()
+        here.locator("#change").click()
+        here.locator("#note").fill("Access from the north")
+        here.locator("#done").click()
+        here.locator("#stations button").click()
+        group.get_by_text("1 new message").wait_for(timeout=60_000)
+        group.click()
+        inside.get_by_text("1 new message").wait_for()
+        inside.filter(has_text="EmComm Map").get_by_role("button", name="Open").click()
+
+        # The other station changes it, and sends that by itself.
+        there.locator("#points li", has_text="Pine wood").get_by_text("new").wait_for()
+        there.locator("#stations", has_text="DEMO1 has every point.").wait_for(timeout=10_000)
+        there.locator("#bythemselves").check()
+        there.locator("#points button").click()
+        there.get_by_text("radius 500 m").wait_for()
+        there.get_by_role("button", name="Mark as resolved").click()
+        here.locator("#none").wait_for(timeout=60_000)  # only what is open is shown
+        here.locator("#which").select_option("all")
+        here.locator("#points li", has_text="Resolved").get_by_text("DEMO2").wait_for()
+
+        # Removed here, and then there. It is kept over a restart of the app.
+        here.locator("#points button").click()
+        here.locator("#remove").click()
+        here.locator("#remove", has_text="Really").click()
+        here.locator("#stations button").click()
+        there.locator("#list").wait_for(timeout=60_000)
+        a.click("#appclose")
+        row = a.locator("#applist li", has_text="EmComm Map")
+        row.get_by_role("button", name="Open").click()
+        here.locator("#stations", has_text="DEMO2 has every point.").wait_for(timeout=60_000)
+        assert frame_of(a).evaluate("[...points.values()].map((p) => p.state + p.count)") == ["x4"]
+
+        # What comes is checked, and every order of the versions ends with the same one.
+        asked = (Path(__file__).parent / "apps/map.js").read_text(encoding="utf-8")
+        found = frame_of(b).evaluate(asked)
+        assert found == [True, "SV1TEU", "later", True, "2.3.B", True, True, None, True]
+        browser.close()
+    assert errors == []
+
+
+def test_the_list_of_apps_is_put_in_order(demo: Any) -> None:
+    port, _ = demo
+    errors: list[str] = []
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        page = browser.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        sign_in(page, port)
+        page.click("#appstab")
+        rows = page.locator("#applist li")
+        rows.nth(5).wait_for()
+
+        def order() -> str:
+            names = rows.locator(".who").all_inner_texts()
+            return " ".join("".join(w[0] for w in n.split()) for n in names)
+
+        def drag(row: int, to: int, part: float, steps: int = 12) -> None:
+            start = rows.nth(row).locator(".handle").bounding_box()
+            end = rows.nth(to).bounding_box()
+            page.mouse.move(start["x"] + 9, start["y"] + 9)
+            page.mouse.down()
+            page.mouse.move(start["x"] + 9, end["y"] + end["height"] * part, steps=steps)
+            page.evaluate("loadApps()")  # the list is not made anew under the pointer
+            page.wait_for_timeout(300)
+            assert page.locator("#applist .moving").count() > 0
+            page.mouse.up()
+            assert page.locator("#applist .moving").count() == 0
+
+        assert order() == "Wr E EM EF FT Sm"  # the weather report first, then the gateway's own
+        drag(5, 0, 0.2)
+        assert order() == "Sm Wr E EM EF FT"
+        drag(4, 0, 0.1)  # an app of the group stays in it
+        assert order() == "Sm Wr E EF EM FT"
+        drag(2, 0, 0.2, steps=1)  # the group goes as one, and so does a closed one
+        assert order() == "E EF EM Sm Wr FT"
+        page.locator("#applist .group").click()
+        drag(0, 5, 0.9)
+        assert order() == "Sm Wr FT E EF EM"
+
+        # By the keyboard too, which stays on the row. The browser remembers it all.
+        rows.nth(2).locator(".handle").focus()
+        for key in ("ArrowUp", "ArrowUp", "ArrowUp", "ArrowDown"):
+            page.keyboard.press(key)
+        assert order() == "Sm FT Wr E EF EM"
+        page.reload()
+        page.click("#appstab")
+        rows.nth(5).wait_for(state="attached")
+        assert order() == "Sm FT Wr E EF EM"
         browser.close()
     assert errors == []
 

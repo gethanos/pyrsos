@@ -35,7 +35,7 @@ const NOT_SENT = {
   airtime: t("This did not go out completely: it needs more time on the air than the app may use. Allow more, then send it again."),
 };
 
-const apps = { list: null, open: null, load: 0, question: null, news: { im: false, apps: false } };
+const apps = { list: null, open: null, load: 0, moving: false, question: null, news: { im: false, apps: false } };
 
 function showArea(area) {
   $("app").hidden = area !== "im";
@@ -89,7 +89,7 @@ async function loadApps() {
   $("appadding").hidden = !operator;
   if (!apps.list) return;
   $("noapps").hidden = apps.list.length > 0;
-  $("applist").replaceChildren(...apps.list.map((a) => appRow(a, operator)));
+  if (!apps.moving) renderList(operator); // a row that is being dragged stays
   renderNews();
   const open = apps.open;
   const here = open && apps.list.find((a) => a.id === open.id && a.release === open.release);
@@ -115,21 +115,138 @@ function renderOpen(a) {
 const APP_NAMES = {
   "Station map": t("Station map"),
   "EmComm Forms": t("EmComm Forms"),
+  "EmComm Map": t("EmComm Map"),
   "File Transfer": t("File Transfer"),
+  "Weather report": t("Weather report"),
+  "Four in a row": t("Four in a row"),
 };
 const appName = (a) => ((a.ours || a.registered) && Object.hasOwn(APP_NAMES, a.name) ? APP_NAMES[a.name] : a.name);
+
+// The apps for emergency nets are one group in the list, open until the operator closes it.
+const EMCOMM = ["EmComm Forms", "EmComm Map"];
+const EMCOMM_CLOSED = "pyrsos-emcomm-closed";
+const inEmComm = (a) => (a.ours || a.registered) && EMCOMM.includes(a.name);
+
+function renderList(operator) {
+  const group = apps.list.filter(inEmComm);
+  const top = apps.list.filter((a) => !inEmComm(a) || a === group[0]);
+  $("applist").replaceChildren(...inOrder(top, (a) => (inEmComm(a) ? "EmComm" : a.identity))
+    .flatMap((a) => (inEmComm(a) ? emcommRows(inOrder(group, (b) => b.identity), operator) : appRow(a, operator))));
+}
+
+// --- the order of the list, which this browser keeps as the keys of its rows, from the top
+
+const APP_ORDER = "pyrsos-app-order";
+
+// What is new since then comes after the others, as the gateway has it.
+function inOrder(list, key) {
+  const kept = (onDevice((store) => store.getItem(APP_ORDER)) || "").split(" ");
+  const place = (a) => (kept.includes(key(a)) ? kept.indexOf(key(a)) : kept.length);
+  return list.slice().sort((a, b) => place(a) - place(b));
+}
+
+function listRow(parts, key, name) {
+  const handle = button("", () => {});
+  handle.className = "handle";
+  handle.title = t("Move {name}: drag it, or press the up and down arrow keys", { name });
+  handle.setAttribute("aria-label", handle.title);
+  handle.addEventListener("pointerdown", (e) => dragRow(e, row));
+  handle.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    shiftRow(row, e.key === "ArrowUp");
+    keepOrder();
+  });
+  const row = item([...parts, handle]);
+  row.dataset.key = key;
+  return row;
+}
+
+// A row with those that move with it, and its neighbours: the group moves as one in the
+// list, and its apps inside the group.
+function neighbours(row) {
+  const rows = [...$("applist").children], inside = rows.filter((r) => r.classList.contains("ingroup"));
+  const all = inside.includes(row) ? inside.map((r) => [r])
+    : rows.filter((r) => !inside.includes(r)).map((r) => (r.dataset.key === "EmComm" ? [r, ...inside] : [r]));
+  const at = all.findIndex((rs) => rs[0] === row);
+  return { moved: all[at], above: all[at - 1], below: all[at + 1] };
+}
+
+// The neighbour goes to the other side. The row itself stays in the page, so it keeps the
+// keyboard and the finger that is on it.
+function shiftRow(row, up) {
+  const { moved, above, below } = neighbours(row);
+  if (up && above) moved.at(-1).after(...above);
+  else if (!up && below) moved[0].before(...below);
+  row.scrollIntoView({ block: "nearest" });
+}
+
+function keepOrder() {
+  const keys = [...$("applist").children].map((r) => r.dataset.key);
+  onDevice((store) => store.setItem(APP_ORDER, keys.join(" ")));
+}
+
+function dragRow(down, row) {
+  if (down.button || apps.moving) return;
+  const middle = (rows) => {
+    const shown = rows.filter((r) => !r.hidden).map((r) => r.getBoundingClientRect());
+    return (shown[0].top + shown.at(-1).bottom) / 2;
+  };
+  const drag = (e) => {
+    if (e.pointerId !== down.pointerId) return;
+    const past = (up) => {
+      const { above, below } = neighbours(row);
+      return up ? above && e.clientY < middle(above) : below && e.clientY > middle(below);
+    };
+    while (past(true)) shiftRow(row, true);
+    while (past(false)) shiftRow(row, false);
+  };
+  const drop = (e) => {
+    if (e.pointerId !== down.pointerId) return;
+    document.removeEventListener("pointermove", drag);
+    document.removeEventListener("pointerup", drop);
+    document.removeEventListener("pointercancel", drop);
+    apps.moving = false;
+    keepOrder();
+    if (apps.list) renderList(state.role === "operator");
+  };
+  apps.moving = true;
+  for (const r of neighbours(row).moved) r.classList.add("moving");
+  document.addEventListener("pointermove", drag);
+  document.addEventListener("pointerup", drop);
+  document.addEventListener("pointercancel", drop);
+}
+
+// The rows stay in the list when the group is closed, so its first one says what they wait for.
+function emcommRows(group, operator) {
+  const rows = group.map((a) => appRow(a, operator));
+  const closed = !!onDevice((kept) => kept.getItem(EMCOMM_CLOSED));
+  for (const row of rows) row.classList.add("ingroup");
+  const head = button("", () => fold(!rows[0].hidden));
+  head.className = "group";
+  const news = group.reduce((sum, a) => sum + a.records, 0);
+  const wait = span("", "what wait");
+  head.append(span("EmComm", "who"), span(t("For emergency nets and exercises"), "what"), wait);
+  const fold = (shut) => {
+    for (const row of rows) row.hidden = shut;
+    wait.textContent = shut && news ? newsText(news, group.some((a) => a.nearly_full)) : "";
+    head.setAttribute("aria-expanded", String(!shut));
+    onDevice((kept) => (shut ? kept.setItem(EMCOMM_CLOSED, "1") : kept.removeItem(EMCOMM_CLOSED)));
+  };
+  fold(closed);
+  return [listRow([head], "EmComm", "EmComm"), ...rows];
+}
+
+const newsText = (n, nearlyFull) => (nearlyFull
+  ? t("{n} new {n|message|messages}. Its space is nearly full: open the app, or discard them.", { n })
+  : t("{n} new {n|message|messages}", { n }));
 
 function appRow(a, operator) {
   const text = document.createElement("div");
   text.className = "grow";
   text.append(span(appName(a), "who"), span(a.ours ? t("Comes with Pyrsos")
     : [a.release, a.author, a.registered ? t("registered") : t("experimental")].join(" · "), "what"));
-  if (a.records) {
-    const news = a.nearly_full
-      ? t("{n} new {n|message|messages}. Its space is nearly full: open the app, or discard them.", { n: a.records })
-      : t("{n} new {n|message|messages}", { n: a.records });
-    text.append(span(news, "what wait"));
-  }
+  if (a.records) text.append(span(newsText(a.records, a.nearly_full), "what wait"));
   const waits = waitsForAir(a);
   if (waits) text.append(span(waits, "what wait"));
   const parts = [text];
@@ -158,7 +275,7 @@ function appRow(a, operator) {
     parts.push(button(t("Remove"), () => askFirst(question, t("Remove"),
       () => changeApp("DELETE", a, "?with_records=" + (a.records > 0)))));
   }
-  return item(parts);
+  return listRow(parts, a.identity, appName(a));
 }
 
 // An app has 5 minutes on the air in any 60; the gateway counts.

@@ -127,6 +127,7 @@ class AppProfileId(enum.IntEnum):
     FOUR_IN_A_ROW = 0x0101
     EMCOMM_FORMS = 0x0102
     FILE_TRANSFER = 0x0103
+    EMCOMM_MAP = 0x0104
 
 
 class StationStatus(enum.IntEnum):

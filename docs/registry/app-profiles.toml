@@ -48,3 +48,12 @@ range = "registered"
 identity = "61cd4a4154c05db8"
 definition = "docs/profiles/files.md"
 implementation = "src/pyrsos/gateway/stationapps/files.html"
+
+[[profile]]
+id = 0x0104
+version = 1
+name = "EmComm Map"
+range = "registered"
+identity = "17523664b679a8d9"
+definition = "docs/profiles/emcomm-map.md"
+implementation = "src/pyrsos/gateway/stationapps/emcomm-map.html"
