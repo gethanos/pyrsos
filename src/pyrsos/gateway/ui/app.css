@@ -101,6 +101,7 @@ textarea{resize:vertical}
 .calls .btn.accept{background:var(--on-ember);color:var(--ember)}
 .inline{display:flex;gap:6px}
 .inline input{flex:1;width:0;font-family:var(--mono);text-transform:uppercase}
+::placeholder{font-family:var(--sans)}
 .inline .btn,.list li .btn{flex:none}
 .thread{display:flex;flex-direction:column;min-height:0;padding:14px 18px}
 .threadhead{display:flex;align-items:baseline;gap:12px;border-bottom:1px solid var(--line);padding-bottom:8px}
@@ -130,6 +131,7 @@ textarea{resize:vertical}
 .applist{width:100%;max-width:640px;margin:0 auto;padding:28px 20px;overflow-y:auto}
 .applist h1{font-family:var(--serif);font-weight:400;font-size:32px;margin:0 0 10px}
 .applist .list li{flex-wrap:wrap}
+.applist .list li .who{font-family:var(--sans)}
 .applist .list li .what{white-space:normal}
 .applist .list li label.switch{gap:8px}
 .applist .list li.ingroup{margin-left:22px}
@@ -257,7 +259,7 @@ label.check small{display:block;color:var(--muted);font-size:13px}
 .steps li.bad::before{content:"\2717  ";color:var(--flame)}
 .steps li.warn::before{content:"!  ";color:var(--ember)}
 .steps .ok,.result .ok{color:var(--phosphor)} .steps .bad,.result .bad{color:var(--flame)}
-.result{font-family:var(--mono);font-size:14px}
+.result{font-size:14px}
 .notes{margin:0;padding-left:20px;display:grid;gap:4px}
 .notes[hidden]{display:none}
 details{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:10px 14px}
