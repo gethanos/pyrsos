@@ -12,7 +12,7 @@ from bisect import bisect_right
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from math import asinh, cos, pi, radians, tan
+from math import asinh, cos, floor, pi, radians, tan
 from pathlib import Path
 from typing import NamedTuple
 
@@ -248,6 +248,8 @@ def on_disk(path: Path) -> MapFile:
 
 @dataclass(frozen=True, slots=True)
 class Area:
+    """In degrees. Over the 180th meridian, ``west`` is below -180 or ``east`` above 180."""
+
     west: float
     south: float
     east: float
@@ -257,22 +259,18 @@ class Area:
     def around(cls, lat: float, lon: float, km: float) -> Area:
         up = km / KM_A_DEGREE
         along = up / max(0.05, cos(radians(lat)))
-        return cls(
-            max(-180.0, lon - along),
-            max(-NORTH_MAX, lat - up),
-            min(179.999999, lon + along),
-            min(NORTH_MAX, lat + up),
-        )
+        return cls(lon - along, max(-NORTH_MAX, lat - up), lon + along, min(NORTH_MAX, lat + up))
 
-    def tiles(self, z: int) -> tuple[range, range]:
+    def tiles(self, z: int) -> tuple[list[int], range]:
         side = 1 << z
 
         def down(lat: float) -> int:
             at = (1 - asinh(tan(radians(lat))) / pi) / 2
             return min(side - 1, max(0, int(at * side)))
 
-        across = [min(side - 1, int((lon + 180) / 360 * side)) for lon in (self.west, self.east)]
-        return range(across[0], across[1] + 1), range(down(self.north), down(self.south) + 1)
+        west, east = (floor((lon + 180) / 360 * side) for lon in (self.west, self.east))
+        across = sorted({x % side for x in range(west, min(east, west + side - 1) + 1)})
+        return across, range(down(self.north), down(self.south) + 1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -364,7 +362,10 @@ def cut(source: MapFile, read: Read, wanted: Plan, path: Path, told: Callable[[i
         starts.append(starts[-1] + len(section))
     a = wanted.area
     west, south, east, north = (round(n * 1e7) for n in (a.west, a.south, a.east, a.north))
-    middle = (west + east) // 2, (south + north) // 2
+    half = 1_800_000_000
+    middle = ((west + east) // 2 + half) % (2 * half) - half, (south + north) // 2
+    if west < -half or east > half:  # over the 180th meridian: the format has no other way
+        west, east = -half, half
     zooms = h.zooms[0], wanted.zoom
     sections = zip(starts, (len(root), len(metadata), len(leaves), at), strict=True)
     header = HEADER.pack(

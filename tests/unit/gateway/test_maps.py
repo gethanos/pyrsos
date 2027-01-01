@@ -126,6 +126,18 @@ def test_a_region_is_a_map_of_its_own(tmp_path: Path) -> None:
                 assert region.tile(z, x, y) == (tiles_of(z, x, y) if there else None)
 
 
+@pytest.mark.parametrize(("lat", "lon"), [(-17.8, 178.4), (-16.8, -179.9)])
+def test_a_region_over_the_180th_meridian_is_whole(tmp_path: Path, lat: float, lon: float) -> None:
+    area, path = Area.around(lat, lon, 300), tmp_path / "region.pmtiles"
+    wanted = mapfile.plan(MapFile(read_world), area, 6, 10_000)
+    mapfile.cut(MapFile(read_world), read_world, wanted, path, lambda done: None)
+    region = on_disk(path)
+    assert (region.header.west, region.header.east) == (-180, 180)
+    for x, there in ((0, True), (63, True), (1, False), (32, False)):
+        assert (region.tile(6, x, 35) is not None) == there
+    assert area.tiles(0)[0] == [0] and area.tiles(6)[0] == [0, 63]
+
+
 def test_a_region_of_many_tiles_has_leaves(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(mapfile, "ROOT_MAX", 200)
     monkeypatch.setattr(mapfile, "LEAF_ENTRIES", 50)
