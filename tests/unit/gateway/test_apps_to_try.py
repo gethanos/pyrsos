@@ -43,7 +43,8 @@ def test_an_app_has_every_text_in_each_language(tmp_path: Path) -> None:
     shown = [a.page for a in station_apps()] + [weather]
     shown += [f.read_text(encoding="utf-8") for f in sorted(FOLDER.glob("*.html"))]
     for one in shown:
-        [texts] = re.findall(r"^const TEXTS = (\{.*?^\} *\});$", one, flags=re.M | re.S)
+        lines = one.replace("\r\n", "\n")  # as Git may write them on Windows
+        [texts] = re.findall(r"^const TEXTS = (\{.*?^\} *\});$", lines, flags=re.M | re.S)
         path = tmp_path / "texts.js"
         path.write_text(f"console.log(JSON.stringify({texts}))", encoding="utf-8")
         run = subprocess.run(["node", str(path)], capture_output=True, encoding="utf-8", check=True)
