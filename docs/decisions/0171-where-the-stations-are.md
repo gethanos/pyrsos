@@ -32,6 +32,9 @@ a session, so one that shows who can be heard, and where, could not be made.
    *Added since: a callsign, on the map or in the list, puts that station in the middle, with distances from there; once more, or* All, *goes back.
    A house marks the operator's own station. The names of countries and cities are in the file as well, 58 KB, in English and in Greek, from Natural Earth by
    `tools/apps/placenames.py`: countries with a code in ISO 3166, and cities where the picture is close enough.*
+   *Changed since: the map tells the locator of any place, as the browser on many a Linux computer finds no position. A town or a locator is found by its name, and a place
+   that is pressed goes to the middle. It goes as close as 20 km, with coasts and borders of Natural Earth at 1:10 million (243 KB) and 25,000 towns of GeoNames (511 KB, CC BY 4.0,
+   named under the map), chosen so that there are some everywhere. Without a locator of the station it shows the world. It gives the gateway no locator: the operator writes it in* Status.
 
 A map with tiles from the internet cannot be an app (0168 point 2).
 

@@ -5,7 +5,7 @@ import json
 import re
 
 from tests.tools.test_coastlines import APP
-from tools.apps.placenames import cities, countries
+from tools.apps.placenames import cities, countries, greek_name, towns
 
 
 def country(name: str, greek: str, code: str, rank: int) -> dict[str, object]:
@@ -40,7 +40,9 @@ def test_countries_with_a_code_the_most_important_first() -> None:
         country("Nowhere", "Πουθενά", "-99", 1),
         country("China", "Λαϊκή Δημοκρατία της Κίνας", "CN", 2),
     ]
-    assert countries({"features": features}) == ("2,217,-395,China,Κίνα;3,217,-395,Greece,Ελλάδα")
+    assert countries({"features": features}) == (
+        "2,2173,-3949,China,Κίνα;3,2173,-3949,Greece,Ελλάδα"
+    )
 
 
 def test_cities_by_rank_and_people_with_short_names() -> None:
@@ -50,8 +52,45 @@ def test_cities_by_rank_and_people_with_short_names() -> None:
         city("Big", "Μεγάλη", 0, 1),
     ]
     assert cities({"features": features}) == (
-        "0,-770,389,Big,Μεγάλη;1,-770,389,Washington,Ουάσινγκτον;1,-770,389,Small,Μικρή"
+        "0,-7701,3890,Big,Μεγάλη;1,-7701,3890,Washington,Ουάσινγκτον;1,-7701,3890,Small,Μικρή"
     )
+
+
+def town(name: str, lon: float, people: int, kind: str = "PPL", others: str = "") -> str:
+    cells = [""] * 19
+    cells[1], cells[3], cells[4], cells[5] = name, others, "0", str(lon)
+    cells[7], cells[14] = kind, str(people)
+    return "\t".join(cells)
+
+
+def test_towns_the_largest_first_and_some_everywhere() -> None:
+    capital = city("Capital", "Πρωτεύουσα", 0, 1)
+    capital["properties"] |= {"LONGITUDE": 10.0, "LATITUDE": 0.0}  # type: ignore[operator]
+    rows = [
+        town("Village", 30.0, 1_999),
+        town("Small", 20.2, 3_000),  # 22 km from Large
+        town("Far", 20.3, 3_000, others="Far,Φαρ,Φάρ"),
+        town("Large", 20.0, 50_000),
+        town("Next to it", 20.1, 30_000),  # 11 km
+        town("In it", 20.11, 90_000, "PPLX"),
+        town("Of the capital", 10.01, 900_000),
+        town("Dateline", -179.95, 5_000),
+    ]
+    assert towns("\n".join(rows), {"features": [capital]}) == (
+        "2000,0,Large;2010,0,Next to it;-17995,0,Dateline"
+    )
+    assert towns(rows[2], {"features": []}) == "2030,0,Far,Φάρ"
+
+
+def test_the_greek_name_in_use() -> None:
+    for name, others, greek in (
+        ("Kozáni", "Kozani,Κοζάνη,Козани", "Κοζάνη"),
+        ("Náxos", "Νάξος,Χώρα,Χώρα Νάξου", "Νάξος"),
+        ("Spárti", "Λακεδαιμων,Σπάρτη,Σπαρτη", "Σπάρτη"),
+        ("Andros", "Άνδρος,ΑΝΔΡΟΥ", "Άνδρος"),
+        ("Plön", "Ploen,Плён", ""),
+    ):
+        assert greek_name(name, others) == greek
 
 
 def test_the_app_has_the_names() -> None:
@@ -64,4 +103,9 @@ def test_the_app_has_the_names() -> None:
         places = [place.split(",") for place in json.loads(text).split(";")]
         assert len(places) >= at_least and {len(p) for p in places} == {5}
         assert [english, greek] in [p[3:] for p in places]
-        assert all(abs(int(lon)) <= 1800 and abs(int(lat)) <= 900 for _, lon, lat, *_ in places)
+        assert all(abs(int(lon)) <= 18000 and abs(int(lat)) <= 9000 for _, lon, lat, *_ in places)
+    [text] = re.findall(r"^const TOWNS = (\".*\");$", page, re.M)
+    places = [place.split(",") for place in json.loads(text).split(";")]
+    assert len(places) > 20_000 and {len(p) for p in places} == {3, 4}
+    assert ["Kozáni", "Κοζάνη"] in [p[2:] for p in places]
+    assert all(abs(int(lon)) <= 18000 and abs(int(lat)) <= 9000 for lon, lat, *_ in places)
