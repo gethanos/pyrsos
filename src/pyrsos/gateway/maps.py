@@ -16,6 +16,7 @@ import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from secrets import token_hex
 from typing import Any
 
 from pyrsos.codec.tlv import valid_locator
@@ -294,7 +295,9 @@ class Maps:
 
     def get(self, work: Work) -> None:
         assert work.plan is not None and work.source is not None
-        web, part = self._web(work.ended), self.folder / (work.name + ".part")
+        web = self._web(work.ended)
+        # A file of its own: one that was ended may still run while the same map is got again.
+        part = self.folder / f"{work.name} {token_hex(4)}.part"
 
         def told(done: int) -> None:
             if work.ended.is_set():
@@ -306,6 +309,8 @@ class Maps:
             source = MapFile(read)  # it reads through this connection
             cut(source, read, work.plan, part, told)
             on_disk(part)
+            if work.ended.is_set():
+                raise Ended
             part.replace(self.folder / (work.name + ENDING))
             log.info("the map %s is there, %d bytes", work.name, work.size)
             if self.work is work:

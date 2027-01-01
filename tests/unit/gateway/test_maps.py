@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from pyrsos.gateway import mapfile, maps
 from pyrsos.gateway.api.app import create_app
 from pyrsos.gateway.mapfile import HEADER, Area, BadMap, Entry, MapFile, on_disk, tile_number
-from pyrsos.gateway.maps import Maps, MapsRefused
+from pyrsos.gateway.maps import Maps, MapsRefused, Work
 from tests.unit.gateway.test_apps import Api
 
 CLOSEST = 7
@@ -275,6 +275,42 @@ def test_one_that_is_ended_leaves_nothing(server: Server, tmp_path: Path) -> Non
     assert known.work is None and list(tmp_path.iterdir()) == []
     (tmp_path / "KM18 200 km.part").write_bytes(b"left")  # by a computer that was turned off
     assert Maps(tmp_path).view()["maps"] == [] and list(tmp_path.iterdir()) == []
+
+
+def test_one_that_was_ended_does_not_touch_the_same_map_got_again(
+    server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    known = Maps(tmp_path)
+
+    def agreed() -> Work:
+        work = known.begin("KM18", 100)
+        known.look(work)
+        return known.agree()
+
+    first = agreed()
+    known.end()
+    second, really = agreed(), mapfile.cut
+
+    def while_the_first_still_runs(*about: Any) -> None:
+        really(*about)
+        monkeypatch.setattr(maps, "cut", really)
+        known.get(first)
+
+    monkeypatch.setattr(maps, "cut", while_the_first_still_runs)
+    known.get(second)
+    assert second.state == "getting" and known.work is None
+    assert [p.name for p in tmp_path.iterdir()] == ["KM18 100 km.pmtiles"]
+    # Ended after its last byte, it is not there either.
+    known.remove("KM18 100 km")
+    third = agreed()
+
+    def then_ended(*about: Any) -> None:
+        really(*about)
+        known.end()
+
+    monkeypatch.setattr(maps, "cut", then_ended)
+    known.get(third)
+    assert known.work is None and list(tmp_path.iterdir()) == []
 
 
 def test_there_must_be_room(
