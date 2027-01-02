@@ -142,8 +142,7 @@ def test_health_reads_never_run_during_a_grant_or_its_readback(tmp_path: Path) -
         controller = s.radio.controller
         assert controller is not None
         try:
-            await asyncio.sleep(0.3)  # health reads while idle
-            assert emulated.heard.count("FA") >= 3
+            await until(lambda: emulated.heard.count("FA") >= 3)  # health reads while idle
             grant = await controller.request(request(800))
             async with grant:
                 start = len(emulated.heard)  # its own look at the dial is before it keys
@@ -152,8 +151,7 @@ def test_health_reads_never_run_during_a_grant_or_its_readback(tmp_path: Path) -
             during = emulated.heard[start:]
             assert "FA" not in during  # no health read while keyed or reading back
             assert "IF" in during  # the readback asked the radio
-            await asyncio.sleep(0.3)
-            assert "FA" in emulated.heard[start + len(during) :]  # and they resume
+            await until(lambda: "FA" in emulated.heard[start + len(during) :])  # and they resume
         finally:
             manager.cancel()
             with pytest.raises(asyncio.CancelledError):
@@ -197,8 +195,8 @@ def test_a_lost_port_while_keyed_drops_at_once_and_recovers_only_after_readback(
             with pytest.raises(TxDenied):
                 await controller.request(request(500))
             await grant.__aexit__(None, None, None)
-            await asyncio.sleep(0.5)  # gone: not there, after growing pauses
-            assert controller.inhibited == "radio_absent"
+            # Gone: not there, once rigctld has ended and the radio was looked for.
+            await until(lambda: controller.inhibited == "radio_absent")
             with second:  # plugged in again, under another device
                 s.plug(second)
                 await until(lambda: controller.inhibited is None)
