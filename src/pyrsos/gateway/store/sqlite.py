@@ -520,6 +520,15 @@ class Store:
             self.db.execute("DELETE FROM on_network")
 
     @_serialized
+    def untested_confirmed(self) -> bool:
+        """The operator knows that his system is not tested with a radio (decision 0182)."""
+        return self.db.execute("SELECT 1 FROM untested_system").fetchone() is not None
+
+    @_serialized
+    def confirm_untested(self) -> None:
+        self.db.execute("INSERT OR IGNORE INTO untested_system (only) VALUES (1)")
+
+    @_serialized
     def levels(self) -> tuple[int | None, int | None]:
         """The sound card's transmit and receive levels in percent (decision 0132);
         None: the operator never set it."""

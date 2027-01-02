@@ -24,7 +24,7 @@ from pyrsos.gateway.setup import SetupError
 from tests.hamlib import needs_hamlib
 from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines, children, held_here
 
-pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only")
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Windows has a port of its own")
 
 QUICK = {"settle_s": 0.1, "confirm_s": 0.1, "poll_s": 0.05}  # line PTT only: no CAT cache
 

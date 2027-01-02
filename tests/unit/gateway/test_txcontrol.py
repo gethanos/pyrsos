@@ -1073,3 +1073,32 @@ def test_an_adapter_fault_during_a_tune_leaves_the_tune_to_the_radio() -> None:
     sim.run()
     assert ctl.inhibited is None and "unkeyed" not in " ".join(w for _, w in ctl.log)
     assert ctl.adapter_down == "restarting" and denied(ctl) == "adapter_unavailable"
+
+
+# --------------------------------------------- a system that is not tested (decision 0182)
+
+
+def test_nothing_is_keyed_before_an_untested_system_is_confirmed() -> None:
+    sim, radio, ctl = setup()
+    ctl.unconfirmed = True
+    by_hand = TxRequest(1, 14_100_000, (300, 2_800), 2_000, by_hand=True, anyway=True)
+    for request in (REQ, by_hand):
+        assert denied(ctl, request) == "not_confirmed"
+    assert not radio.keyed and ctl.inhibited is None  # it is no fault
+    ctl.unconfirmed = False
+    asyncio.run(transmit(ctl))
+    assert not radio.keyed and ctl.policy.duty.used_ms(sim.now_ms) > 0
+
+
+def test_a_grant_from_before_is_not_keyed_either() -> None:
+    _, radio, ctl = setup()
+
+    async def go() -> None:
+        grant = await ctl.request(REQ)
+        ctl.unconfirmed = True
+        with pytest.raises(TxDenied, match="not_confirmed"):
+            async with grant:
+                raise AssertionError("keyed")
+
+    asyncio.run(go())
+    assert not radio.keyed

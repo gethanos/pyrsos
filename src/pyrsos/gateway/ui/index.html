@@ -289,12 +289,29 @@
     </div>
   </section>
 </main>
+<dialog class="help" id="untested" aria-labelledby="untestedtitle">
+  <header><h2 id="untestedtitle">Before the first transmission</h2></header>
+  <p>Pyrsos has not been tested with a radio on a Mac. A fault could leave the radio transmitting, even after Pyrsos has ended.</p>
+  <ul>
+    <li>Connect an antenna or a dummy load, and set the radio to low power.</li>
+    <li>Stay beside the radio for the first transmissions. If it does not go back to receive, switch it off.</li>
+  </ul>
+  <p>Until you allow it, the station only listens. This is asked once.</p>
+  <p class="statusactions">
+    <button class="btn primary small" id="untestedyes" type="button">Allow transmitting</button>
+    <button class="btn ghost small" id="untestedno" type="button" autofocus>Not now</button>
+  </p>
+  <p class="error" id="untestedresult" role="status"></p>
+</dialog>
 <dialog class="help" id="status" aria-labelledby="statustitle">
   <header><h2 id="statustitle">Gateway status</h2><button class="link" id="statusclose" type="button">Close</button></header>
   <dl id="statuslist"></dl>
   <p class="statusactions" id="cardactions" hidden>
     <button class="btn primary small" id="cardbutton" type="button">Use it</button>
     <span class="small" id="cardtext"></span>
+  </p>
+  <p class="statusactions" id="untestedactions" hidden>
+    <button class="btn primary small" id="untestedbutton" type="button">Allow transmitting</button>
   </p>
   <p class="statusactions" id="statusactions" hidden>
     <button class="btn ghost small" id="recoverbutton" type="button">Recover</button>

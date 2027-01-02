@@ -37,6 +37,8 @@ WINDOWS_OLDEST = (4, 6)  # older ones do not reach every radio over TCP (decisio
 INSTALL = (
     "install Pyrsos again, which brings Hamlib"
     if sys.platform == "win32"
+    else "install Hamlib, which provides rigctl and rigctld (Homebrew: brew install hamlib)"
+    if sys.platform == "darwin"
     else "install Hamlib, which provides rigctl and rigctld "
     "(Arch: pacman -S hamlib; Debian and Ubuntu: apt install libhamlib-utils; "
     "Fedora: dnf install hamlib)"

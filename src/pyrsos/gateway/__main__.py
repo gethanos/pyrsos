@@ -53,6 +53,7 @@ from typing import TYPE_CHECKING, Any
 
 from pyrsos.codec.clock import Clock
 from pyrsos.codec.frames import QsyCandidate
+from pyrsos.gateway import station_setup
 from pyrsos.gateway.api.app import Dial, Gateway, create_app
 from pyrsos.gateway.api.setup_mode import SetupMode, announce, create_setup_app
 from pyrsos.gateway.apps import Apps
@@ -224,6 +225,7 @@ def _assembled(
     station.faults = started.faults
     if started.inhibited is not None:
         controller.inhibit(started.inhibited)  # start-up's PTT check (spec 13.3)
+    controller.unconfirmed = station_setup.UNTESTED and not started.store.untested_confirmed()
     events = EventBus(clock.utc_s, monotonic_ms=clock.monotonic_ms)
     modem, im, apps = None, None, None
     if started.config.modem.kind != "none":
@@ -303,9 +305,13 @@ def _assembled(
         assert modem is not None
         if station.paused or station.paused_by_operator:
             return "paused"
-        if controller.inhibited is not None:
+        if controller.inhibited is not None or controller.unconfirmed:
             return "inhibited"
         return "ok" if modem.port.send_anyway(key) else "not_calling"
+
+    def confirm_untested() -> None:
+        started.store.confirm_untested()
+        controller.unconfirmed = False
 
     version, commit = build_info()
     ptt = station.ptt
@@ -317,6 +323,8 @@ def _assembled(
         version,
         commit,
         inhibited=lambda: controller.inhibited,
+        unconfirmed=lambda: controller.unconfirmed,
+        confirm_untested=confirm_untested,
         events=events,
         apps=apps,
         maps=maps,

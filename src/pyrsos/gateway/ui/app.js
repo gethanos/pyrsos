@@ -386,7 +386,8 @@ async function showStatus() {
     : r.transmit !== "ok" ? t("Blocked: {why}", { why: BLOCKED[r.transmit] || r.transmit })
     : s.modem_unavailable ? t("Not ready: the modem is unavailable") : s.paused ? t("Paused") : t("Ready")]);
   rows.push([t("Gateway"), s.version + (s.commit ? " (" + s.commit + ")" : "")]);
-  $("statusactions").hidden = r.kind === "sim" || r.transmit === "ok" || s.you.role !== "operator";
+  $("untestedactions").hidden = !s.unconfirmed || s.you.role !== "operator";
+  $("statusactions").hidden = r.kind === "sim" || ["ok", "not_confirmed"].includes(r.transmit) || s.you.role !== "operator";
   renderMovedCard(r.audio_moved, s.you.role === "operator");
   $("checkactions").hidden = $("levelstab").hidden = !levels || s.you.role !== "operator";
   $("statusadvanced").hidden = s.you.role !== "operator";
@@ -779,6 +780,7 @@ const TUNE_REFUSED = {
   busy: t("The radio is busy. Try again."),
   duty_cycle: t("The radio has transmitted for long enough. Wait a minute, then tune."),
   inhibited: t("Transmitting is stopped: see Status."),
+  not_confirmed: t("Transmitting is stopped: see Status."),
   adapter_unavailable: t("The modem is unavailable: see Status."),
   radio_unhealthy: t("The radio does not answer: see Status."),
 };
@@ -790,6 +792,7 @@ const BLOCKED = {
   radio_check: t("the radio did not answer the check at the start.") + " " + BY_ITSELF,
   ptt_unverified: t("it is not known whether the radio is in receive.") + " " + BY_ITSELF,
   tune_overrun: t("the radio is still tuning.") + " " + BY_ITSELF,
+  not_confirmed: t("Pyrsos is not tested with a radio on this system. An operator has to allow it."),
   ptt_stuck: t("the radio said that it still transmits. Look at it: if it is in receive, press Recover; if not, switch it off."),
 };
 
@@ -906,6 +909,26 @@ async function stopTransmitting() {
   $("statusactions").scrollIntoView({ block: "nearest" });
 }
 
+// On a system where no radio was tried the operator is asked once, before anything is sent
+// (decision 0182). "Not now" holds until the page is opened again; Status has the button.
+function askUntested() {
+  state.untestedAsked = true;
+  $("untestedresult").textContent = "";
+  if (!$("untested").open) $("untested").showModal();
+}
+
+async function allowUntested() {
+  $("untestedyes").disabled = true;
+  const result = await api("POST", "/api/v1/radio/confirm-untested").catch(() => null);
+  $("untestedyes").disabled = false;
+  if (!result || result.status !== 200) {
+    $("untestedresult").textContent = result ? detail(result) : t("The gateway did not answer.");
+    return;
+  }
+  $("untested").close();
+  await Promise.all([reloadAll(), $("status").open ? showStatus() : null]);
+}
+
 // Nothing is sent by itself until Continue (decision 0130). The gateway answers a
 // pause once the transmission under way is over, and only then the page says Paused.
 async function pauseOrContinue() {
@@ -973,6 +996,7 @@ async function reloadAll(status) {
   transmit.hidden = state.reconnecting;
   transmit.textContent = missing || (state.pausing ? t("Pausing...") : s.paused ? t("Paused") : t("Transmit ready"));
   transmit.className = "pill " + (missing ? "bad" : s.paused ? "" : "ok");
+  if (s.unconfirmed && state.role === "operator" && !state.untestedAsked) askUntested();
   $("connectform").hidden = state.role !== "operator" || !s.modem;
   // The band is the station's, whatever area is looked at; without a radio there is none.
   $("bandbar").hidden = s.radio !== "rigctld" || !s.modem;
@@ -2517,6 +2541,9 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("stopbutton").addEventListener("click", stopTransmitting);
   $("recoverbutton").addEventListener("click", recoverTransmit);
+  $("untestedbutton").addEventListener("click", askUntested);
+  $("untestedyes").addEventListener("click", allowUntested);
+  $("untestedno").addEventListener("click", () => $("untested").close());
   $("endpyrsos").addEventListener("click", endPyrsos);
   $("setupend").addEventListener("click", endPyrsos);
   $("cardbutton").addEventListener("click", useCard);

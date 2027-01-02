@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from pyrsos.gateway.radio import rigctld as rigctld_module
 from pyrsos.gateway.radio.hamlib import INSTALL
 from pyrsos.gateway.radio.ptt import SETTLE_S
 from pyrsos.gateway.radio.rigctld import (
@@ -333,12 +334,10 @@ def test_ctrl_c_in_the_terminal_does_not_reach_rigctld() -> None:
 
 # ------------------------------------------- the owned port with the real rigctld
 
-linux_and_hamlib = pytest.mark.skipif(
-    sys.platform != "linux", reason="the port owner is Linux only"
-)
+not_on_windows = pytest.mark.skipif(sys.platform == "win32", reason="Windows has a port of its own")
 
 
-@linux_and_hamlib
+@not_on_windows
 @needs_hamlib
 def test_rigctld_reaches_a_radio_through_the_owned_port() -> None:
     # Hamlib's real rigctld talks to an emulated Kenwood TS-480 through the
@@ -371,7 +370,7 @@ def test_rigctld_reaches_a_radio_through_the_owned_port() -> None:
     assert lines.log[0] == "lower"  # the gateway lowered the lines before anything
 
 
-@linux_and_hamlib
+@not_on_windows
 @needs_hamlib
 def test_with_line_ptt_rigctld_reads_the_radio_and_never_keys_it() -> None:
     from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines
@@ -393,7 +392,7 @@ def test_with_line_ptt_rigctld_reads_the_radio_and_never_keys_it() -> None:
         assert "TX" not in radio.heard  # Hamlib never keyed it
 
 
-@linux_and_hamlib
+@not_on_windows
 def test_a_port_that_cannot_be_opened_stops_before_rigctld() -> None:
     owned = OwnedRadio(RadioSettings(TS480_MODEL, "/dev/pyrsos-no-such-port", "cat", 19200))
     with pytest.raises(RadioAbsent, match="cannot be opened"):
@@ -403,7 +402,7 @@ def test_a_port_that_cannot_be_opened_stops_before_rigctld() -> None:
         run(OwnedRadio(RadioSettings(TS480_MODEL, "/dev/ttyUSB0", "cat", None)).start)
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only")
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has a port of its own")
 def test_a_cancelled_start_stops_what_it_started(tmp_path: Path) -> None:
     # Cancelled while rigctld is still starting (Ctrl-C at start-up): the port is
     # closed, its lines dropping, and the process ended, not left behind.
@@ -439,7 +438,10 @@ def test_a_cancelled_start_stops_what_it_started(tmp_path: Path) -> None:
 
 STARTER = """
 import asyncio, sys
+from pyrsos.gateway.radio import rigctld
 from pyrsos.gateway.radio.rigctld import RigctldProcess, RigctldSettings, free_port
+
+rigctld._WATCHED = sys.argv[2] == "True"
 
 async def main() -> None:
     process = RigctldProcess(
@@ -457,24 +459,38 @@ asyncio.run(main())
 """
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="the parent-death signal is Linux's")
-def test_rigctld_ends_when_the_process_that_started_it_is_killed(tmp_path: Path) -> None:
-    # The gateway or the PTT test killed with SIGKILL cannot stop rigctld
-    # itself: the kernel ends it (decision 0089, point 10).
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has a job object for it")
+@pytest.mark.parametrize("watched", [False, True])
+def test_rigctld_ends_when_the_process_that_started_it_is_killed(
+    tmp_path: Path, watched: bool
+) -> None:
+    # The gateway or the PTT test killed with SIGKILL cannot stop rigctld itself: on Linux
+    # the kernel ends it (decision 0089, point 10), on macOS the shell that watches it does
+    # (0182), which runs on Linux too.
+    if not watched and sys.platform != "linux":
+        pytest.skip("the parent-death signal is Linux's")
     import subprocess
 
     from tests.radio_emulator import running
 
     never_answers = tmp_path / "rigctld"
-    never_answers.write_text("#!/bin/sh\nexec sleep 30\n", encoding="ascii")
+    never_answers.write_text("#!/bin/sh\necho $$ > $0.pid\nexec sleep 30\n", encoding="ascii")
     never_answers.chmod(0o755)
     starter = subprocess.Popen(
-        [sys.executable, "-c", STARTER, str(never_answers)], stdout=subprocess.PIPE, text=True
+        [sys.executable, "-c", STARTER, str(never_answers), str(watched)],
+        stdout=subprocess.PIPE,
+        text=True,
     )
     try:
         assert starter.stdout is not None
-        child = int(starter.stdout.readline())
-        assert running(child)
+        started = int(starter.stdout.readline())
+        said = tmp_path / "rigctld.pid"
+        for _ in range(250):
+            if said.exists() and said.read_text().strip():
+                break
+            time.sleep(0.02)
+        child = int(said.read_text())
+        assert running(child) and (child == started) is not watched
         starter.kill()
         starter.wait()
         for _ in range(100):
@@ -488,3 +504,39 @@ def test_rigctld_ends_when_the_process_that_started_it_is_killed(tmp_path: Path)
 
 
 TS480_MODEL = 2028
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has a job object for it")
+def test_what_a_watched_rigctld_says_is_heard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # On macOS a shell stands between the gateway and rigctld (decision 0182).
+    monkeypatch.setattr(rigctld_module, "_WATCHED", True)
+    fails = tmp_path / "rigctld"
+    fails.write_text("#!/bin/sh\necho no such radio >&2\nexit 2\n", encoding="ascii")
+    fails.chmod(0o755)
+    settings = RigctldSettings(1, "/dev/null", "cat", port=free_port(), serial=False)
+    with pytest.raises(RigctldError, match="rigctld stopped: no such radio"):
+        run(RigctldProcess(settings, program=str(fails)).start)
+    with pytest.raises(RigctldError, match="was not found"):
+        run(RigctldProcess(settings, program=str(tmp_path / "missing")).start)
+
+
+@needs_hamlib
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has a job object for it")
+def test_a_watched_rigctld_answers_and_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.radio_emulator import children
+
+    monkeypatch.setattr(rigctld_module, "_WATCHED", True)
+
+    async def go() -> None:
+        process = dummy()
+        client = await process.start()
+        try:
+            assert (await check_connection(client)).ok and children("rigctld")
+        finally:
+            await client.close()
+            await process.stop()
+        assert not process.running and not children("rigctld")
+
+    run(go)

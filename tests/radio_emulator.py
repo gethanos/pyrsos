@@ -12,6 +12,7 @@ import contextlib
 import errno
 import os
 import select
+import subprocess
 import threading
 import time
 
@@ -105,12 +106,15 @@ class KenwoodRadio:
             if not ready:
                 continue
             try:
-                buffer += os.read(self.master, 1024)
+                said = os.read(self.master, 1024)
             except OSError as e:
                 if e.errno != errno.EIO:
                     return
                 time.sleep(0.05)  # nothing holds the far end: the port is closed
                 continue
+            if not said:  # the same, as macOS says it
+                time.sleep(0.05)
+            buffer += said
             while b";" in buffer:
                 raw, _, buffer = buffer.partition(b";")
                 command = raw.decode("ascii", errors="replace")
@@ -141,35 +145,35 @@ class RecordedLines:
 
 
 def held_here(path: str) -> int:
-    """How many of this process's file descriptors are open on ``path`` (Linux)."""
-    held = 0
-    for fd in os.listdir("/proc/self/fd"):
+    """How many of this process's file descriptors are open on the terminal ``path``."""
+    device, held = os.stat(path).st_rdev, 0
+    for fd in map(int, os.listdir("/dev/fd")):
         with contextlib.suppress(OSError):  # the listing's own descriptor is gone
-            held += os.readlink(f"/proc/self/fd/{fd}") == path
+            held += os.fstat(fd).st_rdev == device
     return held
 
 
+def _processes() -> dict[int, tuple[int, str, str]]:
+    """Every process: its parent, its state and its name."""
+    asked = subprocess.run(
+        ["ps", "-A", "-o", "pid=,ppid=,state=,comm="], capture_output=True, text=True, check=True
+    )
+    rows = (line.split(None, 3) for line in asked.stdout.splitlines())
+    return {int(pid): (int(parent), state, name) for pid, parent, state, name in rows}
+
+
 def running(pid: int) -> bool:
-    """The process exists and has not ended: a zombie has ended (Linux)."""
-    try:
-        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as f:
-            stat = f.read()
-    except OSError:
-        return False
-    return stat[stat.rindex(")") + 2] != "Z"
+    """The process exists and has not ended: a zombie has ended."""
+    found = _processes().get(pid)
+    return found is not None and not found[1].startswith("Z")
 
 
 def children(name: str) -> list[int]:
-    """This process's children called ``name`` that are still running (Linux)."""
-    me, found = os.getpid(), []
-    for entry in os.listdir("/proc"):
-        if not entry.isdigit():
-            continue
-        with contextlib.suppress(OSError):
-            with open(f"/proc/{entry}/stat", encoding="ascii", errors="replace") as f:
-                stat = f.read()
-            comm = stat[stat.index("(") + 1 : stat.rindex(")")]
-            state, ppid = stat[stat.rindex(")") + 2 :].split()[:2]
-            if comm == name and int(ppid) == me and state != "Z":
-                found.append(int(entry))
+    """The processes called ``name`` below this one that are still running."""
+    every, found = _processes(), []
+    for pid, (parent, state, command) in every.items():
+        while parent not in (os.getpid(), 0, 1) and parent in every:
+            parent = every[parent][0]
+        if parent == os.getpid() and os.path.basename(command) == name and state[0] != "Z":
+            found.append(pid)
     return found

@@ -135,6 +135,10 @@ class Gateway:
     version: str = "unknown"
     commit: str = "unknown"
     inhibited: Callable[[], str | None] = lambda: None
+    # Whether nothing is sent because the operator has yet to confirm that his system is not
+    # tested with a radio, and his confirmation (decision 0182).
+    unconfirmed: Callable[[], bool] = lambda: False
+    confirm_untested: Callable[[], None] = lambda: None
     find_devices: Callable[[], Discovery] = lambda: discover(load_profiles())
     events: EventBus = field(default_factory=EventBus)
     clock: Clock | None = None  # the runtime's when there is one
@@ -203,6 +207,10 @@ class Gateway:
                 self.beacons = Beacons(self.runtime, self.store)
             if self.runtime.cfg.qsy is not None:
                 self.moves = Moves(self.runtime, self.store)
+
+    def blocked(self) -> str | None:
+        """Why nothing may be transmitted, or None."""
+        return self.inhibited() or ("not_confirmed" if self.unconfirmed() else None)
 
     def answering(self) -> Calls:
         if self.calls is None:
@@ -677,7 +685,8 @@ def create_app(gw: Gateway) -> FastAPI:
             "callsign": gw.config.callsign,
             "version": gw.version,
             "commit": gw.commit,
-            "transmit": gw.inhibited() or "ok",
+            "transmit": gw.blocked() or "ok",
+            "unconfirmed": gw.unconfirmed(),
             "modem": rt is not None,
             "modem_unavailable": None if rt is None else gw.modem_unavailable(),
             "paused": gw.dial().paused or gw.dial().paused_by_operator,
@@ -742,7 +751,7 @@ def create_app(gw: Gateway) -> FastAPI:
             "audio": None if card is None else card_title(card),
             "audio_moved": None if moved is None else _card(moved),
             "answers": gw.radio_answers(),
-            "transmit": gw.inhibited() or "ok",
+            "transmit": gw.blocked() or "ok",
             "tuner": "none" if gw.tune is None else "builtin",
             "tune_w": None if r.profile is None else r.profile.tune_w,
             **gw.dial()._asdict(),
@@ -773,7 +782,7 @@ def create_app(gw: Gateway) -> FastAPI:
         await gw.stop()
         log.warning("transmission stopped by %s", c.name)
         gw.events.publish("radio.stopped", {"by": c.name})
-        return {"transmit": gw.inhibited() or "ok"}
+        return {"transmit": gw.blocked() or "ok"}
 
     @app.post("/api/v1/radio/recover")
     async def recover(c: Operator) -> dict[str, Any]:
@@ -795,6 +804,16 @@ def create_app(gw: Gateway) -> FastAPI:
         )
         raise HTTPException(409, result)
 
+    @app.post("/api/v1/radio/confirm-untested")
+    async def confirm_untested(c: Operator) -> dict[str, Any]:
+        """The operator knows that Pyrsos is not tested with a radio on this system, and
+        allows it to transmit (decision 0182). Asked once."""
+        if gw.unconfirmed():
+            gw.confirm_untested()
+            log.warning("transmitting on a system that is not tested is allowed by %s", c.name)
+            gw.events.publish("radio.transmit", {"state": gw.blocked() or "ok"})
+        return {"transmit": gw.blocked() or "ok"}
+
     async def paused(wanted: bool, c: Client) -> dict[str, Any]:
         gw.modem()  # without one the station sends nothing by itself
         if gw.pause is None:
@@ -803,7 +822,7 @@ def create_app(gw: Gateway) -> FastAPI:
         log.info("%s by %s", "paused" if wanted else "continued", c.name)
         return {
             "paused_by_operator": gw.dial().paused_by_operator,
-            "transmit": gw.inhibited() or "ok",
+            "transmit": gw.blocked() or "ok",
         }
 
     @app.post("/api/v1/radio/pause")

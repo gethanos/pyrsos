@@ -28,7 +28,7 @@ from tests.hamlib import needs_hamlib
 from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines
 
 pytestmark = [
-    pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only"),
+    pytest.mark.skipif(sys.platform == "win32", reason="Windows has a port of its own"),
     needs_hamlib,
 ]
 

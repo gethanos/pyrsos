@@ -20,7 +20,8 @@ the gateway keeps the port and its lines:
   exclusive use (``TIOCEXCL``), so a later open by another program fails, until
   the gateway closes it. A process run as root is not stopped by it.
 
-The pseudo-terminal and the line controls are POSIX and Linux interfaces; on
+The pseudo-terminal and the line controls are the same on Linux and macOS, where only the
+name of a port's holder is asked another way (``mac.py``, decision 0182); on
 Windows ``windows_port.py`` does the same with that system's own (decision 0153).
 Both are a ``Port`` and a ``PortRelay`` to the rest of the gateway.
 """
@@ -157,7 +158,11 @@ def holder_of(path: str, proc: str = "/proc") -> str | None:
     """Another process that has the device at ``path`` open, as "NAME (PID n)",
     or None. Read from ``/proc``; a process whose descriptors this user may not
     read is not seen, so this names a holder where it can and exclusive use
-    (``TIOCEXCL``) is what keeps others out."""
+    (``TIOCEXCL``) is what keeps others out. On macOS its own library says it."""
+    if sys.platform == "darwin":
+        from pyrsos.gateway.radio import mac
+
+        return mac.holder_of(os.path.realpath(path))
     device = os.path.realpath(path)
     me = str(os.getpid())
     try:

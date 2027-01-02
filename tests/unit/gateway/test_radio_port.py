@@ -7,6 +7,7 @@ checked on a station."""
 
 import asyncio
 import contextlib
+import errno
 import os
 import subprocess
 import sys
@@ -17,9 +18,9 @@ import pytest
 
 from tests.radio_emulator import RecordedLines
 
-pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only")
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Windows has a port of its own")
 
-if sys.platform == "linux":
+if sys.platform != "win32":
     import fcntl
     import termios
 
@@ -282,6 +283,12 @@ TIOCGEXCL = 0x80045440  # Linux: whether a terminal is held for exclusive use
 
 
 def held_exclusively(fd: int) -> bool:
+    if sys.platform == "darwin":  # it has no such question: an opening that fails answers it
+        try:
+            os.close(os.open(os.ttyname(fd), os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK))
+        except OSError as e:
+            return e.errno == errno.EBUSY
+        return False
     return int.from_bytes(fcntl.ioctl(fd, TIOCGEXCL, b"\0\0\0\0"), sys.byteorder) != 0
 
 

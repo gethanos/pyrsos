@@ -96,6 +96,45 @@ def demo(tmp_path: Path):  # type: ignore[no-untyped-def]
         proc.wait(10)
 
 
+def test_an_untested_system_asks_before_it_transmits(demo) -> None:  # type: ignore[no-untyped-def]
+    # Decision 0182. The demo has no radio, so the browser's answers stand for a Mac's.
+    port, _ = demo
+    allowed = False
+
+    def status(route: Any) -> None:
+        answer = route.fetch()
+        said = {} if allowed else {"transmit": "not_confirmed", "unconfirmed": True}
+        route.fulfill(response=answer, json={**answer.json(), **said})
+
+    def allow(route: Any) -> None:
+        nonlocal allowed
+        allowed = True
+        route.fulfill(json={"transmit": "ok"})
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        page = browser.new_page()
+        page.route("**/api/v1/status", status)
+        page.route("**/api/v1/radio/confirm-untested", allow)
+        sign_in(page, port)
+        page.locator("#untested[open]").wait_for(timeout=10_000)
+        assert "has not been tested with a radio on a Mac" in page.inner_text("#untested")
+        page.keyboard.press("Enter")  # allows nothing by accident
+        assert not allowed
+        assert "blocked" in page.inner_text("#transmit")
+        page.click("#statusbutton")  # Status asks again
+        page.locator("#status[open]").wait_for(timeout=10_000)
+        assert page.is_hidden("#recoverbutton")
+        page.click("#untestedbutton")
+        page.click("#untestedyes")
+        page.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
+        assert page.is_hidden("#untested") and page.is_hidden("#untestedbutton")
+        page.reload()
+        page.locator("#stream.ok").wait_for(state="attached", timeout=10_000)
+        assert page.is_hidden("#untested")
+        browser.close()
+
+
 def test_two_operators_talk_through_the_interface(demo) -> None:  # type: ignore[no-untyped-def]
     port, _ = demo
     errors: list[str] = []

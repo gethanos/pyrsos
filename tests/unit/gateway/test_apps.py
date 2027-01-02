@@ -606,6 +606,7 @@ def test_the_store_of_an_earlier_release_gets_the_tables(tmp_path: Path) -> None
     Store(path).close()
     db = sqlite3.connect(path)
     for table in (
+        "untested_system",
         "app_item",
         "callsign_parts",
         "place",
@@ -620,7 +621,7 @@ def test_the_store_of_an_earlier_release_gets_the_tables(tmp_path: Path) -> None
     db.commit()
     db.close()
     with Store(path) as store:
-        assert store.apps() == [] == store.app_air() and store.version == 23
+        assert store.apps() == [] == store.app_air() and store.version == 24
 
 
 # -------------------------------------------------------------------- the box

@@ -558,7 +558,7 @@ def test_a_card_on_the_radios_own_usb_device_needs_no_hub_note(tmp_path: Path) -
 
 # ------------------------------------------- the connection test on the owned port
 
-linux = pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only")
+linux = pytest.mark.skipif(sys.platform == "win32", reason="Windows has a port of its own")
 
 
 def test_the_radio_emulator_imports_without_termios() -> None:

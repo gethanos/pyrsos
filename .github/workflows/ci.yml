@@ -212,9 +212,14 @@ jobs:
           version: ${{ env.UV_VERSION }}
           python-version: "3.12"
       - run: uv sync --extra gateway
+      - name: Hamlib on macOS
+        if: runner.os == 'macOS'
+        run: brew install hamlib
       - name: The demo's and the gateway's tests
-        # On macOS there is the demo only: a station there has no sound cards or radio yet.
-        run: uv run pytest tests/unit/demo ${{ runner.os != 'macOS' && 'tests/unit/gateway' || '' }} -p no:cacheprovider
+        # On macOS with Hamlib's own rigctld and an emulated radio (decision 0182).
+        env:
+          PYRSOS_REQUIRE_HAMLIB: ${{ runner.os == 'macOS' && '1' || '' }}
+        run: uv run pytest tests/unit/demo tests/unit/gateway -p no:cacheprovider
       - name: The real demo, used as a browser would
         run: uv run python tools/ci/demo_smoke.py
       - name: The one-line setup (tools/try.sh)

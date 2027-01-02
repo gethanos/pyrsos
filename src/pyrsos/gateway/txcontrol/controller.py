@@ -142,6 +142,11 @@ flight, so nothing keys and no second recovery starts while it runs.
 None once it is lifted, whoever lifts it. It hears of it after PTT was released, and what goes
 wrong in it changes nothing here.
 
+**A system that is not tested** (decision 0182). On such a system, which macOS is, nothing is
+keyed before the operator has confirmed that he knows it: until then ``unconfirmed`` refuses
+every request and every tune as ``not_confirmed``, the operator's own too. It is no fault and
+no inhibit. It is looked at with every other check, and is not set again once it is lifted.
+
 **A station without a modem.** The adapter's latch holds keying until the
 modem says it is ready (spec 13.3). A station with no modem configured has no
 adapter to wait for and no channel assessment to make: what it keys, such as
@@ -318,6 +323,7 @@ class TxController:
         self.on_inhibit: Callable[[str | None, str], None] | None = None
         self._inhibit_told: str | None = None
         self.inhibited: str | None = None  # reason, until recovered()
+        self.unconfirmed = False  # the operator has yet to confirm an untested system
         self.holds: set[str] = set()  # why the station sends nothing by itself now
         # The adapter restarting or failed (spec 13.3): latched apart from the radio's
         # faults, so the adapter's READY never clears a radio fault (decision 0071).
@@ -411,6 +417,8 @@ class TxController:
             return "shutting_down"
         if self.inhibited is not None:
             return "inhibited"
+        if self.unconfirmed:
+            return "not_confirmed"
         if self.adapter_down is not None:
             return "adapter_unavailable"
         if not self.radio.healthy:

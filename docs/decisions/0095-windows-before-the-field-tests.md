@@ -54,3 +54,4 @@ connected to a Windows computer as well as to the Linux one.
 5. **CI.** The Windows radio code is tested on `windows-latest` wherever it can run without
    hardware, like the demo (gate 11).
 6. **macOS** stays a development platform.
+   *Changed in 0182: a station runs there, not checked with a radio.*

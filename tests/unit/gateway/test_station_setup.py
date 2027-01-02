@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from pyrsos.gateway import station_setup
 from pyrsos.gateway.config import load_config
 from pyrsos.gateway.radio.discovery import RadioCandidate, SerialPort, SoundCard, UsbDevice
 from pyrsos.gateway.radio.hamlib import ModelList, SerialCaps, parse_model_line
@@ -70,6 +71,13 @@ def test_ptt_rate_and_callsign_are_checked() -> None:
     assert check_callsign(" sv1teu ") == "SV1TEU"
     with pytest.raises(InvalidChoice):
         check_callsign("SV1 TEU")
+
+
+def test_an_untested_system_asks_before_any_port_opens(monkeypatch: pytest.MonkeyPatch) -> None:
+    own = Choices(caps=SerialCaps(True), own_usb=True, ptt="cat")
+    assert confirmations(own) == []
+    monkeypatch.setattr(station_setup, "UNTESTED", True)  # a Mac (decision 0182)
+    assert confirmations(own) == [LOAD_CONFIRMATION]
 
 
 def test_the_confirmations_before_the_port_opens() -> None:

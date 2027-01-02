@@ -471,7 +471,7 @@ def test_the_devices_found_with_their_suggested_models(api: Api) -> None:
         (port,), (card,), (RadioCandidate(hub, (port,), card, ("icom-ic7300",)),)
     )
     body = api.http.get("/api/v1/radio/devices", headers=api.h("operator")).json()
-    assert body["supported"] == (sys.platform in ("linux", "win32"))
+    assert body["supported"] == (sys.platform in ("linux", "win32", "darwin"))
     assert body["radios"] == [
         {
             "usb_path": "1-2.1",
@@ -714,6 +714,36 @@ def test_the_operator_sets_and_tests_the_levels(api: Api) -> None:
     }
     assert tried == [9, 16, 16, 16, 23, 30] and kept.row == (16, None)
     assert step("again").status_code == 409  # it is over
+
+
+def test_an_untested_system_transmits_once_an_operator_allows_it(api: Api) -> None:
+    # Decision 0182. Asked once: the answer is kept, and a second one changes nothing.
+    from tests.unit.gateway.test_txcontrol import denied, setup
+
+    viewer, user, operator = api.h("viewer"), api.h("user"), api.h("operator")
+    url = "/api/v1/radio/confirm-untested"
+    assert api.http.post(url, headers=operator).json() == {"transmit": "ok"}  # nothing to allow
+    _, _, ctl = setup()
+    ctl.unconfirmed = True
+    allowed: list[bool] = []
+
+    def confirm() -> None:
+        allowed.append(True)
+        ctl.unconfirmed = False
+
+    api.gw.unconfirmed, api.gw.confirm_untested = lambda: ctl.unconfirmed, confirm
+    status = api.http.get("/api/v1/status", headers=viewer).json()
+    assert (status["transmit"], status["unconfirmed"]) == ("not_confirmed", True)
+    assert denied(ctl) == "not_confirmed"
+    assert api.http.post(url, headers=user).status_code == 403 and not allowed
+    for _ in range(2):
+        assert api.http.post(url, headers=operator).json() == {"transmit": "ok"}
+    assert allowed == [True]
+    status = api.http.get("/api/v1/status", headers=viewer).json()
+    assert (status["transmit"], status["unconfirmed"]) == ("ok", False)
+    # A fault is named first: there is more to do about it.
+    ctl.unconfirmed, api.gw.inhibited = True, lambda: "radio_fault"
+    assert api.http.get("/api/v1/radio", headers=viewer).json()["transmit"] == "radio_fault"
 
 
 def test_a_user_stops_transmitting_and_only_an_operator_recovers(api: Api) -> None:
