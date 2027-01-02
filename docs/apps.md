@@ -97,12 +97,12 @@ The app sends `{ask, id, ...}` to `parent`, and gets `{answer: id, ...}`, or `{a
 
 | `ask` | With | Answer |
 | --- | --- | --- |
-| `start` | | `callsign` of this station; `locator`, its place as a Maidenhead locator, or `null`; `stations` with a session; `heard`, the stations heard; `language` of the page, such as `"en"`; `settings`, what you saved; `air_left_s`; `frequency_hz`, as in `radio` below; `map`, the map with roads that this gateway has: `zoom`, its closest level, and `text`, whose data it is, which you show beside it; or `null`; `sent`, the last 100 records you sent, each with `key`, `to`, `state`, `reason` |
+| `start` | | `callsign` of this station; `locator`, its place as a Maidenhead locator, or `null`; `stations` with a session; `heard`, the stations heard; `language` of the page, such as `"en"`; `settings`, what you saved; `air_left_s`; `frequency_hz`, as in `radio` below; `map`, the maps with roads that this gateway has: `zoom`, their closest level, `areas`, for each map its west, south, east and north in degrees, and `text`, whose data it is, which you show beside it; or `null`; `sent`, the last 100 records you sent, each with `key`, `to`, `state`, `reason` |
 | `send` | `to`, a callsign; `key`, your own name for this record; `data`, a `Uint8Array` of 1 to 4,000 bytes | `state`, `reason` |
 | `finished` | `record`, the `id` of a record that came | |
 | `save` | `settings`, a text of at most 32 KiB | |
 | `estimate` | `to`, a station with a session; `bytes`, how much; for more than 4,000 also `piece`, the size of each record | `seconds` on the air in the mode of the moment, without repeats; `fits`, whether it could go now, in the time the app has left; `calling`, whether the station is on a calling frequency, or `null` if the gateway does not know |
-| `get_map` | Nothing. The page opens *Status*, *Settings*, *Maps*, where the operator gets such a map. Ask it only when he has pressed a button for it | Nothing, or `not_operator` |
+| `get_map` | `locator`, of 4 or 6 characters in capitals, for a map of another place than the station's; it may be left out. The page opens *Status*, *Settings*, *Maps*, where the operator gets such a map. Ask it only when he has pressed a button for it | Nothing, or `not_operator` |
 | `tile` | `z`, `x`, `y`: a part of that map, in the usual numbering of map tiles | `data`, a `Uint8Array` with a vector tile as OpenStreetMap is served by Protomaps, not packed; or `null` where the map has none. [EmComm Map](../src/pyrsos/gateway/stationapps/emcomm-map.html) shows how to draw one |
 | `cancel` | `key` of a record you sent | `state` and `reason`. One that waits ends at once. For one that is under way a `result` follows: it may have arrived |
 | `keep` | `name`, 1 to 100 letters, digits, `.`, `_` or `-`, the first a letter or a digit; `data`, a `Uint8Array` of at most 48,000 bytes | |
@@ -120,6 +120,7 @@ What you `keep` stays in the gateway, for every browser that opens the app, also
 file **from** the computer you need nothing from the gateway: `<input type="file">` works in an app.
 
 `estimate`, `cancel`, `keep`, `item`, `items`, `forget`, `file`, `transfer`, `end_transfer`, `connect`, `tile` and `get_map` came with release 0.6.0. The page of 0.5.0 answers `not_understood` to them.
+The `locator` of `get_map` and the `areas` of `map` are newer than release 0.6.0. Its page opens the place without the locator, and its `map` has no `areas`.
 
 ## What an app is told
 
@@ -130,7 +131,7 @@ file **from** the computer you need nothing from the gateway: `<input type="file
 | `progress` | `key` of a record that is sent in several parts; `held`, how many of its `parts` the other station has |
 | `stations` | `stations` with a session now |
 | `heard` | `heard`: for each station heard lately, the last first, `callsign`; `locator`, if its beacon said one, or `null`; `recent`, whether it is still counted as there; `heard_at`, in UTC seconds, or `null`; `snr_db`, how well it was heard lately, or `null` |
-| `map` | `map`, as in `start`: the gateway has got a map or removed one |
+| `map` | `map`, as in `start`: a map has come, gone or changed. What you have of the old ones is no longer true |
 | `radio` | `frequency_hz`, the dial frequency that the station works on, or `null`. It is told and cannot be changed |
 | `air` | `left_s`, the seconds of transmission the app has left |
 

@@ -49,9 +49,10 @@
   canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; background: var(--field); }
   .over { position: absolute; display: grid; gap: 6px; }
   #zoom { top: 10px; right: 10px; }
-  #find { top: 10px; left: 10px; display: flex; gap: 6px; max-width: calc(100% - 76px); }
+  #find { top: 10px; left: 10px; display: flex; gap: 6px; max-width: calc(100% - 88px); }
   #find input { width: 15em; min-width: 0; margin: 0; }
-  #noroads { top: 58px; left: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; max-width: calc(100% - 76px); padding: 7px 7px 7px 12px; background: var(--back); border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
+  #find button { flex: none; }
+  #noroads { top: 58px; left: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; max-width: calc(100% - 88px); padding: 7px 7px 7px 12px; background: var(--back); border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
   #here { left: 10px; right: 10px; bottom: 30px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 12px; background: var(--back); border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
   #here b { font: 500 14px "IBM Plex Mono", ui-monospace, monospace; user-select: all; }
   #from { position: absolute; right: 6px; bottom: 4px; margin: 0; padding: 0 6px; font-size: 11px; color: var(--muted); background: color-mix(in srgb, var(--back) 75%, transparent); border-radius: 4px; pointer-events: none; }
@@ -96,7 +97,7 @@
     <input id="where" maxlength="60" placeholder="Town, locator or coordinates" aria-label="Town, locator or coordinates" spellcheck="false" autocomplete="off">
     <button id="go" type="button" data-t>Find</button>
   </div>
-  <div class="over" id="noroads" hidden><span id="noroadstext" data-t>This map has no roads yet.</span><button id="getmap" type="button" data-t>Get a map of your region</button></div>
+  <div class="over" id="noroads" hidden><span id="noroadstext"></span><button id="getmap" type="button"></button></div>
   <div class="over" id="zoom">
     <button id="closer" type="button" aria-label="Closer">+</button>
     <button id="farther" type="button" aria-label="Farther">&minus;</button>
@@ -162,6 +163,7 @@ const $ = (id) => document.getElementById(id);
 const TEXTS = { el: {
   "EmComm Map": "Χάρτης EmComm",
   "This map has no roads yet.": "Ο χάρτης δεν έχει ακόμη δρόμους.", "Get a map of your region": "Λήψη χάρτη της περιοχής σας",
+  "Your maps have no roads for this place.": "Οι χάρτες σας δεν έχουν δρόμους για αυτό το μέρος.", "Get a map of this place": "Λήψη χάρτη για αυτό το μέρος",
   "An operator can download it in Status, Settings, Maps.": "Ο χειριστής μπορεί να τον κατεβάσει από την Κατάσταση, Ρυθμίσεις, Χάρτες.",
   "Find": "Αναζήτηση", "All": "Όλα", "Show": "Εμφάνιση", "Name": "Όνομα", "Save": "Αποθήκευση", "Back": "Πίσω", "Change": "Επεξεργασία",
   "Town, locator or coordinates": "Πόλη, locator ή συντεταγμένες", "Add a point here": "Προσθήκη σημείου εδώ",
@@ -185,12 +187,13 @@ const TEXTS = { el: {
   "It is not known whether it arrived.": "Δεν είναι γνωστό αν παραδόθηκε.", "Sending failed.": "Η αποστολή απέτυχε.", "{station} does not have this app, or it is off.": "Ο {station} δεν έχει αυτή την εφαρμογή ή δεν την έχει ενεργοποιημένη.",
   "Not found.": "Δεν βρέθηκε.", "near {town}": "κοντά σε: {town}", "Enter coordinates, such as 38.1234, 23.5678, or a locator, such as KM18SC.": "Δώστε συντεταγμένες, π.χ. 38.1234, 23.5678, ή locator, π.χ. KM18SC.",
   "State": "Κατάσταση", "Description": "Περιγραφή", "Coordinates": "Συντεταγμένες", "From here": "Από εδώ", "Area": "Περιοχή", "radius {m} m": "ακτίνα {m} m",
-  "Marked by": "Καταχωρίστηκε από", "Last change": "Τελευταία αλλαγή", "Known to": "Το γνωρίζουν οι σταθμοί", "Delivered to {stations}": "Παραδόθηκε: {stations}", "Not sent yet": "Δεν έχει σταλεί ακόμη", "Not sent yet: {n}.": "Δεν έχουν σταλεί ακόμη: {n}.", "On the way to {stations}": "Αποστέλλεται: {stations}", "new": "νέο", "time not known": "άγνωστη ώρα",
+  "Marked by": "Καταχωρίστηκε από", "Last change": "Τελευταία αλλαγή", "Delivered to {stations}": "Παραδόθηκε: {stations}", "Not sent yet": "Δεν έχει σταλεί ακόμη", "Not sent yet: {n}.": "Δεν έχουν σταλεί ακόμη: {n}.", "On the way to {stations}": "Αποστέλλεται: {stations}", "new": "νέο", "time not known": "άγνωστη ώρα",
   "There is no room for more points. Empty the map, after saving it.": "Δεν υπάρχει χώρος για άλλα σημεία. Αποθηκεύστε πρώτα τον χάρτη και μετά καθαρίστε τον.",
   "The gateway did not keep this. Try again.": "Το Gateway δεν μπόρεσε να το αποθηκεύσει. Δοκιμάστε ξανά.", "This file has no points.": "Το αρχείο δεν περιέχει σημεία.",
 }, es: {
   "EmComm Map": "Mapa EmComm", "This map has no roads yet.": "Este mapa aún no tiene carreteras.",
   "Get a map of your region": "Descargar un mapa de su región",
+  "Your maps have no roads for this place.": "Sus mapas no tienen carreteras de este lugar.", "Get a map of this place": "Descargar un mapa de este lugar",
   "An operator can download it in Status, Settings, Maps.": "Un operador puede descargarlo en Estado, Ajustes, Mapas.", "Find": "Buscar",
   "All": "Todo", "Show": "Mostrar", "Name": "Nombre", "Save": "Guardar", "Back": "Volver", "Change": "Cambiar",
   "Town, locator or coordinates": "Población, locator o coordenadas", "Add a point here": "Añadir un punto aquí",
@@ -220,7 +223,7 @@ const TEXTS = { el: {
   "near {town}": "cerca de {town}",
   "Enter coordinates, such as 38.1234, 23.5678, or a locator, such as KM18SC.": "Escriba coordenadas, como 38.1234, 23.5678, o un locator, como KM18SC.",
   "State": "Estado", "Description": "Descripción", "Coordinates": "Coordenadas", "From here": "Desde aquí", "Area": "Zona",
-  "radius {m} m": "radio {m} m", "Marked by": "Marcado por", "Last change": "Último cambio", "Known to": "Conocido por",
+  "radius {m} m": "radio {m} m", "Marked by": "Marcado por", "Last change": "Último cambio",
   "Delivered to {stations}": "Entregado a {stations}", "Not sent yet": "Sin enviar todavía", "Not sent yet: {n}.": "Sin enviar todavía: {n}.", "On the way to {stations}": "En camino a {stations}", "new": "nuevo",
   "time not known": "hora desconocida",
   "There is no room for more points. Empty the map, after saving it.": "No hay espacio para más puntos. Guarde primero el mapa y después vacíelo.",
@@ -538,6 +541,7 @@ function paint() {
   c.clearRect(0, 0, wide, tall);
   paintWorld(wide, tall);
   const paved = paintRoads(wide, tall);
+  sayNoRoads();
   const taken = []; // where something is written already
   const shown = visible();
   for (const p of shown.filter((one) => one.radius)) paintArea(p);
@@ -549,7 +553,7 @@ function paint() {
   paintHeard(taken);
   for (const p of shown) paintName(p, taken);
   if (paved.length) paintRoadNames(paved, wide, tall, taken);
-  else paintPlaces(wide, tall, taken);
+  paintPlaces(wide, tall, taken, paved);
   for (const p of [...shown].reverse()) paintPoint(p);
   if (mark) paintMark();
   paintScale(tall);
@@ -589,13 +593,14 @@ function write(text, x, y, font, ink, taken) {
   return true;
 }
 
-function paintPlaces(wide, tall, taken) {
+// The places that are in the app, except where a map with roads has names of its own.
+function paintPlaces(wide, tall, taken, paved) {
   const ink = colour("muted");
   let room = 150;
   for (const p of PLACES) {
     if (p.from > level || (p.kind === "country" && level > 7)) continue;
     const [x, y] = onScreen(p);
-    if (x < 0 || y < 12 || x > wide || y > tall) continue;
+    if (x < 0 || y < 12 || x > wide || y > tall || paved.some(({ at: [z, left, top] }) => Math.floor(p.x * 2 ** z) === ((left % 2 ** z) + 2 ** z) % 2 ** z && Math.floor(p.y * 2 ** z) === top)) continue;
     if (!write(p[tongue()], x, p.kind === "country" ? y : y - 6, p.kind === "country" ? "600 12px system-ui, sans-serif" : "12px system-ui, sans-serif", ink, taken)) continue;
     if (p.kind !== "country") c.fillRect(x - 1.5, y - 1.5, 3, 3);
     if (!--room) break;
@@ -707,14 +712,14 @@ function paintScale(tall) {
 // in square tiles, each half as wide at the next level. A tile is read once, into one shape for
 // each class of things, in its own measure.
 const TILES_FROM = 6, TILES_KEPT = 160, AT_ONCE = 6;
-let roads = null; // the closest level of the tiles, and whose data they are
+let roads = null; // the closest level of the tiles, the area of each map, and whose data they are
+let refused = false; // this user may not get a map
 const tiles = new Map(); // by "z/x/y": null while it is asked for, false if there is none
 let asked = 0;
 
 function setRoads(map) {
   roads = map || null;
   tiles.clear();
-  $("noroads").hidden = !!roads;
   $("from").textContent = t("Coasts: Natural Earth. Towns: GeoNames, CC BY 4.0.") + (roads ? " " + roads.text : "");
   draw();
 }
@@ -849,8 +854,9 @@ async function getTile(key) {
   const [z, x, y] = key.split("/").map(Number);
   tiles.set(key, null);
   asked++;
-  const { data, error } = await ask("tile", { z, x, y });
+  const of = roads, { data, error } = await ask("tile", { z, x, y });
   asked--;
+  if (of !== roads) return draw(); // the maps have changed since: it is asked for again
   if (error) tiles.delete(key); // it is asked for again when the map moves
   else {
     try {
@@ -864,6 +870,24 @@ async function getTile(key) {
 
 // The tiles in the picture, from the middle outwards: [key, z, x, y]. Returns those that are there
 // or, for one that is not yet, a wider one.
+// Whether the picture has nothing of any map, so close that one expects roads. A map may reach over
+// the 180th meridian.
+function beyondMaps() {
+  if (!roads || !roads.areas || level < 9) return false;
+  const start = unproject(atPixel(0, canvas.clientHeight)), broad = canvas.clientWidth / scale() * 360;
+  const top = unproject(atPixel(0, 0)).lat;
+  return !roads.areas.some(([west, south, east, north]) => south < top && north > start.lat
+    && [-360, 0, 360].some((turn) => west + turn < start.lon + broad && east + turn > start.lon));
+}
+
+function sayNoRoads() {
+  const beyond = beyondMaps();
+  $("noroads").hidden = !!roads && !beyond;
+  $("noroadstext").textContent = t(refused ? "An operator can download it in Status, Settings, Maps."
+    : beyond ? "Your maps have no roads for this place." : "This map has no roads yet.");
+  $("getmap").textContent = t(beyond ? "Get a map of this place" : "Get a map of your region");
+}
+
 function paintRoads(wide, tall) {
   if (!roads || level < TILES_FROM + 0.5) return [];
   const z = Math.min(roads.zoom, Math.floor(level - 0.5)), side = 2 ** z, start = atPixel(0, 0), end = atPixel(wide, tall), wanted = [];
@@ -1246,9 +1270,10 @@ function renderShow() {
     [t("State"), [p.name && t(kindOf(p)[0]), t(STATES[p.state] || "Open")].filter(Boolean).join(", ")],
     [t("Description"), p.note], [t("Coordinates"), written(p) + "\n" + locatorOf(p)], [t("From here"), fromHome(p)],
     [t("Area"), p.radius && t("radius {m} m", { m: p.radius })], [t("Marked by"), p.origin],
-    [t("Last change"), p.by + ", " + timeText(p.time)], [t("Known to"), knownBy(p).join(", ")],
+    [t("Last change"), p.by + ", " + timeText(p.time)],
   ];
   $("values").replaceChildren(...values.filter(([, value]) => value).flatMap(([name, value]) => [line("dt", name), line("dd", value)]));
+  $("values").append(...arrival(p).map((one) => { const row = document.createElement("dd"); row.append(one); return row; }));
   $("resolve").textContent = t(p.state === "r" ? "Reopen" : "Mark as resolved");
 }
 
@@ -1339,8 +1364,9 @@ async function readFile(text) {
 // ---- The buttons.
 $("go").addEventListener("click", find);
 $("getmap").addEventListener("click", async () => { // the gateway's page shows where
-  const { error } = await ask("get_map");
-  if (error) $("noroadstext").textContent = t("An operator can download it in Status, Settings, Maps.");
+  const { error } = await ask("get_map", beyondMaps() ? { locator: locatorOf(unproject(centre)) } : {});
+  refused = error === "not_operator";
+  draw();
 });
 $("where").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); find(); } });
 $("closer").addEventListener("click", () => zoomBy(1));

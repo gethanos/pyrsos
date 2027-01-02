@@ -259,7 +259,8 @@ def _assembled(
         started.logger.warning(
             "the modem is experimental: until its field tests are complete, use it for testing"
         )
-    events.attach(None if modem is None else modem.runtime, im, started.faults, apps)
+    maps = Maps(started.config.store_path.parent / "maps")
+    events.attach(None if modem is None else modem.runtime, im, started.faults, apps, maps)
     if started.config.log.record:
         keep_record(started, events, None if modem is None else modem.port)
 
@@ -320,7 +321,7 @@ def _assembled(
         inhibited=lambda: controller.inhibited,
         events=events,
         apps=apps,
-        maps=Maps(started.config.store_path.parent / "maps"),
+        maps=maps,
         clock=clock,
         radio_answers=lambda: ptt.healthy,
         tune=station.tune if station.can_tune else None,

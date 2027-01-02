@@ -24,6 +24,7 @@ Types, as spec 13.2 names them:
 - ``app.changed``: an app was updated, turned on or off, or removed; ``app.record``: a
   record came for one; ``app.result``: what became of one it sent (decision 0168);
   ``app.progress``: how many parts of it the other station holds (decision 0176);
+- ``maps.changed``: a map with roads came, went or was replaced (decision 0179);
 - ``radio.fault`` and ``radio.recovered``: a persistent radio, audio or adapter fault;
 - ``radio.modem_ready``: the modem has its sound card, at the start or again;
 - ``radio.tune_started``, then ``radio.tune_completed`` or ``radio.tune_failed``:
@@ -37,7 +38,7 @@ Types, as spec 13.2 names them:
 - ``link.metrics``: what the modem reports about the link.
 
 What a client sees follows its role: viewers get station, session, radio and
-link events; users and operators also get record, message and app events. An event
+link events; users and operators also get record, message, app and maps events. An event
 stream is only ever a view: nothing a client sends on it can cause a
 transmission.
 
@@ -53,6 +54,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import threading
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -64,6 +66,7 @@ from pyrsos.gateway.api.auth import Client
 from pyrsos.gateway.apps import Apps
 from pyrsos.gateway.im import ImService
 from pyrsos.gateway.logs import FaultLog
+from pyrsos.gateway.maps import Maps
 from pyrsos.link_api import Metrics
 from pyrsos.transport.runtime import RecordResult, StationRuntime
 
@@ -78,6 +81,7 @@ NEEDS = {
     "record": "user",
     "message": "user",
     "app": "user",
+    "maps": "user",
 }
 
 
@@ -131,22 +135,24 @@ class EventBus:
         self.seq = 0
         self.kept: deque[Event] = deque(maxlen=keep)
         self.subscriptions: list[Subscription] = []
+        self._one = threading.Lock()  # the station and the maps publish from threads of their own
         self.listeners: list[Callable[[Event], None]] = []  # hear every event at once
 
     def publish(self, type_: str, data: dict[str, Any]) -> Event:
         if type_.split(".", 1)[0] not in NEEDS:
             raise ValueError(f"unknown event family: {type_}")
-        self.seq += 1
-        event = Event(self.seq, type_, data, self._utc())
-        self.kept.append(event)
+        with self._one:  # every client gets the events in the order of their numbers
+            self.seq += 1
+            event = Event(self.seq, type_, data, self._utc())
+            self.kept.append(event)
+            for sub in list(self.subscriptions):
+                # The subscription may live on another thread's loop: hand it over there.
+                try:
+                    sub.loop.call_soon_threadsafe(sub.offer, event)
+                except RuntimeError:  # its loop has closed: the client is gone
+                    self.unsubscribe(sub)
         for listener in self.listeners:
             listener(event)
-        for sub in list(self.subscriptions):
-            # The subscription may live on another thread's loop: hand it over there.
-            try:
-                sub.loop.call_soon_threadsafe(sub.offer, event)
-            except RuntimeError:  # its loop has closed: the client is gone
-                self.unsubscribe(sub)
         return event
 
     def subscribe(self, client: Client, loop: asyncio.AbstractEventLoop) -> Subscription:
@@ -162,13 +168,14 @@ class EventBus:
         """Events after ``seq`` (exclusive) this client may see, or None if the
         client must resynchronise: some are no longer kept, or ``seq`` belongs to
         another run of the gateway."""
-        if run != self.run or seq > self.seq:
-            return None
-        if seq == self.seq:
-            return []
-        if not self.kept or self.kept[0].seq > seq + 1:
-            return None
-        return [e for e in self.kept if e.seq > seq and e.visible_to(client)]
+        with self._one:
+            if run != self.run or seq > self.seq:
+                return None
+            if seq == self.seq:
+                return []
+            if not self.kept or self.kept[0].seq > seq + 1:
+                return None
+            return [e for e in self.kept if e.seq > seq and e.visible_to(client)]
 
     # --------------------------------------------------------- the sources
 
@@ -178,9 +185,10 @@ class EventBus:
         im: ImService | None,
         faults: FaultLog | None = None,
         apps: Apps | None = None,
+        maps: Maps | None = None,
     ) -> None:
-        """Publishes what the station runtime, Pyrsos-IM and the fault log report;
-        a station without a modem has neither runtime nor Pyrsos-IM (decision 0089)."""
+        """Publishes what the station runtime, Pyrsos-IM, the apps, the maps and the fault log
+        report; a station without a modem has neither runtime nor Pyrsos-IM (decision 0089)."""
         if runtime is not None:
             runtime.on_station(self._station)
             runtime.on_session_event(lambda key, kind: self._session(runtime, key, kind))
@@ -190,6 +198,8 @@ class EventBus:
             im.inbox.listeners.append(self._received)
         if apps is not None:
             apps.listeners.append(lambda kind, data: self.publish(f"app.{kind}", data))
+        if maps is not None:
+            maps.listeners.append(self._maps)
         if faults is not None:
             faults.listeners.append(self._fault)
 
@@ -224,6 +234,9 @@ class EventBus:
                 "reason": e.reason,
             },
         )
+
+    def _maps(self) -> None:
+        self.publish("maps.changed", {})
 
     def _received(self, r: Received) -> None:
         if r.outcome != "stored" or r.message is None:

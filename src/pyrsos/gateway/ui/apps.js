@@ -448,7 +448,7 @@ async function mapNow() {
   return maps && maps.status === 200 && maps.data.zoom ? maps.data : null;
 }
 
-// Said when a map has come or gone, so that an open app shows it at once.
+// Said when the maps have changed, so that an open app shows it at once.
 async function appMap() {
   const open = apps.open;
   if (open && open.started) tellApp(open, { tell: "map", map: await mapNow() });
@@ -633,11 +633,12 @@ const ASKED = {
     return { data: result.data.data === null ? null : bytes(result.data.data) };
   },
   // Opens the place where the operator gets a map, and only after he has pressed something.
-  async get_map(open) {
+  async get_map(open, asked) {
+    if (asked.locator !== undefined && !/^[A-R]{2}[0-9]{2}([A-X]{2})?$/.test(asked.locator)) throw new Error("not_understood");
     if (state.role !== "operator") throw new Error("not_operator");
     if (navigator.userActivation && !navigator.userActivation.isActive) throw new Error("declined");
     $("statusadvanced").open = true;
-    chooseMaps();
+    chooseMaps(asked.locator);
     await showStatus();
     return {};
   },

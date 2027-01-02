@@ -167,11 +167,15 @@ class Maps:
             left.unlink(missing_ok=True)
         self._open: dict[str, tuple[tuple[int, int], MapFile | None]] = {}
         self._one = threading.Lock()
+        self.listeners: list[Callable[[], None]] = []  # hear that a map came, went or changed
+        self._files()  # what is there from the start is no change
         self.work: Work | None = None
 
     def _files(self) -> dict[str, MapFile]:
-        """Every map in the folder that can be read, by its name."""
+        """Every map in the folder that can be read, by its name. It notices what has changed
+        there, by whoever did it."""
         with self._one:
+            before = self._usable()
             there = {}
             for path in sorted(self.folder.glob("*" + ENDING)):
                 try:
@@ -190,7 +194,14 @@ class Maps:
                     log.warning("the map %s cannot be used: %s", name, e)
                     found = None
                 self._open[name] = mark, found
-            return {name: map_ for name, (_, map_) in self._open.items() if map_ is not None}
+            now = self._usable()
+        if now != before:
+            for listener in self.listeners:
+                listener()
+        return now
+
+    def _usable(self) -> dict[str, MapFile]:
+        return {name: map_ for name, (_, map_) in self._open.items() if map_ is not None}
 
     def view(self) -> dict[str, Any]:
         files = self._files()
@@ -214,11 +225,19 @@ class Maps:
         }
 
     def about(self) -> dict[str, Any] | None:
-        """What an app is told: the closest zoom level, and whose data it is."""
+        """What an app is told: the closest zoom level, the area of each map (west, south, east
+        and north), and whose data it is."""
         files = self._files()
         if not files:
             return None
-        return {"zoom": max(m.header.zooms[1] for m in files.values()), "text": TEXT}
+        return {
+            "zoom": max(m.header.zooms[1] for m in files.values()),
+            "areas": [
+                [m.header.west, m.header.south, m.header.east, m.header.north]
+                for m in files.values()
+            ],
+            "text": TEXT,
+        }
 
     def tile(self, z: int, x: int, y: int) -> bytes | None:
         for name, m in self._files().items():
@@ -237,6 +256,7 @@ class Maps:
             raise MapsRefused("no_such_map")
         path.unlink(missing_ok=True)
         log.info("the map %s is removed", name)
+        self._files()
 
     # ---- Getting one. ``look`` and ``get`` block for as long as they take, in a thread of
     # their own that does not keep the gateway from ending.
@@ -315,6 +335,7 @@ class Maps:
             log.info("the map %s is there, %d bytes", work.name, work.size)
             if self.work is work:
                 self.work = None
+            self._files()
         except (BadMap, OSError, Ended) as e:
             self._failed(work, e)
         finally:
