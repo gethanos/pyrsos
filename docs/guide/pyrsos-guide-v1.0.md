@@ -48,10 +48,10 @@ The reference implementation is Python 3.12+ on asyncio with almost no runtime d
 | Logging and capture | stdlib `logging` with JSON output; frame capture as JSON Lines (`.pyrcap`) with timestamps, direction and hex | Captures replay into the simulator to reproduce field bugs |
 | Simulator | Pure-Python discrete-event, seeded `random.Random` per run | Deterministic, no NumPy in the core |
 | Modem audio | A library of codec2's data modes, built from `native/modem` and shipped in the package, through `ctypes`; NumPy (extra `modem`) for the audio channel bench | An open modem, the same on every computer, that needs no compiler and no package of the distribution (decisions 0110, 0135); the protocol core needs neither |
-| Sound cards | ALSA's library through `ctypes`, the card opened itself; NumPy (extra `modem`) between its rate and the modem's | The card's position and its errors directly, and no sound server that moves the sound to another card (decision 0119); on Windows WASAPI in exclusive mode, for the same reasons (decision 0154) |
+| Sound cards | ALSA's library through `ctypes`, the card opened itself; NumPy (extra `modem`) between its rate and the modem's | The card's position and its errors directly, and no sound server that moves the sound to another card (decision 0119); on Windows WASAPI in exclusive mode, for the same reasons (decision 0154), and on macOS CoreAudio, with what plays taken for the gateway alone (decision 0183) |
 | Web UI (M5) | Static HTML/JS served by the gateway, no build step | Low maintenance; third parties can build better clients on the API |
 | CI | GitHub Actions: lint, types, tests on Python 3.12 and 3.13, vectors, coverage gate | Public, free for open source |
-| Platforms | The gateway on a real radio: Linux x86\_64 and arm64 (Raspberry Pi 4/5) first, then Windows, before the M8 field tests (decision 0095); macOS on Apple chips, not checked with a radio (decision 0182). The simulation demo: checked in CI on Linux, Windows and macOS (gate 11) | Where shacks and gateways actually run; testers use what they have |
+| Platforms | The gateway on a real radio: Linux x86\_64 and arm64 (Raspberry Pi 4/5) first, then Windows, before the M8 field tests (decision 0095); macOS on Apple chips, not checked with a radio (decisions 0182, 0183). The simulation demo: checked in CI on Linux, Windows and macOS (gate 11) | Where shacks and gateways actually run; testers use what they have |
 
 ## 3. Lessons applied from other systems
 
@@ -136,7 +136,7 @@ Radio configuration belongs to the gateway, never to an application. Application
 | Setup wizard | Choose the radio model and its USB port, then: connection test, PTT test into a dummy load, and the model's checklist (radio menu settings, enabling the transmit time-out timer). The modem goes on the radio's sound card without a question, and the operator then chooses a band in Pyrsos-IM, which sets the radio's dial and data mode. There the running station finds the receive level. The transmit level starts low, and the operator checks it with test bursts of the modem (decisions 0132, 0134). Setup runs in the browser, from a gateway started without a station file in setup mode, reachable only from the station itself and claimed with a one-time code, or in the terminal wizard, for headless stations, SSH sessions and scripts; both are front ends on one setup module and ask the same steps (decision 0094) |
 | API | Extends `/api/v1/radio` with discovered devices and radio profiles, operator-only; in setup mode, `/api/v1/setup` claims the first operator token, runs the connection and PTT tests and saves the station file (decision 0094) |
 
-Radios without built-in USB audio need an external interface; their serial and audio devices are separate, and the wizard asks for both. Modem audio settings for real link profiles (M7) reuse the same discovery. It works on Linux and Windows (decision 0152); macOS follows later.
+Radios without built-in USB audio need an external interface; their serial and audio devices are separate, and the wizard asks for both. Modem audio settings for real link profiles (M7) reuse the same discovery. It works on Linux, Windows (decision 0152) and macOS (decisions 0182, 0183).
 
 ## 5. Repository layout and conventions
 
@@ -175,6 +175,7 @@ pyrsos/
     conformance/           one test per catalogue ID (C01, R04, ...)
     unit/  property/  sim/
   native/modem/             the modem library: codec2's sources, Pyrsos' changes, the build (decision 0135)
+  native/sound/             the part of the sound on macOS that is in C (decision 0183)
   rust/pyrsos-codec/        second independent codec (M0 gate)
 ```
 
@@ -756,7 +757,7 @@ A scenario is a Python function of a seed: it builds the stations and their conf
 11. The demo works on Linux, Windows and macOS: its tests and the gateway's pass, and `tools/ci/demo_smoke.py` runs the real demo as a browser would (pages, event streams, a session, a message delivered and announced) (decision 0067).
 12. The web interface in a real browser: `tests/e2e` drives the interface's JavaScript in Chromium against the demo, two operators talking and the messages read page by page, and against the gateway in setup mode, a station set up against an emulated radio through Hamlib's real `rigctld`; it fails rather than skips if the browser or Hamlib is missing (decisions 0092, 0094).
 13. The station tests of the catalogue on the real modem, one seed each (decision 0117).
-14. The modem library: the shipped files, built again from `native/modem`, are the same bytes, and its tests pass on x86-64 and on ARM (decision 0135).
+14. The modem library: the shipped files, built again from `native/modem`, are the same bytes, and its tests pass on Linux, on x86-64 and on ARM, on Windows and on macOS (decision 0135). The same holds for the C part of the sound on macOS, and there two gateways exchange messages through CoreAudio and a virtual sound card (decision 0183).
 15. The Windows installer is built, and on Windows installed, used and removed (`tools/ci/installer_smoke.py`, decision 0162).
 16. The packages for Debian are built, and on x86-64 and on ARM installed, used and removed (`tools/ci/deb_smoke.py`, decision 0166).
 
@@ -937,7 +938,7 @@ Rules for every task:
 | T7.36 | Spanish, in the gateway's page, in the apps that come with it, in its icon and in the Windows installer (decision 0143) | The tests hold Spanish to every text, as they do Greek. In a browser on a phone's width: the page opens in Spanish, and nothing of the settings stands outside them |
 | T7.37 | A station starts without its radio (decision 0180) | On an emulated radio with Hamlib, in CI: the gateway starts with no radio, serves its page and grants no transmission; the radio is found once it is connected, and transmission is possible only after PTT reads back released. By the maintainer, on the G90: the same |
 | T7.38 | Newer files of the apps that an operator added (decision 0181) | No server is asked before the operator allows it for that app, and no computer of his own network is. In a browser: the newer file is offered with what changes, and replaces the app only when he says so |
-| T7.39 | A station on macOS, for Apple chips, not checked with a radio: 1. the radio's port, PTT and `rigctld`, and a question to the operator before anything is transmitted (decision 0182); 2. the modem library and the sound card; 3. an app with everything in it | 1: in CI on macOS, Hamlib's `rigctld` reads, keys and releases an emulated radio through the gateway's port, `rigctld` ends with a gateway that is killed, and nothing is keyed before an operator has allowed it |
+| T7.39 | A station on macOS, for Apple chips, not checked with a radio: 1. the radio's port, PTT and `rigctld`, and a question to the operator before anything is transmitted (decision 0182); 2. the modem library and the sound card (decision 0183); 3. an app with everything in it | 1: in CI on macOS, Hamlib's `rigctld` reads, keys and releases an emulated radio through the gateway's port, `rigctld` ends with a gateway that is killed, and nothing is keyed before an operator has allowed it. 2: in CI on macOS, two gateways exchange messages through CoreAudio and a virtual sound card, burst times are within the declared bounds, and no other program can play through the card |
 
 T7.12 and T7.17 to T7.21 need no radio and do not wait for T7.10 or T7.11. T7.13 to T7.16 come before T7.11, in
 their order: the registered profile has every mode a station has to listen for.

@@ -667,6 +667,8 @@ TEXTS.es = {
     "Check that the {radio} is on and its CAT cable is in {port}.": "Compruebe que la {radio} está encendida y que su cable CAT está en {port}.",
     "the sound card {card} is missing (USB sound cards present: {others})": "falta la tarjeta de sonido {card} (tarjetas de sonido USB presentes: {others})",
     "the sound card at {place} is {found}, not {wanted}: run setup again, or correct the station file, if it is the right one": "la tarjeta de sonido en {place} es {found}, no {wanted}: repita la configuración, o corrija el archivo de estación si esa es la tarjeta correcta",
+    "the sound card {card} is in use by {who}: close it": "la tarjeta de sonido {card} la está usando {who}: ciérrelo",
+    "macOS does not let this program hear the sound card {card}: in System Settings, Privacy & Security, Microphone, allow the program that Pyrsos was started from": "macOS no permite que este programa escuche la tarjeta de sonido {card}. En Ajustes del Sistema, Privacidad y seguridad, Micrófono, permítaselo al programa desde el que inició Pyrsos",
     "the sound card {card} is in use by {who}: close it, or, if it is the desktop's sound server (pipewire, wireplumber or pulseaudio), set this card to Off in the sound settings": "la tarjeta de sonido {card} la está usando {who}: ciérrelo o, si es el servidor de sonido del escritorio (pipewire, wireplumber o pulseaudio), ponga esta tarjeta en Off en los ajustes de sonido",
     "another program": "otro programa",
     "not a valid callsign": "no es un indicativo válido",

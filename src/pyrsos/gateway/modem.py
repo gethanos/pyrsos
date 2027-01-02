@@ -220,6 +220,10 @@ def _stream(name: str, direction: str, ref: DeviceRef) -> Stream:
         from pyrsos.gateway.sound.wasapi import WasapiStream
 
         return WasapiStream(name, direction, ref.name)
+    if sys.platform == "darwin":
+        from pyrsos.gateway.sound.coreaudio import MacStream
+
+        return MacStream(name, direction, ref.name)
     return Pcm(name, direction)
 
 
@@ -258,6 +262,12 @@ def card_mixers(output: DeviceRef, input_: DeviceRef, root: Path = Path("/")) ->
 
         plays, hears = pcm_name(output, "playback", root), pcm_name(input_, "capture", root)
         both: Mixer = WindowsMixer(plays, hears, output.name)
+        return Mixers(both, both)
+    if sys.platform == "darwin":
+        from pyrsos.gateway.sound.mac_volume import MacMixer
+
+        plays, hears = pcm_name(output, "playback", root), pcm_name(input_, "capture", root)
+        both = MacMixer(plays, hears, output.name)
         return Mixers(both, both)
 
     def mixer(ref: DeviceRef, direction: str) -> AlsaMixer | None:

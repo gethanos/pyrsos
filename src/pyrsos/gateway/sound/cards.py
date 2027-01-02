@@ -8,7 +8,7 @@ that is not the one that was there, or that cannot be told from another is not
 used, and no other card takes its place by itself. When the only card of the same
 name is at another place (``CardMoved``), the operator may say that it is the
 station's (decision 0141). ``alsa:NAME`` names any other ALSA device, which is then
-the operator's own choice.
+the operator's own choice; on macOS ``coreaudio:UID`` does the same (decision 0183).
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from pathlib import Path
 
 from pyrsos.gateway.devices import DeviceRef
 from pyrsos.gateway.radio.discovery import SoundCard, cards_present
+from pyrsos.gateway.sound.coreaudio import COREAUDIO
 
 ALSA = "alsa:"
 _REPEATED = re.compile(r"_\d+$")  # ALSA's mark on the second card of the same name
@@ -70,15 +71,21 @@ def _plain(name: str) -> str:
 
 
 def pcm_name(ref: DeviceRef, direction: str, root: Path = Path("/")) -> str:
-    """What ALSA, or Windows, opens for the station file's device, for "playback" or
+    """What the system opens for the station file's device, for "playback" or
     "capture". Raises CardError."""
     if ref.id.startswith(ALSA):
         return ref.id.removeprefix(ALSA)
+    if ref.id.startswith(COREAUDIO):
+        return ref.id.removeprefix(COREAUDIO)
     card = _card(ref, root)
     if sys.platform == "win32":
         from pyrsos.gateway.radio import windows
 
         names = windows.endpoints_of(card.id, direction)
+    elif sys.platform == "darwin" and root == Path("/"):
+        from pyrsos.gateway.radio import mac
+
+        names = mac.endpoints_of(card.id, direction)
     else:
         letter = direction[0]
         names = [
@@ -113,6 +120,12 @@ def held_message(ref: DeviceRef, name: str, direction: str, root: Path = Path("/
     """What to tell an operator whose card another program has open."""
     if sys.platform == "win32":
         return f"the sound card {ref.name or ref.id} is in use by another program: close it"
+    if sys.platform == "darwin" and root == Path("/"):
+        from pyrsos.gateway.radio import mac
+
+        return (
+            f"the sound card {ref.name or ref.id} is in use by {mac.card_held_by(name)}: close it"
+        )
     who = held_by(name, direction, root)
     return (
         f"the sound card {ref.name or ref.id} is in use by {who or 'another program'}: close it,"

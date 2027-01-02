@@ -342,6 +342,10 @@ jobs:
           for library in src/pyrsos/adapters/datac/lib/pyrsos-modem-*; do
             cmp "$library" "$RUNNER_TEMP/lib/$(basename "$library")"
           done
+          sh native/sound/build.sh --shipped "$RUNNER_TEMP/sound"
+          for library in src/pyrsos/gateway/sound/lib/pyrsos-sound-*; do
+            cmp "$library" "$RUNNER_TEMP/sound/$(basename "$library")"
+          done
       - run: uv sync
       - name: The shipped library
         run: uv run pytest tests/unit/adapters tests/sim/test_datac_bench.py tests/sim/test_datac_adapter.py -p no:cacheprovider
@@ -350,6 +354,23 @@ jobs:
         run: |
           sh native/modem/build.sh "$RUNNER_TEMP/own.so"
           PYRSOS_CODEC2="$RUNNER_TEMP/own.so" uv run pytest tests/unit/adapters/test_datac_codec2.py -p no:cacheprovider
+      - name: A virtual sound card on macOS
+        if: runner.os == 'macOS'
+        run: |
+          brew install hamlib
+          brew install --cask blackhole-2ch
+          sudo killall coreaudiod || true
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            sleep 2
+            if system_profiler SPAudioDataType | grep BlackHole; then break; fi
+          done
+          uv run python -c "from pyrsos.gateway.sound.coreaudio import system; print('may hear:', system().microphone(), *system().devices(), sep='\n')"
+      - name: The sound on macOS through CoreAudio, and two gateways on it
+        if: runner.os == 'macOS'
+        env:
+          PYRSOS_REQUIRE_HAMLIB: "1"
+          PYRSOS_REQUIRE_MAC_SOUND: "1"
+        run: uv run pytest tests/sim/test_sound_on_a_mac.py -p no:cacheprovider -rP
 
   # What an operator on Windows gets (decision 0162): built here, then installed and used on
   # Windows. Each run keeps its installer for some days, to try it before a release.
