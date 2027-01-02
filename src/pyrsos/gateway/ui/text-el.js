@@ -663,6 +663,8 @@ TEXTS.el = {
     "Check that the {radio} is on and its CAT cable is in {port}.": "Ελέγξτε ότι ο ασύρματος ({radio}) είναι αναμμένος και ότι το καλώδιο CAT είναι στη θύρα {port}.",
     "the sound card {card} is missing (USB sound cards present: {others})": "η κάρτα ήχου {card} λείπει (κάρτες ήχου USB που υπάρχουν: {others})",
     "the sound card at {place} is {found}, not {wanted}: run setup again, or correct the station file, if it is the right one": "η κάρτα ήχου στη θέση {place} είναι η {found} και όχι η {wanted}: κάντε ξανά τη ρύθμιση ή, αν είναι η σωστή, διορθώστε το αρχείο σταθμού",
+    "the sound card {card} is in use by {who}: close it": "η κάρτα ήχου {card} χρησιμοποιείται από: {who}. Κλείστε το πρόγραμμα",
+    "macOS does not let this program hear the sound card {card}: in System Settings, Privacy & Security, Microphone, allow the program that Pyrsos was started from": "Το macOS δεν επιτρέπει σε αυτό το πρόγραμμα να ακούει την κάρτα ήχου {card}. Στις Ρυθμίσεις συστήματος, Απόρρητο και ασφάλεια, Μικρόφωνο, επιτρέψτε το στο πρόγραμμα από το οποίο ξεκινήσατε το Pyrsos",
     "the sound card {card} is in use by {who}: close it, or, if it is the desktop's sound server (pipewire, wireplumber or pulseaudio), set this card to Off in the sound settings": "η κάρτα ήχου {card} χρησιμοποιείται από: {who}. Κλείστε το πρόγραμμα ή, αν είναι το σύστημα ήχου του υπολογιστή (pipewire, wireplumber ή pulseaudio), απενεργοποιήστε αυτή την κάρτα στις ρυθμίσεις ήχου",
     "another program": "άλλο πρόγραμμα",
     "not a valid callsign": "Το διακριτικό δεν είναι έγκυρο",

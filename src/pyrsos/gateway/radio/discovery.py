@@ -78,7 +78,7 @@ class SerialPort:
 @dataclass(frozen=True, slots=True)
 class SoundCard:
     id: str  # "usb-" and the USB position
-    name: str  # the ALSA card ID, such as "CODEC"; on Windows what the device calls itself
+    name: str  # the ALSA card ID, such as "CODEC"; elsewhere what the device calls itself
     number: int  # the ALSA card number: changes between plug-ins, shown for reference
     usb: UsbDevice
     capture: bool
@@ -212,7 +212,9 @@ def cards_present(root: Path = Path("/")) -> tuple[SoundCard, ...]:
 
         return windows.sound_cards()
     if sys.platform == "darwin" and root == Path("/"):
-        return ()  # a station on a Mac has no sound yet (decision 0182)
+        from pyrsos.gateway.radio import mac
+
+        return mac.sound_cards()
     return sound_cards(root)
 
 

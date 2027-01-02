@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""One direction of a sound card, whatever system it is on (decisions 0119 and 0154):
-``alsa.Pcm`` on Linux, ``wasapi.WasapiStream`` on Windows."""
+"""One direction of a sound card, whatever system it is on (decisions 0119, 0154 and 0183):
+``alsa.Pcm`` on Linux, ``wasapi.WasapiStream`` on Windows, ``coreaudio.MacStream`` on macOS."""
 
 from __future__ import annotations
 

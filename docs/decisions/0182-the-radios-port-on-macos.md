@@ -47,5 +47,5 @@ show it. The shell that ends `rigctld` is tested on Linux too.
   killed and when the cable is pulled is not known.
 - With PTT by CAT a gateway that is killed leaves the radio transmitting, as on the other systems.
 - A cable without a serial number gets another name in another USB port, and is then set up again.
-- No sound and no modem library on macOS yet: a station there controls the radio, and sends no messages.
+- The modem library and the sound are decision 0183.
 - The page opens to other devices only on Linux and Windows.

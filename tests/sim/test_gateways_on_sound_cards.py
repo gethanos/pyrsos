@@ -71,7 +71,17 @@ def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[SoundServer]:
     server.close()
 
 
-def station_file(folder: Path, name: str, radio: KenwoodRadio, modem: str = "") -> Path:
+def alsa(name: str, end: str) -> str:
+    return f"alsa:{name}_{end}"
+
+
+def station_file(
+    folder: Path,
+    name: str,
+    radio: KenwoodRadio,
+    modem: str = "",
+    card: Callable[[str, str], str] = alsa,
+) -> Path:
     folder = folder / name
     folder.mkdir()
     path = folder / "station.toml"
@@ -85,8 +95,8 @@ ptt = "cat"
 serial_speed = 38400
 serial = {{ id = "{radio.path}" }}
 [audio]
-output = {{ id = "alsa:{name}_out" }}
-input = {{ id = "alsa:{name}_in" }}
+output = {{ id = "{card(name, "out")}" }}
+input = {{ id = "{card(name, "in")}" }}
 [modem]
 kind = "datac"
 accept_calls = true
@@ -173,10 +183,14 @@ async def until(condition: Callable[[], Any], seconds: float, what: str) -> None
 def test_two_gateways_exchange_messages_through_sound_cards(
     server: SoundServer, tmp_path: Path
 ) -> None:
+    exchange_messages(tmp_path, alsa)
+
+
+def exchange_messages(tmp_path: Path, card: Callable[[str, str], str]) -> None:
     async def go(radio_a: KenwoodRadio, radio_b: KenwoodRadio) -> None:
         async with (
-            gateway(station_file(tmp_path, "a", radio_a), radio_a) as a,
-            gateway(station_file(tmp_path, "b", radio_b), radio_b) as b,
+            gateway(station_file(tmp_path, "a", radio_a, card=card), radio_a) as a,
+            gateway(station_file(tmp_path, "b", radio_b, card=card), radio_b) as b,
         ):
             for station in (a, b):
                 await until(lambda s=station: s.modem.unavailable is None, 10, "the card open")

@@ -4,8 +4,8 @@
 Pyrsos sends and receives through this library (decision 0135). It is codec2's OFDM modem with the modes
 Pyrsos uses, reached by ten functions. It opens no device, file or socket and does not know of PTT.
 
-**You need nothing from here on 64-bit Linux, x86-64 or ARM, or on 64-bit Windows:** the built library is in the package, in
-`src/pyrsos/adapters/datac/lib`.
+**You need nothing from here on 64-bit Linux, x86-64 or ARM, on 64-bit Windows, or on a Mac with an Apple chip:** the built library
+is in the package, in `src/pyrsos/adapters/datac/lib`.
 
 | File | What it is |
 | --- | --- |

@@ -75,6 +75,7 @@ def test_a_payload_of_another_size_is_refused() -> None:
 @pytest.mark.parametrize(
     ("system", "machine", "name"),
     [
+        ("darwin", "arm64", "pyrsos-modem-darwin-arm64.dylib"),
         ("linux", "aarch64", "pyrsos-modem-linux-aarch64.so"),
         ("linux", "x86_64", "pyrsos-modem-linux-x86_64.so"),
         ("win32", "AMD64", "pyrsos-modem-win32-AMD64.dll"),
