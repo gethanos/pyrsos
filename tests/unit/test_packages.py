@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The Windows installer and the packages for Debian: their names, and what goes in as it is
-(decisions 0162, 0166)."""
+"""The Windows installer, the packages for Debian and the app for macOS: their names, and what
+goes in as it is (decisions 0162, 0166, 0184)."""
 
 import configparser
 import os
+import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -12,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from pyrsos import start_menu
-from tools.installer import build, deb
+from tools.installer import build, deb, mac
 
 LINUX_ONLY = pytest.mark.skipif(sys.platform != "linux", reason="for a Linux shell")
 
@@ -23,6 +25,7 @@ def test_the_version_is_in_the_name_and_between_releases_the_commit() -> None:
     assert name("0.4.0", "0123456789ab", None) == "Pyrsos-Setup-0.4.0-0123456789ab.exe"
     changed = name("0.4.0", "0123456789ab with changes", None)
     assert changed == "Pyrsos-Setup-0.4.0-0123456789ab-with-changes.exe"
+    assert name("0.4.0", "0123456789ab", None, "Pyrsos", ".dmg") == "Pyrsos-0.4.0-0123456789ab.dmg"
 
 
 def test_the_tag_of_a_release_names_its_version() -> None:
@@ -54,8 +57,28 @@ def test_each_icon_starts_what_there_is() -> None:
         assert program == "/opt/pyrsos/python/bin/python3"
         assert options == ["-I", "-m", "pyrsos.start_menu"]
         started.add(what)
-    assert started == set(start_menu.STARTS)
+    assert started == {"station", "demo", "report"} <= set(start_menu.STARTS)
     assert {p.name for p in deb.LINUX.iterdir()} == {*deb.PLACES, "control"}
+
+
+def test_the_app_for_macos_starts_what_there_is_in_each_language() -> None:
+    source = (mac.MAC / "app.c").read_text("utf-8")
+    started = set(re.findall(r'start\("(\w+)"', source))
+    assert started == set(start_menu.STARTS)
+    menu = re.findall(r'add\(menu, "([^"]+)"', source)
+    assert len(menu) == 5
+    for texts in start_menu.TEXTS.values():
+        assert set(menu) <= texts.keys()
+        assert plistlib.loads(mac.strings(texts)) == texts
+    assert mac.MICROPHONE_IN.keys() == start_menu.TEXTS.keys()
+
+
+def test_what_macos_reads_about_the_app() -> None:
+    info = plistlib.loads(plistlib.dumps(mac.info("0.7.0")))
+    assert info["CFBundleShortVersionString"] == info["CFBundleVersion"] == "0.7.0"
+    assert info["CFBundleLocalizations"] == ["en", "el", "es"]
+    assert (mac.MAC / f"{info['CFBundleIconFile']}.icns").read_bytes()[:4] == b"icns"
+    assert info["NSMicrophoneUsageDescription"]  # without it macOS ends whoever listens
 
 
 @LINUX_ONLY

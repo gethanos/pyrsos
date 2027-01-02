@@ -216,9 +216,33 @@ jobs:
           --deselect tests/sim/test_shared_channel.py::test_what_was_heard_on_the_old_frequency_does_not_count_after_a_retune
           -p no:cacheprovider --timeout=10800
 
+  mac-app:
+    name: "The nightly build for macOS"
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+          enable-cache: false # nothing that another run left goes into a download
+      - run: uv sync
+      - run: uv run python -m tools.installer.mac --to "$RUNNER_TEMP/dist"
+        env:
+          UV_LOCKED: "false" # the script names --locked itself, where there is a project
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Pyrsos-mac
+          path: ${{ runner.temp }}/dist/Pyrsos-*.dmg
+          retention-days: 2
+
   downloads:
     name: "The nightly build, to download"
-    needs: [fuzz, modem, second-modem]
+    needs: [fuzz, modem, second-modem, mac-app]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -248,6 +272,11 @@ jobs:
           uv run --no-project python -m tools.installer.deb --to "$RUNNER_TEMP/dist"
         env:
           UV_LOCKED: "false" # the scripts name --locked themselves, where there is a project
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.asked.outputs.publish == 'true'
+        with:
+          name: Pyrsos-mac
+          path: ${{ runner.temp }}/dist
       - name: In the place of the one before
         if: steps.asked.outputs.publish == 'true'
         run: |
@@ -257,6 +286,6 @@ jobs:
           gh release create nightly --prerelease --latest=false --target "$GITHUB_SHA" \
             --title "Nightly build" --notes-file docs/releases/nightly.md \
             "$RUNNER_TEMP"/dist/Pyrsos-Setup-*.exe "$RUNNER_TEMP"/dist/pyrsos_*.deb \
-            "$RUNNER_TEMP/dist/sources.zip"
+            "$RUNNER_TEMP"/dist/Pyrsos-*.dmg "$RUNNER_TEMP/dist/sources.zip"
         env:
           GH_TOKEN: ${{ github.token }}

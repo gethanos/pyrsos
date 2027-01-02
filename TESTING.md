@@ -5,6 +5,7 @@ Thank you for testing. Pyrsos is experimental: use it on the air for testing onl
 
 - [With a radio, on Windows](#windows)
 - [With a radio, on Debian, Ubuntu or Raspberry Pi OS](#debian-ubuntu-or-raspberry-pi-os)
+- [With a radio, on macOS](#macos)
 - [With a radio, on other Linux](#other-linux)
 - [Without a radio](#without-a-radio)
 - [First steps](#first-steps) on the page
@@ -58,6 +59,25 @@ Ctrl+C where you typed `pyrsos`.
 **To update,** end Pyrsos and install the newer file the same way. **To remove it,** `sudo apt remove pyrsos`. Your station and your messages
 stay in your user folder either way.
 
+## macOS
+
+For Macs with Apple chips. **No station has run there with a radio yet.** Before it transmits for the first time, Pyrsos says so and asks
+you. Keep the radio's power switch at hand. The radio or its cable may need its maker's driver.
+
+1. Download the `.dmg` file from the [nightly build](https://github.com/gethanos/pyrsos/releases/tag/nightly), open it and drag **Pyrsos** to
+   **Applications**.
+2. Start **Pyrsos**. macOS says that it could not check it, since it is not signed with a certificate: press **Done**. Open **System Settings**,
+   **Privacy & Security**, and near the end press **Open Anyway**. This is needed once for each version.
+3. Its page opens in the browser. Choose your radio, enter your callsign and press **Set up**.
+4. When macOS asks whether Pyrsos may use the microphone, allow it. For macOS every sound card's input is a microphone, also your radio's.
+
+While the station runs, there is a **flame in the Dock**. A click opens the page. A right click has the report, the log, the demo and **Quit**. The
+station goes on when you close the browser, and may answer calls or send beacons: to end it, choose Quit, or **Status**, **End Pyrsos** on
+the page. The Mac does not fall asleep by itself meanwhile. If you close its lid, the station ends first, and starts again when the Mac wakes.
+
+**To update,** quit Pyrsos and put the newer app in its place. **To remove it,** move the app to the Trash. Your station and your messages stay
+in your user folder either way.
+
 ## Other Linux
 
 1. Run this line in a terminal. It installs Pyrsos and starts it. If git or Hamlib is missing, it gets them from your distribution
@@ -77,7 +97,8 @@ Ctrl+C ends the station. The same line updates Pyrsos and starts it again.
 The demo runs two stations on your computer. Nothing is transmitted.
 
 - **Windows, or Linux with the `.deb` file:** **Pyrsos demo** in the menu.
-- **Other Linux, or macOS:**
+- **macOS:** right-click the flame, **Demo, without a radio**.
+- **Other Linux:**
 
   ```bash
   curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh
@@ -140,7 +161,7 @@ If a call is not answered, let it end by itself: the record shows whether the ot
 The station keeps a record of the signals it sent and heard, with times and strength. **The text of messages is never in it;** the
 callsigns are. Nothing is sent by itself: you decide.
 
-- **Windows:** right-click the flame, **Report after a test**.
+- **Windows and macOS:** right-click the flame, **Report after a test**.
 - **Linux with the `.deb` file:** **Pyrsos, report after a test** in the menu, or `pyrsos report`.
 - **Other Linux:** `cd ~/pyrsos && uv run python -m pyrsos.gateway.report ~/pyrsos-station.toml`
 
@@ -155,7 +176,8 @@ If something is broken, choose **Bug report** and say what you did, what you exp
 None of this is needed to use Pyrsos.
 
 **How commands begin.** With the `.deb` file, `pyrsos help` lists them. On other Linux, `uv run python`, in the `pyrsos` folder. On Windows, in PowerShell, `& "$env:LOCALAPPDATA\Programs\Pyrsos\python\python.exe"`
-in its place, and `$HOME\pyrsos-station.toml` for the station file. End Pyrsos first.
+in its place, and `$HOME\pyrsos-station.toml` for the station file. On macOS, in Terminal, `/Applications/Pyrsos.app/Contents/Resources/python/bin/python3 -I -B`.
+End Pyrsos first.
 
 | | |
 | --- | --- |
@@ -171,7 +193,7 @@ With PTT by CAT, a radio can stay in transmit if the program dies; only its time
 **Files,** in your user folder: `pyrsos-station.toml` has the settings, `gateway.sqlite3` the messages, `gateway.record.jsonl` the record, up to
 25 MB. In the settings, `record = false` under `[log]` turns the record off, and `kind = "none"` under `[tuner]` takes the **Tune** button away.
 
-**The sound card** belongs to Pyrsos on Windows while the station runs: other programs cannot use it, and Windows' sounds do not go on the air.
+**The sound card** belongs to Pyrsos on Windows and macOS while the station runs: other programs cannot play through it, and the system's sounds do not go on the air.
 
 **`https`** is optional. Make a certificate, with your computer's address in place of 192.168.1.20:
 
@@ -187,7 +209,7 @@ since you made the certificate yourself.
 
 The [release](https://github.com/gethanos/pyrsos/releases/latest) is the version to use. The
 [nightly build](https://github.com/gethanos/pyrsos/releases/tag/nightly) has the newest changes, for those who want to try them: the same
-three files, made each night from `main` if its long tests pass. It talks on the air with stations that run the last release. Pyrsos tells you of
+files, and the app for macOS, made each night from `main` if its long tests pass. It talks on the air with stations that run the last release. Pyrsos tells you of
 new releases only, not of nightly builds.
 
 For who develops: with git and uv, this line in PowerShell installs `main` and starts the station in that window:

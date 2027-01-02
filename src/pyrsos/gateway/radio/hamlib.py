@@ -37,7 +37,7 @@ WINDOWS_OLDEST = (4, 6)  # older ones do not reach every radio over TCP (decisio
 INSTALL = (
     "install Pyrsos again, which brings Hamlib"
     if sys.platform == "win32"
-    else "install Hamlib, which provides rigctl and rigctld (Homebrew: brew install hamlib)"
+    else "install Pyrsos.app, which has it, or Hamlib with Homebrew: brew install hamlib"
     if sys.platform == "darwin"
     else "install Hamlib, which provides rigctl and rigctld "
     "(Arch: pacman -S hamlib; Debian and Ubuntu: apt install libhamlib-utils; "
@@ -162,15 +162,15 @@ def parse_caps(text: str) -> SerialCaps:
 
 
 def program(name: str) -> str:
-    """What to run for Hamlib's program ``name``: on Windows the one that the installation of
-    Pyrsos brought, before any other; elsewhere the system's."""
+    """What to run for Hamlib's program ``name``: the one that the installation of Pyrsos
+    brought, on Windows and macOS, before any other; else the system's."""
+    installed = packaged.folder()
+    places = [] if installed is None else [installed / "hamlib" / "bin"]
     if sys.platform == "win32":
-        installed = packaged.folder()
-        places = [] if installed is None else [installed / "hamlib" / "bin"]
         places.append(Path(os.environ.get("LOCALAPPDATA", ""), WINDOWS_FOLDER))
-        for place in places:
-            if (own := place / f"{name}.exe").is_file():
-                return str(own)
+    for place in places:
+        if (own := place / (f"{name}.exe" if sys.platform == "win32" else name)).is_file():
+            return str(own)
     return name
 
 

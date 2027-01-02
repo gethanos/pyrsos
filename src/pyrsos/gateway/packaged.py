@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Pyrsos as its installer puts it on a Windows computer (decision 0162), or its package on
-a Linux one (0166): a folder with a Python of its own, and a file that names the commit it was
-built from. On Windows it holds Hamlib too."""
+"""Pyrsos as its installer puts it on a Windows computer (decision 0162), its package on a
+Linux one (0166), or as the app on a Mac (0184): a folder with a Python of its own, and a file
+that names the commit it was built from. On Windows and macOS it holds Hamlib too."""
 
 from __future__ import annotations
 

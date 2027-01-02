@@ -63,6 +63,15 @@ first.
 2. Start **Pyrsos** from the menu of programs, or type `pyrsos` in a terminal and open the address it prints.
 3. Choose your radio, enter your callsign and press **Set up**.
 
+### macOS, on a Mac with an Apple chip
+
+No station has run there with a radio yet. The app is in the [nightly build](https://github.com/gethanos/pyrsos/releases/tag/nightly),
+and in no release so far.
+
+1. Download the `.dmg` file, open it and drag **Pyrsos** to **Applications**.
+2. Start it. macOS refuses it once: [how to allow it](TESTING.md#macos).
+3. Choose your radio, enter your callsign and press **Set up**. Allow the microphone when macOS asks: it means your radio's sound card.
+
 ### Other Linux
 
 1. Run this line in a terminal. It installs everything it needs, [Hamlib](https://hamlib.github.io/) too, and may ask for your
@@ -80,8 +89,8 @@ and how to send what happened.
 
 ### Without a radio
 
-The demo runs two stations on your computer, and nothing is transmitted. It is **Pyrsos demo** in the menu. On other
-Linux systems and macOS:
+The demo runs two stations on your computer, and nothing is transmitted. It is **Pyrsos demo** in the menu, and on macOS
+**Demo, without a radio** in the menu of the app. On other Linux systems:
 
 ```bash
 curl -LsSf https://raw.githubusercontent.com/gethanos/pyrsos/main/tools/try.sh | sh
