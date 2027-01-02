@@ -73,7 +73,7 @@ played on to the end, and the burst was reported to the transport as sent.
     Bursts are authorized there, within the modem's passband above the dial, and nowhere else.
 16. **A dial elsewhere pauses the station.** That is a state of its own, neither a fault nor an inhibit, and
     needs no recovery. Nothing is keyed, and what is heard is not taken for the station's. It goes on by
-    itself when the dial is back. *Added in 0157: the operator can have the gateway set it back.* A station whose operator has not chosen yet is paused as well. Pyrsos
+    itself when the dial is back. *Added in 0157: the operator can have the gateway set it back.* *Added since: besides the bands, the list has "Custom:", where the operator types any frequency or takes the one that the radio has. While he has one of his own, or is choosing it, and no session is open, the page says only where the dial is, and offers no way back. The station still waits until he takes the new one.* A station whose operator has not chosen yet is paused as well. Pyrsos
     never follows or moves the dial by itself, except for a tune the operator asks for. *Changed in 0133: a session's QSY moves it too.* A tune leaves the
     dial where it was made, so the station may be paused after it.
 17. **A session does not come along to another frequency.** Choosing one with a session open says so and

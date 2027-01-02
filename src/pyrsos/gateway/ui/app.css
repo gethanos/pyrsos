@@ -67,6 +67,9 @@ textarea{resize:vertical}
 .stationbar h2,.openbar h2{margin:0 8px 0 0;font:400 18px var(--serif)}
 .band{display:flex;flex:1;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 12px;padding:6px 0}
 .band select{padding:5px 8px;max-width:100%}
+.band form{align-items:center;margin:0}
+.band form[hidden]{display:none}
+.band form input{width:8.5em;padding:5px 8px}
 .side{border-right:1px solid var(--line);padding:16px 14px;overflow-y:auto;background:var(--deep);display:flex;flex-direction:column;gap:18px}
 .panel{display:flex;flex-direction:column;gap:6px}
 .panelhead{display:flex;align-items:center;justify-content:space-between;padding:0 4px 8px;border-bottom:1px solid var(--line)}

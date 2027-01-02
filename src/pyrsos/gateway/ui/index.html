@@ -35,6 +35,11 @@
   <div class="band" id="bandbar" hidden>
     <label for="band">Band</label>
     <select id="band"></select>
+    <form class="inline" id="customform" hidden>
+      <input id="customkhz" type="number" min="0.001" step="any" aria-label="Frequency, in kHz" placeholder="kHz" required>
+      <span class="small">kHz</span>
+      <button class="btn ghost small" id="customset" type="submit">Go</button>
+    </form>
     <button class="btn ghost small" id="tunebutton" type="button" hidden>Tune</button>
     <button class="btn ghost small" id="endbutton" type="button" hidden>End the session and change</button>
     <span class="small" id="bandresult" role="status"></span>
@@ -516,7 +521,7 @@
     </section>
     <section id="help-band" class="radio" hidden>
       <h3>Band and tuning</h3>
-      <p>Each band has a calling frequency where Pyrsos-IM stations meet. Choosing one sets the radio's dial and its mode for data. To work elsewhere, turn the dial there and press <i>Use the dial's frequency</i>. If the dial is moved, the station pauses, and so does an open session. <i>Back to</i> the frequency sets the radio again.</p>
+      <p>Each band has a calling frequency where Pyrsos-IM stations meet. Choosing one sets the radio's dial and its mode for data. To work on any other frequency, choose <i>Custom:</i> and type it, or turn the dial there and press <i>Use the dial's frequency</i>. Whether you may transmit there is for you to know. If the dial is moved, the station pauses, and so does an open session. <i>Back to</i> the frequency sets the radio again.</p>
       <h4>Tune</h4>
       <p><i>Tune</i>, for a radio whose antenna tuner Pyrsos can start, tunes on this frequency. The radio transmits a carrier for some seconds, with its own tuning power. A session waits and goes on after it. Pyrsos never tunes by itself.</p>
       <h4>QSY</h4>

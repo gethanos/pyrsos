@@ -78,7 +78,7 @@ from pyrsos.gateway.levels import (
 )
 from pyrsos.gateway.logs import LOGGER
 from pyrsos.gateway.maps import Maps
-from pyrsos.gateway.moves import Moves
+from pyrsos.gateway.moves import Moves, is_narrow
 from pyrsos.gateway.network import Network
 from pyrsos.gateway.newer import Newer
 from pyrsos.gateway.newer_apps import NewerApps
@@ -286,11 +286,12 @@ class UseCardIn(BaseModel):
 
 
 class UseFrequencyIn(BaseModel):
-    """Without a frequency, the dial's."""
+    """Without a frequency, the dial's. Without ``narrow_only``, a frequency that is given has the
+    narrow signal on 30 m and the normal one elsewhere, and the dial's the normal one."""
 
     model_config = ConfigDict(extra="forbid")
     frequency_hz: int | None = Field(default=None, gt=0, strict=True)  # the radio may refuse
-    narrow_only: bool = Field(default=False, strict=True)
+    narrow_only: bool | None = Field(default=None, strict=True)
     end_sessions: bool = Field(default=False, strict=True)
 
 
@@ -942,7 +943,10 @@ def create_app(gw: Gateway) -> FastAPI:
             left = []  # the station stays where it is
         if left and not body.end_sessions:
             raise HTTPException(409, "session_active")
-        result = await gw.use_frequency(body.frequency_hz, body.narrow_only)
+        narrow = body.narrow_only
+        if narrow is None:
+            narrow = body.frequency_hz is not None and is_narrow(body.frequency_hz)
+        result = await gw.use_frequency(body.frequency_hz, narrow)
         if result != "ok":
             raise HTTPException(409, result)
         for key in left:

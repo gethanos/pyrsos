@@ -56,6 +56,8 @@ const state = {
   levelsTimer: null,
   levelMoving: false, // a slider is being moved
   calling: [], // the calling frequencies of Pyrsos-IM, one for each band
+  choosing: false, // Custom is chosen, and its frequency not yet
+  typed: false, // the frequency there is the operator's, and no longer what the dial reads
   settingRadio: false, // until the gateway answers, the band's area keeps what it says
   asked: null, // the frequency that waits for the word that a session ends
   place: null, // the frequency Pyrsos works on, for a tune
@@ -756,18 +758,36 @@ function frequencyText(r) {
     return t("Paused: the radio is in {mode}. Set it back to {back} to go on.", { mode: modeName(r.mode), back });
   }
   const dial = r.dial_hz === null ? t("Paused: the dial was not read yet.") : t("Paused: the dial is at {place}.", { place: khz(r.dial_hz) });
+  if (elsewhere(r)) return dial;
   return dial + " " + (r.works_on_hz === null ? t("No frequency was chosen yet.")
     : t("Set it back to {place} to go on.", { place: khz(place) }));
 }
 
-// The band is Pyrsos-IM's choice of a calling frequency; the gateway sets the radio.
+const callingAt = (hz) => state.calling.find((c) => c.frequency_hz === hz);
+
+// The operator has the station on a frequency of his own, or is about to choose one. If he
+// turns the dial then, he is not sent back, unless a session waits there.
+function elsewhere(r) {
+  const own = state.choosing || (r.works_on_hz !== null && !callingAt(r.works_on_hz));
+  return own && !state.sessions.some((s) => s.state !== "closed");
+}
+
+// A band is Pyrsos-IM's choice of a calling frequency; the gateway sets the radio. Custom is
+// any frequency: typed, or as it is on the radio.
 function renderBand(r) {
-  const known = state.calling.find((c) => c.frequency_hz === r.works_on_hz);
+  const operator = state.role === "operator", known = callingAt(r.works_on_hz);
+  const own = operator && state.choosing ? "custom" : known ? known.band : r.works_on_hz === null ? "" : "custom";
   const options = state.calling.map((c) => new Option(c.band + ", " + khz(c.frequency_hz), c.band));
-  if (!known) options.unshift(new Option(r.works_on_hz === null ? t("Choose a band") : t("Other: {place}", { place: khz(r.works_on_hz) }), ""));
+  if (own === "") options.unshift(new Option(t("Choose a band"), ""));
+  // Who cannot type the frequency reads it here.
+  if (operator || own === "custom") options.push(new Option(operator ? t("Custom:") : t("Custom: {place}", { place: khz(r.works_on_hz) }), "custom"));
   $("band").replaceChildren(...options);
-  $("band").value = known ? known.band : "";
-  $("band").disabled = state.role !== "operator" || state.settingRadio || state.tuning;
+  $("band").value = own;
+  $("customform").hidden = !operator || own !== "custom";
+  const at = r.dial_hz === null ? r.works_on_hz : r.dial_hz;
+  if ($("customform").hidden) state.typed = false;
+  else if (!state.typed) $("customkhz").value = at === null ? "" : at / 1000;
+  lockBand();
   $("stepband").hidden = r.works_on_hz !== null;
   state.place = r.session_hz === null || r.session_hz === undefined ? r.works_on_hz : r.session_hz;
   state.tuneW = r.tune_w;
@@ -778,13 +798,19 @@ function renderBand(r) {
   $("tunebutton").title = r.tune_w
     ? t("Start the radio's antenna tuner here: it transmits a carrier of about {power} W", { power: r.tune_w })
     : t("Start the radio's antenna tuner here: it transmits a carrier");
-  $("backbutton").hidden = state.role !== "operator" || r.dial_hz === null || !r.paused || !state.place;
+  $("backbutton").hidden = !operator || r.dial_hz === null || !r.paused || !state.place || elsewhere(r);
   $("backbutton").textContent = state.place ? t("Back to {place}", { place: khz(state.place) }) : "";
   $("usebutton").hidden = state.role !== "operator" || r.dial_hz === null || !(r.paused || !r.mode_fits);
   if (state.asked || state.settingRadio) return; // the question stays until it is answered
   $("endbutton").hidden = true;
   $("bandresult").textContent = r.works_on_hz === null ? "" : r.paused ? frequencyText(r)
     : state.tuneText || (r.session_hz !== null ? frequencyText(r) : modeText(r));
+}
+
+// While the radio is being set or tuned, no other frequency is chosen.
+function lockBand() {
+  const locked = state.role !== "operator" || state.settingRadio || state.tuning;
+  for (const id of ["band", "customkhz", "customset"]) $(id).disabled = locked;
 }
 
 // A tune starts here and nowhere else (decision 0134). The gateway waits for its turn,
@@ -815,7 +841,7 @@ function sayTune(text, tuning, anyway) {
   state.tuneText = $("bandresult").textContent = text;
   state.tuning = tuning;
   $("tunebutton").disabled = tuning || state.settingRadio;
-  $("band").disabled = tuning || state.settingRadio || state.role !== "operator";
+  lockBand();
   state.tuneAnyway = !!anyway;
   $("tunebutton").textContent = anyway ? t("Tune anyway") : t("Tune");
   clearTimeout(state.tuneTimer);
@@ -872,6 +898,7 @@ async function useFrequency(wanted, end) {
   $("usebutton").disabled = false;
   const refused = result && result.status !== 200 && result.data.detail;
   if (refused === "session_active") state.asked = wanted;
+  if (result && result.status === 200) state.choosing = state.typed = false;
   await reloadAll().catch(() => null);
   if (refused === "session_active") {
     $("bandresult").textContent = t("A session is open here. Changing the frequency ends it.");
@@ -895,7 +922,16 @@ async function goBack() {
 
 function chooseBand() {
   const c = state.calling.find((one) => one.band === $("band").value);
+  state.choosing = !c;
+  state.typed = false;
   if (c) useFrequency({ frequency_hz: c.frequency_hz, narrow_only: c.narrow_only });
+  else loadBand().then(() => $("customkhz").select());
+}
+
+function setCustom(e) {
+  e.preventDefault();
+  const hz = Math.round(Number($("customkhz").value) * 1000);
+  if (hz > 0) useFrequency({ frequency_hz: hz });
 }
 
 const RECOVERY_REFUSED = {
@@ -2564,6 +2600,8 @@ document.addEventListener("DOMContentLoaded", () => {
   $("band").addEventListener("change", chooseBand);
   $("tunebutton").addEventListener("click", tune);
   $("usebutton").addEventListener("click", () => useFrequency({}));
+  $("customform").addEventListener("submit", setCustom);
+  $("customkhz").addEventListener("input", () => { state.typed = true; });
   $("backbutton").addEventListener("click", goBack);
   $("endbutton").addEventListener("click", () => useFrequency(state.asked, true));
   $("pausebutton").addEventListener("click", pauseOrContinue);
