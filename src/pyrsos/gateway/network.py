@@ -58,6 +58,10 @@ def _interfaces() -> Iterator[str]:
         from pyrsos.gateway import windows_network
 
         yield from windows_network.interfaces()
+    if sys.platform == "darwin":
+        from pyrsos.gateway import mac_network
+
+        yield from mac_network.interfaces()
     if sys.platform != "linux":
         return
     import fcntl

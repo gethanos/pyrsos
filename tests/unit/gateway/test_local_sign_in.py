@@ -2,6 +2,7 @@
 """The page on the gateway's own computer needs no token, and makes those of the other
 devices (decision 0145)."""
 
+import ipaddress
 import os
 import socket
 import sys
@@ -14,7 +15,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from pyrsos.gateway import ending
-from pyrsos.gateway.api import local, windows_user
+from pyrsos.gateway.api import local, mac_user, windows_user
 from pyrsos.gateway.api.app import create_app
 from pyrsos.gateway.api.auth import HERE, HOUR_MS, Clients, token_hash
 from pyrsos.gateway.api.local import of_this_user
@@ -94,12 +95,9 @@ def test_nobody_else_gets_in_without_a_token(
     assert api.store.client_by_name(HERE) is None
 
 
-@pytest.mark.skipif(
-    sys.platform not in ("linux", "win32"), reason="only these name a connection's owner"
-)
 def test_whose_a_connection_is(monkeypatch: pytest.MonkeyPatch) -> None:
     families: list[tuple[Any, str]] = [(socket.AF_INET, "127.0.0.1")]
-    if socket.has_ipv6 and (sys.platform == "win32" or Path("/proc/net/tcp6").exists()):
+    if socket.has_ipv6 and (sys.platform != "linux" or Path("/proc/net/tcp6").exists()):
         families.append((socket.AF_INET6, "::1"))
     for family, address in families:
         with socket.socket(family) as server, socket.socket(family) as caller:
@@ -118,6 +116,33 @@ def test_whose_a_connection_is(monkeypatch: pytest.MonkeyPatch) -> None:
                 else:
                     m.setattr(os, "getuid", lambda: 4242)
                 assert not of_this_user(end, port)
+
+
+def socket_info(own: tuple[str, int], other_port: int, tcp: int = 2, state: int = 4) -> bytes:
+    """What macOS says of a socket: a socket_fdinfo, with what the gateway reads of it."""
+    info = bytearray(mac_user.SIZE)
+    address = ipaddress.ip_address(own[0]).packed
+    info[mac_user.KIND], info[mac_user.STATE] = tcp, state
+    info[mac_user.FAMILY] = 1 if len(address) == 4 else 2
+    info[mac_user.OWN_ADDRESS : mac_user.OWN_ADDRESS + 16] = address.rjust(16, b"\0")
+    for at, port in ((mac_user.OWN_PORT, own[1]), (mac_user.OTHER_PORT, other_port)):
+        info[at : at + 2] = port.to_bytes(2, "big")
+    return bytes(info)
+
+
+def test_what_macos_says_of_a_connection(monkeypatch: pytest.MonkeyPatch) -> None:
+    read = mac_user.connection
+    assert read(socket_info(("127.0.0.1", 50_000), 8_080)) == ("127.0.0.1", 50_000, 8_080)
+    assert read(socket_info(("::1", 50_000), 8_080)) == ("::1", 50_000, 8_080)
+    assert read(socket_info(("127.0.0.1", 50_000), 8_080, tcp=1)) is None  # not TCP
+    assert read(socket_info(("127.0.0.1", 50_000), 8_080, state=1)) is None  # it listens
+    assert read(b"") is None
+    ours = [("127.0.0.1", 50_000, 8_080)]
+    monkeypatch.setattr(mac_user, "_connections", lambda: iter(ours))
+    assert mac_user.of_this_user(("127.0.0.1", 50_000), 8_080)
+    assert mac_user.of_this_user(("::ffff:127.0.0.1", 50_000), 8_080)
+    for caller, port in ((("127.0.0.1", 50_001), 8_080), (("127.0.0.1", 50_000), 8_081)):
+        assert not mac_user.of_this_user(caller, port)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows' users")
