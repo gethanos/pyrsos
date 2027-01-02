@@ -610,6 +610,78 @@ def test_the_list_of_apps_is_put_in_order(demo: Any) -> None:
     assert errors == []
 
 
+@pytest.mark.timeout(180)
+def test_a_newer_file_of_an_app_is_offered(demo: Any) -> None:
+    """The demo looks for nothing, so the answers of a gateway that does are put in its place."""
+    port, _ = demo
+    errors: list[str] = []
+    asked: list[tuple[str, Any]] = []
+    newer = {
+        "release": "1.1",
+        "author": "SV2ABC",
+        "licence": "MIT",
+        "server": "b.example.net",
+        "digest": "d" * 64,
+    }
+    now: dict[str, Any] = {"server": "apps.example.org", "looks": False, "newer": None}
+
+    def listed(route: Any) -> None:
+        if route.request.method != "GET":  # a file is added
+            answer = route.fetch()
+            route.fulfill(status=answer.status, json={**answer.json(), **now})
+            return
+        every = route.fetch().json()
+        route.fulfill(json=[*every[:-1], {**every[-1], **(now if len(every) > 5 else {})}])
+
+    def told(change: dict[str, Any]) -> Any:
+        def answer(route: Any) -> None:
+            what = route.request.url.rsplit("/", 1)[1]
+            asked.append((what, route.request.post_data_json))
+            now.update(change if what == "update" or route.request.post_data_json["looks"]
+                       else {"looks": False, "newer": None})  # fmt: skip
+            route.fulfill(json={"server": now["server"], "looks": now["looks"], "name": "Notes"})
+
+        return answer
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page()
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        sign_in(a, port)
+        a.route("**/api/v1/apps", listed)
+        a.route("**/api/v1/apps/*/looks", told({"looks": True, "newer": newer}))
+        a.route(
+            "**/api/v1/apps/*/update",
+            told({"release": "1.1", "looks": False, "newer": None, "server": "b.example.net"}),
+        )
+        add_app(a, app_file(NOTES, licence="AGPL-3.0-or-later"))
+        question, row = a.locator("#appquestion"), a.locator("#applist li", has_text="Notes")
+        question.get_by_text("apps.example.org").wait_for(timeout=10_000)
+        assert "your internet address" in question.inner_text() and a.is_hidden("#newerpill")
+        a.click("#appno")
+        assert asked == []
+        row.get_by_role("button", name="Check for updates").click()
+        a.click("#appyes")
+        row.get_by_text("Release 1.1 is available.").wait_for(timeout=10_000)
+        assert asked == [("looks", {"looks": True})]
+        a.click("#newerpill")
+        assert "Notes" in a.inner_text("#newerapps")
+        a.click("#statusclose")
+        # What else changes is said before it is replaced, and its new server is asked about.
+        row.get_by_role("button", name="Update").click()
+        for text in ("from release 1.0 to 1.1", "is now SV2ABC", "is now MIT", "b.example.net"):
+            assert text in question.inner_text()
+        a.click("#appyes")
+        question.get_by_text("Notes names a server for its newest file: b.example.net").wait_for(
+            timeout=10_000
+        )
+        assert asked[1:] == [("update", {"digest": "d" * 64})] and a.is_hidden("#newerpill")
+        a.click("#appno")
+        a.locator("#applist li", has_text="1.1 · QK1A").wait_for(timeout=10_000)
+        browser.close()
+    assert errors == []
+
+
 def until(frame: Any, true: str) -> None:
     """An app's box lets nothing be evaluated later, which the browser's own waiting needs."""
     for _ in range(100):

@@ -78,9 +78,10 @@ from pyrsos.gateway.levels import (
 )
 from pyrsos.gateway.logs import LOGGER
 from pyrsos.gateway.maps import Maps
-from pyrsos.gateway.moves import Moves
+from pyrsos.gateway.moves import Moves, is_narrow
 from pyrsos.gateway.network import Network
 from pyrsos.gateway.newer import Newer
+from pyrsos.gateway.newer_apps import NewerApps
 from pyrsos.gateway.radio.discovery import (
     Discovery,
     RadioCandidate,
@@ -194,6 +195,7 @@ class Gateway:
     calls: Calls | None = field(init=False, default=None)  # None without a modem
     beacons: Beacons | None = field(init=False, default=None)  # the same
     newer: Newer | None = None  # None: nothing to look for, as in the demo
+    newer_apps: NewerApps | None = None  # the same for the apps (decision 0181)
     apps: Apps | None = None  # None: this gateway has none (decision 0168)
     maps: Maps | None = None  # for the apps (decision 0179)
     clients: Clients = field(init=False)
@@ -284,11 +286,12 @@ class UseCardIn(BaseModel):
 
 
 class UseFrequencyIn(BaseModel):
-    """Without a frequency, the dial's."""
+    """Without a frequency, the dial's. Without ``narrow_only``, a frequency that is given has the
+    narrow signal on 30 m and the normal one elsewhere, and the dial's the normal one."""
 
     model_config = ConfigDict(extra="forbid")
     frequency_hz: int | None = Field(default=None, gt=0, strict=True)  # the radio may refuse
-    narrow_only: bool = Field(default=False, strict=True)
+    narrow_only: bool | None = Field(default=None, strict=True)
     end_sessions: bool = Field(default=False, strict=True)
 
 
@@ -719,11 +722,15 @@ def create_app(gw: Gateway) -> FastAPI:
         """Whether there is a newer Pyrsos, as far as is known; the look of the day takes
         place here, unless the operator has turned it off (decision 0149)."""
         await newer().look_if_due()
+        if gw.newer_apps is not None:
+            await gw.newer_apps.look_if_due()
         return newer().view()
 
     @app.post("/api/v1/newer")
     async def look_for_newer(c: Operator) -> dict[str, Any]:
         await newer().look()
+        if gw.newer_apps is not None:
+            await gw.newer_apps.look()
         return newer().view()
 
     @app.post("/api/v1/newer/daily")
@@ -936,7 +943,10 @@ def create_app(gw: Gateway) -> FastAPI:
             left = []  # the station stays where it is
         if left and not body.end_sessions:
             raise HTTPException(409, "session_active")
-        result = await gw.use_frequency(body.frequency_hz, body.narrow_only)
+        narrow = body.narrow_only
+        if narrow is None:
+            narrow = body.frequency_hz is not None and is_narrow(body.frequency_hz)
+        result = await gw.use_frequency(body.frequency_hz, narrow)
         if result != "ok":
             raise HTTPException(409, result)
         for key in left:
@@ -1274,7 +1284,9 @@ def create_app(gw: Gateway) -> FastAPI:
             response.status_code = 200  # the same submission again: its current state
         return _outbound(gw.store.outbox_entry(entry.id))
 
-    add_app_routes(app, lambda: gw.apps, User, Operator, lambda c: _rate_limit(gw, c))
+    add_app_routes(
+        app, lambda: gw.apps, lambda: gw.newer_apps, User, Operator, lambda c: _rate_limit(gw, c)
+    )
     add_map_routes(app, gw.maps, User, Operator)
 
     @app.websocket("/api/v1/events")

@@ -244,4 +244,10 @@ MIGRATIONS: dict[int, str] = {
     -- row once he has
     CREATE TABLE untested_system (only INTEGER PRIMARY KEY CHECK (only = 1))
     """,
+    25: """
+    -- Where the newest file of an app is, as the app says, and whether the operator lets the
+    -- gateway look there (decision 0181)
+    ALTER TABLE app ADD COLUMN address TEXT;
+    ALTER TABLE app ADD COLUMN looks INTEGER NOT NULL DEFAULT 0
+    """,
 }

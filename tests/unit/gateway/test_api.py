@@ -971,6 +971,11 @@ def test_the_operator_chooses_the_frequency_and_a_session_stays_behind(api: Api)
     r = api.http.post(url, headers=operator, json=body).json()
     assert r["works_on_hz"] == 10_129_500 and r["narrow_only"]
     assert asked[-1] == (10_129_500, True) and asked[0] == (None, False)
+    # One that the operator typed: any frequency, and on 30 m the narrow signal.
+    for hz, narrow in ((10_141_000, True), (13_560_000, False), (432_100_000, False)):
+        answers.append("ok")
+        r = api.http.post(url, headers=operator, json={"frequency_hz": hz}).json()
+        assert (r["works_on_hz"], r["narrow_only"]) == (hz, narrow) == asked[-1]
 
 
 def test_the_operator_brings_the_radio_back(api: Api) -> None:

@@ -59,7 +59,7 @@ frequency.
 10. **A file never replaces an app silently.** With the same identity it is offered as an update, which keeps the data. If the
     update has another version of the data format, it is refused while records wait that the app has not finished with: the new release might
     not understand them. The operator opens the app first, or discards them. With the same number and another identity a file is refused until
-    the first app is removed.
+    the first app is removed. *Added since in 0181: an app may name where its newest file is, and the gateway looks there if the operator allows it.*
 11. **Removing deletes the app's data.** If there are records that the app has not finished with, the page says how many and asks.
 
 ### Records
@@ -192,7 +192,7 @@ start. An operator who removes it does not get it again.
 
 ## Left for later
 
-Programs outside the browser, an app that calls by itself, an online list, updates over the internet, several versions of one app at
+Programs outside the browser, an app that calls by itself, an online list, updates over the internet *(since in 0181)*, several versions of one app at
 once. Pyrsos-IM stays as it is.
 
 ## Tested so far, outside the repository

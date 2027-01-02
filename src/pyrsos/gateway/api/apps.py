@@ -19,6 +19,7 @@ from pyrsos.gateway.appbox import boxed
 from pyrsos.gateway.appfile import NotAnApp, read_app
 from pyrsos.gateway.apps import ITEM_MAX, RECORD_MAX, SETTINGS_MAX, AppRefused, Apps
 from pyrsos.gateway.logs import LOGGER
+from pyrsos.gateway.newer_apps import NewerApps, digest_of, host_of
 from pyrsos.gateway.registered import is_registered
 from pyrsos.gateway.store import APP_BYTES, APP_RECORDS, SentRecord, StoredApp
 
@@ -36,6 +37,18 @@ log = logging.getLogger(LOGGER)
 class AppOnIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     on: bool = Field(strict=True)
+
+
+class AppLooksIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    looks: bool = Field(strict=True)
+
+
+class AppUpdateIn(BaseModel):
+    """``digest`` names the file that the operator was shown."""
+
+    model_config = ConfigDict(extra="forbid")
+    digest: str = Field(min_length=64, max_length=64)
 
 
 class AppRecordIn(BaseModel):
@@ -70,7 +83,28 @@ class AppSettingsIn(BaseModel):
     settings: str = Field(max_length=SETTINGS_MAX)
 
 
-def _app(a: StoredApp, apps: Apps) -> dict[str, Any]:
+def _newer(a: StoredApp, newer: NewerApps | None) -> dict[str, Any]:
+    """Where the gateway may look for newer files of ``a``, and what it found there. A gateway
+    that looks for nothing, as in the demo, names no server."""
+    if newer is None or a.ours or a.address is None:
+        return {"server": None, "looks": False, "newer": None}
+    file = newer.newer(a)
+    return {
+        "server": host_of(a.address),
+        "looks": a.looks,
+        "newer": None
+        if file is None
+        else {
+            "release": file.release,
+            "author": file.author,
+            "licence": file.licence,
+            "server": None if file.update is None else host_of(file.update),
+            "digest": digest_of(file),
+        },
+    }
+
+
+def _app(a: StoredApp, apps: Apps, newer: NewerApps | None) -> dict[str, Any]:
     goes_on = apps.goes_on_in_ms(a.id)
     transfer = apps.transfer(a.id)
     return {
@@ -93,6 +127,7 @@ def _app(a: StoredApp, apps: Apps) -> dict[str, Any]:
         if transfer is None
         else {"to": transfer.peer, "left_s": max(0, transfer.left_ms) // 1_000},
         "goes_on_in_s": None if goes_on is None else -(-goes_on // 1_000),  # it waits for time
+        **_newer(a, newer),
     }
 
 
@@ -110,6 +145,7 @@ def _sent(s: SentRecord) -> dict[str, Any]:
 def add_app_routes(
     app: FastAPI,
     apps: Callable[[], Apps | None],
+    newer: Callable[[], NewerApps | None],
     User: Any,
     Operator: Any,
     rate_limit: Callable[[Client], None],
@@ -136,7 +172,7 @@ def add_app_routes(
 
     @app.get(APP_FILES)
     async def all_apps(c: User) -> list[dict[str, Any]]:
-        return [_app(a, served()) for a in served().all()]
+        return [_app(a, served(), newer()) for a in served().all()]
 
     @app.post(APP_FILES, status_code=201)
     async def add(
@@ -153,14 +189,14 @@ def add_app_routes(
         if update:
             response.status_code = 200
         log.info("app %r, %s, added by %r", added.name, added.release, c.name)
-        return _app(added, known)
+        return _app(added, known, newer())
 
     @app.patch("/api/v1/apps/{number}")
     async def turn(number: Number, body: AppOnIn, c: Operator) -> dict[str, Any]:
         known = served()
         turned = known.turn(number, body.on)
         log.info("app %r turned %s by %r", turned.name, "on" if body.on else "off", c.name)
-        return _app(turned, known)
+        return _app(turned, known, newer())
 
     @app.delete("/api/v1/apps/{number}", status_code=204)
     async def remove(number: Number, c: Operator, with_records: bool = False) -> None:
@@ -175,7 +211,29 @@ def add_app_routes(
         known = served()
         allowed = known.allow_more(number)
         log.info("app %r allowed more time on the air by %r", allowed.name, c.name)
-        return _app(allowed, known)
+        return _app(allowed, known, newer())
+
+    def looking() -> NewerApps:
+        found = newer()
+        if found is None:
+            raise HTTPException(404, "this gateway looks for no newer apps")
+        return found
+
+    @app.put("/api/v1/apps/{number}/looks")
+    async def let_it_look(number: Number, body: AppLooksIn, c: Operator) -> dict[str, Any]:
+        """Whether the gateway may look for newer files at the address that the app names; it
+        does so at once (decision 0181)."""
+        known = served()
+        allowed = await looking().allow(number, body.looks)
+        log.info("newer files of the app %r: %s by %r", allowed.name, body.looks, c.name)
+        return _app(allowed, known, newer())
+
+    @app.post("/api/v1/apps/{number}/update")
+    async def update_app(number: Number, body: AppUpdateIn, c: Operator) -> dict[str, Any]:
+        known = served()
+        updated = looking().update(number, body.digest)
+        log.info("app %r, %s, updated by %r", updated.name, updated.release, c.name)
+        return _app(updated, known, newer())
 
     tickets: dict[str, tuple[int, int]] = {}  # the app, and until when
 

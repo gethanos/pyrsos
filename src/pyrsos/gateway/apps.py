@@ -198,7 +198,7 @@ class Apps:
         if other_format and same.on:
             self._stop(same, "app_updated")
             self._serve(updated)
-        self._tell("changed", {"app": same.id})
+        self.changed(same.id)
         return updated
 
     def turn(self, app: int, on: bool) -> StoredApp:
@@ -209,7 +209,7 @@ class Apps:
                 self._serve(found)
             else:
                 self._stop(found, "app_off")
-            self._tell("changed", {"app": app})
+            self.changed(app)
         return self.get(app)
 
     def remove(self, app: int, with_records: bool = False) -> None:
@@ -223,7 +223,7 @@ class Apps:
         self.store.app_remove(app)
         if found.on:
             self._stop(found, "app_off")
-        self._tell("changed", {"app": app})
+        self.changed(app)
 
     def _serve(self, app: StoredApp) -> None:
         def take(record: ReceivedRecord) -> Answer:
@@ -244,7 +244,7 @@ class Apps:
         found = self.get(app)
         self.airtime.allow_more(app)
         self._goes_on.pop(app, None)
-        self._tell("changed", {"app": app})
+        self.changed(app)
         self._soon()
         return found
 
@@ -268,7 +268,7 @@ class Apps:
             if transfer.rest and transfer.work_ms <= 0:
                 transfer.work_ms = WORK_MS
                 transfer.rests_until = self._now() + REST_MS
-            self._tell("changed", {"app": app})
+            self.changed(app)
             return
         self.airtime.add(app, ms)
         if not self.airtime.left_ms(app) and app not in self._spent and transfer is None:
@@ -276,7 +276,7 @@ class Apps:
             self._spent[app] = used_by
             self.runtime.hold(used_by, True)
             self._wake(app, 1)
-        self._tell("changed", {"app": app})
+        self.changed(app)
 
     def _needed(self, app: int, in_transfer: bool) -> int:
         """What the records of ``app`` under way still need, in its transfer or beside it."""
@@ -303,7 +303,7 @@ class Apps:
         need_ms += self._needed(app, False)
         if self.airtime.left_ms(app) >= need_ms:
             if self._goes_on.pop(app, None) is not None:
-                self._tell("changed", {"app": app})
+                self.changed(app)
             return True
         before = self._goes_on.get(app)
         at = self._wake(app, need_ms) if before is None or before <= self._now() else before
@@ -311,7 +311,7 @@ class Apps:
             return None
         if at != before:
             self._goes_on[app] = at
-            self._tell("changed", {"app": app})
+            self.changed(app)
         return False
 
     # ------------------------------------------------------------- a transfer
@@ -359,7 +359,7 @@ class Apps:
         if profile is not None:
             self.runtime.hold(profile, False)
         self._goes_on.pop(app, None)
-        self._tell("changed", {"app": app})
+        self.changed(app)
         self._soon()
         return ms
 
@@ -368,7 +368,7 @@ class Apps:
         self.get(app)
         if self._transfers.pop(app, None) is not None:
             self._goes_on.pop(app, None)
-            self._tell("changed", {"app": app})
+            self.changed(app)
             self._soon()
 
     def _goes(self, app: int, need_ms: int) -> bool | None:
@@ -385,12 +385,12 @@ class Apps:
         if rests_ms > 0:
             if self._goes_on.get(app) != transfer.rests_until:
                 self._goes_on[app] = transfer.rests_until
-                self._tell("changed", {"app": app})
+                self.changed(app)
                 scheduler = self.runtime.scheduler
                 scheduler.schedule(scheduler.now_ms + rests_ms, self._pump)
             return False
         if self._goes_on.pop(app, None) is not None:
-            self._tell("changed", {"app": app})
+            self.changed(app)
         return True
 
     def _now(self) -> int:
@@ -617,6 +617,10 @@ class Apps:
             self.store.app_sent_move(sent.id, state, reason)
         except StoreFailed as e:  # it is told all the same, and a restart settles the store
             log.error("what became of an app's record is not kept: %s", e)
+
+    def changed(self, app: int) -> None:
+        """Every page that shows the apps hears that this one is not as it was."""
+        self._tell("changed", {"app": app})
 
     def _tell(self, kind: str, data: dict[str, Any]) -> None:
         for listener in self.listeners:

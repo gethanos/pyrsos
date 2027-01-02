@@ -23,6 +23,7 @@ const APP_REFUSED = {
   not_registered: t("This version of Pyrsos knows no registered app with this number. If the app is registered, get the newest version."),
   records_waiting: t("The app has new messages that this release may not understand. Open the app first, or discard them."),
   no_such_app: t("The app is not here any more."),
+  nothing_newer: t("Its server has another file now. Look at it again."),
 };
 const NOT_SENT = {
   status_1: t("The other station does not have this app, or it is off."),
@@ -87,6 +88,7 @@ async function loadApps() {
   renderStationBar();
   if ($("areas").hidden && !$("apps").hidden) showArea("im");
   $("appadding").hidden = !operator;
+  renderPill();
   if (!apps.list) return;
   $("noapps").hidden = apps.list.length > 0;
   if (!apps.moving) renderList(operator); // a row that is being dragged stays
@@ -249,7 +251,9 @@ function appRow(a, operator) {
   if (a.records) text.append(span(newsText(a.records, a.nearly_full), "what wait"));
   const waits = waitsForAir(a);
   if (waits) text.append(span(waits, "what wait"));
+  if (operator && a.newer) text.append(span(newerText(a), "what wait"));
   const parts = [text];
+  if (operator && a.newer) parts.push(button(t("Update"), () => askUpdate(a)));
   if (operator && waits && !a.transfer) parts.push(button(t("Allow more"), () => allowMore(a)));
   if (operator) {
     const label = document.createElement("label");
@@ -268,6 +272,9 @@ function appRow(a, operator) {
       t("Discard the new messages of {name}, unread?", { name: appName(a) }), t("Discard"),
       () => changeApp("DELETE", a, "/records"))));
   }
+  if (operator && a.server) {
+    parts.push(button(a.looks ? t("Stop checking") : t("Check for updates"), () => (a.looks ? letLook(a, false) : askLook(a))));
+  }
   if (operator && !a.ours) {
     const question = a.records
       ? t("Remove {name} and all its data? It has {n} new {n|message|messages}.", { name: appName(a), n: a.records })
@@ -276,6 +283,33 @@ function appRow(a, operator) {
       () => changeApp("DELETE", a, "?with_records=" + (a.records > 0)))));
   }
   return listRow(parts, a.identity, appName(a));
+}
+
+// --- newer files of an app, from the server that it names (decision 0181)
+
+const newerText = (a) => (a.newer.release === a.release
+  ? t("There is another file of release {release}.", { release: a.newer.release })
+  : t("Release {release} is available.", { release: a.newer.release }));
+
+function askLook(a) {
+  askFirst(t("{name} names a server for its newest file: {server}. Look there for updates? The server then sees your internet address. Nothing is replaced without you.", { name: appName(a), server: a.server }),
+    t("Check for updates"), () => letLook(a, true));
+}
+
+const letLook = (a, looks) => changeApp("PUT", a, "/looks", { looks });
+
+// What changes beside the release is said too: a file from somebody else would show there.
+function askUpdate(a) {
+  const { release, author, licence, server, digest } = a.newer;
+  askFirst([
+    t("Update {name} from release {old} to {release}? Its data stays.", { name: appName(a), old: a.release, release }),
+    author !== a.author && t("Its author was {old} and is now {author}.", { old: a.author, author }),
+    licence !== a.licence && t("Its licence was {old} and is now {licence}.", { old: a.licence, licence }),
+    server && server !== a.server && t("It names another server from now on: {server}.", { server }),
+  ].filter(Boolean).join(" "), t("Update"), async () => {
+    const result = await changeApp("POST", a, "/update", { digest });
+    if (result && result.status === 200 && result.data.server && !result.data.looks) askLook(result.data);
+  });
 }
 
 // An app has 5 minutes on the air in any 60; the gateway counts.
@@ -351,8 +385,10 @@ function sayApp(result) {
 }
 
 async function changeApp(method, a, path, body) {
-  sayApp(await api(method, "/api/v1/apps/" + a.id + path, body).catch(() => null));
+  const result = await api(method, "/api/v1/apps/" + a.id + path, body).catch(() => null);
+  sayApp(result);
   await loadApps();
+  return result;
 }
 
 async function addApp(file, update) {
@@ -370,6 +406,7 @@ async function addApp(file, update) {
     sayApp(result);
   }
   await loadApps();
+  if (result && result.status < 300 && result.data.server && !result.data.looks) askLook(result.data);
 }
 
 // ------------------------------------------------------------- the open app

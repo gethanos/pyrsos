@@ -356,7 +356,7 @@ class NoBrowser:
 def test_the_operator_sees_the_pause_and_chooses_the_frequency(demo) -> None:  # type: ignore[no-untyped-def]
     # Decision 0119, with the answers of a gateway on a real radio in place of the demo's.
     port, _ = demo
-    radio = {"kind": "rigctld", "dial_hz": 5_351_500, "works_on_hz": 14_100_000, "paused": True}
+    radio = {"kind": "rigctld", "dial_hz": 5_351_500, "works_on_hz": 14_113_000, "paused": True}
     posted: list[Any] = []
 
     def changed(route: Any) -> None:
@@ -379,8 +379,8 @@ def test_the_operator_sees_the_pause_and_chooses_the_frequency(demo) -> None:  #
         if len(backs) == 1:
             route.fulfill(status=409, json={"detail": "frequency_refused"})
             return
-        radio.update(dial_hz=14_100_000, paused=False)
-        route.fulfill(json={"dial_hz": 14_100_000, "mode": "PKTUSB", "paused": False})
+        radio.update(dial_hz=14_113_000, paused=False)
+        route.fulfill(json={"dial_hz": 14_113_000, "mode": "PKTUSB", "paused": False})
 
     with sync_api.sync_playwright() as p:
         browser = launch(p)
@@ -393,11 +393,11 @@ def test_the_operator_sees_the_pause_and_chooses_the_frequency(demo) -> None:  #
         a.route("**/api/v1/radio/back", back)
         sign_in(a, port)
         assert a.inner_text("#transmit") == "Paused"
-        assert "the dial is at 5351.5 kHz. Set it back to 14100.0 kHz" in a.inner_text(
+        assert "the dial is at 5351.5 kHz. Set it back to 14113.0 kHz" in a.inner_text(
             "#bandresult"
         )
         assert a.is_hidden("#endbutton")
-        a.locator("#backbutton", has_text="Back to 14100.0 kHz").click()
+        a.locator("#backbutton", has_text="Back to 14113.0 kHz").click()
         a.locator("#bandresult", has_text="did not go to that frequency").wait_for(timeout=10_000)
         a.locator("#backbutton").click()
         a.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
@@ -411,7 +411,8 @@ def test_the_operator_sees_the_pause_and_chooses_the_frequency(demo) -> None:  #
         assert "A session is open here" in a.inner_text("#bandresult")
         a.click("#endbutton")
         a.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
-        a.locator("#band option", has_text="Other: 5351.5 kHz").wait_for(state="attached")
+        a.locator("#band option:checked", has_text="Custom:").wait_for(state="attached")
+        assert a.input_value("#customkhz") == "5351.5"
         assert a.is_hidden("#usebutton") and a.is_hidden("#endbutton")
         a.click("#statusbutton")
         a.locator("#status[open]").wait_for(timeout=10_000)
@@ -420,6 +421,81 @@ def test_the_operator_sees_the_pause_and_chooses_the_frequency(demo) -> None:  #
         assert a.is_hidden("#recoverbutton")  # no fault
         assert posted == [{"end_sessions": False}, {"end_sessions": True}] and not errors
         browser.close()
+
+
+def test_the_operator_works_on_a_frequency_of_his_own(demo) -> None:  # type: ignore[no-untyped-def]
+    # Typed, or as it is on the radio; and nobody sends him back to a band (decision 0119).
+    port, _ = demo
+    radio: dict[str, Any] = {"kind": "rigctld", "dial_hz": 14_113_000, "works_on_hz": 14_113_000}
+    radio.update(paused=False, mode="PKTUSB", works_in="PKTUSB", mode_fits=True)
+    posted: list[Any] = []
+
+    def changed(route: Any) -> None:
+        answer = route.fetch()
+        real = {"radio": "rigctld"} if route.request.url.endswith("/status") else radio
+        route.fulfill(json={**answer.json(), "paused": radio["paused"], **real})
+
+    def use(route: Any) -> None:
+        posted.append(route.request.post_data_json.get("frequency_hz"))
+        if posted[-1] == 999_000_000:
+            route.fulfill(status=409, json={"detail": "frequency_refused"})
+            return
+        hz = posted[-1] or radio["dial_hz"]
+        radio.update(dial_hz=hz, works_on_hz=hz, paused=False)
+        route.fulfill(json={"works_on_hz": hz, "sessions_ended": 0})
+
+    def turn(page: Any, hz: int) -> None:
+        radio.update(dial_hz=hz, paused=hz != radio["works_on_hz"])
+        page.evaluate("reloadAll()")
+
+    with sync_api.sync_playwright() as p:
+        browser = launch(p)
+        a = browser.new_page(viewport={"width": 400, "height": 800})
+        errors: list[str] = []
+        a.on("pageerror", lambda e: errors.append(str(e)))
+        for path in ("status", "radio"):
+            a.route(f"**/api/v1/{path}", changed)
+        a.route("**/api/v1/radio/use-frequency", use)
+        sign_in(a, port)
+        a.locator("#band option:checked", has_text="20 m").wait_for(state="attached")
+        assert a.is_hidden("#customform")
+        a.select_option("#band", "custom")
+        a.locator("#customform").wait_for(timeout=10_000)
+        assert posted == [] and a.input_value("#customkhz") == "14113"
+        # The dial is read while nothing is typed, and no way back is offered.
+        turn(a, 5_351_500)
+        a.locator("#bandresult", has_text="the dial is at 5351.5 kHz.").wait_for(timeout=10_000)
+        assert a.input_value("#customkhz") == "5351.5" and a.is_hidden("#backbutton")
+        assert "Set it back" not in a.inner_text("#bandresult")
+        a.click("#usebutton")
+        a.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
+        assert posted == [None] and a.input_value("#band") == "custom"
+        a.locator("#usebutton").wait_for(state="hidden", timeout=10_000)
+        assert a.is_visible("#customform") and a.is_hidden("#backbutton")
+        turn(a, 5_360_000)
+        a.locator("#bandresult", has_text="the dial is at 5360.0 kHz.").wait_for(timeout=10_000)
+        assert a.is_hidden("#backbutton") and a.is_visible("#usebutton")
+        # What he types stays his until it is set, also outside the bands.
+        a.fill("#customkhz", "999000")
+        turn(a, 5_351_500)
+        a.locator("#usebutton").wait_for(state="hidden", timeout=10_000)
+        assert a.input_value("#customkhz") == "999000"
+        a.click("#customset")
+        a.locator("#bandresult", has_text="did not go to that frequency").wait_for(timeout=10_000)
+        assert a.input_value("#customkhz") == "999000"
+        a.fill("#customkhz", "13560.5")
+        a.press("#customkhz", "Enter")
+        a.wait_for_function("document.getElementById('customkhz').value === '13560.5'")
+        a.locator("#transmit", has_text="Transmit ready").wait_for(timeout=10_000)
+        assert posted == [None, 999_000_000, 13_560_500]
+        # A band again: then the way back is offered as before.
+        a.select_option("#band", "40 m")
+        a.locator("#customform").wait_for(state="hidden", timeout=10_000)
+        turn(a, 7_000_000)
+        a.locator("#backbutton", has_text="Back to").wait_for(timeout=10_000)
+        assert a.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        browser.close()
+    assert errors == []
 
 
 def test_the_operator_pauses_and_the_page_waits_for_the_burst(demo) -> None:  # type: ignore[no-untyped-def]

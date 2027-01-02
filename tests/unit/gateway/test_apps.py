@@ -443,6 +443,8 @@ ENDPOINTS = [
     ("POST", "", "operator"),
     ("PATCH", "/1", "operator"),
     ("POST", "/1/more", "operator"),
+    ("PUT", "/1/looks", "operator"),
+    ("POST", "/1/update", "operator"),
     ("DELETE", "/1", "operator"),
     ("GET", "/1/records", "user"),
     ("DELETE", "/1/records", "operator"),
@@ -503,6 +505,9 @@ def test_an_apps_life_over_the_endpoints(api: Api) -> None:
         "nearly_full": False,
         "air_left_s": 300,
         "goes_on_in_s": None,
+        "server": None,
+        "looks": False,
+        "newer": None,
     }
     again = api.ask("POST", "", content=page())
     assert (again.status_code, again.json()["detail"]) == (409, "is_an_update")
@@ -621,7 +626,7 @@ def test_the_store_of_an_earlier_release_gets_the_tables(tmp_path: Path) -> None
     db.commit()
     db.close()
     with Store(path) as store:
-        assert store.apps() == [] == store.app_air() and store.version == 24
+        assert store.apps() == [] == store.app_air() and store.version == 25
 
 
 # -------------------------------------------------------------------- the box

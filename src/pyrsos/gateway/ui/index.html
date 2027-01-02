@@ -35,6 +35,11 @@
   <div class="band" id="bandbar" hidden>
     <label for="band">Band</label>
     <select id="band"></select>
+    <form class="inline" id="customform" hidden>
+      <input id="customkhz" type="number" min="0.001" step="any" aria-label="Frequency, in kHz" placeholder="kHz" required>
+      <span class="small">kHz</span>
+      <button class="btn ghost small" id="customset" type="submit">Go</button>
+    </form>
     <button class="btn ghost small" id="tunebutton" type="button" hidden>Tune</button>
     <button class="btn ghost small" id="endbutton" type="button" hidden>End the session and change</button>
     <span class="small" id="bandresult" role="status"></span>
@@ -327,6 +332,7 @@
       <span class="small" id="newertext" role="status"></span>
       <a class="small" id="newernotes" target="_blank" rel="noreferrer" hidden>What is new</a>
     </p>
+    <p class="small" id="newerapps" role="status" hidden></p>
     <div id="newerupdate" hidden>
       <div id="newerline">
         <p class="small">To update, stop the gateway and run in its terminal:</p>
@@ -501,7 +507,7 @@
       <h4>The order of the list</h4>
       <p>Drag an app by the dots at its end to where you want it. This browser remembers the order.</p>
       <h4>Adding an app</h4>
-      <p>An app is one file. Press <i>Add an app from a file</i> and choose it, then turn it on. A newer file of the same app replaces the older one and keeps its data. Add only files from people you trust. Apps to try are at <b>pyrsos.sv1teu.me/apps</b>, on the internet.</p>
+      <p>An app is one file. Press <i>Add an app from a file</i> and choose it, then turn it on. A newer file of the same app replaces the older one and keeps its data. Some apps name a server where their newest file is: if you allow it, Pyrsos looks there, and you decide whether to update. Add only files from people you trust. Apps to try are at <b>pyrsos.sv1teu.me/apps</b>, on the internet.</p>
       <h4>When it is closed</h4>
       <p>What arrives for it is kept, and its row says how many new messages wait. It works on them when you open it. An app that is off receives nothing.</p>
       <h4>When it asks you</h4>
@@ -515,7 +521,7 @@
     </section>
     <section id="help-band" class="radio" hidden>
       <h3>Band and tuning</h3>
-      <p>Each band has a calling frequency where Pyrsos-IM stations meet. Choosing one sets the radio's dial and its mode for data. To work elsewhere, turn the dial there and press <i>Use the dial's frequency</i>. If the dial is moved, the station pauses, and so does an open session. <i>Back to</i> the frequency sets the radio again.</p>
+      <p>Each band has a calling frequency where Pyrsos-IM stations meet. Choosing one sets the radio's dial and its mode for data. To work on any other frequency, choose <i>Custom:</i> and type it, or turn the dial there and press <i>Use the dial's frequency</i>. Whether you may transmit there is for you to know. If the dial is moved, the station pauses, and so does an open session. <i>Back to</i> the frequency sets the radio again.</p>
       <h4>Tune</h4>
       <p><i>Tune</i>, for a radio whose antenna tuner Pyrsos can start, tunes on this frequency. The radio transmits a carrier for some seconds, with its own tuning power. A session waits and goes on after it. Pyrsos never tunes by itself.</p>
       <h4>QSY</h4>

@@ -18,6 +18,7 @@ same one.
 2. **The rest of 0149 holds:** the look takes place while an operator has the page open, it says nothing about the station, no answer is no
    fault, and nothing is installed.
 3. **It is the only thing that the gateway asks of the internet by itself.** Everything else works as before without it.
+   *Added since in 0181: and newer files of the apps for which the operator allowed it, at the same time.*
 
 ## Limits
 

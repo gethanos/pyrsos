@@ -66,6 +66,7 @@ from pyrsos.gateway.logs import build_info, setup_logging
 from pyrsos.gateway.maps import Maps
 from pyrsos.gateway.network import LocalOnly, Network
 from pyrsos.gateway.newer import Newer
+from pyrsos.gateway.newer_apps import NewerApps
 from pyrsos.gateway.radio.discovery import Discovery, discover
 from pyrsos.gateway.radio.hamlib import Hamlib
 from pyrsos.gateway.radio.profiles import load_profiles
@@ -361,6 +362,7 @@ def _assembled(
         network=Network(started.config.api, started.store),
         own_callsign=started.callsign,
         newer=Newer(version, started.store, clock.monotonic_ms),
+        newer_apps=None if apps is None else NewerApps(apps, clock.monotonic_ms),
     )
 
     def told(what: str, data: dict[str, Any]) -> None:
