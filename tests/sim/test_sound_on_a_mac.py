@@ -150,9 +150,10 @@ def test_two_gateways_exchange_messages_on_a_mac(
     """Whole gateways, with Hamlib's rigctld and emulated radios on pseudo-terminals."""
     monkeypatch.setattr(station_setup, "UNTESTED", False)  # its question has tests of its own
     mixer = MacMixer(card, card)
-    before = mixer.transmit() or 100, mixer.receive() or 100
+    before = mixer.transmit(), mixer.receive()
     try:
         exchange_messages(tmp_path, lambda name, end: f"coreaudio:{card}")
     finally:
-        mixer.set_transmit(before[0])
-        mixer.set_receive(before[1])
+        for put_back, percent in zip((mixer.set_transmit, mixer.set_receive), before, strict=True):
+            if percent is not None:  # the card has such a volume
+                put_back(percent)
