@@ -357,6 +357,26 @@ def test_both_directions_of_one_card(lib: Any) -> None:
     assert it.now("oink") == -1
 
 
+def test_the_card_is_given_back_with_the_last_stream_that_plays(lib: Any) -> None:
+    """A stream whose thread hung closes late, when the card was opened again already."""
+    it = Mac()
+    late, now = (MacStream(UID, "playback", "Card", it.on, lib) for _ in range(2))
+    late.close()
+    late.close()
+    assert it.now("oink") == os.getpid()
+    now.close()
+    assert it.now("oink") == -1
+
+
+def test_a_card_that_cannot_be_taken_alone_is_refused_with_the_reason(lib: Any) -> None:
+    it = Mac()
+    del it.values[CARD, "oink", ANY, 0]
+    with pytest.raises(UnusableDevice, match="Card cannot be used .* other programs' sound"):
+        MacStream(UID, "playback", "Card", it.on, lib)
+    MacStream(UID, "capture", "Card", it.on, lib).close()
+    assert not it.procs
+
+
 def test_a_card_in_use_is_said_and_left_as_it_is(lib: Any) -> None:
     for direction in ("playback", "capture"):
         it = Mac()

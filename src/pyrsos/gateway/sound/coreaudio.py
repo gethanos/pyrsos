@@ -20,8 +20,9 @@ import ctypes
 import os
 import platform
 import sys
+import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cache
@@ -148,6 +149,8 @@ class CoreAudio:
         text.CFStringGetCString.argtypes = [pointer, pointer, ctypes.c_long, U32]
         text.CFRelease.restype, text.CFRelease.argtypes = None, [pointer]
         self.audio, self._text = audio, text
+        self._taken: Counter[int] = Counter()  # the streams that hold each card for the gateway
+        self._taking = threading.Lock()
         self.microphone = microphone  # whether macOS lets this program hear
         self.ticks = float(audio.AudioGetHostClockFrequency())  # of its clock, in a second
         # CoreAudio hears of cards that come and go on the run loop of the main thread, which
@@ -249,6 +252,22 @@ class CoreAudio:
         """The process that has the card for itself, unless it is this one."""
         who: int = self.get(device, "oink", Pid) if self.has(device, "oink") else _NOBODY
         return None if who in (_NOBODY, os.getpid()) else who
+
+    def take(self, device: int) -> None:
+        """The card for the gateway alone, until every stream that took it gave it back."""
+        with self._taking:
+            # Setting it again would give the card back: it only changes between nobody and us.
+            if self.get(device, "oink", Pid) == _NOBODY:
+                self.set(device, "oink", Pid(os.getpid()))
+            if self.get(device, "oink", Pid) != os.getpid():
+                raise CoreAudioError("hog mode", _HELD)
+            self._taken[device] += 1
+
+    def give_back(self, device: int) -> None:
+        with self._taking, contextlib.suppress(CoreAudioError):  # the card is gone
+            self._taken[device] -= 1
+            if not self._taken[device] and self.get(device, "oink", Pid) == os.getpid():
+                self.set(device, "oink", Pid(_NOBODY))
 
 
 def _microphone() -> int:
@@ -358,7 +377,7 @@ class MacStream:
         lib = lib or library(library_path())
         self._scope = SCOPES[direction]
         self._device = self._on.device(uid, self.name)
-        self._alone = False  # this stream took the card for the gateway
+        self._alone = False  # this stream plays, and took the card for the gateway
         self._proc = ctypes.c_void_p()
         self._ring: Ring | None = None
         self._looked = 0.0
@@ -389,11 +408,13 @@ class MacStream:
             self._asking = answer == _NOT_ASKED
         if on.holder(device) is not None:
             raise CoreAudioError("hog mode", _HELD)
-        if self.direction == "playback" and on.get(device, "oink", Pid) == _NOBODY:
-            # It changes from nobody to this process, and would change back if it were set again.
-            on.set(device, "oink", Pid(os.getpid()))
-            if on.get(device, "oink", Pid) != os.getpid():
-                raise CoreAudioError("hog mode", _HELD)
+        if self.direction == "playback":
+            if not on.has(device, "oink"):
+                raise UnusableDevice(
+                    f"{self.name} cannot be used for playback: macOS cannot keep it for one"
+                    " program, so that other programs' sound could go on the air"
+                )
+            on.take(device)
             self._alone = True
 
     def _rate(self) -> int:
@@ -528,9 +549,7 @@ class MacStream:
             self._proc = ctypes.c_void_p()
         if self._alone:
             self._alone = False
-            with contextlib.suppress(CoreAudioError):
-                if on.get(device, "oink", Pid) == os.getpid():
-                    on.set(device, "oink", Pid(_NOBODY))
+            on.give_back(device)
 
 
 __all__ = [

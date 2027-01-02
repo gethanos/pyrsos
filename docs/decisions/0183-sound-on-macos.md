@@ -20,8 +20,9 @@ own sound card, opened by the gateway itself (0119), and its levels are the card
    waits. The gateway fills and empties the ring; every other call to CoreAudio is made from Python. The library is in the package and is
    rebuilt and compared in CI like the modem's.
 3. **What plays is taken for the gateway alone,** which CoreAudio calls hog mode. A notification of macOS or another program's sound does not
-   go on the air through it. If another program has the card that way, the gateway refuses it and names the program. What captures is not taken:
-   another program may listen too.
+   go on the air through it. If another program has the card that way, the gateway refuses it and names the program. It refuses a card
+   that macOS cannot keep for one program. The card is given back when the last stream that plays through it closes. What captures is not
+   taken: another program may listen too.
 4. **The device of 0119 stays as it is.** CoreAudio is a third stream under it. The card is set to 48 kHz or, where it has not that,
    44.1 kHz. The modem's one channel goes to the first two of the card, and the card's first channel is what it hears.
 5. **Where a burst is comes from the times that macOS gives** with each piece of sound, with the delay that the card's driver states.
