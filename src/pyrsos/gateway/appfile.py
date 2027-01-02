@@ -8,7 +8,8 @@ of JSON:
     </script>
 
 ``profile`` is the number of its application profile, ``version`` that of its data format, and
-``identity`` its 8 bytes in hexadecimal. What else the block holds is for later and is ignored.
+``identity`` its 8 bytes in hexadecimal. ``update`` may name the https address where the newest
+file of the app is (decision 0181). What else the block holds is for later and is ignored.
 Nothing of the page runs here.
 """
 
@@ -27,6 +28,7 @@ BLOCK_ID = "pyrsos-app"
 NAME_MAX = 60  # characters of each text
 FOR_APPS = range(0x0100, 0x10000)  # spec 5.8: registered, and from here experimental
 EXPERIMENTAL = range(0x8000, 0x10000)
+UPDATE_MAX = 200  # characters of the address where its newest file is
 
 
 class NotAnApp(ValueError):
@@ -42,6 +44,7 @@ class AppFile:
     profile: ProfileRef
     identity: bytes
     page: str
+    update: str | None = None  # the address of its newest file
 
 
 class _Blocks(HTMLParser):
@@ -78,6 +81,26 @@ def _text(block: dict[str, Any], key: str) -> str:
     # What is shown to an operator holds no line ends and nothing that turns text around.
     if len(value) > NAME_MAX or not value.isprintable():
         raise NotAnApp(f"{key!r} is longer than {NAME_MAX} characters or not plain text")
+    return value
+
+
+def is_address(text: str) -> bool:
+    """Whether ``text`` is an https address on a host with a name: no port, no user and no
+    number of a computer, which an operator could not tell from any other."""
+    return (
+        re.fullmatch(r"https://([a-z0-9-]+\.)+[a-z][a-z0-9-]+(/[!\"$-~]*)?", text, re.I) is not None
+    )
+
+
+def _update(block: dict[str, Any]) -> str | None:
+    value = block.get("update")
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) > UPDATE_MAX or not is_address(value):
+        raise NotAnApp(
+            f"'update' is not an address such as \"https://example.org/app.html\" of at most"
+            f" {UPDATE_MAX} characters"
+        )
     return value
 
 
@@ -122,4 +145,5 @@ def read_app(data: bytes) -> AppFile:
         ProfileRef(int(number, 16), version),
         bytes.fromhex(identity),
         page,
+        _update(block),
     )

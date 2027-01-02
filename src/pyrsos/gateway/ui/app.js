@@ -475,7 +475,9 @@ function showHelp() {
 
 function renderNewer(newer) {
   $("newer").hidden = false;
-  $("newerpill").hidden = $("newerupdate").hidden = $("newernotes").hidden = !newer.newer;
+  $("newerupdate").hidden = $("newernotes").hidden = !newer.newer;
+  state.newer = !!newer.newer;
+  renderPill();
   $("newerdaily").checked = newer.daily;
   $("newertext").textContent = !newer.answered ? t("It could not check. Is this computer on the internet?")
     : newer.newer ? t("Version {version} is available.", { version: newer.latest })
@@ -484,6 +486,14 @@ function renderNewer(newer) {
   $("newerinstaller").hidden = !!newer.update;
   $("newercommand").textContent = newer.update;
   if (newer.notes) $("newernotes").href = newer.notes;
+}
+
+// For a newer Pyrsos, and for newer files of apps.
+function renderPill() {
+  const newer = (apps.list || []).filter((a) => a.newer);
+  $("newerpill").hidden = state.role !== "operator" || (!state.newer && !newer.length);
+  $("newerapps").hidden = !newer.length;
+  $("newerapps").textContent = t("Newer files of your apps: {names}. Update them in the Apps area.", { names: newer.map(appName).join(", ") });
 }
 
 // In whatever area.
@@ -495,7 +505,11 @@ function signedIn() {
 async function loadNewer() {
   const result = state.role !== "operator" ? null : await api("GET", "/api/v1/newer").catch(() => null);
   if (result && result.status === 200) renderNewer(result.data);
-  else $("newer").hidden = $("newerpill").hidden = true;
+  else {
+    $("newer").hidden = true;
+    state.newer = false;
+    renderPill();
+  }
 }
 
 async function askNewer(path, body) {

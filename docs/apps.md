@@ -83,6 +83,7 @@ It is a `script` element of type `application/json` with the id `pyrsos-app`.
 | `profile` | The app's number on the air. Pick one at random from `"0x8000"` to `"0xFFFF"`, which is experimental. A registered number is for the app it was given to ([below](#a-registered-number)) |
 | `version` | Of the format of your data, 1 to 255. Raise it when an older release would not understand what a new one sends |
 | `identity` | 8 bytes, 16 hexadecimal digits, chosen at random **once**. Every later release keeps it |
+| `update` | Optional: the https address where the newest file of the app always is, such as `"https://example.org/hello.html"` ([below](#give-it-to-others)) |
 
 Two apps that happen to have the same number are told apart by the identity. The version has to be the same at both stations, the release need
 not. This gives you an identity:
@@ -243,6 +244,10 @@ the language of the page. The example has the colours, and its texts in all of t
 
 Give the file to whoever wants it: there is no store, and the operator decides what he adds to his gateway. Amateur radio traffic is
 in the clear, so say in the app what it sends. A new release of the app has the same `identity`; the gateway then offers it as an update and keeps the data.
+
+With `update` in the block the gateway can look for the new release itself. It asks the operator first, for each app, and then looks there once a day. Put every release at the same address, with
+a new `release`: any file that is not the one he has is offered to him, with both releases, and he decides. The address is https, on a host with a name, without a port. If a release names another
+address, the operator is asked again. Gateways of release 0.6.0 and older ignore `update`.
 
 Show what you built in [Show and tell](https://github.com/gethanos/pyrsos/discussions/categories/show-and-tell), if you like: what the app does, where to get it,
 and its number and identity, so that others see which numbers are in use. An app works without it, and nobody approves it.

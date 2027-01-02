@@ -60,6 +60,8 @@ class StoredApp(NamedTuple):
     records: int  # that it is not finished with
     records_bytes: int
     ours: bool = False  # it came with the gateway (decision 0172)
+    address: str | None = None  # of its newest file, as it says (decision 0181)
+    looks: bool = False  # the operator lets the gateway look there
 
 
 class AppRecord(NamedTuple):
@@ -644,12 +646,27 @@ class Store:
         """In the order they were added."""
         rows = self.db.execute(
             "SELECT app.id, profile, version, identity, name, release, author, licence, running,"
-            " count(r.id), coalesce(sum(length(r.data)), 0), ours"
+            " count(r.id), coalesce(sum(length(r.data)), 0), ours,"
+            " address, looks"
             " FROM app LEFT JOIN app_record r ON r.app = app.id GROUP BY app.id ORDER BY app.id"
         )
         return [
-            StoredApp(i, ProfileRef(p, v), ident, a, b, c, d, bool(on), n, size, bool(ours))
-            for i, p, v, ident, a, b, c, d, on, n, size, ours in rows
+            StoredApp(
+                i,
+                ProfileRef(p, v),
+                ident,
+                a,
+                b,
+                c,
+                d,
+                bool(on),
+                n,
+                size,
+                bool(ours),
+                at,
+                bool(look),
+            )
+            for i, p, v, ident, a, b, c, d, on, n, size, ours, at, look in rows
         ]
 
     @_serialized
@@ -661,21 +678,40 @@ class Store:
     def app_add(self, file: AppFile) -> int:
         """A new app, which is off. Its number and its identity must be free."""
         cur = self.db.execute(
-            "INSERT INTO app (profile, version, identity, name, release, author, licence, page)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (file.profile.profile_id, file.profile.version, file.identity, *_texts(file)),
+            "INSERT INTO app (profile, version, identity, name, release, author, licence, page,"
+            " address) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                file.profile.profile_id,
+                file.profile.version,
+                file.identity,
+                *_texts(file),
+                file.update,
+            ),
         )
         assert cur.lastrowid is not None
         return cur.lastrowid
 
     @_serialized
     def app_update(self, app: int, file: AppFile) -> None:
-        """Another release of ``app``; its data stays."""
+        """Another release of ``app``; its data stays. If it names another address, the operator
+        has not allowed that one."""
         self.db.execute(
             "UPDATE app SET profile = ?, version = ?, name = ?, release = ?, author = ?,"
-            " licence = ?, page = ? WHERE id = ?",
-            (file.profile.profile_id, file.profile.version, *_texts(file), app),
+            " licence = ?, page = ?, looks = looks AND address IS ?, address = ? WHERE id = ?",
+            (
+                file.profile.profile_id,
+                file.profile.version,
+                *_texts(file),
+                file.update,
+                file.update,
+                app,
+            ),
         )
+
+    @_serialized
+    def app_looks(self, app: int, looks: bool) -> None:
+        """Whether the gateway may look for newer files of ``app`` at its address."""
+        self.db.execute("UPDATE app SET looks = ? WHERE id = ?", (int(looks), app))
 
     @_serialized
     def app_ours(self, app: int, ours: bool) -> None:
