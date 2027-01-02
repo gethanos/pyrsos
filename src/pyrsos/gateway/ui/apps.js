@@ -448,7 +448,7 @@ async function mapNow() {
   return maps && maps.status === 200 && maps.data.zoom ? maps.data : null;
 }
 
-// Said when a map has come or gone, so that an open app shows it at once.
+// Said when the maps have changed, so that an open app shows it at once.
 async function appMap() {
   const open = apps.open;
   if (open && open.started) tellApp(open, { tell: "map", map: await mapNow() });

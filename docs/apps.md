@@ -130,7 +130,7 @@ file **from** the computer you need nothing from the gateway: `<input type="file
 | `progress` | `key` of a record that is sent in several parts; `held`, how many of its `parts` the other station has |
 | `stations` | `stations` with a session now |
 | `heard` | `heard`: for each station heard lately, the last first, `callsign`; `locator`, if its beacon said one, or `null`; `recent`, whether it is still counted as there; `heard_at`, in UTC seconds, or `null`; `snr_db`, how well it was heard lately, or `null` |
-| `map` | `map`, as in `start`: the gateway has got a map or removed one |
+| `map` | `map`, as in `start`: a map has come, gone or changed. What you have of the old ones is no longer true |
 | `radio` | `frequency_hz`, the dial frequency that the station works on, or `null`. It is told and cannot be changed |
 | `air` | `left_s`, the seconds of transmission the app has left |
 

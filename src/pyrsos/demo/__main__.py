@@ -135,7 +135,7 @@ def build(
         apps.bring(station_apps())
         if new:
             store.set_locator(PLACES[call])
-        events.attach(runtime, im, apps=apps)
+        events.attach(runtime, im, apps=apps, maps=maps)
         adapter_station.port.on_link = events.link_metrics
         adapter_station.port.on_metrics = events.adapter_metrics
         config = GatewayConfig(

@@ -36,3 +36,6 @@ map of a region with its roads has some tens of MB, and has to be there when the
 - A map is as old as the day it was got. The gateway does not renew it by itself.
 
 *Added since: a map of 25 km around KM17UX was got from Protomaps, and EmComm Map shows its roads.*
+
+*Added since: the gateway itself notices that a map came, went or was replaced, and tells every page with the event `maps.changed` (users and operators). Before, only the page on which the operator
+did it told its app, and an app that was open on another page kept what it had found.*

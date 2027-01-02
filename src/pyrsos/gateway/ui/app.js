@@ -536,6 +536,12 @@ function chooseMaps() {
   mapAroundHere();
 }
 
+// In this page or in another one, or by a file that was put into the folder.
+function mapsChanged() {
+  appMap();
+  if ($("status").open && state.role === "operator") showMaps();
+}
+
 function mapAroundHere() {
   if (state.mapsHere && !$("mapplace").value) $("mapplace").value = $("locator").value;
 }
@@ -566,9 +572,6 @@ function renderMaps({ folder, maps, work }) {
   else if (state.mapsBusy) $("maptext").textContent = t("The map has been saved.");
   state.mapsBusy = Boolean(busy);
   if (busy && work.state !== "found") state.mapsTimer = setTimeout(showMaps, $("status").open ? 1000 : 5000);
-  const names = maps.map((map) => map.name).join("\n");
-  if (state.mapNames !== undefined && state.mapNames !== names) appMap();
-  state.mapNames = names;
 }
 
 async function changeMaps(method, path, body) {
@@ -1245,6 +1248,7 @@ function openStream() {
       if (state.reconnecting) {
         state.reconnecting = false;
         reloadAll();
+        if (!resumed) mapsChanged(); // maybe, while the gateway was away
       }
       return;
     }
@@ -1252,6 +1256,7 @@ function openStream() {
       state.seq = event.seq;
       sayTune("", false); // its end may be among what was missed
       reloadAll();
+      mapsChanged(); // so may this
       return;
     }
     state.seq = event.seq;
@@ -1263,6 +1268,7 @@ function openStream() {
     else if (family === "radio") reloadAll();
     if (event.type === "message.received") newsIn("im");
     if (family === "app") appEvent(event.type.slice(4), event.data);
+    if (family === "maps") mapsChanged();
     if (event.type === "radio.modem_ready" && $("status").open) modemReady();
     if (event.type === "radio.transmit" && $("status").open) showStatus();
   };

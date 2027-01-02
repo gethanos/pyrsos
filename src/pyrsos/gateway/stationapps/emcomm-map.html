@@ -849,8 +849,9 @@ async function getTile(key) {
   const [z, x, y] = key.split("/").map(Number);
   tiles.set(key, null);
   asked++;
-  const { data, error } = await ask("tile", { z, x, y });
+  const of = roads, { data, error } = await ask("tile", { z, x, y });
   asked--;
+  if (of !== roads) return draw(); // the maps have changed since: it is asked for again
   if (error) tiles.delete(key); // it is asked for again when the map moves
   else {
     try {

@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import gzip
 import json
+import os
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -19,6 +20,8 @@ from fastapi.testclient import TestClient
 
 from pyrsos.gateway import mapfile, maps
 from pyrsos.gateway.api.app import create_app
+from pyrsos.gateway.api.auth import Client
+from pyrsos.gateway.events import EventBus
 from pyrsos.gateway.mapfile import HEADER, Area, BadMap, Entry, MapFile, on_disk, tile_number
 from pyrsos.gateway.maps import Maps, MapsRefused, Work
 from tests.unit.gateway.test_apps import Api
@@ -343,6 +346,41 @@ def test_a_file_that_is_put_there_is_a_map(tmp_path: Path) -> None:
     (tmp_path / "mine.pmtiles").write_bytes(WORLD)
     assert [m["name"] for m in known.view()["maps"]] == ["mine"]
     assert known.tile(2, 1, 2) == tiles_of(2, 1, 2)
+
+
+def test_every_change_of_the_maps_is_told_once(server: Server, tmp_path: Path) -> None:
+    (tmp_path / "old.pmtiles").write_bytes(WORLD)
+    known, told = Maps(tmp_path), []
+    known.listeners.append(lambda: told.append(len(known.view()["maps"])))
+    known.about()
+    assert told == []  # what was there from the start
+    (tmp_path / "mine.pmtiles").write_bytes(WORLD)
+    known.about()
+    known.tile(2, 1, 2)
+    assert told == [2]
+    os.utime(tmp_path / "mine.pmtiles", ns=(1, 1))  # another file with the same name
+    known.about()
+    assert told == [2, 2]
+    known.remove("mine")
+    assert told == [2, 2, 1]
+    (tmp_path / "broken.pmtiles").write_bytes(WORLD[:300])
+    known.about()
+    assert told == [2, 2, 1]  # it is no map
+    work = known.begin("KM18", 50)
+    known.look(work)
+    known.get(known.agree())
+    assert told == [2, 2, 1, 2]  # with nobody looking
+
+
+def test_the_page_hears_that_the_maps_changed(tmp_path: Path) -> None:
+    known, bus = Maps(tmp_path), EventBus()
+    bus.attach(None, None, maps=known)
+    (tmp_path / "mine.pmtiles").write_bytes(WORLD)
+    known.about()
+    [event] = bus.kept
+    assert (event.type, event.data) == ("maps.changed", {})
+    for role, sees in (("viewer", False), ("user", True), ("operator", True)):
+        assert event.visible_to(Client(1, "x", role)) is sees
 
 
 def test_the_middle_of_a_locator() -> None:
