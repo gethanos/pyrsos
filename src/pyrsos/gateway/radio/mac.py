@@ -124,11 +124,8 @@ def usb_among(devices: Iterable[Entry]) -> tuple[UsbDevice, ...]:
 def _usb_of(device: AudioDevice, usb: Sequence[UsbDevice]) -> UsbDevice | None:
     parts = [part.strip() for part in device.uid.split(":")]
     places = {position(int(p, 16)) for p in parts if re.fullmatch(r"[0-9a-fA-F]{7,8}", p)}
-    for alike in (
-        [u for u in usb if u.serial in parts],
-        [u for u in usb if u.path in places],
-        [u for u in usb if u.product_name == device.name],
-    ):
+    # Never by the name: two cards of one model have the same.
+    for alike in ([u for u in usb if u.serial in parts], [u for u in usb if u.path in places]):
         if len(alike) == 1:
             return alike[0]
     return None

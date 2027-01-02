@@ -533,11 +533,18 @@ def test_a_card_whose_usb_device_is_not_told_is_listed_by_its_uid() -> None:
     (only,) = mac.sound_cards_among([strange], [CMEDIA, ICOM])
     assert only.id == "coreaudio:com.example.v1.2:7" and only.name == "Strange"
     assert only.usb.hub is None  # it is beside no radio
-    twice = [CMEDIA, UsbDevice("14-4", "0d8c", "0012", None, None, "USB Audio Device")]
-    (only,) = mac.sound_cards_among([card("new form")], twice)  # two of that name
-    assert only.id == "coreaudio:new form"
-    (only,) = mac.sound_cards_among([card("new form")], [CMEDIA])
-    assert only.id == "usb-14-2.3"
+
+
+def test_a_card_never_gets_the_place_of_another_with_its_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two cards alike, and the USB device of the second is not in the registry yet: only
+    the first is at the first one's place, or the modem would play through the wrong radio."""
+    second = UID.replace("14230000", "14400000")
+    monkeypatch.setattr(mac, "_audio", lambda: ((card(second), card(UID)), (CMEDIA,)))
+    found = {c.id: c for c in mac.sound_cards()}
+    assert sorted(found) == [f"coreaudio:{second}", "usb-14-2.3"]
+    assert mac.endpoints_of("usb-14-2.3", "playback") == [UID]
 
 
 def test_a_card_with_a_device_for_each_direction(monkeypatch: pytest.MonkeyPatch) -> None:

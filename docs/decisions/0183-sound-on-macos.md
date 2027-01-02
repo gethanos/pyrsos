@@ -32,8 +32,9 @@ own sound card, opened by the gateway itself (0119), and its levels are the card
 8. **Levels are the card's own volumes,** in percent of their range in dB. Whenever a level is set the card is unmuted, and its input is not
    played to its output. For a card without volumes the modem's sound is made quieter, as elsewhere.
 9. **A card is known by its place in the USB tree,** as on Linux. CoreAudio's name for it holds the USB device's serial number or its place.
-   One that cannot be matched to a USB device is listed by CoreAudio's name, `coreaudio:UID`, and paired with no radio. The operator may
-   write any device of CoreAudio in the station file that way, as `alsa:NAME` on Linux.
+   It is never matched by the product's name, which two cards of one model share. One that cannot be matched to a USB device is listed by
+   CoreAudio's name, `coreaudio:UID`, and paired with no radio. The operator may write any device of CoreAudio in the station file that way,
+   as `alsa:NAME` on Linux.
 10. **macOS asks the operator whether the program may use the microphone,** which for macOS is every sound card's input. Without that the
     modem would hear silence. If it was refused, the gateway says so and where to allow it.
 
