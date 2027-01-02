@@ -344,6 +344,7 @@ TEXTS.el = {
     "Blocked: {why}": "Έχει μπλοκαριστεί: {why}",
     "The station goes on by itself once the radio answers and is in receive.": "Ο σταθμός συνεχίζει μόνος του όταν ο ασύρματος απαντήσει και βρίσκεται σε λήψη.",
     "the radio does not answer. Check that it is on, and its cable.": "ο ασύρματος δεν απαντά. Ελέγξτε αν είναι ανοιχτός, και το καλώδιό του.",
+    "the radio is not connected. Connect its USB cable.": "ο ασύρματος δεν είναι συνδεδεμένος. Συνδέστε το καλώδιο USB του.",
     "the radio did not answer the check at the start.": "ο ασύρματος δεν απάντησε στον έλεγχο κατά την εκκίνηση.",
     "it is not known whether the radio is in receive.": "δεν είναι γνωστό αν ο ασύρματος βρίσκεται σε λήψη.",
     "the radio is still tuning.": "ο ασύρματος συντονίζει ακόμη.",

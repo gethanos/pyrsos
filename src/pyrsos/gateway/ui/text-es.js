@@ -348,6 +348,7 @@ TEXTS.es = {
     "Blocked: {why}": "Bloqueada: {why}",
     "The station goes on by itself once the radio answers and is in receive.": "La estación continúa por sí sola cuando la radio responde y está en recepción.",
     "the radio does not answer. Check that it is on, and its cable.": "la radio no responde. Compruebe que esté encendida y revise su cable.",
+    "the radio is not connected. Connect its USB cable.": "la radio no está conectada. Conecte su cable USB.",
     "the radio did not answer the check at the start.": "la radio no respondió a la comprobación inicial.",
     "it is not known whether the radio is in receive.": "no se sabe si la radio está en recepción.",
     "the radio is still tuning.": "la radio todavía está sintonizando la antena.",

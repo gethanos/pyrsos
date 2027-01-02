@@ -34,7 +34,7 @@ Two further facts from the code:
 ## Decisions
 
 1. **Two kinds of inhibit.** `radio_fault`, `radio_check`, `ptt_unverified` and `tune_overrun`
-   are lifted by the gateway as now. `ptt_stuck` and `emergency_stop` are held for the operator:
+   are lifted by the gateway as now *(added since in 0180: `radio_absent` too)*. `ptt_stuck` and `emergency_stop` are held for the operator:
    only the operator's recovery lifts them, never the connection manager.
 2. **A held inhibit is not replaced.** A fault taking the fault path while a held inhibit is
    latched does everything the fault path does (grant ended, duty cycle counted, PTT released)

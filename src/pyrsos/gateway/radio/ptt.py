@@ -25,8 +25,10 @@ into a false fault, and is then read several times over a confirmation window;
 it counts as released only when every one of those reads says so, which also
 catches a cache somewhat longer than the settling period. With PTT on a line,
 the line, which the gateway drives and reads itself, must read low at each
-read as well. VOX is keyed by the audio alone, so the controller can neither key nor
-verify it, and it is refused here.
+read as well. Before the radio was opened for the first time, as when its USB is not
+connected, there is no connection and no port: whatever needs one raises, so PTT is then
+neither keyed nor ever read as released (decision 0180). VOX is keyed by the audio alone,
+so the controller can neither key nor verify it, and it is refused here.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ SETTLE_S = 1.0  # longer than every Hamlib cache seen (500 ms by default)
 CONFIRM_S = 0.5  # then read across this window: at 1.0, 1.25 and 1.5 s
 CONFIRM_POLL_S = 0.25
 LINE_PTT = ("rts", "dtr")
+NOT_OPEN = "the radio is not open"
 
 
 def _transmitting(answer: dict[str, str]) -> bool:
@@ -55,7 +58,7 @@ class RadioPtt:
 
     def __init__(
         self,
-        client: RigctldClient,
+        client: RigctldClient | None,  # None: the radio is not open yet
         ptt: str,
         port: Port | None = None,
         settle_s: float = SETTLE_S,
@@ -64,11 +67,11 @@ class RadioPtt:
     ) -> None:
         if ptt not in (*LINE_PTT, "cat"):
             raise ValueError(f"PTT by {ptt} cannot be keyed or read back by the gateway")
-        if ptt in LINE_PTT and port is None:
+        if client is not None and ptt in LINE_PTT and port is None:
             raise ValueError(f"PTT on {ptt.upper()} needs the radio's port")
-        self.client = client
+        self._client = client
         self.ptt = ptt
-        self.port = port
+        self._port = port
         self.settle_s = settle_s
         self.confirm_s = confirm_s
         self.poll_s = poll_s
@@ -80,8 +83,28 @@ class RadioPtt:
         self.tune_note: str | None = None
         self._tasks: set[asyncio.Task[None]] = set()
 
+    def opened(self, client: RigctldClient, port: Port | None) -> None:
+        """The radio is open, for the first time or again: its connection and its port."""
+        self._client, self._port = client, port
+
+    async def close(self) -> None:
+        self.healthy = False
+        if self._client is not None:
+            await self._client.close()
+
+    @property
+    def client(self) -> RigctldClient:
+        if self._client is None:
+            raise RigctldError(NOT_OPEN)
+        return self._client
+
+    @property
+    def port(self) -> Port:
+        if self._port is None:
+            raise RigctldError(NOT_OPEN)
+        return self._port
+
     def _set_line(self, on: bool) -> None:
-        assert self.port is not None
         if self.ptt == "rts":
             self.port.set_lines(rts=on)
         else:
@@ -93,7 +116,7 @@ class RadioPtt:
         if self.client.closed:
             if self.client.port is None:
                 raise RigctldError("the rigctld connection is closed")
-            self.client = await RigctldClient.connect(self.client.port, self.client.timeout_s)
+            self._client = await RigctldClient.connect(self.client.port, self.client.timeout_s)
         return self.client
 
     async def key(self) -> None:
@@ -159,7 +182,6 @@ class RadioPtt:
 
     def release(self) -> None:
         if self.ptt in LINE_PTT:
-            assert self.port is not None
             self.port.set_lines(rts=False, dtr=False)
             return
         task = asyncio.get_running_loop().create_task(self._release_by_cat())
@@ -177,7 +199,6 @@ class RadioPtt:
     def _line_high(self) -> bool:
         if self.ptt not in LINE_PTT:
             return False
-        assert self.port is not None
         rts, dtr = self.port.read_lines()
         return rts if self.ptt == "rts" else dtr
 

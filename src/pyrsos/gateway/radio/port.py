@@ -41,8 +41,15 @@ if sys.platform != "win32":
     import tty
 
 
+ABSENT = (errno.ENOENT, errno.ENXIO, errno.ENODEV)
+
+
 class PortError(Exception):
     """The port cannot be opened, set up or used."""
+
+
+class PortAbsent(PortError):
+    """The port is not there: its device is not connected."""
 
 
 class Lines(Protocol):
@@ -65,6 +72,8 @@ class Port(Protocol):
     path: str
     speed: int
     fd: int | None  # None while it is closed
+
+    def present(self) -> bool: ...
 
     def open(self) -> None:
         """Opens it for the gateway alone, its lines low; raises PortError."""
@@ -191,11 +200,15 @@ class SerialPort:
         self.lines: Lines = lines if lines is not None else ModemLines()
         self.fd: int | None = None
 
+    def present(self) -> bool:
+        """Whether its device is there, asked without opening it."""
+        return os.path.exists(self.path)
+
     def open(self) -> None:
         """Refuses a port another process holds, opens it, lowers RTS and DTR as
         the first action, takes it for exclusive use, refuses it if another
         process opened it in between, sets it up and confirms ``HUPCL``; raises
-        PortError, leaving nothing open."""
+        PortError, or PortAbsent when its device is not there, leaving nothing open."""
         holder = holder_of(self.path)
         if holder is not None:
             raise PortError(f"{self.path} is in use by {holder}; close that program first")
@@ -204,7 +217,8 @@ class SerialPort:
         except OSError as e:
             if e.errno == errno.EBUSY:
                 raise PortError(f"{self.path} is held by another program for its own use") from None
-            raise PortError(f"{self.path} cannot be opened: {e.strerror or e}") from None
+            kind = PortAbsent if e.errno in ABSENT else PortError
+            raise kind(f"{self.path} cannot be opened: {e.strerror or e}") from None
         try:
             self.lines.lower(fd)  # the kernel raised both lines on open
             fcntl.ioctl(fd, termios.TIOCEXCL)  # no other program opens it now

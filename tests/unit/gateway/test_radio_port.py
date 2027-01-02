@@ -26,6 +26,7 @@ if sys.platform == "linux":
     from pyrsos.gateway.radio import port as port_module
     from pyrsos.gateway.radio.port import (
         ModemLines,
+        PortAbsent,
         PortError,
         Relay,
         SerialPort,
@@ -98,8 +99,10 @@ def test_a_port_that_will_not_keep_hupcl_is_refused(
 
 
 def test_ports_that_cannot_be_opened_or_set_up(radio_end: Any) -> None:
-    with pytest.raises(PortError, match="cannot be opened"):
-        SerialPort("/dev/pyrsos-no-such-port", 19200).open()
+    gone = SerialPort("/dev/pyrsos-no-such-port", 19200)
+    with pytest.raises(PortAbsent, match="cannot be opened"):
+        gone.open()
+    assert not gone.present() and SerialPort(radio_end[1], 19200).present()
     with pytest.raises(PortError, match="speed 12345 is not supported"):
         SerialPort(radio_end[1], 12345, lines=RecordedLines([])).open()
     # A pseudo-terminal has no RTS or DTR: the real line control fails, cleanly.
