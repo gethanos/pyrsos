@@ -82,14 +82,15 @@ def not_the_operator(
 def of_this_user(caller: tuple[str, int], server_port: int) -> bool:
     """Whether the connection from this address and port of this computer belongs to
     the user the gateway runs as. Another user's program, or a proxy that runs as a
-    service of its own, is not the operator. Linux and Windows say it; elsewhere every
-    user of the computer counts."""
+    service of its own, is not the operator."""
     if sys.platform == "win32":
         from pyrsos.gateway.api import windows_user
 
         return windows_user.of_this_user(caller, server_port)
-    if sys.platform != "linux":
-        return True
+    if sys.platform == "darwin":
+        from pyrsos.gateway.api import mac_user
+
+        return mac_user.of_this_user(caller, server_port)
     owners = {
         owner
         for table in CONNECTIONS

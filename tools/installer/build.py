@@ -47,6 +47,11 @@ PARTS = {
         "cpython-3.12.13%2B20260718-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz",
         "f226576b91491ffa5739aa85726521e9031f4d87f80627d64ed348ac77cb31e9",
     ),
+    "python-macos-arm64.tar.gz": (
+        f"{GITHUB}/astral-sh/python-build-standalone/releases/download/20260718/"
+        "cpython-3.12.13%2B20260718-aarch64-apple-darwin-install_only_stripped.tar.gz",
+        "9a1e9e06175c10efd8378b904b07fa21bd791ab3345d7cdffeb4a76c9ff55903",
+    ),
     "python-license.rst": (
         "https://raw.githubusercontent.com/python/cpython/v3.12.13/Doc/license.rst",
         "341832873fd316a37927e79385093fbbfd40a467428480835fe435a80cadf4e5",
@@ -177,9 +182,11 @@ def version_of(release: str | None) -> str:
     return version
 
 
-def file_name(version: str, commit: str, release: str | None) -> str:
+def file_name(
+    version: str, commit: str, release: str | None, name: str = "Pyrsos-Setup", kind: str = ".exe"
+) -> str:
     between = "" if release else f"-{commit.replace(' ', '-')}"
-    return f"Pyrsos-Setup-{version}{between}.exe"
+    return f"{name}-{version}{between}{kind}"
 
 
 def build(to: Path, keep: Path | None, release: str | None = None) -> Path:

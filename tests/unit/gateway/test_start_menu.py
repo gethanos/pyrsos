@@ -220,6 +220,27 @@ def test_a_station_starts_and_opens_its_page(
     assert opened == [f"http://127.0.0.1:{port}/"]
 
 
+def test_after_a_sleep_the_page_is_not_opened_again(
+    flame: Flame, opened: list[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async def run(file: Path, port: int, open_it: Any) -> int:
+        open_it("http://x/")
+        return 0
+
+    monkeypatch.setattr(start_menu, "run", run)
+    monkeypatch.setattr(start_menu, "first", lambda: True)
+    monkeypatch.setattr(start_menu, "answers", lambda url: False)
+    monkeypatch.setattr(start_menu.Path, "home", lambda: tmp_path)
+    assert start_menu.main(["again"]) == 0 and not opened
+
+
+def test_the_log_is_shown(flame: Flame, monkeypatch: pytest.MonkeyPatch) -> None:
+    shown: list[Path] = []
+    monkeypatch.setattr(start_menu, "show", shown.append)
+    assert start_menu.main(["log"]) == 0
+    assert shown == [start_menu.own_folder() / "station.log"]
+
+
 def test_the_report_is_made_beside_the_station_file(
     flame: Flame, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -232,8 +253,8 @@ def test_the_report_is_made_beside_the_station_file(
     station_file(tmp_path, 8080)
     assert start_menu.main(["report"]) == 0
     (made,) = tmp_path.glob("pyrsos-report-*.zip")
-    place = f'explorer /select,"{made}"' if sys.platform == "win32" else ["xdg-open", tmp_path]
-    assert shown == [place]
+    places = {"win32": f'explorer /select,"{made}"', "darwin": ["open", "-R", made]}
+    assert shown == [places.get(sys.platform, ["xdg-open", tmp_path])]
     ((text, error),) = flame.said
     assert str(made) in text and not error
 
@@ -323,6 +344,10 @@ def test_an_installation_knows_its_commit_its_hamlib_and_its_commands(
     program.write_bytes(b"")
     monkeypatch.setattr(hamlib.sys, "platform", "win32")
     assert hamlib.program("rigctld") == str(program)
+    monkeypatch.setattr(hamlib.sys, "platform", "darwin")
+    assert hamlib.program("rigctld") == "rigctld"
+    program.with_suffix("").write_bytes(b"")
+    assert hamlib.program("rigctld") == str(program.with_suffix(""))
 
 
 def test_an_installation_is_updated_with_a_new_installer(installed: Path, tmp_path: Path) -> None:

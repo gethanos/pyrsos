@@ -3,11 +3,12 @@
 
 import asyncio
 import contextlib
+import ctypes
 import json
 import socket
-import sys
 import urllib.error
 import urllib.request
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from fastapi import FastAPI, WebSocket
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from pyrsos.gateway import mac_network
 from pyrsos.gateway import network as module
 from pyrsos.gateway.__main__ import serve_app
 from pyrsos.gateway.api.app import create_app
@@ -44,6 +46,27 @@ def store(tmp_path: Path):  # type: ignore[no-untyped-def]
 def test_what_a_local_address_is() -> None:
     assert all(is_local(a) for a in NEAR + NEAR6) and not any(is_local(a) for a in FAR)
     assert all(is_local(a) and not a.startswith("127.") for a in own_addresses())
+
+
+def test_the_addresses_of_a_mac_are_those_that_lead_to_a_network() -> None:
+    def one(name: str, address: str, flags: int = 1, family: int = 2) -> mac_network.Interface:
+        at = mac_network.Address(16, family, 0, tuple(socket.inet_aton(address)))
+        return mac_network.Interface(None, name.encode(), flags, ctypes.pointer(at))
+
+    there = [
+        one("lo0", "127.0.0.1"),
+        one("en0", "192.168.1.20"),
+        one("en0", "10.0.0.9", family=30),  # IPv6
+        one("en5", "192.168.1.21", flags=0),  # it is off
+        one("utun3", "10.8.0.2", flags=0x11),  # a VPN
+        one("bridge100", "192.168.64.1"),  # virtual machines
+        mac_network.Interface(None, b"en7", 1, None),
+        one("en10", "192.168.2.5"),
+    ]
+    for at, after in pairwise(there):
+        at.next = ctypes.pointer(after)
+    found = list(mac_network.addresses(ctypes.pointer(there[0])))
+    assert found == ["127.0.0.1", "192.168.1.20", "192.168.2.5"]
 
 
 def app() -> FastAPI:
@@ -151,9 +174,6 @@ def test_an_operator_opens_it_on_the_page(tmp_path: Path) -> None:
         api.store.close()
 
 
-@pytest.mark.skipif(
-    sys.platform not in ("linux", "win32"), reason="a gateway on a real radio runs on these"
-)
 def test_it_listens_anew_when_the_operator_chooses(store: Store) -> None:
     addresses = own_addresses()
     if not addresses:

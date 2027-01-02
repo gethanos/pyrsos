@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""What the icons of an installed Pyrsos start, on Windows (decision 0162) and Linux (0165).
+"""What the icons of an installed Pyrsos start, on Windows (decision 0162) and Linux (0165), and
+what the app on macOS does (0184).
 
-    python -m pyrsos.start_menu station|demo|report
+    python -m pyrsos.start_menu station|demo|report|log|again
 
 ``station`` runs the gateway with the station file in the user's folder and opens its page in the
 browser; without a station file, setup. If the station runs already, it opens the page alone.
 ``demo`` runs the demo and opens its two pages. There is no window but the browser: while either
 runs, Windows has a flame beside the clock, with a menu, and the page can end it. ``report``
 packs the station's record and shows where the file is. What the gateway logs, and why it
-stopped, is in a file; a failure is also said."""
+stopped, is in a file, which ``log`` shows; a failure is also said. ``again`` is the station
+after the computer slept: its page is open already."""
 
 from __future__ import annotations
 
@@ -38,6 +40,8 @@ from pyrsos.gateway.reach import own_url
 
 if sys.platform == "win32":
     from pyrsos import windows_tray as desk
+elif sys.platform == "darwin":
+    from pyrsos import mac_desktop as desk
 else:
     from pyrsos import linux_desktop as desk
 
@@ -51,6 +55,9 @@ HOW_IT_ENDS = (
     "It goes on when you close the browser. To end it, right-click the flame beside the clock and"
     " choose Exit."
     if sys.platform == "win32"
+    else "It goes on when you close the browser. To end it, right-click the flame in the Dock and"
+    " choose Quit."
+    if sys.platform == "darwin"
     else "It goes on when you close the browser. To end it, open its page, then Status, End Pyrsos."
 )
 
@@ -60,11 +67,16 @@ TEXTS["el"] = {
     "Report after a test": "Αναφορά μετά από δοκιμή",
     "Show the log": "Εμφάνιση του αρχείου καταγραφής",
     "Exit": "Έξοδος",
+    "Demo, without a radio": "Επίδειξη, χωρίς ασύρματο",
+    "Quit Pyrsos": "Τερματισμός του Pyrsos",
     "The station is running": "Ο σταθμός λειτουργεί",
     "The demo is running": "Η επίδειξη λειτουργεί",
     "It goes on when you close the browser. To end it, right-click the flame beside the clock and"
     " choose Exit.": "Συνεχίζει και όταν κλείσετε τον browser. Για να σταματήσει, κάντε δεξί κλικ"
     " στη φλόγα δίπλα στο ρολόι και επιλέξτε Έξοδος.",
+    "It goes on when you close the browser. To end it, right-click the flame in the Dock and"
+    " choose Quit.": "Συνεχίζει και όταν κλείσετε τον browser. Για να σταματήσει, κάντε δεξί κλικ"
+    " στη φλόγα στο Dock και επιλέξτε Τερματισμός.",
     "It goes on when you close the browser. To end it, open its page, then Status, End"
     " Pyrsos.": "Συνεχίζει και όταν κλείσετε τον browser. Για να σταματήσει, ανοίξτε τη σελίδα"
     " του και στην Κατάσταση πατήστε «Τερματισμός του Pyrsos».",
@@ -81,11 +93,16 @@ TEXTS["es"] = {
     "Report after a test": "Informe tras una prueba",
     "Show the log": "Mostrar el registro",
     "Exit": "Salir",
+    "Demo, without a radio": "Demo, sin radio",
+    "Quit Pyrsos": "Salir de Pyrsos",
     "The station is running": "La estación está en marcha",
     "The demo is running": "La demo está en marcha",
     "It goes on when you close the browser. To end it, right-click the flame beside the clock and"
     " choose Exit.": "Sigue en marcha cuando cierra el navegador. Para terminar, haga clic con el"
     " botón derecho en la llama junto al reloj y elija Salir.",
+    "It goes on when you close the browser. To end it, right-click the flame in the Dock and"
+    " choose Quit.": "Sigue en marcha cuando cierra el navegador. Para terminar, haga clic con el"
+    " botón derecho en la llama del Dock y elija Salir.",
     "It goes on when you close the browser. To end it, open its page, then Status, End"
     " Pyrsos.": "Sigue en marcha cuando cierra el navegador. Para terminar, abra su página y pulse"
     " Cerrar Pyrsos en Estado.",
@@ -162,6 +179,8 @@ def free_port(ports: Sequence[int] = SETUP_PORTS) -> int:
 def own_folder() -> Path:
     if sys.platform == "win32":
         return Path(os.environ.get("LOCALAPPDATA", Path.home()), "Pyrsos")
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Pyrsos"
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state", "pyrsos")
 
 
@@ -188,7 +207,8 @@ def show(path: Path) -> None:
         os.startfile(path)
     else:
         with contextlib.suppress(OSError):
-            subprocess.run(["xdg-open", path], check=False, capture_output=True)
+            opens = "open" if sys.platform == "darwin" else "xdg-open"
+            subprocess.run([opens, path], check=False, capture_output=True)
 
 
 def why(log: Path) -> str:
@@ -236,7 +256,7 @@ def with_a_flame(name: str, urls: Sequence[str], work: Callable[[], int]) -> int
         return status
 
 
-def station(file: Path) -> int:
+def station(file: Path, open_it: Callable[[str], None] = open_later) -> int:
     url = f"http://127.0.0.1:{SETUP_PORT}/"
     with contextlib.suppress(ConfigError, OSError):  # the gateway says what is wrong with it
         url = own_url(load_config(file).api)
@@ -246,7 +266,7 @@ def station(file: Path) -> int:
     if not file.exists():
         port = free_port()
         url = f"http://127.0.0.1:{port}/"
-    return with_a_flame("station", [url], lambda: asyncio.run(run(file, port, open_later)))
+    return with_a_flame("station", [url], lambda: asyncio.run(run(file, port, open_it)))
 
 
 def demo(_: Path) -> int:
@@ -273,6 +293,8 @@ def pack_report(file: Path) -> int:
         return 1
     if sys.platform == "win32":
         subprocess.run(f'explorer /select,"{made}"', check=False)
+    elif sys.platform == "darwin":
+        subprocess.run(["open", "-R", made], check=False)
     else:
         show(made.parent)
     desk.say(
@@ -285,10 +307,21 @@ def pack_report(file: Path) -> int:
     return 0
 
 
+def show_log(_: Path) -> int:
+    show(own_folder() / "station.log")
+    return 0
+
+
+def again(file: Path) -> int:
+    return station(file, lambda url: None)
+
+
 STARTS: dict[str, Callable[[Path], int]] = {
     "station": station,
     "demo": demo,
     "report": pack_report,
+    "log": show_log,
+    "again": again,
 }
 
 

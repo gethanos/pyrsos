@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Puts the Windows installer, the sources of the programs of others in it, and the packages for
-# Debian on the page of a release when that is published (decisions 0162, 0166).
+# Puts the Windows installer, the sources of the programs of others in it, the packages for
+# Debian and the app for macOS on the page of a release when that is published (decisions 0162,
+# 0166, 0184).
 name: Release
 
 on:
@@ -35,6 +36,30 @@ jobs:
         env:
           TAG: ${{ github.event.release.tag_name }}
       - run: gh release upload "$TAG" dist/Pyrsos-Setup-*.exe dist/pyrsos_*.deb dist/sources.zip
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+
+  mac:
+    name: The app for macOS
+    if: startsWith(github.event.release.tag_name, 'v')
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: "3.12"
+          enable-cache: false # nothing that another run left goes into a release
+      - run: uv sync
+      - run: uv run python -m tools.installer.mac --to "$RUNNER_TEMP/dist" --release "$TAG"
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+      - run: gh release upload "$TAG" dist/Pyrsos-*.dmg
         working-directory: ${{ runner.temp }}
         env:
           GH_TOKEN: ${{ github.token }}

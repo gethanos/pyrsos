@@ -1,0 +1,51 @@
+What is in Pyrsos.app, and its licences (decision 0184)
+
+- Pyrsos, under the GNU Affero General Public License, version 3 or later: LICENSE.txt. Its
+  source is https://github.com/gethanos/pyrsos, at the commit that pyrsos-commit.txt names.
+  python/lib/python3.12/site-packages/pyrsos-*.dist-info/licenses has the licences of the modem
+  library, the fonts and the specification in it.
+- Python 3.12, copyright Python Software Foundation, as python-build-standalone builds it:
+  python/lib/python3.12/LICENSE.txt, and for the parts of others in it
+  python/LICENSE-parts.rst. It holds SQLite, which is in the public domain, liblzma, which is
+  too, and bzip2, whose licence is below.
+- Packages of Python: the licence of each is in python/lib/python3.12/site-packages, in the
+  folder that has its name and ends in .dist-info.
+- Hamlib 4.7.1, copyright The Hamlib Group: hamlib/LICENSE.txt. Its library, which is part of
+  the two programs, is under the GNU Lesser General Public License 2.1 or later,
+  hamlib/COPYING.LIB.txt, and its programs under the GNU General Public License 2 or later,
+  hamlib/COPYING.txt. Its source is offered where this app is: sources.zip on the page of the
+  release. tools/installer/mac.py in the source of Pyrsos has how it was built.
+
+======================================================================== bzip2
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+2. The origin of this software must not be misrepresented; you must
+   not claim that you wrote the original software.  If you use this
+   software in a product, an acknowledgment in the product
+   documentation would be appreciated but is not required.
+
+3. Altered source versions must be plainly marked as such, and must
+   not be misrepresented as being the original software.
+
+4. The name of the author may not be used to endorse or promote
+   products derived from this software without specific prior written
+   permission.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS
+OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE
+GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+

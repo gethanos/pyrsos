@@ -24,6 +24,7 @@ does there is not known, and the operator has to know that before his radio tran
    the gateway ends, however it does, the pipe closes and the shell ends `rigctld`. When the gateway stops `rigctld`, it ends whatever is
    left of the two.
 6. **Hamlib comes from Homebrew** for now: `brew install hamlib`.
+   *Changed in 0184: the app has Hamlib in it.*
 7. **On macOS the operator is asked once before anything is transmitted.** The page says that no radio was tested there, that a fault
    could leave the radio transmitting, and what to do about it. Until an operator allows it, the transmit controller refuses every
    request, his own calls and tunes too. The answer is kept in the station's store. No other system asks.
@@ -49,3 +50,4 @@ show it. The shell that ends `rigctld` is tested on Linux too.
 - A cable without a serial number gets another name in another USB port, and is then set up again.
 - The modem library and the sound are decision 0183.
 - The page opens to other devices only on Linux and Windows.
+  *Changed in 0184: on macOS too.*
