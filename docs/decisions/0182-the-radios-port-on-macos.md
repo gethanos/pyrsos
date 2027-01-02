@@ -21,20 +21,25 @@ does there is not known, and the operator has to know that before his radio tran
 4. **A port in use is refused with the name of the program that has it,** which the system's own library tells. One of another user may
    not be seen; exclusive use keeps later openings out.
 5. **`rigctld` ends with the gateway.** macOS has no signal for it, so a shell starts `rigctld` and holds a pipe from the gateway. When
-   the gateway ends, however it does, the pipe closes and the shell ends `rigctld`.
+   the gateway ends, however it does, the pipe closes and the shell ends `rigctld`. When the gateway stops `rigctld`, it ends whatever is
+   left of the two.
 6. **Hamlib comes from Homebrew** for now: `brew install hamlib`.
 7. **On macOS the operator is asked once before anything is transmitted.** The page says that no radio was tested there, that a fault
    could leave the radio transmitting, and what to do about it. Until an operator allows it, the transmit controller refuses every
    request, his own calls and tunes too. The answer is kept in the station's store. No other system asks.
 8. **Setup on macOS asks for an antenna or a dummy load before it opens any port,** also one that belongs to the radio itself, since any
    of them may key the radio for a moment.
-9. Decision 0095, point 6, no longer holds.
+9. **Before the page opens to the network, the gateway looks whether another program has its TCP port on the computer alone.** macOS would
+   let both listen, and the page opened on this computer would be the other program's.
+10. Decision 0095, point 6, no longer holds.
 
 ## Evidence
 
 Device trees written as `ioreg` lists them: a radio with a hub inside, a device with two ports, a cable without a serial number, a
 keyboard. CI runs the gateway's tests on macOS, with Hamlib's `rigctld` and an emulated radio on a pseudo-terminal, and asks that system
-for its devices and for the holder of a terminal. The shell that ends `rigctld` is tested on Linux too.
+for its devices and for the holder of a terminal. The source of Apple's `IOSerialFamily` says that a serial port held with `TIOCEXCL`
+refuses every opening but root's, and that closing one with `HUPCL` switches its lines off; a pseudo-terminal does neither, so CI does not
+show it. The shell that ends `rigctld` is tested on Linux too.
 
 ## Limits
 

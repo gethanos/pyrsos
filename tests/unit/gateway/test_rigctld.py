@@ -540,3 +540,61 @@ def test_a_watched_rigctld_answers_and_is_stopped(monkeypatch: pytest.MonkeyPatc
         assert not process.running and not children("rigctld")
 
     run(go)
+
+
+@needs_hamlib
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has a job object for it")
+def test_no_rigctld_is_left_when_its_shell_was_killed(monkeypatch: pytest.MonkeyPatch) -> None:
+    # It would hold its TCP port, and the next one could not start.
+    from tests.radio_emulator import children, running
+
+    monkeypatch.setattr(rigctld_module, "_WATCHED", True)
+
+    async def go() -> None:
+        process = dummy()
+        client = await process.start()
+        assert process._process is not None
+        [pid] = children("rigctld")
+        process._process.kill()  # the shell alone
+        while process._process.returncode is None:
+            await asyncio.sleep(0.01)
+        await client.close()
+        await process.stop()
+        for _ in range(50):
+            if not running(pid):
+                return
+            await asyncio.sleep(0.02)
+        raise AssertionError("rigctld is still running")
+
+    run(go)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has a job object for it")
+@pytest.mark.parametrize("watched", [False, True])
+def test_a_rigctld_that_does_not_end_when_asked_is_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, watched: bool
+) -> None:
+    # It holds the pipe of its last words, for which the gateway would wait for ever.
+    from tests.radio_emulator import running
+
+    monkeypatch.setattr(rigctld_module, "_WATCHED", watched)
+    monkeypatch.setattr(rigctld_module, "STOP_S", 0.3)
+    deaf = tmp_path / "rigctld"
+    deaf.write_text(
+        "#!/bin/sh\ntrap '' TERM\necho $$ > $0.pid\nwhile :; do sleep 1; done\n", encoding="ascii"
+    )
+    deaf.chmod(0o755)
+    settings = RigctldSettings(1, "/dev/null", "cat", port=free_port(), serial=False)
+
+    async def go() -> None:
+        with pytest.raises(RigctldError, match="did not answer"):
+            async with asyncio.timeout(20):
+                await RigctldProcess(settings, program=str(deaf), start_timeout_s=1.0).start()
+
+    run(go)
+    pid = int((tmp_path / "rigctld.pid").read_text())
+    for _ in range(50):
+        if not running(pid):
+            return
+        time.sleep(0.02)
+    raise AssertionError("it is still running")

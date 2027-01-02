@@ -73,6 +73,14 @@ def _interfaces() -> Iterator[str]:
             yield socket.inet_ntoa(found[20:24])
 
 
+def _has_no_other(port: int) -> None:
+    """Raises OSError if a program listens on this computer alone: macOS would give another
+    the port on the network beside it, and the page here would be the first one's."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", port))
+
+
 class Network:
     """Where the gateway listens, and the operator's choice of it."""
 
@@ -109,6 +117,8 @@ class Network:
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             else:
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if sys.platform == "darwin":
+                _has_no_other(self.api.port)
             s.bind((EVERY_ADDRESS, self.api.port))
         except OSError:
             s.close()

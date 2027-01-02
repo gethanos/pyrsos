@@ -32,6 +32,7 @@ from pyrsos.gateway.startup import StartupError
 from pyrsos.gateway.txcontrol import DutyCycle, TxDenied, TxPolicy, TxRequest
 from tests.hamlib import needs_hamlib
 from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines, children, held_here
+from tests.unit.gateway.conftest import AT_THE_START
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Windows has a port of its own")
 
@@ -524,7 +525,7 @@ def test_the_gateway_process_serves_and_stops_on_a_signal(tmp_path: Path) -> Non
                     assert gateway.poll() is None, gateway.stdout.read() if gateway.stdout else ""
                     time.sleep(0.2)
             assert status is not None and status["modem"] is False
-            assert status["transmit"] == "ok"  # PTT read back released at start-up
+            assert status["transmit"] == AT_THE_START  # PTT read back released at start-up
             gateway.send_signal(signal.SIGTERM)
             assert gateway.wait(15) == 0
         finally:
@@ -608,7 +609,7 @@ def test_setup_in_the_browser_saves_and_the_gateway_runs_on_the_same_port(
                         break
                     time.sleep(0.2)
             assert status is not None and status["modem"] is False
-            assert status["transmit"] == "ok"  # PTT read back released at start-up
+            assert status["transmit"] == AT_THE_START  # PTT read back released at start-up
             gateway.send_signal(signal.SIGTERM)
             assert gateway.wait(15) == 0
         finally:

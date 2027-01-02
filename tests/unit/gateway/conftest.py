@@ -5,6 +5,9 @@ import pytest
 
 from pyrsos.gateway import station_setup
 
+# What a gateway in a process of its own says once its radio is ready.
+AT_THE_START = "not_confirmed" if station_setup.UNTESTED else "ok"
+
 
 @pytest.fixture(autouse=True)
 def tested(monkeypatch: pytest.MonkeyPatch) -> None:
