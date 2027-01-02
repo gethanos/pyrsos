@@ -18,7 +18,7 @@
 #include <string.h>
 
 #define SHOWN __attribute__((visibility("default")))
-#define INTERFACE 1
+#define INTERFACE 2
 
 /* CoreAudio's own, from CoreAudioBaseTypes.h. */
 typedef struct {
@@ -49,7 +49,9 @@ typedef struct {
   _Atomic uint64_t frame;   /* the first frame of the last cycle, */
   _Atomic uint64_t host;    /* and when it is, or was, at the card */
   _Atomic uint32_t going;
-  _Atomic uint32_t dry; /* playback ran out of sound, or captured sound found no room */
+  _Atomic uint32_t dry; /* playback ran out of sound, captured sound found no room, or the
+                           card went on without some of it */
+  double next;          /* the card's own count at the next cycle; only its thread uses it */
   uint32_t plays;
   uint32_t size; /* in frames */
   int16_t sound[];
@@ -145,6 +147,20 @@ static void here(Ring *ring, uint64_t frame, uint64_t host) {
   atomic_fetch_add(&ring->turn, 1);
 }
 
+/* A computer that was held up makes CoreAudio leave out some cycles and go on. Nothing was
+   played or heard for as long, and the card's own count of frames jumps. */
+static int left_out(Ring *ring, const Time *when, uint32_t frames) {
+  double expected = ring->next, away = when->sample_time - expected;
+  if (!(when->flags & 1)) return 0;
+  ring->next = when->sample_time + frames;
+  return expected != 0 && (away > frames / 2.0 || away < frames / -2.0);
+}
+
+static void broken(Ring *ring) {
+  atomic_store(&ring->going, 0);
+  atomic_store(&ring->dry, 1);
+}
+
 /* The frames in a cycle; 0 where there is nothing to do. */
 static uint32_t frames_in(const Buffers *buffers) {
   if (!buffers || !buffers->count || !buffers->buffers[0].channels) return 0;
@@ -153,10 +169,11 @@ static uint32_t frames_in(const Buffers *buffers) {
 
 /* One channel of sound goes to the first two of the card. The rest stays silent, as
    CoreAudio hands it over. */
-static void play(Ring *ring, Buffers *out, uint64_t host) {
+static void play(Ring *ring, Buffers *out, uint64_t host, int gap) {
   uint32_t frames = frames_in(out), taken = 0;
   uint64_t read = first_waiting(ring);
   here(ring, read, host);
+  if (gap && atomic_load(&ring->going)) broken(ring);
   if (atomic_load(&ring->going)) {
     uint64_t waiting = atomic_load(&ring->written) - read;
     uint32_t channel = 0;
@@ -168,23 +185,19 @@ static void play(Ring *ring, Buffers *out, uint64_t host) {
           buffer->data[i * buffer->channels + c] =
               (float)ring->sound[(read + i) % ring->size] / 32768.0f;
     }
-    if (taken < frames) {
-      atomic_store(&ring->going, 0);
-      atomic_store(&ring->dry, 1);
-    }
+    if (taken < frames) broken(ring);
   }
   atomic_store(&ring->read, read + taken);
 }
 
 /* The first channel of the card is what the modem hears. */
-static void capture(Ring *ring, const Buffers *in, uint64_t host) {
+static void capture(Ring *ring, const Buffers *in, uint64_t host, int gap) {
   uint32_t frames = frames_in(in);
   uint64_t written = atomic_load(&ring->written);
   here(ring, written, host);
   if (!atomic_load(&ring->going)) return;
-  if (frames > pyrsos_sound_room(ring)) {
-    atomic_store(&ring->going, 0);
-    atomic_store(&ring->dry, 1);
+  if (gap || frames > pyrsos_sound_room(ring)) {
+    broken(ring);
     return;
   }
   const Buffer *buffer = &in->buffers[0];
@@ -202,11 +215,13 @@ SHOWN int32_t pyrsos_sound_cycle(uint32_t device, const Time *now, const Buffers
                                  Ring *ring) {
   (void)device;
   const Time *when = ring->plays ? out_time : in_time;
-  uint64_t host = when && when->flags & 2 ? when->host_time : now->host_time;
-  if (ring->plays) {
-    if (frames_in(out)) play(ring, out, host);
-  } else if (frames_in(in)) {
-    capture(ring, in, host);
-  }
+  uint32_t frames = ring->plays ? frames_in(out) : frames_in(in);
+  if (!frames || !when) return 0;
+  uint64_t host = when->flags & 2 ? when->host_time : now->host_time;
+  int gap = left_out(ring, when, frames);
+  if (ring->plays)
+    play(ring, out, host, gap);
+  else
+    capture(ring, in, host, gap);
   return 0;
 }

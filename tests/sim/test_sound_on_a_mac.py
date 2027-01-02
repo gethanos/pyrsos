@@ -29,6 +29,8 @@ from tests.hamlib import needs_hamlib
 from tests.sim.test_gateways_on_sound_cards import exchange_messages
 from tests.sim.test_sound_in_real_time import until
 
+SETTLED_S = 1.0  # after a broken burst, which may still be received
+TRIES = 6  # of a burst, on a computer that others use too
 REQUIRED = os.environ.get("PYRSOS_REQUIRE_MAC_SOUND") == "1"
 
 
@@ -78,6 +80,33 @@ class Modem:
         return [e for e in self.events if isinstance(e, RxFrame)]
 
 
+async def exchange(sender: Modem, receiver: Modem, frame: bytes) -> bool:
+    """One burst from one to the other, whole and with the right times. False: the computer was
+    held up meanwhile, and the sound said so; then the burst may be broken, and is sent again."""
+
+    def notes() -> list[str]:
+        return [*sender.device.notes, *receiver.device.notes]
+
+    before = notes()
+    sender.events.clear()
+    receiver.events.clear()
+    await sender.adapter.submit(TxJob((frame,), robust=True, pollable_last=False))
+    await until(lambda: {JobState.COMPLETED, JobState.FAILED} & sender.jobs().keys())
+    await until(lambda: receiver.received() or notes() != before)
+    if notes() != before:
+        print(f"held up: {notes()[len(before) :]}")
+        await asyncio.sleep(SETTLED_S)
+        return False
+    (rx,) = receiver.received()
+    jobs, burst = sender.jobs(), profile.MODES[profile.ROBUST_MODE].burst_ms
+    sent = jobs[JobState.TX_COMPLETED] - jobs[JobState.TX_STARTED]
+    late = rx.at_ms - jobs[JobState.TX_COMPLETED]
+    print(f"sent for {sent} ms, its burst is {burst} ms; heard {late} ms after")
+    assert rx.data == frame and abs(sent - burst) <= 20
+    assert -40 <= late <= receiver.adapter.capabilities.timing.rx_uncertainty_ms + 40
+    return True
+
+
 def test_frames_cross_both_ways_and_their_times_are_right(card: str) -> None:
     async def go() -> None:
         a, b = await Modem(card).open(), await Modem(card).open()
@@ -85,22 +114,12 @@ def test_frames_cross_both_ways_and_their_times_are_right(card: str) -> None:
             for modem in (a, b):
                 await until(lambda m=modem: any(isinstance(e, HealthEvent) for e in m.events))
             for sender, receiver, frame in ((a, b, b"from a" * 9), (b, a, b"from b" * 9)):
-                sender.events.clear()
-                await sender.adapter.submit(TxJob((frame,), robust=True, pollable_last=False))
-                await until(lambda s=sender: JobState.COMPLETED in s.jobs())
-                await until(lambda r=receiver: r.received())
-                (rx,) = receiver.received()
-                jobs, burst = sender.jobs(), profile.MODES[profile.ROBUST_MODE].burst_ms
-                sent = jobs[JobState.TX_COMPLETED] - jobs[JobState.TX_STARTED]
-                late = rx.at_ms - jobs[JobState.TX_COMPLETED]
-                print(f"sent for {sent} ms, its burst is {burst} ms; heard {late} ms after")
-                assert rx.data == frame and abs(sent - burst) <= 20
-                bound = receiver.adapter.capabilities.timing.rx_uncertainty_ms
-                assert -40 <= late <= bound + 40
+                for _ in range(TRIES):
+                    if await exchange(sender, receiver, frame):
+                        break
+                else:
+                    pytest.fail(f"the computer was held up in each of {TRIES} bursts")
             assert not a.lost and not b.lost
-            # Two modems in one process can hold up the sound between bursts, which costs
-            # nothing (decision 0119). A burst that ran dry would have failed above.
-            print(f"between the bursts: {[*a.device.notes, *b.device.notes]}")
         finally:
             await a.device.close()
             await b.device.close()

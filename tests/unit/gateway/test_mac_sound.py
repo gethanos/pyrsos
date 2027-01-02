@@ -120,6 +120,7 @@ class Mac:
         self.plays, self.hears = plays, hears
         self.procs: dict[int, tuple[Any, int, bool]] = {}
         self.host = 1_000 * TICKS
+        self.sample = 5_000.0  # the card's own count of frames
         self.played: list[float] = []  # the left channel
         self.right: list[float] = []
         self.asked = 0
@@ -228,9 +229,14 @@ class Mac:
         out = (F32 * (frames * max(1, self.plays)))()
         loud = array("f", [heard, -1.0][: max(1, self.hears)] * frames).tobytes()
         in_ = (F32 * (frames * max(1, self.hears))).from_buffer_copy(loud)
-        before = Stamp(0, self.host - round(frames * TICKS / rate), 1, 0, (0,) * 24, 3)
-        after = Stamp(0, self.host + round(ahead_ms * TICKS / 1_000), 1, 0, (0,) * 24, 3)
-        now = Stamp(0, self.host, 1, 0, (0,) * 24, 3)
+        before = Stamp(
+            self.sample - frames, self.host - round(frames * TICKS / rate), 1, 0, (0,) * 24, 3
+        )
+        after = Stamp(
+            self.sample + frames, self.host + round(ahead_ms * TICKS / 1_000), 1, 0, (0,) * 24, 3
+        )
+        now = Stamp(self.sample, self.host, 1, 0, (0,) * 24, 3)
+        self.sample += frames
         given = buffers(Buffer(self.hears, ctypes.sizeof(in_), ctypes.addressof(in_)))
         taken = buffers(Buffer(self.plays, ctypes.sizeof(out), ctypes.addressof(out)))
         for call, client, going in list(self.procs.values()):
@@ -335,13 +341,36 @@ def test_captured_sound_that_was_not_read_in_time_is_let_go(lib: Any) -> None:
     hears.start()
     for _ in range(21):  # 210 ms
         it.cycle()
-    with pytest.raises(CoreAudioError, match="was not read in time") as late:
+    with pytest.raises(CoreAudioError, match="some was lost") as late:
         hears.available()
     assert late.value.ran_dry
     hears.prepare()
     hears.start()
     it.cycle(heard=0.5)
     assert hears.available() == 480 and hears.read(1) == sound(16_384)
+
+
+def test_sound_that_coreaudio_left_out_breaks_what_is_played_and_heard(lib: Any) -> None:
+    """A computer that was held up: the card goes on 42 ms later. On the air that is a hole
+    in the burst, and it would last longer than it says."""
+    it = Mac()
+    out, hears = (MacStream(UID, w, "Card", it.on, lib) for w in ("playback", "capture"))
+    it.sample += 2_048  # before it starts there is nothing to break
+    hears.start()
+    out.write(sound(*[8_192] * 3_840))
+    it.cycle()
+    it.cycle(frames=512)  # a cycle may be longer than the one before
+    assert out.available() == 992 and hears.available() == 992
+    it.sample += 2_048
+    it.cycle()
+    for stream in (out, hears):
+        with pytest.raises(CoreAudioError, match="some was lost") as lost:
+            stream.available()
+        assert lost.value.ran_dry
+        stream.prepare()
+    hears.start()
+    it.cycle()
+    assert hears.available() == 480 and out.available() == 3_840
 
 
 def test_both_directions_of_one_card(lib: Any) -> None:

@@ -38,7 +38,7 @@ RATE_S = 2.0  # how long a card may take to change its rate
 LOOK_S = 0.5  # how often the card is asked whether it is still there
 
 COREAUDIO = "coreaudio:"  # a device by its UID, in the station file
-INTERFACE = 1  # of the library's functions, native/sound/cycle.c
+INTERFACE = 2  # of the library's functions, native/sound/cycle.c
 SHIPPED = Path(__file__).with_name("lib")
 _FRAMEWORKS = "/System/Library/Frameworks"
 
@@ -59,7 +59,7 @@ _NOT_ASKED, _REFUSED = 0, (1, 2)  # the microphone; refused: on this Mac, or by 
 
 _HELD, _RAN_DRY, _GONE, _CHANGED = code("!hog"), 0, 1, 2
 _TEXTS = {
-    _RAN_DRY: "it ran out of sound, or was not read in time",
+    _RAN_DRY: "it ran out of sound, or some was lost: the computer was held up",
     _GONE: "it was removed",
     _CHANGED: "another program changed its rate",
     _HELD: "another program uses it",

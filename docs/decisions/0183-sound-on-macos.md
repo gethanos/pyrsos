@@ -27,8 +27,9 @@ own sound card, opened by the gateway itself (0119), and its levels are the card
    44.1 kHz. The modem's one channel goes to the first two of the card, and the card's first channel is what it hears.
 5. **Where a burst is comes from the times that macOS gives** with each piece of sound, with the delay that the card's driver states.
 6. **Playback keeps 80 ms ahead and captured sound can wait 200 ms,** as on Windows (0154). Playback that runs dry and captured sound that
-   finds no room are noticed in the C part. After a transmission is stopped, what CoreAudio took already is still played: one or two
-   pieces of about 10 ms.
+   finds no room are noticed in the C part. So is sound that CoreAudio leaves out when the computer was held up: it goes on some pieces
+   later, which its own count of frames shows. A burst with such a hole is broken and fails, as one that ran dry. After a transmission is
+   stopped, what CoreAudio took already is still played: one or two pieces of about 10 ms.
 7. **A card that is gone, or whose rate another program changed, is given up** and opened again, as on the other systems.
 8. **Levels are the card's own volumes,** in percent of their range in dB. Whenever a level is set the card is unmuted, and its input is not
    played to its output. For a card without volumes the modem's sound is made quieter, as elsewhere.
@@ -43,9 +44,9 @@ own sound card, opened by the gateway itself (0119), and its levels are the card
 
 - Tests with a CoreAudio made up of C functions, with the real C part: the ring, the times, the volumes, a card in use, pulled out or changed,
   the pairing. They run on Linux and macOS.
-- CI on macOS, with CoreAudio itself and a virtual sound card that plays back what it is given: frames of the modem both ways with their times
-  within the declared bounds, the card kept from another program, the volume set and read back, and two whole gateways with emulated radios that
-  exchange messages.
+- CI on macOS, with CoreAudio itself and a virtual sound card that plays back what it is given: frames of the modem both ways with their
+  times within the declared bounds, the card kept from another program, the volume set and read back, and two whole gateways with emulated
+  radios that exchange messages. CoreAudio left out 42 ms of a burst there once, before that was noticed (point 6).
 
 ## Limits
 
