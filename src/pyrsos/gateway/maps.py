@@ -225,11 +225,19 @@ class Maps:
         }
 
     def about(self) -> dict[str, Any] | None:
-        """What an app is told: the closest zoom level, and whose data it is."""
+        """What an app is told: the closest zoom level, the area of each map (west, south, east
+        and north), and whose data it is."""
         files = self._files()
         if not files:
             return None
-        return {"zoom": max(m.header.zooms[1] for m in files.values()), "text": TEXT}
+        return {
+            "zoom": max(m.header.zooms[1] for m in files.values()),
+            "areas": [
+                [m.header.west, m.header.south, m.header.east, m.header.north]
+                for m in files.values()
+            ],
+            "text": TEXT,
+        }
 
     def tile(self, z: int, x: int, y: int) -> bytes | None:
         for name, m in self._files().items():

@@ -633,11 +633,12 @@ const ASKED = {
     return { data: result.data.data === null ? null : bytes(result.data.data) };
   },
   // Opens the place where the operator gets a map, and only after he has pressed something.
-  async get_map(open) {
+  async get_map(open, asked) {
+    if (asked.locator !== undefined && !/^[A-R]{2}[0-9]{2}([A-X]{2})?$/.test(asked.locator)) throw new Error("not_understood");
     if (state.role !== "operator") throw new Error("not_operator");
     if (navigator.userActivation && !navigator.userActivation.isActive) throw new Error("declined");
     $("statusadvanced").open = true;
-    chooseMaps();
+    chooseMaps(asked.locator);
     await showStatus();
     return {};
   },

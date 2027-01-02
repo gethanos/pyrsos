@@ -461,7 +461,9 @@ def test_from_the_look_to_a_tile(api: Api, server: Server, tmp_path: Path) -> No
     assert ask("POST", "", json={"locator": "KM18", "km": 50}).json() == {"detail": "one_at_a_time"}
     assert ask("POST", "/agree").status_code == 202
     assert [m["name"] for m in until(None)["maps"]] == ["KM18 50 km"]
-    assert ask("GET", "/about", "user").json()["zoom"] == CLOSEST
+    about, [there] = ask("GET", "/about", "user").json(), ask("GET", "").json()["maps"]
+    assert about["zoom"] == CLOSEST
+    assert about["areas"] == [[there[side] for side in ("west", "south", "east", "north")]]
     data = ask("GET", "/7/72/49", "user").json()["data"]
     assert base64.b64decode(data) == tiles_of(7, 72, 49)
     assert ask("GET", "/7/0/100", "user").json() == {"data": None}

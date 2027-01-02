@@ -529,10 +529,11 @@ const MAP_REFUSED = {
 
 const megabytes = (n) => t("{n} MB", { n: Math.max(1, Math.round(n / 1e6)) });
 
-// Around this station, unless the operator writes another place.
-function chooseMaps() {
+// Around this station, unless an app or the operator gives another place.
+function chooseMaps(locator) {
   state.mapsHere = true;
   chooseAdvanced("map");
+  if (locator) $("mapplace").value = locator;
   mapAroundHere();
 }
 
@@ -2552,7 +2553,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("newerbutton").addEventListener("click", lookForNewer);
   $("newerdaily").addEventListener("change", lookDaily);
   $("newerpill").addEventListener("click", showStatus);
-  $("mapstab").addEventListener("click", chooseMaps);
+  $("mapstab").addEventListener("click", () => chooseMaps());
   $("maplook").addEventListener("click", () => changeMaps("POST", "", { locator: $("mapplace").value.trim(), km: Number($("mapsize").value) }));
   $("mapget").addEventListener("click", () => changeMaps("POST", "/agree"));
   $("mapend").addEventListener("click", () => changeMaps("POST", "/end"));

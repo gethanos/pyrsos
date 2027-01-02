@@ -737,6 +737,42 @@ def test_a_map_with_roads_is_shown(demo: Any, tmp_path: Path) -> None:
         other.locator("#noroads").wait_for(state="hidden", timeout=10_000)
         b.close()
 
+        # Close to a place that is in none of the maps, the app says so and offers one for it.
+        frame.evaluate("roads.areas = [[23, 37, 24, 38]]; level = 8; draw()")
+        place = "centre = project({}, {}); level = {}; draw()"
+        for lon, lat, close, says_so in (
+            (23.5, 37.5, 12, False),
+            (22.4, 38.1, 12, True),
+            (22.4, 38.1, 8, False),
+            (22.95, 37.5, 12, False),  # its edge is in the picture
+        ):
+            frame.evaluate(place.format(lon, lat, close))
+            until(frame, "!planned")
+            assert frame.evaluate("!$('noroads').hidden") is says_so, (lon, lat, close)
+        frame.evaluate("roads.areas = [[179, -18, 181, -16]]")
+        for lon, says_so in ((-179.5, False), (179.5, False), (-178, True)):
+            frame.evaluate(place.format(lon, -17, 12))
+            until(frame, "!planned")
+            assert frame.evaluate("!$('noroads').hidden") is says_so, lon
+        # A map that is in a part of the picture leaves the names of the app in the rest.
+        names = """(roads) => { const found = [], write = c.fillText.bind(c);
+          centre = project(23.7, 38); level = 9;
+          c.fillText = (text, ...at) => { found.push(text); write(text, ...at); };
+          paintPlaces(canvas.clientWidth, canvas.clientHeight, [], roads); delete c.fillText;
+          return found; }"""
+        everywhere, in_the_rest = (
+            frame.evaluate(names, []),
+            frame.evaluate(names, [{"at": [8, 144, 98]}]),
+        )
+        assert "Athens" in everywhere
+        assert "Athens" not in in_the_rest and len(in_the_rest) > 2
+        frame.evaluate("roads.areas = [[23, 37, 24, 38]]; " + place.format(22.4, 38.05, 12))
+        a.click("#statusclose")
+        app.get_by_text("Your maps have no roads for this place.").wait_for(timeout=10_000)
+        app.get_by_role("button", name="Get a map of this place").click()
+        a.locator("#mapsadvanced").wait_for(timeout=10_000)
+        assert a.input_value("#mapplace") == "KM18EB"
+
         a.locator("#maps li", has_text="test").get_by_role("button", name="Remove").click()
         a.locator("#maps li").wait_for(state="detached", timeout=10_000)
         app.locator("#noroads").wait_for(timeout=10_000)

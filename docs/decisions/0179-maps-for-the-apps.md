@@ -39,3 +39,5 @@ map of a region with its roads has some tens of MB, and has to be there when the
 
 *Added since: the gateway itself notices that a map came, went or was replaced, and tells every page with the event `maps.changed` (users and operators). Before, only the page on which the operator
 did it told its app, and an app that was open on another page kept what it had found.*
+
+*Added since: an app is told the area of each map, and may give a locator with `get_map`. So EmComm Map says when the place on the screen is in none of the maps, and offers one for it.*
