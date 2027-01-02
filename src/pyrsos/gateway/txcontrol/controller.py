@@ -65,6 +65,15 @@ no readback begun before a release decides. What inhibits transmission is up to
 the cause: the watchdog and an adapter fault do not by themselves, the faults
 below do.
 
+**A radio that is not connected** (decision 0180). The controller is made before the radio
+is opened. While its port is not there the inhibit is ``radio_absent``, latched by the same
+fault path, and the radio is not healthy: no request is granted, so no key command is sent.
+The release that path asks for has nothing to act on and fails, which is written down. The
+connection manager opens the radio once it is there, its lines low from the first moment,
+and the inhibit is lifted as any other that the radio's health explains: by
+``recovered()``, when PTT reads back released. A PTT that reads keyed then is
+``ptt_stuck``, released again and held for the operator. A held inhibit is not replaced.
+
 **Told** (decision 0134). ``on_ended`` hears once of each transmission whose key command
 went out, when its key-down time is over: with None after its own end, or with what ended
 it early. It hears of it after PTT was released and the modem stopped, never before. A

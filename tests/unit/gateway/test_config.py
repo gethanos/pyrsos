@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from pyrsos.gateway.config import ConfigError, load_config
-from pyrsos.gateway.devices import Device, DeviceError, DeviceRef, resolve
+from pyrsos.gateway.devices import Device, DeviceAbsent, DeviceError, DeviceRef, resolve
 from pyrsos.gateway.radio.profiles import ProfileError, parse_profile
 from pyrsos.gateway.radio.station import STATION_CHANNEL, TUNE_CARRIER, station_policy
 
@@ -172,11 +172,12 @@ def test_devices_are_found_by_id_then_by_a_unique_name() -> None:
     assert (
         resolve(DeviceRef("COM7", "IC-7300"), present) == present[0]
     )  # renumbered: one has the name
-    with pytest.raises(DeviceError, match="2 devices are named"):
+    with pytest.raises(DeviceError, match="2 devices are named") as two:
         resolve(DeviceRef("COM9", "USB Audio"), present)  # never a guess between two
-    with pytest.raises(DeviceError, match="not present"):
+    assert not isinstance(two.value, DeviceAbsent)
+    with pytest.raises(DeviceAbsent, match="not present"):
         resolve(DeviceRef("COM9", "FT-991A"), present)
-    with pytest.raises(DeviceError, match="not present"):
+    with pytest.raises(DeviceAbsent, match="not present"):
         resolve(DeviceRef("COM9"), present)
 
 

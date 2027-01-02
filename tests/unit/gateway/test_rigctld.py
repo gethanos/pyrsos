@@ -17,6 +17,7 @@ from pyrsos.gateway.radio.hamlib import INSTALL
 from pyrsos.gateway.radio.ptt import SETTLE_S
 from pyrsos.gateway.radio.rigctld import (
     OwnedRadio,
+    RadioAbsent,
     RadioSettings,
     RigctldClient,
     RigctldError,
@@ -395,9 +396,9 @@ def test_with_line_ptt_rigctld_reads_the_radio_and_never_keys_it() -> None:
 @linux_and_hamlib
 def test_a_port_that_cannot_be_opened_stops_before_rigctld() -> None:
     owned = OwnedRadio(RadioSettings(TS480_MODEL, "/dev/pyrsos-no-such-port", "cat", 19200))
-    with pytest.raises(RigctldError, match="cannot be opened"):
+    with pytest.raises(RadioAbsent, match="cannot be opened"):
         run(owned.start)
-    assert owned.process is None and owned.port is None
+    assert not owned.present() and owned.process is None and owned.port is None
     with pytest.raises(RigctldError, match="CAT rate is needed"):
         run(OwnedRadio(RadioSettings(TS480_MODEL, "/dev/ttyUSB0", "cat", None)).start)
 

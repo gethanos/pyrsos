@@ -50,6 +50,7 @@ connection manager predated 0087: it restarted `rigctld` alone and read PTT to c
    takes the signals itself, so its shutdown runs whatever the web server's version does with
    them. Start-up that fails or is interrupted, such as by Ctrl-C before the signals are taken,
    closes what it opened: the port, `rigctld` and the store. So does the PTT test.
+   *Changed since in 0180: a radio that is not connected does not stop the gateway.*
 6. **The PTT test.** `python -m pyrsos.gateway.ptt_test STATION_FILE`, also offered by the setup
    wizard once the connection test passed, with no as the default, so a scripted install never
    keys the radio. The operator types that a dummy load is connected before the port is opened,

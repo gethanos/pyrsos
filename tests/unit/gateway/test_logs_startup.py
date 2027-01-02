@@ -16,6 +16,7 @@ import pytest
 from pyrsos.gateway import startup
 from pyrsos.gateway.config import GatewayConfig, LogConfig
 from pyrsos.gateway.logs import FaultLog, build_info, setup_logging
+from pyrsos.gateway.radio.rigctld import RadioAbsent
 from pyrsos.gateway.startup import Started, StartupError
 from pyrsos.gateway.txcontrol.sim import SimRadio
 
@@ -178,6 +179,19 @@ def test_a_radio_that_cannot_be_opened_stops_the_gateway(tmp_path: Path) -> None
 
     with pytest.raises(StartupError, match="cannot open the radio: no such device"):
         start(station_file(tmp_path), broken, Clock(), to_stderr=False)
+
+
+def test_a_radio_that_is_not_connected_does_not_stop_the_gateway(tmp_path: Path) -> None:
+    # Decision 0180: nothing to release PTT on, and nothing read as released.
+    def absent(config: GatewayConfig) -> SimRadio:
+        raise RadioAbsent("the radio is not connected: /dev/radio is not there")
+
+    started = start(station_file(tmp_path), absent, Clock(), to_stderr=False)
+    assert started.radio is None and started.inhibited == "radio_absent"
+    assert "is not connected" in started.faults.active["radio"][1]
+    log = (tmp_path / "gw.log").read_text()
+    assert "released" not in log and "transmission inhibited" in log
+    started.store.close()
 
 
 def test_start_up_cancelled_closes_the_store(

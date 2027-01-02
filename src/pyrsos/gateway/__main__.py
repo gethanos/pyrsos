@@ -182,10 +182,7 @@ async def open_station(
                 'the gateway runs a radio opened through rigctld; radio.kind = "sim" is the demo\'s'
             )
         caps = (hamlib or Hamlib()).caps(r.hamlib_model)
-        found = (find_devices or (lambda: discover(load_profiles())))()
-        refused = opening_refused(r, caps, found)
-        if refused is not None:
-            raise ValueError(refused)
+        find = find_devices or (lambda: discover(load_profiles()))
         if config.tuner.kind == "builtin" and not caps.tune:
             raise ValueError(
                 f'tuner.kind is "builtin", but Hamlib cannot start the tuner of model'
@@ -198,6 +195,7 @@ async def open_station(
             policy,
             modem=config.modem.kind != "none",
             data_modes=data_modes(config.modem.radio_mode, caps),
+            refused=lambda: opening_refused(r, caps, find),
             **radio_options,
         )
         opened.append(station)

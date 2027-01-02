@@ -97,6 +97,35 @@ def test_open_checks_that_the_radio_answers_and_makes_one_controller(tmp_path: P
         run(lambda: go(emulated))
 
 
+def test_devices_that_change_while_they_are_looked_at_end_nothing(tmp_path: Path) -> None:
+    # The rule on RTS looks at them before each opening (decision 0180).
+    looks: list[int] = []
+
+    def refused() -> str | None:
+        looks.append(1)
+        if len(looks) == 2:
+            raise FileNotFoundError("gone meanwhile")
+        return "not this one" if len(looks) == 3 else None
+
+    async def go(emulated: KenwoodRadio) -> None:
+        s = Station(tmp_path, refused=refused, first_pause_s=0.02, interval_s=0.05)
+        s.plug(emulated)
+        await s.radio.open()
+        manager = asyncio.create_task(s.radio.run())
+        controller = s.radio.controller
+        assert controller is not None
+        try:
+            s.radio._port_lost("the cable was pulled")
+            await until(lambda: len(looks) == 4 and controller.inhibited is None)
+        finally:
+            manager.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await manager
+
+    with KenwoodRadio() as emulated:
+        run(lambda: go(emulated))
+
+
 def test_health_reads_never_run_during_a_grant_or_its_readback(tmp_path: Path) -> None:
     async def go(emulated: KenwoodRadio) -> None:
         s = Station(tmp_path, interval_s=0.05, timing={"settle_s": 0.4, "confirm_s": 0.2})
@@ -161,8 +190,8 @@ def test_a_lost_port_while_keyed_drops_at_once_and_recovers_only_after_readback(
             with pytest.raises(TxDenied):
                 await controller.request(request(500))
             await grant.__aexit__(None, None, None)
-            await asyncio.sleep(0.5)  # gone: reopening fails, after growing pauses
-            assert controller.inhibited == "radio_fault"
+            await asyncio.sleep(0.5)  # gone: not there, after growing pauses
+            assert controller.inhibited == "radio_absent"
             with second:  # plugged in again, under another device
                 s.plug(second)
                 await until(lambda: controller.inhibited is None)

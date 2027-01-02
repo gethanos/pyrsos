@@ -262,11 +262,11 @@ def test_a_port_whose_usb_identity_names_the_radio_needs_no_statement(tmp_path: 
     port = SerialPort(port_id, "IC-7300 02012345", "/dev/ttyUSB0", usb, 0, True)
     handshake = SerialCaps(True, 4800, 115200, True)
     named = Discovery((port,), (), (RadioCandidate(usb, (port,), None, ("icom-ic7300",)),))
-    assert names_radio(radio, named) and opening_refused(radio, handshake, named) is None
+    assert names_radio(radio, named) and opening_refused(radio, handshake, lambda: named) is None
     elsewhere = Discovery((port,), (), (RadioCandidate(usb, (port,), None, ()),))
     assert not names_radio(radio, elsewhere)
-    assert opening_refused(radio, handshake, elsewhere) is not None
-    assert opening_refused(radio, SerialCaps(True, 4800, 115200, False), elsewhere) is None
+    assert opening_refused(radio, handshake, lambda: elsewhere) is not None
+    assert opening_refused(radio, SerialCaps(True, 4800, 115200, False), lambda: elsewhere) is None
 
 
 @needs_hamlib

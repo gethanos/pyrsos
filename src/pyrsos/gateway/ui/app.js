@@ -785,6 +785,7 @@ const TUNE_REFUSED = {
 // Why nothing may be transmitted, and what the operator does about it (decision 0159).
 const BY_ITSELF = t("The station goes on by itself once the radio answers and is in receive.");
 const BLOCKED = {
+  radio_absent: t("the radio is not connected. Connect its USB cable.") + " " + BY_ITSELF,
   radio_fault: t("the radio does not answer. Check that it is on, and its cable.") + " " + BY_ITSELF,
   radio_check: t("the radio did not answer the check at the start.") + " " + BY_ITSELF,
   ptt_unverified: t("it is not known whether the radio is in receive.") + " " + BY_ITSELF,

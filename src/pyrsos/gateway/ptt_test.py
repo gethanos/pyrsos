@@ -95,7 +95,7 @@ async def ptt_test(
         caps = (hamlib or Hamlib()).caps(r.hamlib_model)
     except HamlibError as e:
         raise SetupError(str(e)) from None
-    refused = opening_refused(r, caps, (find_devices or (lambda: discover(load_profiles())))())
+    refused = opening_refused(r, caps, find_devices or (lambda: discover(load_profiles())))
     if refused is not None:
         raise SetupError(refused)
     name = r.profile.name if r.profile is not None else f"Hamlib model {r.hamlib_model}"

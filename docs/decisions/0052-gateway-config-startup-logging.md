@@ -21,7 +21,8 @@
    bad station file opens nothing at all. PTT is released with the normal command and, if it
    does not read back released, by the most direct path the radio offers; a PTT that still
    reads keyed, or a radio that does not answer, leaves the gateway running with transmission
-   inhibited and the fault logged.
+   inhibited and the fault logged. *Changed since in 0180: a radio that is not connected does not
+   stop the gateway either.*
 4. **No blind replay** (G02). Transmit queues live only in memory, so nothing queued before a
    restart goes out again by itself; a message the outbox was sending becomes Pending retry
    and is sent again only through a new session, with its UID.

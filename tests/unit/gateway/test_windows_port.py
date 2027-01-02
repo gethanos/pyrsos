@@ -21,12 +21,12 @@ import pytest
 
 from pyrsos.gateway.radio import windows, windows_port
 from pyrsos.gateway.radio.discovery import SerialPort, UsbDevice
-from pyrsos.gateway.radio.port import PortError
+from pyrsos.gateway.radio.port import PortAbsent, PortError
 from pyrsos.gateway.radio.ptt import RadioPtt
 from pyrsos.gateway.radio.rigctld import (
     OwnedRadio,
+    RadioAbsent,
     RadioSettings,
-    RigctldError,
     RigctldProcess,
     RigctldSettings,
     check_connection,
@@ -73,7 +73,7 @@ def test_the_port_is_found_by_its_id_whatever_its_number(monkeypatch: pytest.Mon
         com_name(r"USB\A\9", "USB Serial")
     present.pop()
     assert com_name(r"USB\A\9", "USB Serial") == "COM12"  # moved to another USB port
-    with pytest.raises(PortError, match="not present"):
+    with pytest.raises(PortAbsent, match="not present"):
         com_name(r"USB\A\9", "IC-7300_02038316")
 
 
@@ -221,9 +221,9 @@ def test_the_real_rigctld_reaches_a_radio_over_tcp() -> None:
 
 @on_windows
 def test_a_port_that_is_not_there_says_so() -> None:
-    with pytest.raises(PortError, match="COM250 is not present"):
+    with pytest.raises(PortAbsent, match="COM250 is not present"):
         ComPort("COM250", 19200).open()
-    with pytest.raises(RigctldError, match="COM250 is not present"):
+    with pytest.raises(RadioAbsent, match="COM250 is not present"):
         run(OwnedRadio(RadioSettings(TS480, "COM250", "rts", 19200)).start)  # type: ignore[arg-type]
 
 

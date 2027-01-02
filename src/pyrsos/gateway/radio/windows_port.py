@@ -30,9 +30,9 @@ from collections.abc import Callable
 from functools import cache
 from typing import Any, Protocol
 
-from pyrsos.gateway.devices import Device, DeviceError, DeviceRef, resolve
+from pyrsos.gateway.devices import Device, DeviceAbsent, DeviceError, DeviceRef, resolve
 from pyrsos.gateway.radio import windows
-from pyrsos.gateway.radio.port import Lines, PortError
+from pyrsos.gateway.radio.port import Lines, PortAbsent, PortError
 
 LOOPBACK = "127.0.0.1"
 READ_MS = 500  # a read without a byte ends after this long, and the port is asked again
@@ -244,6 +244,8 @@ def com_name(path: str, name: str | None) -> str:
     ports = windows.serial_ports()
     try:
         found = resolve(DeviceRef(path, name), [Device(p.id, p.name) for p in ports])
+    except DeviceAbsent as e:
+        raise PortAbsent(str(e)) from None
     except DeviceError as e:
         raise PortError(str(e)) from None
     return next(p.device for p in ports if p.id == found.id)
@@ -270,9 +272,20 @@ class ComPort:
         self._threads: list[threading.Thread] = []
         self._to_write: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
 
+    def present(self) -> bool:
+        """Whether its device is there, asked without opening it."""
+        try:
+            com_name(self.path, self.name)
+        except PortAbsent:
+            return False
+        except PortError:
+            pass  # two with the same name: its opening says so
+        return True
+
     def open(self) -> None:
         """Opens the port for the gateway alone, lowers RTS and DTR as the first action,
-        sets it up and reads the lines back; raises PortError, leaving nothing open."""
+        sets it up and reads the lines back; raises PortError, or PortAbsent when its
+        device is not there, leaving nothing open."""
         lib = _library()
         com = com_name(self.path, self.name)
         fd = lib.CreateFileW(rf"\\.\{com}", _READ_WRITE, 0, None, _OPEN_EXISTING, _OVERLAPPED, None)
@@ -282,7 +295,7 @@ class ComPort:
             if code == _DENIED:
                 raise PortError(f"{com} is in use by another program; close that program first")
             if code in _NOT_FOUND:
-                raise PortError(f"{com} is not present")
+                raise PortAbsent(f"{com} is not present")
             raise PortError(f"{com} cannot be opened: {error.strerror}")
         try:
             self.lines.lower(fd)

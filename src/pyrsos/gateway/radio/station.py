@@ -21,11 +21,15 @@ is the connection manager (Guide 4.1):
   on a schedule, after a pause that doubles up to a limit. A reopened radio
   that answers is healthy again, but transmission stays inhibited until the
   controller's readback finds PTT released (``recovered``). Only an inhibit
-  that the radio's health explains is lifted this way: a radio fault, a radio
-  that did not answer at start-up, or a PTT that could not be read, which the
+  that the radio's health explains is lifted this way: a radio fault, a radio that is
+  not connected or did not answer at start-up, or a PTT that could not be read, which the
   readback then verifies, and a tune past the key-down limit, which the radio
   ends on its own. One with another cause, an emergency stop or a PTT read
   back keyed, needs the operator.
+- **Not connected** (decision 0180). A radio whose port is not there when the gateway
+  starts is no reason to end: ``open`` raises ``RadioAbsent`` with the controller and the
+  PTT made and nothing opened, and ``run`` opens the radio once it is there, as after a
+  loss. Until then transmission is inhibited as ``radio_absent``.
 - **The dial** (decision 0119), on a station with a modem. The operator owns the radio
   and chooses the frequency Pyrsos works on (``use_frequency``), any frequency: where he
   turned the dial, or one he picked, to which the dial is then set. While the dial is
@@ -63,9 +67,9 @@ is the connection manager (Guide 4.1):
   nothing of PTT, and a readback that finds PTT keyed leaves the fault reported
   for the operator.
 
-``opening_refused`` is decision 0085's rule for whatever opens the radio's
-port, the gateway and the PTT test alike: a model with hardware handshake keeps
-RTS high while its port is open, so its port is opened only when the USB
+``opening_refused`` is decision 0085's rule for whatever opens the radio's port, the
+gateway before each opening and the PTT test: a model with hardware handshake keeps RTS
+high while its port is open, so its port is opened only when the USB
 identity names the radio itself or the station file states that the interface
 does not key the transmitter on RTS; never when the file states that it does.
 """
@@ -86,6 +90,7 @@ from pyrsos.gateway.radio.port import Lines, PortError
 from pyrsos.gateway.radio.ptt import RadioPtt
 from pyrsos.gateway.radio.rigctld import (
     OwnedRadio,
+    RadioAbsent,
     RadioSettings,
     RigctldClient,
     RigctldError,
@@ -105,7 +110,9 @@ FAULT = "radio"
 # Inhibits the radio's health explains, which the connection manager may lift
 # once the radio answers again and PTT reads back released.
 # A tune past the key-down limit is lifted the same way: the radio ends it.
-HEALTH_INHIBITS = frozenset({"radio_fault", "radio_check", "ptt_unverified", "tune_overrun"})
+HEALTH_INHIBITS = frozenset(
+    {"radio_absent", "radio_fault", "radio_check", "ptt_unverified", "tune_overrun"}
+)
 STATION_CHANNEL = 1  # the channel profile the station's own bursts are authorized under
 LISTEN_MS = 300  # a channel this long quiet before the station keys (spec 13.3)
 TUNE_CARRIER = -2  # the channel profile a tune is authorized under (the PTT test's is -1)
@@ -181,8 +188,11 @@ def names_radio(radio: RadioConfig, found: Discovery) -> bool:
     return any(p.id in c.models and any(s.id == port for s in c.serial) for c in found.radios)
 
 
-def opening_refused(radio: RadioConfig, caps: SerialCaps, found: Discovery) -> str | None:
-    """Why the radio's port must not be opened, or None (decision 0085, point 12)."""
+def opening_refused(
+    radio: RadioConfig, caps: SerialCaps, find: Callable[[], Discovery]
+) -> str | None:
+    """Why the radio's port must not be opened, or None (decision 0085, point 12). ``find``
+    looks at what is connected, where that decides."""
     if not caps.hardware_handshake:
         return None
     if radio.rts_keys_transmitter is True:
@@ -190,7 +200,7 @@ def opening_refused(radio: RadioConfig, caps: SerialCaps, found: Discovery) -> s
             "the station file states that RTS keys the transmitter on this interface, and"
             " this model holds RTS high while its port is open: the port is not opened"
         )
-    if radio.rts_keys_transmitter is False or names_radio(radio, found):
+    if radio.rts_keys_transmitter is False or names_radio(radio, find()):
         return None
     return (
         "this model holds RTS high while its port is open, and the USB identity does not"
@@ -216,6 +226,7 @@ class StationRadio:
         lines: Lines | None = None,
         modem: bool = False,
         data_modes: tuple[str, ...] = (),
+        refused: Callable[[], str | None] = lambda: None,
         **ptt_timing: float,
     ) -> None:
         self.modem = modem
@@ -241,6 +252,7 @@ class StationRadio:
         self.first_pause_s = first_pause_s
         self.max_pause_s = max_pause_s
         self.lines = lines
+        self.refused = refused  # why the port must not be opened now, or None
         self.ptt_timing = ptt_timing  # the readback's periods, shorter only in tests
         self.owned: OwnedRadio | None = None
         self.ptt: RadioPtt | None = None
@@ -258,17 +270,14 @@ class StationRadio:
     # ----------------------------------------------------------------- open
 
     async def open(self) -> RadioPtt:
-        """Opens the radio's port and rigctld; raises RigctldError when they cannot
-        be opened. Then reads the radio's health: a radio that does not answer is
-        left open and unhealthy, for the connection manager. The first opening
-        also creates the PTT and the controller; a reopening gives them the new
-        port and connection."""
+        """Opens the radio's port and rigctld; raises RigctldError when they cannot or must
+        not be opened, RadioAbsent when the port is not there. Then reads the radio's
+        health: a radio that does not answer is left open and unhealthy, for the connection
+        manager. The first call makes the PTT and the controller, before it opens anything;
+        each opening gives the PTT its connection and port."""
         self._lost.clear()
-        owned = OwnedRadio(self.settings, on_lost=self._port_lost, lines=self.lines)
-        client = await owned.start()  # stops what it started if it fails
-        self.owned = owned
         if self.ptt is None:
-            self.ptt = RadioPtt(client, self.settings.ptt, owned.port, **self.ptt_timing)
+            self.ptt = RadioPtt(None, self.settings.ptt, None, **self.ptt_timing)
             scheduler = LoopScheduler(self.clock)
             self.controller = TxController(
                 self.clock,
@@ -279,9 +288,18 @@ class StationRadio:
                 modem=self.modem,
             )
             self.controller.on_dial = self._dial_read
-        else:
-            self.ptt.client = client
-            self.ptt.port = owned.port
+        owned = OwnedRadio(self.settings, on_lost=self._port_lost, lines=self.lines)
+        if not owned.present():
+            raise RadioAbsent(f"the radio is not connected: {self.settings.device} is not there")
+        try:
+            refused = self.refused()
+        except OSError as e:  # a device that comes or goes while they are looked at
+            raise RigctldError(f"the connected devices cannot be read: {e}") from None
+        if refused is not None:
+            raise RigctldError(refused)
+        client = await owned.start()  # stops what it started if it fails
+        self.owned = owned
+        self.ptt.opened(client, owned.port)
         try:
             await self._read_health()
         except RigctldError as e:
@@ -290,8 +308,7 @@ class StationRadio:
 
     async def close(self) -> None:
         if self.ptt is not None:
-            self.ptt.healthy = False
-            await self.ptt.client.close()
+            await self.ptt.close()
         owned, self.owned = self.owned, None
         if owned is not None:
             await owned.stop()  # closing the port lowers its lines (HUPCL)
@@ -637,14 +654,18 @@ class StationRadio:
         """The radio is in a mode for the modem, as far as it can say."""
         return not self.data_modes or self.mode is None or self.mode in self.data_modes
 
-    def _unhealthy(self, reason: str) -> None:
+    def _unhealthy(self, reason: str, absent: bool = False) -> None:
         self._told_held = False
         if self.ptt is not None:
             self.ptt.healthy = False
         if self.faults is not None:
             self.faults.fault(FAULT, reason)
         if self.controller is not None:
-            self.controller.radio_fault()  # PTT dropped by the direct path, inhibited
+            # PTT dropped by the direct path, inhibited
+            if absent:
+                self.controller.inhibit("radio_absent")
+            else:
+                self.controller.radio_fault()
 
     def _port_lost(self, reason: str) -> None:
         """The relay lost the radio's port: unhealthy now, then recovery."""
@@ -683,7 +704,7 @@ class StationRadio:
 
     async def run(self) -> None:
         """The connection manager, until cancelled; the radio is closed on the way
-        out. The radio must have been opened once (``open``)."""
+        out. ``open`` must have been called once, whether the radio was there or not."""
         pause = self.first_pause_s
         try:
             while True:
@@ -694,6 +715,8 @@ class StationRadio:
                     if self.ptt is not None and self.ptt.healthy:
                         pause = self.first_pause_s  # a radio that answers starts the pauses over
                     await self._watch()
+                except RadioAbsent as e:
+                    self._unhealthy(str(e), absent=True)
                 except (RigctldError, PortError) as e:
                     if not self._lost.is_set():  # a lost port was reported already
                         self._unhealthy(str(e))

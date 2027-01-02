@@ -45,7 +45,15 @@ from dataclasses import dataclass, replace
 
 from pyrsos.gateway.radio import hamlib
 from pyrsos.gateway.radio.hamlib import INSTALL, RIGCTLD
-from pyrsos.gateway.radio.port import Lines, Port, PortError, PortRelay, Relay, SerialPort
+from pyrsos.gateway.radio.port import (
+    Lines,
+    Port,
+    PortAbsent,
+    PortError,
+    PortRelay,
+    Relay,
+    SerialPort,
+)
 
 LOOPBACK = "127.0.0.1"
 
@@ -89,6 +97,10 @@ class RigctldError(Exception):
     def __init__(self, message: str, code: int | None = None) -> None:
         super().__init__(message)
         self.code = code
+
+
+class RadioAbsent(RigctldError):
+    """The radio's port is not there: its USB is not connected."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -348,9 +360,15 @@ class OwnedRadio:
             await self.stop()
             raise
 
+    def present(self) -> bool:
+        """Whether the radio's port is there, asked without opening it."""
+        s = self.settings
+        return not s.serial or _port_and_relay(s, s.serial_speed or 0, None, None)[0].present()
+
     def open(self) -> None:
         """Opens the radio's port with its lines low and ``HUPCL`` set, and starts
-        the relay rigctld will use; raises RigctldError, leaving nothing open. A
+        the relay rigctld will use; raises RigctldError, or RadioAbsent when the port is
+        not there, leaving nothing open. A
         model not reached over a serial port has nothing to open."""
         s = self.settings
         if not s.serial:
@@ -363,7 +381,8 @@ class OwnedRadio:
             self._device = relay.start()
         except PortError as e:
             port.close()
-            raise RigctldError(str(e)) from None
+            kind = RadioAbsent if isinstance(e, PortAbsent) else RigctldError
+            raise kind(str(e)) from None
         self.port, self.relay = port, relay
 
     async def at_rate(self, speed: int) -> RigctldClient:

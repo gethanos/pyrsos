@@ -41,3 +41,6 @@ map of a region with its roads has some tens of MB, and has to be there when the
 did it told its app, and an app that was open on another page kept what it had found.*
 
 *Added since: an app is told the area of each map, and may give a locator with `get_map`. So EmComm Map says when the place on the screen is in none of the maps, and offers one for it.*
+
+*Clarified since: a map that is got or removed on the page is told at once. A file that is put into the folder by hand is noticed the next time a page or an app asks for the maps, such as when
+Status is opened or an app is opened again.*

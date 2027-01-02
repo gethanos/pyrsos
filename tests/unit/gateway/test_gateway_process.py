@@ -29,7 +29,7 @@ from pyrsos.gateway.api.auth import new_token, token_hash
 from pyrsos.gateway.radio.discovery import Discovery
 from pyrsos.gateway.radio.hamlib import SerialCaps
 from pyrsos.gateway.startup import StartupError
-from pyrsos.gateway.txcontrol import TxDenied, TxRequest
+from pyrsos.gateway.txcontrol import DutyCycle, TxDenied, TxPolicy, TxRequest
 from tests.hamlib import needs_hamlib
 from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines, children, held_here
 
@@ -262,6 +262,9 @@ def test_a_builtin_tuner_hamlib_cannot_start_stops_start_up(tmp_path: Path) -> N
 
 
 def test_a_port_that_may_belong_to_an_rts_keying_interface_is_not_opened(tmp_path: Path) -> None:
+    there = tmp_path / "radio"
+    there.touch()
+
     class Handshake:
         def caps(self, number: int) -> SerialCaps:
             return SerialCaps(True, 4800, 38400, True)
@@ -269,12 +272,120 @@ def test_a_port_that_may_belong_to_an_rts_keying_interface_is_not_opened(tmp_pat
     with pytest.raises(StartupError, match="rts_keys_transmitter = false"):
         run(
             open_station(
-                station_file(tmp_path, "/dev/null-radio"),
+                station_file(tmp_path, str(there)),
                 hamlib=Handshake(),  # type: ignore[arg-type]
                 find_devices=nothing_found,
                 to_stderr=False,
             )
         )
+
+
+@needs_hamlib
+@pytest.mark.parametrize("ptt", ["rts", "cat"])
+@pytest.mark.parametrize("keyed", [False, True])
+def test_a_station_starts_without_its_radio_and_finds_it_later(
+    tmp_path: Path, ptt: str, keyed: bool
+) -> None:
+    # Decision 0180. The page is there; nothing may transmit until the radio is there, answers
+    # and reads back released. One that comes back keyed is released and held for the operator.
+    link = tmp_path / "usb-radio"
+
+    async def go(radio: KenwoodRadio) -> None:
+        running = await open_station(
+            station_file(tmp_path, str(link), ptt),
+            find_devices=nothing_found,
+            to_stderr=False,
+            lines=RecordedLines(),
+            interval_s=0.05,
+            first_pause_s=0.05,
+            max_pause_s=0.1,
+            **QUICK,
+        )
+        station, controller = running.radio, running.radio.controller
+        assert controller is not None and station.ptt is not None
+        controller.policy = TxPolicy(frozenset({1}), {1: None}, DutyCycle(10_000, 1.0))
+        store = running.started.store
+        token = new_token()
+        store.client_add("op", "operator", token_hash(token), None)
+        manager = asyncio.create_task(station.run())
+        try:
+            http = TestClient(create_app(running.gateway))
+            status = http.get("/api/v1/status", headers={"Authorization": f"Bearer {token}"})
+            assert status.status_code == 200 and status.json()["transmit"] == "radio_absent"
+            while station.reopens < 3:
+                await asyncio.sleep(0.02)
+            assert controller.inhibited == "radio_absent" and not radio.heard
+            with pytest.raises(TxDenied, match="inhibited"):
+                await controller.request(TxRequest(1, 14_074_000, (500, 2_500), 500))
+            assert await controller.recover() == "radio_unhealthy"
+            assert controller.inhibited == "radio_absent"
+            assert [*running.started.faults.active] == ["radio"]
+
+            radio.transmitting = radio.stuck = keyed
+            link.symlink_to(radio.path)
+            wanted = "ptt_stuck" if keyed else None
+            async with asyncio.timeout(20):
+                while controller.inhibited != wanted:
+                    await asyncio.sleep(0.02)
+            assert station.frequency_hz == 14_074_000 and "TX" not in radio.heard
+            told = [e.data for e in running.gateway.events.kept if e.type == "radio.transmit"]
+            assert told[-1] == {"state": wanted or "ok"}
+            assert ("radio" in running.started.faults.active) is keyed
+            if not keyed:  # unplugged again, it is not connected again
+                link.unlink()
+                station._port_lost("the cable was pulled")
+                async with asyncio.timeout(20):
+                    while controller.inhibited != "radio_absent":
+                        await asyncio.sleep(0.02)
+        finally:
+            manager.cancel()
+            await asyncio.gather(manager, return_exceptions=True)
+            await running.close()
+        assert not children("rigctld")
+
+    with KenwoodRadio() as radio:
+        run(go(radio))
+
+
+@needs_hamlib
+def test_a_radio_that_comes_later_is_opened_only_if_its_port_may_be(tmp_path: Path) -> None:
+    # Decision 0085's rule needs to see the port: it is asked once the port is there.
+    class Handshake:
+        def caps(self, number: int) -> SerialCaps:
+            return SerialCaps(True, 4800, 38400, True)
+
+    link = tmp_path / "usb-radio"
+
+    async def go(radio: KenwoodRadio) -> None:
+        running = await open_station(
+            station_file(tmp_path, str(link)),
+            hamlib=Handshake(),  # type: ignore[arg-type]
+            find_devices=nothing_found,
+            to_stderr=False,
+            lines=RecordedLines(),
+            first_pause_s=0.05,
+            max_pause_s=0.05,
+            **QUICK,
+        )
+        controller = running.radio.controller
+        assert controller is not None and controller.inhibited == "radio_absent"
+        manager = asyncio.create_task(running.radio.run())
+        try:
+            before = held_here(radio.path)
+            link.symlink_to(radio.path)
+            async with asyncio.timeout(10):
+                while controller.inhibited != "radio_fault":
+                    await asyncio.sleep(0.02)
+            await asyncio.sleep(0.3)
+            assert running.radio.owned is None and held_here(radio.path) == before
+            assert not radio.heard
+        finally:
+            manager.cancel()
+            await asyncio.gather(manager, return_exceptions=True)
+            await running.close()
+
+    with KenwoodRadio() as radio:
+        run(go(radio))
 
 
 @needs_hamlib
