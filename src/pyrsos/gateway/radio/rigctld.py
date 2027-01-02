@@ -7,7 +7,7 @@
 - ``RigctldProcess`` starts one ``rigctld`` on the loopback address and waits
   until it answers. The system ends it when the process that started it dies,
   however that process ends, so a gateway that is killed leaves no ``rigctld``
-  behind (decision 0089, point 10; on Windows 0153). It runs in a session of its
+  behind (decision 0089, point 10; on Windows 0153, on macOS 0182). It runs in a session of its
   own, so that Ctrl-C in the gateway's terminal ends only the gateway, which still
   needs it to unkey a radio with PTT by CAT.
 - ``OwnedRadio`` opens the radio's serial port as the gateway owns it, relays
@@ -37,6 +37,7 @@ import asyncio
 import contextlib
 import ctypes
 import os
+import shutil
 import signal
 import socket
 import sys
@@ -62,6 +63,30 @@ _NO_WINDOW = 0x0800_0000  # Windows: no console, so no Ctrl-C from the gateway's
 _prctl = ctypes.CDLL(None, use_errno=True).prctl if sys.platform == "linux" else None
 
 
+# macOS has no such signal. There a shell starts rigctld and waits for it, with a pipe from
+# the gateway as its input: when the gateway ends, however it does, the pipe closes, and the
+# shell's second half ends rigctld. SIGTERM to the shell ends rigctld first, and the shell
+# ends with its status. All of them are in a session of their own, so that none is left when
+# the gateway stops rigctld, even if something killed the shell alone.
+_WATCHED = sys.platform == "darwin"
+_WATCH = """
+exec 3<&0
+"$@" </dev/null 3<&- & radio=$!
+(read -r _ <&3; kill -9 "$radio") & watch=$!
+trap 'kill "$radio"' TERM
+wait "$radio"; status=$?
+while kill -0 "$radio" 2>/dev/null; do wait "$radio"; status=$?; done
+kill "$watch" 2>/dev/null
+exit "$status"
+"""
+
+
+def _watched(args: list[str]) -> list[str]:
+    if shutil.which(args[0]) is None:
+        raise FileNotFoundError(args[0])  # the shell would only say so
+    return ["/bin/sh", "-c", _WATCH, "rigctld", *args]
+
+
 def _ends_with(parent: int) -> Callable[[], None] | None:
     """What the new process runs before ``rigctld``: on Linux, asks the kernel
     for SIGTERM when its parent dies, and ends at once if the parent died
@@ -85,6 +110,7 @@ def _ends_with(parent: int) -> Callable[[], None] | None:
 # can take about four seconds to report a radio that does not answer; the client
 # waits longer than that before it gives up on an answer.
 COMMAND_TIMEOUT_S = 10.0
+STOP_S = 5.0  # for rigctld to end when it is asked to
 # rigctld's PTT type per station PTT method: lines are keyed by the gateway, and
 # PTT by CAT gives rigctld the backend's own readback of the transmit state.
 PTT_TYPES = {"cat": "RIG", "rts": "RIG", "dtr": "RIG", "vox": "NONE"}
@@ -250,8 +276,8 @@ class RigctldProcess:
         args = command(self.settings, hamlib.program(self.program))
         try:
             self._process = await self._spawn(
-                *args,
-                stdin=asyncio.subprocess.DEVNULL,
+                *(_watched(args) if _WATCHED else args),
+                stdin=asyncio.subprocess.PIPE if _WATCHED else asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
                 preexec_fn=_ends_with(os.getpid()),
@@ -290,14 +316,27 @@ class RigctldProcess:
 
     async def stop(self) -> None:
         process, self._process = self._process, None
-        if process is None or process.returncode is not None:
+        if process is None:
+            return
+        if process.returncode is not None:
+            self._end_all(process)
             return
         process.terminate()
         try:
-            await asyncio.wait_for(process.wait(), 5.0)
+            await asyncio.wait_for(process.wait(), STOP_S)
         except TimeoutError:
-            process.kill()
+            self._end_all(process)
             await process.wait()
+
+    def _end_all(self, process: asyncio.subprocess.Process) -> None:
+        """Ends what is left at once. On macOS that may be rigctld without its shell; it holds
+        the pipe of its last words, and waiting for the process would wait for it too."""
+        with contextlib.suppress(OSError):  # as a rule nothing is left
+            if process.stdin is None:
+                process.kill()
+            else:
+                process.stdin.close()
+                os.killpg(process.pid, signal.SIGKILL)
 
 
 @dataclass(frozen=True, slots=True)

@@ -17,9 +17,9 @@ import pytest
 
 from tests.radio_emulator import RecordedLines
 
-pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only")
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Windows has a port of its own")
 
-if sys.platform == "linux":
+if sys.platform != "win32":
     import fcntl
     import termios
 
@@ -282,6 +282,8 @@ TIOCGEXCL = 0x80045440  # Linux: whether a terminal is held for exclusive use
 
 
 def held_exclusively(fd: int) -> bool:
+    if sys.platform == "darwin":  # it cannot be asked
+        return False
     return int.from_bytes(fcntl.ioctl(fd, TIOCGEXCL, b"\0\0\0\0"), sys.byteorder) != 0
 
 
@@ -355,6 +357,10 @@ def test_a_process_that_opened_the_port_before_exclusive_use_is_refused(
             holder.wait()
 
 
+@pytest.mark.skipif(
+    sys.platform == "darwin",
+    reason="macOS keeps others out of a serial port, not of a pseudo-terminal",
+)
 def test_no_other_program_opens_the_port_while_the_gateway_holds_it(radio_end: Any) -> None:
     path = radio_end[1]
     port = SerialPort(path, 19200, lines=RecordedLines([]))

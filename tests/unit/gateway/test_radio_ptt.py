@@ -18,7 +18,7 @@ from pyrsos.gateway.radio.ptt import RadioPtt
 from pyrsos.gateway.radio.rigctld import RigctldError
 from tests.hamlib import needs_hamlib
 
-pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only")
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Windows has a port of its own")
 
 
 class ScriptedClient:

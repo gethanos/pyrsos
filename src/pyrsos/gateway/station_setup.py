@@ -19,6 +19,7 @@ import glob
 import json
 import os
 import secrets
+import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -40,6 +41,9 @@ from pyrsos.gateway.radio.rigctld import (
     check_connection,
 )
 
+# No radio was tried with Pyrsos here: the operator confirms that before it transmits
+# (decision 0182).
+UNTESTED = sys.platform == "darwin"
 STORE_NAME = "gateway.sqlite3"  # the store beside the station file, unless --store names another
 
 PTT_CAT_NOTE = (
@@ -307,13 +311,14 @@ def confirmations(c: Choices) -> list[Confirmation]:
     0085, 0094). Opening a port raises RTS and DTR until the gateway lowers them:
     that keys the radio for a moment when PTT is on one of those lines, and may
     when the port is an interface's rather than the radio's own, since the
-    gateway cannot see how an interface is wired. A model with hardware
+    gateway cannot see how an interface is wired. On macOS no driver was tried, so there any
+    port may (decision 0182). A model with hardware
     handshake holds RTS high the whole time the port is open. A radio on its own
     USB port with PTT by CAT needs no statement."""
     needed = []
     if c.caps.hardware_handshake and not c.own_usb:
         needed.append(RTS_CONFIRMATION)
-    if c.ptt in ("rts", "dtr") or not c.own_usb:
+    if c.ptt in ("rts", "dtr") or not c.own_usb or UNTESTED:
         needed.append(LOAD_CONFIRMATION)
     return needed
 

@@ -239,4 +239,9 @@ MIGRATIONS: dict[int, str] = {
         PRIMARY KEY (app, name)
     )
     """,
+    24: """
+    -- The operator confirmed that his system is not tested with a radio (decision 0182); one
+    -- row once he has
+    CREATE TABLE untested_system (only INTEGER PRIMARY KEY CHECK (only = 1))
+    """,
 }

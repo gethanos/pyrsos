@@ -444,6 +444,7 @@ async function begin(f, there) {
   if (!f.busy) return answer.error ? undefined : ask("end_transfer"); // it was stopped meanwhile
   if (answer.error) return halt(f);
   const data = await readData(f);
+  if (!f.busy) return ask("end_transfer"); // the same
   if (!data) return halt(f);
   f.state = "sending";
   f.since = Date.now();
@@ -453,15 +454,17 @@ async function begin(f, there) {
 }
 
 async function more(f) {
-  if (!f.busy || !f.keys) return;
-  const under = new Set(f.keys.values());
-  for (let n = 0; n < count(f) && f.keys.size < AHEAD; n++) {
+  const keys = f.keys;
+  if (!f.busy || !keys) return;
+  const under = new Set(keys.values());
+  for (let n = 0; n < count(f) && keys.size < AHEAD; n++) {
     if (f.there.includes(n) || under.has(n)) continue;
     const key = "P-" + f.id + "-" + n + "-" + random();
-    f.keys.set(key, n);
+    keys.set(key, n);
     under.add(n);
     const piece = f.data.subarray(n * f.piece, (n + 1) * f.piece);
     const answer = await ask("send", { to: f.peer, key, data: join([new Uint8Array([80, ...ID(f.id), n]), piece]) });
+    if (f.keys !== keys) return; // it was stopped meanwhile
     if (answer.error) return halt(f);
   }
   render();

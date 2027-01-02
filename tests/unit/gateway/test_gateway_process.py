@@ -32,8 +32,9 @@ from pyrsos.gateway.startup import StartupError
 from pyrsos.gateway.txcontrol import DutyCycle, TxDenied, TxPolicy, TxRequest
 from tests.hamlib import needs_hamlib
 from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines, children, held_here
+from tests.unit.gateway.conftest import AT_THE_START
 
-pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only")
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="Windows has a port of its own")
 
 QUICK = {"settle_s": 0.1, "confirm_s": 0.1, "poll_s": 0.05}  # line PTT: no CAT cache
 
@@ -281,6 +282,48 @@ def test_a_port_that_may_belong_to_an_rts_keying_interface_is_not_opened(tmp_pat
 
 
 @needs_hamlib
+def test_a_system_that_is_not_tested_asks_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Decision 0182: macOS. Nothing is keyed before an operator allows it on the page, and
+    # his answer outlives the gateway.
+    from pyrsos.gateway import station_setup
+
+    monkeypatch.setattr(station_setup, "UNTESTED", True)
+    request = TxRequest(1, 14_074_000, (500, 2_500), 500)
+    token = new_token()
+
+    async def go(radio: KenwoodRadio, asks: bool) -> None:
+        running = await open_station(
+            station_file(tmp_path, radio.path, "cat"),
+            find_devices=nothing_found,
+            to_stderr=False,
+            lines=RecordedLines(),
+        )
+        try:
+            controller = running.radio.controller
+            assert controller is not None and controller.inhibited is None
+            controller.policy = TxPolicy(frozenset({1}), {1: None}, DutyCycle(10_000, 1.0))
+            http = TestClient(create_app(running.gateway))
+            if asks:
+                running.started.store.client_add("op", "operator", token_hash(token), None)
+                with pytest.raises(TxDenied, match="not_confirmed"):
+                    await controller.request(request)
+            operator = {"Authorization": f"Bearer {token}"}
+            status = http.get("/api/v1/status", headers=operator).json()
+            assert status["transmit"] == ("not_confirmed" if asks else "ok")
+            http.post("/api/v1/radio/confirm-untested", headers=operator)
+            async with await controller.request(request):
+                assert radio.transmitting
+        finally:
+            await running.close()
+
+    with KenwoodRadio() as radio:
+        run(go(radio, True))
+        run(go(radio, False))
+
+
+@needs_hamlib
 @pytest.mark.parametrize("ptt", ["rts", "cat"])
 @pytest.mark.parametrize("keyed", [False, True])
 def test_a_station_starts_without_its_radio_and_finds_it_later(
@@ -482,7 +525,7 @@ def test_the_gateway_process_serves_and_stops_on_a_signal(tmp_path: Path) -> Non
                     assert gateway.poll() is None, gateway.stdout.read() if gateway.stdout else ""
                     time.sleep(0.2)
             assert status is not None and status["modem"] is False
-            assert status["transmit"] == "ok"  # PTT read back released at start-up
+            assert status["transmit"] == AT_THE_START  # PTT read back released at start-up
             gateway.send_signal(signal.SIGTERM)
             assert gateway.wait(15) == 0
         finally:
@@ -566,7 +609,7 @@ def test_setup_in_the_browser_saves_and_the_gateway_runs_on_the_same_port(
                         break
                     time.sleep(0.2)
             assert status is not None and status["modem"] is False
-            assert status["transmit"] == "ok"  # PTT read back released at start-up
+            assert status["transmit"] == AT_THE_START  # PTT read back released at start-up
             gateway.send_signal(signal.SIGTERM)
             assert gateway.wait(15) == 0
         finally:

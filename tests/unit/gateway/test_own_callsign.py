@@ -20,6 +20,7 @@ from pyrsos.gateway.station_setup import InvalidChoice
 from pyrsos.gateway.store import Store
 from tests.hamlib import needs_hamlib
 from tests.radio_emulator import TS480, KenwoodRadio
+from tests.unit.gateway.conftest import AT_THE_START
 from tests.unit.gateway.test_api import Api, B
 
 
@@ -146,7 +147,7 @@ def test_the_station_starts_anew_with_it_on_the_same_radio(tmp_path: Path) -> No
             callsign, token = callsign_on(port, "SV1TEU")
             assert callsign == "SV1TEU/P"
             status = asked(port, "/api/v1/status", token)
-            assert status["transmit"] == "ok"  # PTT read back released, as at every start
+            assert status["transmit"] == AT_THE_START  # PTT read back released, as at every start
             assert gateway.poll() is None  # the same process
             gateway.send_signal(signal.SIGTERM)
             assert gateway.wait(15) == 0

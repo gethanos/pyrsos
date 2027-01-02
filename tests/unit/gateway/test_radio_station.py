@@ -10,6 +10,7 @@ tells them apart."""
 import asyncio
 import logging
 import os
+import signal
 import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -25,10 +26,10 @@ from pyrsos.gateway.radio.rigctld import RadioSettings, RigctldError
 from pyrsos.gateway.radio.station import FAULT, TUNE_CARRIER, StationRadio, data_modes
 from pyrsos.gateway.txcontrol import DutyCycle, TxDenied, TxPolicy, TxRequest
 from tests.hamlib import needs_hamlib
-from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines
+from tests.radio_emulator import TS480, KenwoodRadio, RecordedLines, children
 
 pytestmark = [
-    pytest.mark.skipif(sys.platform != "linux", reason="the port owner is Linux only"),
+    pytest.mark.skipif(sys.platform == "win32", reason="Windows has a port of its own"),
     needs_hamlib,
 ]
 
@@ -51,6 +52,12 @@ async def until(check: Callable[[], bool], timeout_s: float = 10.0) -> None:
         if loop.time() > end:
             raise AssertionError("timed out")
         await asyncio.sleep(0.02)
+
+
+def kill_rigctld() -> None:
+    """The program itself, which on macOS a shell watches (decision 0182)."""
+    [pid] = children("rigctld")
+    os.kill(pid, signal.SIGKILL)
 
 
 class Station:
@@ -135,8 +142,7 @@ def test_health_reads_never_run_during_a_grant_or_its_readback(tmp_path: Path) -
         controller = s.radio.controller
         assert controller is not None
         try:
-            await asyncio.sleep(0.3)  # health reads while idle
-            assert emulated.heard.count("FA") >= 3
+            await until(lambda: emulated.heard.count("FA") >= 3)  # health reads while idle
             grant = await controller.request(request(800))
             async with grant:
                 start = len(emulated.heard)  # its own look at the dial is before it keys
@@ -145,8 +151,7 @@ def test_health_reads_never_run_during_a_grant_or_its_readback(tmp_path: Path) -
             during = emulated.heard[start:]
             assert "FA" not in during  # no health read while keyed or reading back
             assert "IF" in during  # the readback asked the radio
-            await asyncio.sleep(0.3)
-            assert "FA" in emulated.heard[start + len(during) :]  # and they resume
+            await until(lambda: "FA" in emulated.heard[start + len(during) :])  # and they resume
         finally:
             manager.cancel()
             with pytest.raises(asyncio.CancelledError):
@@ -190,8 +195,8 @@ def test_a_lost_port_while_keyed_drops_at_once_and_recovers_only_after_readback(
             with pytest.raises(TxDenied):
                 await controller.request(request(500))
             await grant.__aexit__(None, None, None)
-            await asyncio.sleep(0.5)  # gone: not there, after growing pauses
-            assert controller.inhibited == "radio_absent"
+            # Gone: not there, once rigctld has ended and the radio was looked for.
+            await until(lambda: controller.inhibited == "radio_absent")
             with second:  # plugged in again, under another device
                 s.plug(second)
                 await until(lambda: controller.inhibited is None)
@@ -221,9 +226,7 @@ def test_a_radio_that_stops_answering_is_unhealthy_then_reopened(tmp_path: Path)
         controller = s.radio.controller
         assert controller is not None and s.radio.owned is not None
         try:
-            process = s.radio.owned.process
-            assert process is not None and process._process is not None
-            process._process.kill()  # rigctld dies: the next health read fails
+            kill_rigctld()  # rigctld dies: the next health read fails
             await until(lambda: controller.inhibited == "radio_fault")
             await until(lambda: s.radio.reopens >= 1 and controller.inhibited is None)
             assert s.radio.ptt is not None and s.radio.ptt.healthy
@@ -273,9 +276,7 @@ def test_the_log_says_the_radio_is_back_while_a_stop_is_held(
         assert controller is not None and s.radio.owned is not None
         try:
             await controller.emergency_stop()
-            process = s.radio.owned.process
-            assert process is not None and process._process is not None
-            process._process.kill()  # rigctld dies: a radio fault, then a reopening
+            kill_rigctld()  # rigctld dies: a radio fault, then a reopening
             await until(lambda: "the radio answers again" in caplog.text)
             await asyncio.sleep(0.3)  # more healthy reads: said once
             assert caplog.text.count("the radio answers again") == 1
@@ -332,10 +333,8 @@ def test_a_radio_that_answers_again_with_ptt_keyed_needs_the_operator(tmp_path: 
         controller = s.radio.controller
         assert controller is not None and s.radio.owned is not None
         try:
-            process = s.radio.owned.process
-            assert process is not None and process._process is not None
             emulated.transmitting = True  # the radio transmits, whatever keyed it
-            process._process.kill()  # rigctld dies: a radio fault, then a reopening
+            kill_rigctld()  # rigctld dies: a radio fault, then a reopening
             await until(lambda: controller.inhibited == "ptt_stuck")
             assert s.radio.reopens >= 1
             assert s.events == [(FAULT, None)]  # never reported recovered
@@ -364,9 +363,7 @@ def test_the_radio_fault_clears_only_once_ptt_reads_back_released(tmp_path: Path
         controller = s.radio.controller
         assert controller is not None and s.radio.owned is not None
         try:
-            process = s.radio.owned.process
-            assert process is not None and process._process is not None
-            process._process.kill()
+            kill_rigctld()
             await until(
                 lambda: s.radio.reopens >= 1 and s.radio.ptt is not None and s.radio.ptt.healthy
             )

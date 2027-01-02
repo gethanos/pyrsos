@@ -3,8 +3,8 @@
 decision 0084).
 
 Devices are listed by stable identity, never by names like ``/dev/ttyUSB0``
-that change with the order of plugging in. On Linux, and on Windows as ``windows.py``
-says:
+that change with the order of plugging in. On Linux, and on Windows and macOS as
+``windows.py`` and ``mac.py`` say:
 
 - a serial port by its ``/dev/serial/by-id`` link, which udev builds from the USB
   vendor, product, serial number and interface;
@@ -66,7 +66,7 @@ class UsbDevice:
 @dataclass(frozen=True, slots=True)
 class SerialPort:
     # The /dev/serial/by-id link, or the kernel device when udev made none; on Windows
-    # the instance ID.
+    # the instance ID, on macOS the device.
     id: str
     name: str  # the USB serial number or product name, for the station file
     device: str  # "/dev/ttyUSB0", "COM5": changes between plug-ins, shown for reference
@@ -211,6 +211,8 @@ def cards_present(root: Path = Path("/")) -> tuple[SoundCard, ...]:
         from pyrsos.gateway.radio import windows
 
         return windows.sound_cards()
+    if sys.platform == "darwin" and root == Path("/"):
+        return ()  # a station on a Mac has no sound yet (decision 0182)
     return sound_cards(root)
 
 
@@ -260,7 +262,7 @@ def pair(
 
 def supported() -> bool:
     """Whether ``discover`` can find anything on this system."""
-    return sys.platform in ("linux", "win32")
+    return sys.platform in ("linux", "win32", "darwin")
 
 
 def discover(profiles: Mapping[str, RadioProfile], root: Path = Path("/")) -> Discovery:
@@ -269,6 +271,10 @@ def discover(profiles: Mapping[str, RadioProfile], root: Path = Path("/")) -> Di
         from pyrsos.gateway.radio import windows
 
         ports = windows.serial_ports()
+    elif sys.platform == "darwin" and root == Path("/"):
+        from pyrsos.gateway.radio import mac
+
+        ports = mac.serial_ports()
     else:
         ports = serial_ports(root)
     cards = cards_present(root)

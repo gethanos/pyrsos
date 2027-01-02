@@ -204,8 +204,8 @@ class Maps:
         return {name: map_ for name, (_, map_) in self._open.items() if map_ is not None}
 
     def view(self) -> dict[str, Any]:
+        w = self.work  # before the files: a map that comes meanwhile is then among them
         files = self._files()
-        w = self.work
         return {
             "folder": str(self.folder),
             "maps": [
