@@ -11,6 +11,8 @@ The other station needs the same app, turned on, and both need Pyrsos 0.5.0 or n
 
 On the page of a file, the button *Download raw file* at the top right saves it.
 
+Each names this folder or the one of the demo as the place of its newest file. If you allow it, a gateway newer than release 0.6.0 looks there and offers the update.
+
 All are registered: each has a [number of its own](../docs/registry/app-profiles.toml), and what it sends is published in [`docs/profiles`](../docs/profiles).
 Each says its licence in its first lines. [Write an app](../docs/apps.md) tells how to make your own.
 
