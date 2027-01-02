@@ -59,7 +59,7 @@ compile() { # OUTPUT COMPILER...: from inside the directory, so that no path get
         -fvisibility=hidden -ffunction-sections -fdata-sections -Wl,--gc-sections \
         -s -D_GNU_SOURCE -UNDEBUG -DGIT_HASH=__FILE__ \
         -DFREEDV_MODE_EN_DEFAULT=0 -DFREEDV_MODE_DATA_CUSTOM_EN=1 \
-        -I. -o "$work/library" ./*.c -lm)
+        -I. -o library ./*.c -lm)
     cp "$work/library" "$output"
     echo "built $output"
 }
@@ -76,6 +76,11 @@ if [ "$1" = --shipped ]; then
     compile "$2/pyrsos-modem-win32-AMD64.dll" \
         uvx -q --from "$COMPILER" python -m ziglang cc \
         -target x86_64-windows-gnu -mcpu=baseline ./exports.def
+    # For Macs with Apple chips, which load only signed files: the compiler signs it. There
+    # a library finds its own functions first, so that hiding the others is enough.
+    compile "$2/pyrsos-modem-darwin-arm64.dylib" \
+        uvx -q --from "$COMPILER" python -m ziglang cc \
+        -target aarch64-macos.11.0 -mcpu=baseline
 else
     [ $# -eq 1 ] || usage
     # shellcheck disable=SC2086 # CC may hold options

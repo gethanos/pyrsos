@@ -1,6 +1,6 @@
 The modem library of Pyrsos (decision 0135)
 
-pyrsos-modem-*.so and pyrsos-modem-*.dll are built from native/modem in the source of Pyrsos,
+pyrsos-modem-*.so, .dll and .dylib are built from native/modem in the source of Pyrsos,
 https://github.com/gethanos/pyrsos, with native/modem/build.sh. They hold:
 
 - codec2 1.3.0, copyright David Rowe and its contributors, changed for Pyrsos on
