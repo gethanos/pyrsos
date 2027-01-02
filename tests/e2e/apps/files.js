@@ -30,5 +30,22 @@ window.checkWhatComes = async () => {
   check("kept in several items", await keepData(f, large) && crc32(await readData(f)) === crc32(large));
   await forgetData(f);
   check("forgotten", await readData(f) === null);
+  // Stopped while a piece is handed over, and while the file is read.
+  const real = ask, one = () => ({ id: "0a0b0c0d", peer: "Q9ZZ", out: true, busy: true, name: "x", size: 10, sent: 10, piece: 5, there: [], state: "offered" });
+  const stops = (at, f, asked) => async (what) => {
+    asked.push(what);
+    if (what === at) { f.busy = false; f.keys = f.data = undefined; f.state = "stopped"; }
+    return what === "item" ? { data: new Uint8Array(10) } : {};
+  };
+  const handing = Object.assign(one(), { state: "sending", keys: new Map(), data: new Uint8Array(10) }), handed = [];
+  ask = stops("send", handing, handed);
+  check("stopped while a piece is handed over", await more(handing).then(() => handed.join() === "send", () => false));
+  const reading = one(), read = [];
+  ask = stops("item", reading, read);
+  await begin(reading, []);
+  check("stopped while it is read: " + read, reading.state === "stopped" && !reading.keys && read.at(-1) === "end_transfer");
+  ask = real;
+  view("list");
   return wrong;
 };
+void 0; // Playwright calls a script that ends in a function
