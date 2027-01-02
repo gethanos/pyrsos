@@ -348,6 +348,27 @@ def test_a_file_that_is_put_there_is_a_map(tmp_path: Path) -> None:
     assert known.tile(2, 1, 2) == tiles_of(2, 1, 2)
 
 
+def test_a_map_that_comes_while_they_are_listed_is_not_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # It is under way or among the maps, never neither.
+    known = Maps(tmp_path)
+    known.work = Work("KM18 50 km", Area.around(38.0, 23.0, 50), state="getting")
+    listed = known._files
+
+    def files() -> dict[str, MapFile]:
+        before = listed()
+        (tmp_path / "KM18 50 km.pmtiles").write_bytes(WORLD)  # the other thread is done just now
+        known.work = None
+        return before
+
+    monkeypatch.setattr(known, "_files", files)
+    view = known.view()
+    assert view["work"]["state"] == "getting" and view["maps"] == []
+    view = known.view()
+    assert view["work"] is None and [m["name"] for m in view["maps"]] == ["KM18 50 km"]
+
+
 def test_every_change_of_the_maps_is_told_once(server: Server, tmp_path: Path) -> None:
     (tmp_path / "old.pmtiles").write_bytes(WORLD)
     known, told = Maps(tmp_path), []
